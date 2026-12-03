@@ -1658,9 +1658,14 @@ fn_0800e6c8:
 	pop.w	{r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, pc}
 .L0800ef68:
 	@ mode 5: panel A, B, C, D
+.ifdef OWN
+	bl	own_cal_show		@ v1.02.1: our full calibration screen (own/keys.s)
+	b.w	.L0800ef64
+.else
 	ldr	r0, [r6, #0xc]
 	bl	fn_08023678
 	mov	r9, r0			@ A
+.endif
 	movs	r2, #0x82
 	movs	r1, #0xc8
 	bl	fn_080263a8
@@ -1861,7 +1866,11 @@ fn_0800e6c8:
 	ldr	r1, .L0800f284		@ 0x20000034
 	ldr.w	r0, [r5, #0xbe0]	@ lang
 	add.w	r5, r5, #0xbe0		@ r5 = address of lang
+.ifdef OWN
+	bl	own_cal_mtitle		@ the calibration mode: "Full" / "Quick" (own/cal.s)
+.else
 	ldr.w	r1, [r1, r0, lsl #2]	@ word 0x20000034[lang]
+.endif
 	ldr	r0, [r7, #0]
 	bl	fn_080228d0
 	ldr	r0, [r5, #0]

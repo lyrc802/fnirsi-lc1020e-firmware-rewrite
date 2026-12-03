@@ -54,6 +54,9 @@
         .equ    V_WARN_SOUND,   0x20001170
         .equ    V_WARN_LED,     0x20001174
         .equ    V_CMP_TYPE,     0x20001178      @ compare quantity: 1 R, 2 C, 3 L
+        .equ    V_PROBES,       0x2000117C      @ ours: 1 = Pointy probes, any other value Kelvin clips
+                                                @ (v1.02.1; a block word no V1.1 code reads, 0 on the
+                                                @ meter before; save.s prb_*: the other set)
         .equ    V_SBEEP,        0x20001180      @ ours: 1 = Settle beep ON (any other value OFF); a
                                                 @ block word no V1.1 code reads, saved with the block
         .equ    V_NOMINAL,      0x20001184      @ float, default 1000
@@ -360,6 +363,20 @@
         .equ    SET_SIZE,       0x1000          @ two pages
         .equ    TRL_SEQ,        0xFF8           @ trailer: sequence number (u32)
         .equ    TRL_CRC,        0xFFC           @ trailer: CRC-32 of the block, then the sequence
+@ The other probes' calibration (v1.02.1, save.s prb_*): right after the block in each copy, its own
+@ marker and CRC; the copy's validity (markers, trailer CRC) does not cover it, so v1.02.1 reads a
+@ v1.02.1 copy as before. Valid when the marker and CRC match and EXT_P is the other probes than
+@ the copy's V_PROBES word; else the other set is empty (zeros: no short, no open).
+        .equ    EXT_OFF,        0xC14           @ = BLK_SIZE: offset in the copy
+        .equ    EXT_MAGIC,      0x31425250      @ "PRB1"
+        .equ    EXT_P,          0x04            @ probes the set belongs to: 0 Kelvin, 1 Pointy
+        .equ    EXT_SET,        0x08            @ 15 points x t0, t11, theta0, theta11 (60 words)
+        .equ    EXT_CRC,        0xF8            @ CRC-32 (own_crc32) of bytes 0..0xF7
+        .equ    EXT_LEN,        0xFC
+        .equ    STG_LEN,        0xD10           @ BLK_SIZE + EXT_LEN: what write_copy programs
+        .equ    PRB_EMPTY,      0xFC            @ OWN_PRB only: 1 = the 60 words are 0 (prb_seal);
+                                                @ an empty set is not stored (the area stays 0xFF,
+                                                @ which loads as empty again)
 
 @ Application, records and slots (bootloader/src/slot.inc, starter/starter.s)
         .equ    APP_BASE,       0x08006000      @ application vector table
@@ -588,6 +605,15 @@
         .equ    KEYS_SIZE,      0x10
         .equ    O_HTXT,         0x4A20          @ view.s: text of a health result page, 0x100
         .equ    HTXT_SIZE,      0x100           @ bytes (from the unused gap below O_OCAL)
+        .equ    O_PRB,          0x4B20          @ save.s: the other probes' set as stored (EXT_*),
+        .equ    PRB_SIZE,       0x100           @ always valid after own_load (from the unused gap
+                                                @ below O_OCAL)
+        .equ    O_PCF,          0x4C20          @ keys.s: the Probes question and the calibration
+        .equ    PCF_SIZE,       0x10            @ screen (v1.02.1; from the unused gap below O_OCAL)
+        .equ    PC_OBJ,         0x0             @ the question panel (0: closed)
+        .equ    PC_SEL,         0x4             @ its button: 0 CANCEL, 1 YES
+        .equ    PC_RET,         0x8             @ menu item to show after the calibration dialog (10)
+        .equ    PC_BAR,         0xC             @ the screen's progress bar fill (cal.s cal_bar)
         .equ    O_OCAL,         0x4F00          @ ocal.s state, 0xCE0 bytes (revision 3:
                                                 @ state 0xA0 = 0x80 + the level-monitor snapshot,
                                                 @ raw record 0x40, trace 0x200, staging 0xA00):
@@ -620,6 +646,8 @@
         .equ    OWN_PICK,       OWN_RAM + O_PICK
         .equ    OWN_KEYS,       OWN_RAM + O_KEYS
         .equ    OWN_HTXT,       OWN_RAM + O_HTXT
+        .equ    OWN_PRB,        OWN_RAM + O_PRB
+        .equ    OWN_PCF,        OWN_RAM + O_PCF
         .equ    OWN_CAL,        OWN_RAM + O_CAL
         .equ    OWN_OCAL,       OWN_RAM + O_OCAL
 @ Area checks (revision 17, 17.6): every area ends at or below the start of the next, in the
@@ -663,8 +691,11 @@
         .if     O_CTL + CTL_SIZE > O_PICK
         .error  "own.inc: O_CTL overlaps O_PICK"
         .endif
-        .if     O_KEYS + KEYS_SIZE > O_HTXT || O_HTXT + HTXT_SIZE > O_OCAL
-        .error  "own.inc: O_HTXT overlaps O_KEYS or O_OCAL"
+        .if     O_KEYS + KEYS_SIZE > O_HTXT || O_HTXT + HTXT_SIZE > O_PRB || O_PRB + PRB_SIZE > O_PCF || O_PCF + PCF_SIZE > O_OCAL
+        .error  "own.inc: O_HTXT / O_PRB overlap"
+        .endif
+        .if     EXT_OFF != BLK_SIZE || STG_LEN != BLK_SIZE + EXT_LEN || EXT_LEN > PRB_SIZE || STG_LEN > TRL_SEQ
+        .error  "own.inc: EXT_* layout"
         .endif
         .if     O_PICK + PICK_SIZE > O_OCAL
         .error  "own.inc: O_PICK overlaps O_OCAL"
@@ -769,9 +800,8 @@
         .equ    CAO_ON,         0x00            @ 0 idle, 1 a sweep runs (its points in progress)
         .equ    CAO_PT,         0x04            @ point 0..14 in progress (frequency index
                                                 @ point / 3, level index point mod 3)
-        .equ    CAO_NW,         0x08            @ windows of the point held in CAO_WIN, 0..3
-        .equ    CAO_NO,         0x0C            @ usable windows of an open point in CAO_OWIN,
-                                                @ 0..7 (revision 10)
+        .equ    CAO_NW,         0x08            @ usable windows of the point in CAO_WIN's sums
+        .equ    CAO_SRANGE,     0x0C            @ range 0x2000114C before the sweep
         .equ    CAO_PSEQ,       0x10            @ MF_PSEQ (publishes of meas.s) as last seen
         .equ    CAO_TPT,        0x14            @ tick at the start of the point
         .equ    CAO_G,          0x18            @ the re-arm generation MO_G as last seen
@@ -784,26 +814,26 @@
         .equ    CAO_SBIAS,      0x34            @ bias 0x2000113C
         .equ    CAO_SSPEED,     0x38            @ speed 0x20001150
         .equ    CAO_STYPE,      0x3C            @ calibration type 0x200050E0
-        .equ    CAO_WIN,        0x40            @ 3 windows of the point: |Z| bits, theta bits
+        .equ    CAO_WIN,        0x40            @ the point's sums (cal_acc): x0, y0, sum dx,
+                                                @ sum dy, sum dx^2, sum dy^2 (6 floats)
         .equ    CAO_RES,        0x58            @ 15 results (|Z|, theta) by point
         .equ    CAO_SNAP,       0xD0            @ 30 words: the type's 15 |Z| and 15 theta entries
                                                 @ before the store (restored when one fails)
         .equ    CAO_REL,        0x148           @ 0x78 bytes: 0x200010C0..0x20001137 before the
                                                 @ sweep (the vendor start clears them)
-        .equ    CAO_OWIN,       0x1C0           @ 7 windows of an open point: |Z| bits, theta
-                                                @ bits (cal.s CA_NO_OPEN); cal_ores overwrites
-                                                @ each with its admittance Re Y, Im Y
-        .equ    CAO_END,        0x1F8
+        .equ    CAO_QUICK,      0x1C0           @ 1: quick calibration (up to 7 windows a point),
+                                                @ 0 full; ▲ / ▼ in the dialog, 0 at power-on
+        .equ    CAO_END,        0x1C4
         .if     CAO_END > CAL_SIZE
         .error  "own.inc: the OWN_CAL words do not fit O_CAL"
         .endif
 @ reasons of a failed or ended sweep (CAO_WHY)
         .equ    CAL_R_NONE,     0               @ not failed
         .equ    CAL_R_STALL,    1               @ no acquisition for 1.5 s
-        .equ    CAL_R_TIME,     2               @ the point's time limit, fewer than 3 windows
+        .equ    CAL_R_TIME,     2               @ the point's time limit, fewer than 5 windows
         .equ    CAL_R_OPEN,     3               @ an open point below 100 kohm
         .equ    CAL_R_CHECK,    4               @ the vendor's check of fn_0800bb64 at the store
-        .equ    CAL_R_SPREAD,   5               @ the point's time limit, 3 windows not agreeing
+        .equ    CAL_R_SPREAD,   5               @ (not used since the adaptive sweep)
         .equ    CAL_R_ABORT,    6               @ ended by a key, the dialog closed or the screen
                                                 @ left
         .equ    V_CAL_WORK,     0x200010C0      @ 0x78 bytes zeroed by the calibration start

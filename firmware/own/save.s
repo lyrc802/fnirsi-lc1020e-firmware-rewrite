@@ -544,7 +544,8 @@ eval_copies:
 
 @ ----------------------------------------------------------------------------
 @ stage_copy - r0 = source address: copies 0xC14 bytes word by word into
-@   OWN_STAGE. Uses r1..r3.
+@   OWN_STAGE; a source other than V_BLOCK (a copy in flash) also gives its other probes' set
+@   (prb_load), so a copy written from it is the same copy. Uses r1..r3 (r12 for a copy).
 @ stage_markers - r0 = 0 when both markers of OWN_STAGE are 0x12345678.
 @   Uses r1, r2.
 @ ----------------------------------------------------------------------------
@@ -558,7 +559,12 @@ stage_copy:
 	str	r3, [r1], #4
 	subs	r2, r2, #4
 	bne	.Lsc_word
-	bx	lr
+	ldr	r1, =V_BLOCK + BLK_SIZE
+	cmp	r0, r1
+	it	eq
+	bxeq	lr			@ the RAM block: the other set stays
+	subw	r0, r0, #BLK_SIZE
+	b	prb_load
 
 	.thumb_func
 	.type	stage_markers, %function
@@ -611,8 +617,8 @@ stage_freq_fix:
 @ ----------------------------------------------------------------------------
 @ stage_cal_fix - stage 3: while a sweep of
 @   cal.s runs (OWN_CAL CAO_ON != 0, with a recording CAO_REC != 0) the staged block gets back the
-@   words the calibration start changed: frequency, level, bias and speed (block offsets 0xBC8,
-@   0xBBC, 0xBC0, 0xBD4) and the 0x78 bytes at block offset 0xB44 (0x200010C0) from the recording
+@   words the calibration start changed: frequency, level, bias, speed and range (block offsets
+@   0xBC8, 0xBBC, 0xBC0, 0xBD4, 0xBD0) and the 0x78 bytes at block offset 0xB44 (0x200010C0) from the recording
 @   (CAO_SFREQ .. CAO_SSPEED, CAO_REL). A save during the sweep (power key, low voltage, host)
 @   then writes the settings of before the sweep; the calibration tables are not touched (cal.s
 @   stores them only at the end). Called before stage_freq_fix, so a recorded 60 Hz is saved as
@@ -637,6 +643,8 @@ stage_cal_fix:
 	str	r0, [r1, #V_BIAS - V_BLOCK]
 	ldr	r0, [r2, #CAO_SSPEED]
 	str	r0, [r1, #V_SPEED - V_BLOCK]
+	ldr	r0, [r2, #CAO_SRANGE]
+	str	r0, [r1, #V_RANGE - V_BLOCK]
 	add	r1, r1, #V_CAL_WORK - V_BLOCK
 	add	r2, r2, #CAO_REL
 	movs	r3, #30
@@ -674,25 +682,54 @@ stage_same:
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ stage_equal - r0 = copy base: r0 = 1 when its 0xC14 block bytes equal OWN_STAGE, else 0.
-@   Uses r1..r3, r12.
+@ stage_equal - r0 = copy base: r0 = 1 when its first STG_LEN bytes equal what write_copy
+@   would program (stage_word: OWN_STAGE, then OWN_PRB), else 0. Uses r1..r3.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	stage_equal, %function
 stage_equal:
-	ldr	r1, =OWN_STAGE
-	movw	r2, #BLK_SIZE
+	push	{r4, lr}
+	mov	r2, r0
+	movs	r3, #0
 .Lse_word:
-	ldr	r3, [r0], #4
-	ldr	r12, [r1], #4
-	cmp	r3, r12
+	mov	r0, r3
+	bl	stage_word
+	ldr	r1, [r2, r3]
+	cmp	r0, r1
 	bne	.Lse_diff
-	subs	r2, r2, #4
-	bne	.Lse_word
+	adds	r3, r3, #4
+	movw	r1, #STG_LEN
+	cmp	r3, r1
+	blo	.Lse_word
 	movs	r0, #1
-	bx	lr
+	pop	{r4, pc}
 .Lse_diff:
 	movs	r0, #0
+	pop	{r4, pc}
+
+@ ----------------------------------------------------------------------------
+@ stage_word - r0 = offset in the copy (a multiple of 4, below STG_LEN): r0 = the word
+@   write_copy programs there: OWN_STAGE below BLK_SIZE, then OWN_PRB (EXT_OFF = BLK_SIZE), or
+@   0xFFFFFFFF there when the set is empty (PRB_EMPTY: nothing stored). Uses r1.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	stage_word, %function
+stage_word:
+	movw	r1, #BLK_SIZE
+	cmp	r0, r1
+	bhs	.Lsw_set
+	ldr	r1, =OWN_STAGE
+	ldr	r0, [r1, r0]
+	bx	lr
+.Lsw_set:
+	ldr	r1, =OWN_PRB
+	ldr	r1, [r1, #PRB_EMPTY]
+	cbnz	r1, .Lsw_blank
+	ldr	r1, =OWN_PRB - BLK_SIZE
+	ldr	r0, [r1, r0]
+	bx	lr
+.Lsw_blank:
+	mvn	r0, #0
 	bx	lr
 
 @ ----------------------------------------------------------------------------
@@ -858,9 +895,10 @@ stage_seal:
 @       0xFFFFFFFF): its trailer sequence word is programmed first; on any
 @       failure the copy is left before any erase (SV_MARK, step 4 (a));
 @   (b) erase the first page, check it; erase the second page, check it;
-@   (c) trailer sequence, the block in ascending order (a feed after every
-@       256 words and after the last), the CRC word last;
-@   (d) the whole copy read back: block, 0xFF from block end to the trailer,
+@   (c) trailer sequence, the block and then the other probes' set (OWN_PRB, v1.02.1) in
+@       ascending order (stage_word; a feed after every 256 words and after the last), the
+@       CRC word last;
+@   (d) the whole copy read back: block and set, 0xFF from STG_LEN to the trailer,
 @       sequence, CRC.
 @   A failure in (b)..(d) repeats once from (b), then returns.
 @   Returns r0 = SV_OK, or SV_* | step << 8.
@@ -899,11 +937,12 @@ write_copy:
 	bl	flash_word
 	cmp	r0, #FL_OK
 	bne	.Lw_prog_fail
-	ldr	r6, =OWN_STAGE
-	movs	r5, #0			@ r5 = block offset
+	movs	r5, #0			@ r5 = offset in the copy
 .Lw_word:
+	mov	r0, r5
+	bl	stage_word
+	mov	r1, r0
 	add	r0, r4, r5
-	ldr	r1, [r6, r5]
 	bl	flash_word
 	cmp	r0, #FL_OK
 	bne	.Lw_prog_fail
@@ -912,7 +951,7 @@ write_copy:
 	bne	.Lw_next
 	bl	own_feed
 .Lw_next:
-	movw	r0, #BLK_SIZE
+	movw	r0, #STG_LEN
 	cmp	r5, r0
 	blo	.Lw_word
 	bl	own_feed
@@ -921,17 +960,18 @@ write_copy:
 	bl	flash_word
 	cmp	r0, #FL_OK
 	bne	.Lw_prog_fail
-	movs	r5, #0			@ (d) block
+	movs	r5, #0			@ (d) block and set
 .Lw_rb_block:
-	ldr	r0, [r4, r5]
-	ldr	r1, [r6, r5]
+	mov	r0, r5
+	bl	stage_word
+	ldr	r1, [r4, r5]
 	cmp	r0, r1
 	bne	.Lw_verify_fail
 	adds	r5, r5, #4
-	movw	r0, #BLK_SIZE
+	movw	r0, #STG_LEN
 	cmp	r5, r0
 	blo	.Lw_rb_block
-.Lw_rb_blank:				@ block end .. trailer: erased
+.Lw_rb_blank:				@ STG_LEN .. trailer: erased
 	ldr	r0, [r4, r5]
 	adds	r0, r0, #1
 	bne	.Lw_verify_fail
@@ -1176,6 +1216,14 @@ own_load:
 .Ll_store:
 	str	r6, [r4, #SVO_FLAGS]
 	str	r7, [r4, #SVO_LOADED]
+	ldr	r0, =V_BLOCK		@ the other probes' set of the loaded copy (none: V_BLOCK,
+	cmp	r7, #COPY_A		@ whose words at EXT_OFF are no marker: empty)
+	it	eq
+	ldreq	r0, =SET_A
+	cmp	r7, #COPY_B
+	it	eq
+	ldreq	r0, =SET_B
+	bl	prb_load
 	pop	{r4, r5, r6, r7, r8, pc}
 
 	.ltorg
@@ -1484,6 +1532,144 @@ save_accept_a:
 	movw	r0, #SV_BADCOPY | STEP_CHECK << 8
 .Laa_done:
 	bl	finish
+	pop	{r4, r5, r6, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ The other probes' calibration (v1.02.1, owner 2026-12-03: Kelvin clips and Pointy probes each
+@   keep a calibration; Settings "Probes" picks the one in use). The set in use is the user
+@   table itself (short type 0 and open type 11 of the 15 points, magnitudes and phases); the
+@   other one is OWN_PRB, stored after the block of each copy (own.inc EXT_*), always valid in
+@   RAM (marker, EXT_P, CRC) after own_load.
+@ prb_load - r0 = copy base (or V_BLOCK: none): OWN_PRB = its stored set when the marker and the
+@   CRC match and EXT_P is the other probes than the copy's V_PROBES word; else empty (zeros:
+@   meas_comp then uses no short and no open); then prb_seal. AAPCS.
+@ prb_seal - OWN_PRB's CRC word and PRB_EMPTY. AAPCS.
+@ own_probes_swap - Settings "Probes" (keys.s): refused (r0 = 0) while a calibration sweep runs
+@   (cal_busy); else the 60 words of the user table and OWN_PRB's set change places, V_PROBES
+@   flips (1 Pointy, else Kelvin), EXT_P = the old probes, the CRC again, then own_save; r0 = 1.
+@   AAPCS.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	prb_load, %function
+prb_load:
+	push	{r4, r5, r6, lr}
+	mov	r4, r0
+	ldr	r5, =OWN_PRB
+	ldr	r0, [r4, #V_PROBES - V_BLOCK]
+	cmp	r0, #1
+	ite	eq
+	moveq	r6, #0			@ r6 = the other probes
+	movne	r6, #1
+	addw	r4, r4, #EXT_OFF
+	ldr	r0, [r4]
+	ldr	r1, =EXT_MAGIC
+	cmp	r0, r1
+	bne	.Lpl_empty
+	ldr	r0, [r4, #EXT_P]
+	cmp	r0, r6
+	bne	.Lpl_empty
+	mov	r0, r4
+	movs	r1, #EXT_CRC
+	bl	own_crc32
+	ldr	r1, [r4, #EXT_CRC]
+	cmp	r0, r1
+	bne	.Lpl_empty
+	movs	r2, #0
+.Lpl_copy:
+	ldr	r0, [r4, r2]
+	str	r0, [r5, r2]
+	adds	r2, r2, #4
+	cmp	r2, #EXT_LEN
+	blo	.Lpl_copy
+	b	.Lpl_seal
+.Lpl_empty:
+	ldr	r0, =EXT_MAGIC
+	str	r0, [r5]
+	str	r6, [r5, #EXT_P]
+	movs	r0, #0
+	movs	r2, #EXT_SET
+.Lpl_zero:
+	str	r0, [r5, r2]
+	adds	r2, r2, #4
+	cmp	r2, #EXT_CRC
+	blo	.Lpl_zero
+.Lpl_seal:
+	pop	{r4, r5, r6, lr}
+	b	prb_seal
+
+	.thumb_func
+	.type	prb_seal, %function
+prb_seal:
+	push	{r4, lr}
+	ldr	r4, =OWN_PRB
+	mov	r0, r4
+	movs	r1, #EXT_CRC
+	bl	own_crc32
+	str	r0, [r4, #EXT_CRC]
+	movs	r0, #EXT_SET		@ PRB_EMPTY: the 60 words all 0
+	movs	r1, #0
+.Lpe_word:
+	ldr	r2, [r4, r0]
+	orrs	r1, r1, r2
+	adds	r0, r0, #4
+	cmp	r0, #EXT_CRC
+	blo	.Lpe_word
+	cmp	r1, #0
+	ite	eq
+	moveq	r1, #1
+	movne	r1, #0
+	str	r1, [r4, #PRB_EMPTY]
+	pop	{r4, pc}
+
+	.global	own_probes_swap
+	.thumb_func
+	.type	own_probes_swap, %function
+own_probes_swap:
+	push	{r4, r5, r6, lr}
+	bl	cal_busy
+	cbnz	r0, .Lps_no
+	ldr	r4, =V_CAL_COPY		@ r4 = the point's row (0x30 per point: 0x90 fi + 0x30 li)
+	ldr	r5, =OWN_PRB + EXT_SET
+	movs	r6, #15
+.Lps_point:
+	ldr	r0, [r4, #0]		@ t0
+	ldr	r1, [r5], #4
+	str	r1, [r4, #0]
+	str	r0, [r5, #-4]
+	ldr	r0, [r4, #0x2C]		@ t11
+	ldr	r1, [r5], #4
+	str	r1, [r4, #0x2C]
+	str	r0, [r5, #-4]
+	add	r2, r4, #0x2D0		@ their phases
+	ldr	r0, [r2, #0]
+	ldr	r1, [r5], #4
+	str	r1, [r2, #0]
+	str	r0, [r5, #-4]
+	ldr	r0, [r2, #0x2C]
+	ldr	r1, [r5], #4
+	str	r1, [r2, #0x2C]
+	str	r0, [r5, #-4]
+	adds	r4, r4, #0x30
+	subs	r6, r6, #1
+	bne	.Lps_point
+	ldr	r0, =V_PROBES
+	ldr	r1, [r0]
+	cmp	r1, #1
+	ite	eq
+	moveq	r1, #0			@ r1 = the probes now; the stored set: the old ones
+	movne	r1, #1
+	str	r1, [r0]
+	eor	r1, r1, #1
+	ldr	r0, =OWN_PRB
+	str	r1, [r0, #EXT_P]
+	bl	prb_seal
+	bl	own_save
+	movs	r0, #1
+	pop	{r4, r5, r6, pc}
+.Lps_no:
+	movs	r0, #0
 	pop	{r4, r5, r6, pc}
 
 	.ltorg

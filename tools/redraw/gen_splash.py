@@ -1,5 +1,6 @@
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
-"""The start-up splash "Reactance" (owner's board Splash C, 640 x 480 halved to the 320 x 240 panel).
+"""The start-up splash "Reactance" (owner's board Splash C, 640 x 480 halved to the 320 x 240 panel):
+the word and the sine wave; the text lines are drawn by own/logo.s in font F1 (v1.02.1).
 
 Run in the clone's firmware/ folder: ../venv/bin/python -I <this> [--png out.png]
 Writes assets/own/splash.bin for own/logo.s:
@@ -39,18 +40,8 @@ def draw():
     r = 1.75 * SS / 2
     for px, py in (pts[0], pts[-1]):
         d.ellipse((px - r, py - r, px + r, py + r), fill=BLUE)
-    fs = ImageFont.truetype(g.SEMI, 12 * SS)        # FOR THE LC1020E, letter spacing 3 px
-    s = 'FOR THE LC1020E'
-    sp = 3 * SS
-    total = sum(fs.getlength(c) for c in s) + sp * (len(s) - 1)
-    x = (W * SS - total) / 2
-    for c in s:
-        d.text((x, 152 * SS), c, font=fs, fill=MUTED, anchor='ls')
-        x += fs.getlength(c) + sp
-    fv = ImageFont.truetype(g.SEMI, 12 * SS)        # the footer (owner 2026-12-02): version + author,
-    d.text((W * SS / 2, (H - 27) * SS), 'v1.02 · by lyrc802 using Claude', font=fv, fill=TXT, anchor='ms')
-    ff = ImageFont.truetype(g.MED, 10 * SS)         # then the credit, as small as before
-    d.text((W * SS / 2, (H - 12) * SS), 'based on the zombu4 rewrite', font=ff, fill=MUTED, anchor='ms')
+    # the three text lines ("FOR THE LC1020E", the version footer, the credit) are not in the
+    # picture since v1.02.1 (owner 2026-12-03): own/logo.s draws them with the menu font F1
     return big.resize((W, H), Image.LANCZOS)
 
 

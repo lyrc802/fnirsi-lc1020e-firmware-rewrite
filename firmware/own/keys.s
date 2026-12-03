@@ -9,7 +9,8 @@
 @ own_keys_key - the settings screen's key handler (screen state 3): app_01.s calls it in place of
 @   fn_08009974 (.ifdef OWN). With the panel open it takes every key event; closed, OK (event 1,
 @   mask 8) on item 7 with no dialog opens it; OK / LEFT / RIGHT on item 8 (Settle beep) switch
-@   V_SBEEP 0 <-> 1 and draw the rows again (own_menu); RIGHT on items 0, 5, 6, 7 is turned into
+@   V_SBEEP 0 <-> 1, on item 9 (Probes, v1.02.1) Kelvin <-> Pointy (save.s own_probes_swap: the
+@   calibration sets change places, then a save), and draw the rows again (own_menu); RIGHT on items 0, 5, 6, 7 is turned into
 @   OK (K_MASK := 8) first; anything else goes on to fn_08009974.
 @ own_keys_reset - forget the panel (own_menu calls it when it creates the rows: the screen was
 @   built again, an old panel object is gone with the old screen).
@@ -48,6 +49,12 @@
 	.equ	SO_H,		50		@ Sorting dialog rows
 	.equ	SO_DY,		58
 	.equ	SO_Y0,		8
+	.equ	FONT_L,		d_0802f0d8	@ 22 px
+	.equ	T_TYPES,	0x2000009C	@ calibration type names, 12 per language
+	.equ	CS_MODE,	0x20005954	@ the calibration dialog's text objects (fn_0800e6c8 mode 5)
+	.equ	CS_TYPE,	0x20005958
+	.equ	CS_LIVE,	0x2000595C
+	.equ	CS_STAT,	0x20005960
 
 	.section .text.own.keys,"ax",%progbits
 
@@ -59,9 +66,14 @@ own_keys_key:
 	ldr	r3, =V_BLOCK
 	ldrh	r1, [r3, #K_EVENT]
 	ldrh	r0, [r3, #K_MASK]
+	ldr	r4, =OWN_PCF
+	ldr	r2, [r4, #PC_OBJ]
+	cmp	r2, #0
+	bne	.Lk_pc			@ the Probes question is open: every key is ours
 	ldr	r4, =OWN_KEYS
 	ldr	r2, [r4, #KY_OBJ]
-	cbnz	r2, .Lk_open
+	cmp	r2, #0
+	bne	.Lk_open
 	cmp	r1, #1				@ closed: OK on "Keys" opens the panel
 	bne	.Lk_vendor
 	ldr	r2, [r3, #K_DIALOG]
@@ -75,8 +87,10 @@ own_keys_key:
 	cmp	r0, #4			@ RIGHT on Sorting, Calibration, System, Keys: as OK (owner
 	bne	.Lk_left		@ 2026-12-02: their row shows a right triangle)
 	ldr	r2, [r3, #K_MENU]
+	cmp	r2, #10
+	beq	.Lk_rok			@ Cal. probes: as OK
 	cmp	r2, #8
-	beq	.Lk_sbeep		@ Settle beep: RIGHT switches it
+	bhs	.Lk_sbeep		@ Settle beep, Probes: RIGHT switches them
 	cmp	r2, #7
 	beq	.Lk_rok
 	cmp	r2, #0
@@ -94,8 +108,12 @@ own_keys_key:
 	cmp	r0, #8
 	bne	.Lk_vendor
 	ldr	r2, [r3, #K_MENU]
+	cmp	r2, #5
+	beq	.Lk_calk
+	cmp	r2, #10
+	beq	.Lk_calp
 	cmp	r2, #8
-	beq	.Lk_sbeep
+	bhs	.Lk_sbeep
 	ldr	r2, [r3, #K_MENU]
 	cmp	r2, #7
 	bne	.Lk_vendor
@@ -104,6 +122,8 @@ own_keys_key:
 	pop	{r4, pc}
 .Lk_sbeep:
 	ldr	r2, [r3, #K_MENU]	@ Settle beep (item 8): OK / LEFT / RIGHT switch OFF <-> ON
+	cmp	r2, #9
+	beq	.Lk_probes
 	cmp	r2, #8
 	bne	.Lk_vendor
 	ldr	r1, =V_SBEEP
@@ -113,6 +133,67 @@ own_keys_key:
 	moveq	r0, #0
 	movne	r0, #1
 	str	r0, [r1]
+	b	.Lk_rows
+.Lk_probes:
+	movs	r0, #1			@ Probes (item 9): ask first (YES selected)
+	bl	pc_show
+	pop	{r4, pc}
+.Lk_calk:				@ Cal. Kelvin clips: the Kelvin set in use, Full; then the
+	ldr	r0, =V_PROBES		@ vendor's OK opens item 5's dialog
+	ldr	r0, [r0]
+	cmp	r0, #1
+	it	eq
+	bleq	own_probes_swap
+	movs	r0, #0
+	movs	r1, #0
+	b	.Lk_cal
+.Lk_calp:				@ Cal. probes: the Pointy set in use, Quick, item 5's dialog
+	ldr	r0, =V_PROBES
+	ldr	r0, [r0]
+	cmp	r0, #1
+	it	ne
+	blne	own_probes_swap
+	movs	r0, #1
+	movs	r1, #10
+	ldr	r3, =V_BLOCK
+	movs	r2, #5
+	str	r2, [r3, #K_MENU]
+.Lk_cal:
+	ldr	r2, =OWN_CAL
+	str	r0, [r2, #CAO_QUICK]
+	ldr	r2, =OWN_PCF
+	str	r1, [r2, #PC_RET]
+	b	.Lk_vendor
+.Lk_pc:					@ the Probes question: r0 mask, r1 event
+	cmp	r1, #0xFE
+	beq	.Lpc_long
+	cmp	r1, #1
+	bne	.Lpc_eat
+	cmp	r0, #4
+	beq	.Lpc_flip
+	cmp	r0, #0x10
+	beq	.Lpc_flip
+	cmp	r0, #8
+	bne	.Lpc_eat
+	ldr	r0, [r4, #PC_SEL]
+	cmp	r0, #0
+	beq	.Lpc_close		@ CANCEL
+	bl	pc_close		@ YES: the other set in use (and saved)
+	bl	own_probes_swap
+	b	.Lk_rows
+.Lpc_long:
+	cmp	r0, #8			@ long OK: as CANCEL
+	bne	.Lpc_eat
+.Lpc_close:
+	bl	pc_close
+	b	.Lk_rows
+.Lpc_flip:
+	ldr	r0, [r4, #PC_SEL]
+	eor	r0, r0, #1
+	bl	pc_show
+.Lpc_eat:
+	pop	{r4, pc}
+.Lk_rows:
 	movs	r0, #0
 	movs	r1, #0
 	bl	own_menu		@ the rows again, its value with them
@@ -153,6 +234,8 @@ own_keys_reset:
 	ldr	r0, =OWN_KEYS
 	movs	r1, #0
 	str	r1, [r0, #KY_OBJ]
+	ldr	r0, =OWN_PCF		@ and the Probes question (the screen was built again)
+	str	r1, [r0, #PC_OBJ]
 	bx	lr
 
 @ ky_close - delete the panel, the title "SETTINGS" again.
@@ -372,6 +455,26 @@ own_sort_show:
 	mov	r0, r4
 	pop	{r4, r5, r6, r7, r8, lr}
 	b	ky_muted
+
+@ own_sort_open - the Sorting dialog opened as by OK on its row (view.s own_vw_step, after HOLD on
+@   the checker brought the settings screen): item 0, a short OK event through own_keys_key (the
+@   vendor opens it), then the event cleared. AAPCS.
+	.global	own_sort_open
+	.thumb_func
+	.type	own_sort_open, %function
+own_sort_open:
+	push	{r4, lr}
+	ldr	r4, =V_BLOCK
+	movs	r0, #0
+	str	r0, [r4, #K_MENU]
+	movs	r0, #1
+	strh	r0, [r4, #K_EVENT]
+	movs	r0, #8
+	strh	r0, [r4, #K_MASK]
+	bl	own_keys_key
+	movs	r0, #0
+	strh	r0, [r4, #K_EVENT]
+	pop	{r4, pc}
 
 @ ky_show - r0 = page 0 / 1: the panel built again with that page.
 	.thumb_func
@@ -638,6 +741,338 @@ ky_muted:
 
 	.ltorg
 
+
+@ ----------------------------------------------------------------------------
+@ The Probes question and the calibration screen (v1.02.1, owner 2026-12-03).
+@ pc_show - r0 = button (0 CANCEL, 1 YES): the question "Use Kelvin clips?" / "Use pointy
+@   probes?" (the other probes than V_PROBES) built again over the menu: panel 288 x 156 on the
+@   settings screen, blue edge; "Make sure ... are attached."; CANCEL / YES, the chosen one blue.
+@   own_keys_key gives it every key: LEFT / RIGHT the button, OK does it (YES: own_probes_swap),
+@   long OK cancels. pc_close deletes it. AAPCS.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	pc_show, %function
+pc_show:
+	push	{r4, r5, r6, r7, r8, lr}
+	mov	r5, r0
+	ldr	r4, =OWN_PCF
+	str	r5, [r4, #PC_SEL]
+	bl	pc_close
+	ldr	r0, =T_SCREEN
+	ldr	r0, [r0]
+	ldr	r1, =pc_panel
+	bl	cs_box
+	mov	r6, r0
+	str	r6, [r4, #PC_OBJ]
+	ldr	r7, =pc_kelvin			@ r7 = the texts of the probes asked about
+	ldr	r0, =V_PROBES
+	ldr	r0, [r0]
+	cmp	r0, #1
+	it	ne
+	ldrne	r7, =pc_pointy
+	mov	r0, r6				@ the question
+	ldr	r1, [r7]
+	ldr	r2, =FONT_L
+	movs	r3, #12
+	bl	pc_line
+	mov	r0, r6
+	ldr	r1, [r7, #4]
+	ldr	r2, =FONT_S
+	movs	r3, #44
+	bl	pc_line
+	bl	ky_muted
+	mov	r0, r6
+	ldr	r1, =pc_att
+	ldr	r2, =FONT_S
+	movs	r3, #64
+	bl	pc_line
+	bl	ky_muted
+	mov	r0, r6				@ CANCEL, YES
+	ldr	r1, =pc_bno
+	bl	cs_box
+	ldr	r1, =own_s_cancel
+	cmp	r5, #0
+	ite	eq
+	ldreq	r3, =cs_dark
+	ldrne	r3, =cs_muted
+	bl	pc_btext
+	mov	r0, r6
+	ldr	r1, =pc_byes
+	bl	cs_box
+	ldr	r1, =pc_yes
+	cmp	r5, #0
+	ite	ne
+	ldrne	r3, =cs_dark
+	ldreq	r3, =cs_muted
+	bl	pc_btext
+	ldr	r0, [r4, #PC_OBJ]		@ the chosen button blue: the box of the label
+	pop	{r4, r5, r6, r7, r8, pc}
+
+@ pc_btext - r0 = button box, r1 = text, r3 = text colour; the box blue when r3 is cs_dark
+@   (chosen). AAPCS.
+	.thumb_func
+	.type	pc_btext, %function
+pc_btext:
+	push	{r4, r5, r6, lr}
+	mov	r4, r0
+	mov	r5, r3
+	ldr	r2, =FONT_L
+	bl	cs_text
+	ldr	r0, =cs_dark
+	cmp	r5, r0
+	bne	.Lpb_ret
+	mov	r0, r4
+	movs	r1, #0x5C
+	movs	r2, #0xB8
+	movs	r3, #0xFF
+	bl	ky_flat
+	movs	r1, #6
+	movs	r2, #0
+	bl	fn_08026680			@ radius 6
+.Lpb_ret:
+	pop	{r4, r5, r6, pc}
+
+@ pc_line - r0 = panel, r1 = text, r2 = font, r3 = y: a label centred at the top (x 0, y) -> r0.
+	.thumb_func
+	.type	pc_line, %function
+pc_line:
+	push	{r4, r5, r6, lr}
+	mov	r6, r3
+	mov	r5, r1
+	mov	r4, r2
+	bl	fn_08021f5c
+	mov	r1, r4
+	mov	r4, r0
+	movs	r2, #0
+	bl	fn_080266ac
+	mov	r0, r4
+	mov	r1, r5
+	bl	fn_0802285c
+	mov	r0, r4
+	movs	r1, #2				@ top middle
+	movs	r2, #0
+	mov	r3, r6
+	bl	fn_08023170
+	mov	r0, r4
+	pop	{r4, r5, r6, pc}
+
+	.thumb_func
+	.type	pc_close, %function
+pc_close:
+	ldr	r1, =OWN_PCF
+	ldr	r0, [r1, #PC_OBJ]
+	movs	r2, #0
+	str	r2, [r1, #PC_OBJ]
+	cmp	r0, #0
+	it	eq
+	bxeq	lr
+	b.w	fn_08023690			@ delete it and its children
+
+@ ----------------------------------------------------------------------------
+@ own_cal_show - the calibration dialog (fn_0800e6c8 mode 5, ui_43.s 0x0800EF68, in place of the
+@   vendor's red box) in the dialog parent [0x20000018], for the probes in use (V_PROBES):
+@   a card with an orange edge, "Attach the Kelvin clips" / "Attach the pointy probes" + a tip; the step pill
+@   (Short / Open: the vendor's type name, label in word 0x20005958); the mode chip (Full / Quick,
+@   own_cal_mtitle, word 0x20005954); the hints for both steps; the live value (word
+@   0x2000595C, F2); the status (word 0x20005960: cal.s own_cal_stxt); the progress bar (fill
+@   object in PC_BAR, cal.s cal_bar); the key hint. The vendor and cal.s write those words'
+@   texts as before; the vendor builds the dialog again after each of its keys. AAPCS.
+@ ----------------------------------------------------------------------------
+	.global	own_cal_show
+	.thumb_func
+	.type	own_cal_show, %function
+own_cal_show:
+	push	{r4, r5, r6, r7, r8, lr}
+	ldr	r0, =P_DIALOG
+	ldr	r8, [r0]
+	ldr	r6, =cs_kelvin			@ r6 = attach, tip, short hint, open hint
+	ldr	r0, =V_PROBES
+	ldr	r0, [r0]
+	cmp	r0, #1
+	it	eq
+	ldreq	r6, =cs_probes
+	mov	r0, r8				@ the card
+	ldr	r1, =cs_card
+	bl	cs_box
+	mov	r4, r0
+	ldr	r1, [r6]			@ "Attach ...", orange
+	movs	r2, #10
+	movs	r3, #2
+	bl	ky_label
+	mov	r5, r0
+	ldr	r2, =FONT_L
+	bl	ky_font
+	mov	r0, r5
+	ldr	r1, =cs_orange
+	bl	cs_color
+	mov	r0, r4
+	ldr	r1, [r6, #4]
+	movs	r2, #10
+	movs	r3, #26
+	bl	ky_label
+	bl	ky_muted
+	mov	r0, r8				@ the step: the vendor's type name, dark on blue
+	ldr	r1, =cs_pill
+	bl	cs_box
+	ldr	r1, =V_LANGUAGE
+	ldr	r1, [r1]
+	ldr	r2, =V_CAL_TYPE
+	ldr	r2, [r2]
+	movs	r3, #12
+	mla	r1, r1, r3, r2
+	ldr	r2, =T_TYPES
+	ldr	r1, [r2, r1, lsl #2]
+	ldr	r2, =FONT_L
+	ldr	r3, =cs_dark
+	bl	cs_text
+	ldr	r1, =CS_TYPE
+	str	r0, [r1]
+	mov	r0, r8				@ the mode chip
+	ldr	r1, =cs_chip
+	bl	cs_box
+	mov	r4, r0
+	bl	own_cal_mtitle			@ r1 = "Full" / "Quick"
+	mov	r0, r4
+	ldr	r2, =FONT_L
+	movs	r3, #0
+	bl	cs_text
+	ldr	r1, =CS_MODE
+	str	r0, [r1]
+	mov	r0, r8				@ the hints
+	ldr	r1, [r6, #8]
+	movs	r2, #12
+	movs	r3, #90
+	bl	ky_label
+	bl	ky_muted
+	mov	r0, r8
+	ldr	r1, [r6, #12]
+	movs	r2, #12
+	movs	r3, #108
+	bl	ky_label
+	bl	ky_muted
+	mov	r0, r8				@ the live value
+	ldr	r1, =cs_empty
+	movs	r2, #12
+	movs	r3, #134
+	bl	ky_label
+	mov	r4, r0
+	ldr	r2, =FONT_L
+	bl	ky_font
+	ldr	r1, =CS_LIVE
+	str	r4, [r1]
+	mov	r0, r8				@ the status
+	ldr	r1, =cs_empty
+	movs	r2, #176
+	movs	r3, #130
+	bl	ky_label
+	ldr	r1, =CS_STAT
+	str	r0, [r1]
+	mov	r0, r8				@ the progress bar
+	ldr	r1, =cs_track
+	bl	cs_box
+	ldr	r1, =cs_fill
+	bl	cs_box
+	ldr	r1, =OWN_PCF
+	str	r0, [r1, #PC_BAR]
+	mov	r0, r8				@ the keys
+	ldr	r1, =cs_keys
+	movs	r2, #12
+	movs	r3, #180
+	bl	ky_label
+	bl	ky_muted
+	pop	{r4, r5, r6, r7, r8, lr}
+	b.w	own_cal_stxt			@ the status text and the bar for the state now
+
+@ cs_box - r0 = parent, r1 = spec (w, h, x, y: halfwords; fill r g b, edge r g b, radius,
+@   border: bytes): a box at the top left corner (x, y) of the parent -> r0. AAPCS.
+	.thumb_func
+	.type	cs_box, %function
+cs_box:
+	push	{r4, r5, r6, lr}
+	mov	r5, r1
+	bl	fn_08023678
+	mov	r4, r0
+	ldrh	r1, [r5, #0]
+	ldrh	r2, [r5, #2]
+	movs	r3, #0
+	bl	fn_080263a8
+	mov	r0, r4
+	movs	r1, #1				@ top left
+	ldrsh	r2, [r5, #4]
+	ldrsh	r3, [r5, #6]
+	bl	fn_08023170
+	mov	r0, r4
+	ldrb	r1, [r5, #8]
+	ldrb	r2, [r5, #9]
+	ldrb	r3, [r5, #10]
+	bl	ky_flat
+	ldrb	r0, [r5, #11]
+	ldrb	r1, [r5, #12]
+	ldrb	r2, [r5, #13]
+	bl	rgb_to_565_0801d792
+	uxth	r1, r0
+	mov	r0, r4
+	movs	r2, #0
+	bl	fn_0802659c			@ edge colour
+	mov	r0, r4
+	ldrb	r1, [r5, #14]
+	movs	r2, #0
+	bl	fn_08026680			@ radius
+	mov	r0, r4
+	ldrb	r1, [r5, #15]
+	movs	r2, #0
+	bl	fn_080265be			@ border width
+	mov	r0, r4
+	pop	{r4, r5, r6, pc}
+
+@ cs_text - r0 = box, r1 = text, r2 = font, r3 = text colour (r g b bytes) or 0: a label centred
+@   in the box -> r0. AAPCS.
+	.thumb_func
+	.type	cs_text, %function
+cs_text:
+	push	{r4, r5, r6, r7, r8, lr}
+	mov	r5, r1
+	mov	r6, r2
+	mov	r7, r3
+	bl	fn_08021f5c
+	mov	r4, r0
+	mov	r1, r6
+	movs	r2, #0
+	bl	fn_080266ac
+	mov	r0, r4
+	mov	r1, r5
+	bl	fn_0802285c
+	mov	r0, r4
+	movs	r1, #9
+	movs	r2, #0
+	movs	r3, #0
+	bl	fn_08023170
+	mov	r0, r4
+	cbz	r7, .Lct_ret
+	mov	r1, r7
+	bl	cs_color
+.Lct_ret:
+	mov	r0, r4
+	pop	{r4, r5, r6, r7, r8, pc}
+
+@ cs_color - r0 = label, r1 = r g b bytes: its text colour. AAPCS.
+	.thumb_func
+	.type	cs_color, %function
+cs_color:
+	push	{r4, lr}
+	mov	r4, r0
+	ldrb	r0, [r1]
+	ldrb	r2, [r1, #2]
+	ldrb	r1, [r1, #1]
+	bl	rgb_to_565_0801d792
+	uxth	r1, r0
+	mov	r0, r4
+	movs	r2, #0
+	pop	{r4, lr}
+	b.w	fn_08026694
+
+	.ltorg
+
 	.section .rodata.own.keys,"a",%progbits
 	.p2align 2
 ky_titles:	.word	ky_t1, ky_t2
@@ -695,10 +1130,53 @@ s_range:	.asciz	"part type"
 l_range:	.asciz	"health set"
 s_speed:	.asciz	"next speed"
 l_speed:	.asciz	"ser / par"
-s_hold:		.asciz	"hold on/off"
-l_hold:		.asciz	"compare"
+s_hold:		.asciz	"hold/sort"
+l_hold:		.asciz	"Checker"
 s_ok:		.asciz	"open / set"
 l_ok:		.asciz	"settings"
 s_updn:		.asciz	"value/menu"
 s_lr:		.asciz	"field/page"
 l_power:	.asciz	"power off"
+
+@ the Probes question and the calibration screen (v1.02.1)
+	.p2align 2
+pc_kelvin:	.word	pc_qk, pc_mk
+pc_pointy:	.word	pc_qp, pc_mp
+cs_kelvin:	.word	cs_ak, cs_tk, cs_sk, cs_ok
+cs_probes:	.word	cs_ap, cs_tp, cs_sp, cs_op
+@ boxes: w, h, x, y; fill; edge; radius, border
+pc_panel:	.hword	288, 156, 16, 42
+		.byte	0x10, 0x20, 0x39, 0x5C, 0xB8, 0xFF, 10, 2
+pc_bno:		.hword	114, 32, 22, 112
+		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 6, 1
+pc_byes:	.hword	114, 32, 152, 112
+		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 6, 1
+cs_card:	.hword	308, 48, 6, 2
+		.byte	0x12, 0x22, 0x3A, 0xFF, 0x9F, 0x1C, 8, 2
+cs_pill:	.hword	150, 30, 10, 56
+		.byte	0x5C, 0xB8, 0xFF, 0x5C, 0xB8, 0xFF, 15, 0
+cs_chip:	.hword	140, 30, 170, 56
+		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 15, 1
+cs_track:	.hword	296, 6, 12, 170
+		.byte	0x21, 0x38, 0x5A, 0x21, 0x38, 0x5A, 3, 0
+cs_fill:	.hword	1, 6, 0, 0
+		.byte	0x5C, 0xB8, 0xFF, 0x5C, 0xB8, 0xFF, 3, 0
+cs_dark:	.byte	0x0A, 0x14, 0x24
+cs_orange:	.byte	0xFF, 0x9F, 0x1C
+cs_muted:	.byte	0x9D, 0xB3, 0xCC
+pc_qk:		.asciz	"Use Kelvin clips?"
+pc_qp:		.asciz	"Use pointy probes?"
+pc_mk:		.asciz	"Make sure the Kelvin clips"
+pc_mp:		.asciz	"Make sure the pointy probes"
+pc_att:		.asciz	"are attached."
+pc_yes:		.asciz	"YES"
+cs_empty:	.asciz	""
+cs_ak:		.asciz	"Attach the Kelvin clips"
+cs_ap:		.asciz	"Attach the pointy probes"
+cs_tk:		.asciz	"Lay them out as you measure."
+cs_tp:		.asciz	"Hold them as you measure."
+cs_sk:		.asciz	"Short: both clips on a thick bare wire"
+cs_sp:		.asciz	"Short: both tips pressed on bare wire"
+cs_ok:		.asciz	"Open: clips apart, touching nothing"
+cs_op:		.asciz	"Open: tips apart, touching nothing"
+cs_keys:	.asciz	"OK start  \xe2\x97\x80\xe2\x96\xb6 short/open  \xe2\x96\xb2\xe2\x96\xbc mode"

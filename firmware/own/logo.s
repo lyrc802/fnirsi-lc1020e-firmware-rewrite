@@ -5,7 +5,8 @@
 @ The vendor's start-up animation fn_0800ce54 (ui_41.s) draws straight to the panel (no GUI) and
 @ ramps the backlight; own_logo, entered from its first instruction, does instead: the whole panel
 @ the background colour (one full-panel window), the picture assets/own/splash.bin (lc1020e/tools/redraw/
-@ gen_splash.py: the word, the sine wave, "FOR THE LC1020E", the footer) in its window, the
+@ gen_splash.py: the word and the sine wave) in its window, the text lines lg_lines in font F1
+@ (xtal.s text_draw, straight to the panel; v1.02.1, owner 2026-12-03: was part of the picture), the
 @ backlight ramp up to the brightness setting as the vendor's (0x0800CE6C..0x0800CE86), a wait of
 @ SPLASH_MS, the GUI set-up fn_08021e98, then fn_080269f0 as the vendor's function ends.
 @
@@ -83,6 +84,17 @@ own_logo:
 	bne	.Lol_px
 	b	.Lol_run
 .Lol_drawn:
+	ldr	r4, =lg_lines		@ the text lines
+.Lol_line:
+	ldrh	r0, [r4, #0]		@ x (0: the end)
+	cbz	r0, .Lol_lines_done
+	ldrh	r1, [r4, #2]		@ line top
+	ldr	r2, [r4, #4]
+	ldr	r3, [r4, #8]
+	bl	text_draw
+	adds	r4, r4, #12
+	b	.Lol_line
+.Lol_lines_done:
 	movs	r5, #0			@ backlight ramp, as 0x0800CE6C..0x0800CE86
 	ldr	r6, =V_BLOCK
 	b	.Lol_ramp_test
@@ -105,6 +117,27 @@ own_logo:
 	.ltorg
 
 	.section .rodata.own.logo,"a",%progbits
+	.p2align 2
+@ lines: x, top (halfwords), text, shade table; x = (320 - width) / 2, the widths by F1's
+@ advances (the test's f1_draw): 142, 260, 236. The version is in the footer text (and
+@ rodata_03.s "Version:").
+lg_lines:
+	.hword	89, 140
+	.word	lg_t0, lg_muted
+	.hword	30, 196
+	.word	lg_t1, lg_white
+	.hword	42, 216
+	.word	lg_t2, lg_muted
+	.hword	0
+	.p2align 1
+@ the 2-bit pixel values 0..3 on the background #0A1424 (RGB565), toward #EEF6FF and #9DB3CC
+lg_white:
+	.hword	0x08A4, 0x52ED, 0xA556, 0xEFBF
+lg_muted:
+	.hword	0x08A4, 0x3A4B, 0x6BF2, 0x9D99
+lg_t0:	.asciz	"FOR THE LC1020E"
+lg_t1:	.asciz	"v1.02.1 - by lyrc802 using Claude"
+lg_t2:	.asciz	"based on the zombu4 rewrite"
 	.p2align 2
 	.global	own_splash
 own_splash:

@@ -264,7 +264,8 @@
 @ ---- offsets in the float table meas_ck (stage 4) ----
 	.equ	CK_180,		0		@ 180.0
 	.equ	CK_D2R,		4		@ pi / 180
-	.equ	CK_1E5,		8		@ 1e5: the smallest usable open, ohm ([S10] p.5)
+	.equ	CK_ZOMIN,	8		@ 1e3: the smallest usable open, ohm (cal.s keeps only a lead
+					@ stray of at most 200 pF: 8 kohm at 100 kHz)
 	.equ	CK_1EM12,	12		@ 1e-12 = (1e-6)^2: the guard of S4.1
 @ ---- offsets in the float table meas_k ----
 	.equ	K_Q12,		0		@ 1/12
@@ -3411,7 +3412,7 @@ meas_bias_wait:
 @   - Zo = (t11 + |t0|) e^(j theta11) (type 11 is stored as |Zm| - |Zs| of its time). The open is
 @     unusable, and the compensation short-only (Zdut = Zm - Zs), when t11 is exactly 1e12 with
 @     theta 0 (the default), 1e10 (no reading), theta11 not finite or beyond +-180 (-400 the
-@     no-reading set, +400 an open "not resolved" by cal.s), t11 not finite, or |Zo| below 1e5 or
+@     no-reading set, +400 an open "not resolved" by cal.s), t11 not finite, or |Zo| below 1e3 or
 @     Zo = Zs; else Yo = 1 / (Zo - Zs) and Zdut = (Zm - Zs) / (1 - (Zm - Zs) Yo) (meas_cz);
 @   - (K): b'_k = |comp((b_k + |t0|) e^(j theta_k))| for the references k = 1..10 (assumption A1:
 @     b_k was stored as |Zm_k| - |t0|). One not finite, a guard at one, or b'_k not
@@ -3466,10 +3467,10 @@ meas_comp:
 	vldr	s0, [r7, #0x2C]
 	vadd.f32	s28, s0, s23	@ s28 = |Zo| = t11 + |t0|
 	ldr	r0, =meas_ck
-	vldr	s1, [r0, #CK_1E5]
+	vldr	s1, [r0, #CK_ZOMIN]
 	vcmpe.f32	s28, s1
 	vmrs	APSR_nzcv, fpscr
-	blt	.Lco_refs		@ below 100 kohm (or not ordered)
+	blt	.Lco_refs		@ below 1 kohm (or not ordered)
 	vldr	s0, [r7, #PH_OFF + 0x2C]
 	bl	meas_cis
 	vmul.f32	s2, s28, s0
@@ -3712,7 +3713,7 @@ meas_k:
 meas_ck:
 	.word	0x43340000		@ 180.0
 	.word	0x3C8EFA35		@ 0.017453292 = pi / 180
-	.word	0x47C35000		@ 100000.0
+	.word	0x447A0000		@ 1000.0 (CK_ZOMIN)
 	.word	0x2B8CBCCC		@ 1e-12
 
 @ freq_cycle - the frequency key cycle of own_freq_step (S2.12), Hz

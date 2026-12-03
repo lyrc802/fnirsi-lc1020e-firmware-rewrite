@@ -177,8 +177,8 @@
         .equ    AN_SAVE,        4               @ save status and flags, then STATE
         .equ    AN_NONE,        5               @ status only
         .equ    JOB_LIMIT_MS,   20000           @ time limit of a key job
-        .equ    CAL_LIMIT_MS,   360000          @ time limit of CALIBRATE: 15 points of at most
-                                                @ CA_POINT_MS (cal.s, 20 s), 30 s for the S4.4
+        .equ    CAL_LIMIT_MS,   3810000         @ time limit of CALIBRATE: 15 points of at most
+                                                @ CA_POINT_MS (cal.s, 250 s), 30 s for the S4.4
                                                 @ bias wait after the start (meas.s BIAS_MAX_MS,
                                                 @ not counted as a point's time) and 30 s for the
                                                 @ menu steps before OP_WAITCAL

@@ -45,7 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_own_measure as M  # noqa: E402
 from test_own_measure import (own_rig, settings_item, tap, wait_until, TDut, is_set, u32f, f2u, USR_LO,  # noqa: E402
                               V_FREQ, V_LEVEL, V_BIAS, V_SPEED, V_SCREEN, V_MENU, V_DIALOG, V_CAL_TYPE,
-                              V_CAL_RUN, KEY_OK, KEY_4, F_M400, F_1E10)
+                              V_CAL_RUN, KEY_OK, KEY_4, KEY_DOWN, F_M400, F_1E10)
 from test_own_control import (check, block_with, OK2, C, S_OK, S_NOT_NOW, S_SAFETY, SAVE_COUNT, E_CAL,  # noqa: E402
                               E_SAVE, E_SETTING, KEY_POWER, OWN_CAL, CAO_ON, CAO_REC, CAO_SFREQ, CAO_SLEVEL,
                               CAO_SBIAS, CAO_SSPEED, CAO_REL, V_CAL_WORK, host_timeout, BLK, V_BLOCK, fb_replay,
@@ -59,8 +59,10 @@ NOTES = M.NOTES
 
 # ---- own.inc OWN_CAL (cal.s) ----
 CAO_PT, CAO_NW, CAO_TPT, CAO_FAILP, CAO_WHY, CAO_STYPE, CAO_WIN = 0x04, 0x08, 0x14, 0x20, 0x24, 0x3C, 0x40
-CAO_NO, CAO_RES, CAO_OWIN = 0x0C, 0x58, 0x1C0
-CA_NO_OPEN, CA_POINT_S = 7, 20.0                  # cal.s: usable windows that end an open point; CA_POINT_MS
+CAO_RES, CAO_QUICK = 0x58, 0x1C0
+V_TITLE_TXT = 0x20005954                         # the dialog's title object (own_cal_mtitle)
+CA_MIN, CA_MAX, CA_QMAX, CA_REFN, CA_POINT_S = 5, 180, 7, 10, 250.0   # cal.s: windows of a point, CA_POINT_MS
+T_SHORT, T_OPEN_C = 0.05e-3, 0.05e-12            # cal.s cal_tse (ohm), cal_tc / (2 pi) (farad)
 R_NONE, R_STALL, R_TIME, R_OPEN, R_CHECK, R_SPREAD, R_ABORT = range(7)
 V_CAL_STEP, V_CAL_STATUS = 0x200050E8, 0x200050EC
 V_STAT_TXT, V_TYPE_TXT, V_STAT_NAMES, V_TYPE_NAMES, V_LANGUAGE = 0x20005960, 0x20005958, 0x200000FC, 0x2000009C, 0x2000115C
@@ -69,6 +71,7 @@ FREQS = (100, 120, 1000, 10000, 100000)
 LEVELS = (0x3DCCCCCD, 0x3E99999A, 0x3F19999A)
 NAMES = ['%s %sV' % (fs, lv) for fs in ('100', '120', '1k', '10k', '100k') for lv in ('0.1', '0.3', '0.6')]
 TIM1_CTRL1 = 0x40012C00
+V_RANGE = 0x2000114C
 # the settings before a sweep in the cases that check the restore (D10): 1 kHz, 0.3 V, speed 1, bias 0.5 V,
 # and a pattern in 0x200010C0..0x20001137 (the vendor start zero-fills it)
 PRE = {'0x%08x' % V_FREQ: 1000, '0x%08x' % V_LEVEL: 0x3E99999A, '0x%08x' % V_SPEED: 1, '0x%08x' % V_BIAS: 0x3F000000}
@@ -182,7 +185,7 @@ def wait_point(rig, p, seconds=120.0):
     wait_until(rig, lambda: any(q == p for _, q in rig.cal.points), seconds, 'point %d reached' % p)
 
 
-def wait_end(rig, seconds=360.0):                # CAL_LIMIT_MS (ctl.inc): 15 x 20 s + 30 s bias wait + 30 s
+def wait_end(rig, seconds=3810.0):               # CAL_LIMIT_MS (ctl.inc): 15 x 250 s + 30 s bias wait + 30 s
     # a finish (status 2) ends at the end of cal_finish, after own_save (CalProbe.finished); a fail or an
     # abort has no save between its CAO_ON = 0 and its text
     n0 = len(rig.cal.finished)
@@ -222,7 +225,7 @@ def f_quantile(n, alpha=1e-3):
     return (m / 2) * (alpha ** (-2 / m) - 1)
 
 
-GATE_C = 50e-12                 # cal.s cal_cmax / (2 pi): the gate's 50 pF (revision 14)
+GATE_C = 200e-12                # cal.s cal_cmax / (2 pi): the gate's 200 pF (probe leads; was 50 pF)
 GATE_EDGE = 1e-6                # a gate margin (relative) this close to 0 may go either way (float32)
 FSRC = ((6, 9, 7, 8), (7, 10, 6, 8), (8, 11, 6, 7))     # cal.s cal_fsrc: the fill's sources by level index
 
@@ -250,9 +253,11 @@ def open_rule(zth, t0, th0, f):
     ys = []
     for z, th in zth:
         d = (z + a0) * cmath.exp(1j * math.radians(th)) - zs
-        if d == 0:
-            return 'nr', None, None
-        ys.append(1 / d)
+        if d != 0:                                    # cal_window skips a window at Zs
+            ys.append(1 / d)
+    n = len(ys)
+    if n < 2:
+        return 'nr', None, None
     yb = sum(ys) / n
     s = sum(abs(y - yb) ** 2 for y in ys)
     lim = f_quantile(n) / (n * (n - 1)) * s
@@ -261,14 +266,11 @@ def open_rule(zth, t0, th0, f):
         return 'nr', None, q
     zo = 1 / yb + zs
     edge = q <= 1 + 1e-3
-    if abs(zo) >= 1e5 * (1 + GATE_EDGE):
-        bmax = 2 * math.pi * f * GATE_C
-        m = min((yb.imag - abs(yb.real)) / abs(yb), (bmax - yb.imag) / bmax)   # B >= |G|, B <= 2 pi f 50 pF
-        if m < -GATE_EDGE:
-            return 'gate', None, q
-        edge = edge or m <= GATE_EDGE
-    elif abs(zo) > 1e5 * (1 - GATE_EDGE):
-        edge = True                                   # at 1e5: the gate may or may not apply
+    bmax = 2 * math.pi * f * GATE_C
+    m = min((yb.imag - abs(yb.real)) / abs(yb), (bmax - yb.imag) / bmax)   # B >= |G|, B <= 2 pi f GATE_C
+    if m < -GATE_EDGE:
+        return 'gate', None, q
+    edge = edge or m <= GATE_EDGE
     return ('edge' if edge else 'res'), (abs(zo) - a0, math.degrees(cmath.phase(zo))), q
 
 
@@ -310,39 +312,52 @@ def open_match(got_z, got_t, rule, t0, what):
           '(%s, q %.4g)' % (what, u32f(got_z), u32f(got_t), val[0], val[1], kind, q))
 
 
-def expect_point(wins, typ, short=None, f=None):
-    """(|Z| bits, theta bits, the windows used) the specification of cal.s gives for the windows of one point,
-    or None when they give no result. An open point (type 11) always gives one: (open_rule's result, None,
-    the windows used), short = (t0, theta0) of the point's short entry (revision 11), f its frequency (the
-    gate of revision 14). The fill of revision 14 is not part of it (check_sweep_result applies it)."""
+def done_at(samples, typ, f=None, cap=CA_MAX):
+    """cal.s cal_acc in float64: True when the samples (complex: Z of a short / reference point, Y of an open)
+    end the point: CA_MAX of them, CA_REFN for a reference type, else from CA_MIN on the standard error of the
+    mean within the target (a short: Re and Im within T_SHORT; an open: Im within 2 pi f T_OPEN_C)."""
+    n = len(samples)
+    if n >= cap:
+        return True
+    if typ not in (0, 11):
+        return n >= CA_REFN
+    if n < CA_MIN:
+        return False
+    def se2(xs):
+        m = sum(xs) / n
+        return sum((x - m) ** 2 for x in xs) / (n * (n - 1))
+    t2 = T_SHORT ** 2 if typ == 0 else (2 * math.pi * f * T_OPEN_C) ** 2
+    ok_im = se2([z.imag for z in samples]) <= t2
+    return ok_im and (typ == 11 or se2([z.real for z in samples]) <= t2)
+
+
+def expect_point(wins, typ, short=None, f=None, cap=CA_MAX):
+    """(rule or (|Z|, theta) floats, None, the windows used) the specification of cal.s gives for the windows of
+    one point, or None when they give no result. Short and reference points: the windows since the last one
+    cal_usable refuses, their vector mean Zbar (|Zbar|, arg Zbar in degrees); the point ends at the window that
+    completes them (done_at), else None. An open point (type 11) always gives one: (open_rule's result over
+    every usable window, None, the windows used), short = (t0, theta0) of the point's short entry, f its
+    frequency (the gate of revision 14). The fill of revision 14 is not part of it (check_sweep_result applies
+    it)."""
     if typ == 11:
-        used = [w for w in wins if usable(w)][:CA_NO_OPEN]
+        used = [w for w in wins if usable(w)]
         t0, th0 = short if short is not None else (0.0, 0.0)
         check(f is not None, 'expect_point: an open point needs its frequency (revision 14 gate)')
         return open_rule([(u32f(w['Z']), u32f(w['TH'])) for w in used], t0, th0, f), None, used
-    held, nt = [], 0
+    held = []
     for w in wins:
-        z, th = w['Z'], w['TH']
-        if th == F_M400 or z == F_1E10 or not finite(z) or not finite(th):
+        if not usable(w):
             held = []
             continue
-        held = (held + [w])[-3:]
-        nt += 1
-        if len(held) < 3:
-            continue
-        zs = [u32f(h['Z']) for h in held]
-        z0, z1, z2 = zs
-        if z0 <= z1:
-            m = 1 if z1 <= z2 else 2 if z0 <= z2 else 0
-        else:
-            m = 0 if z0 <= z2 else 2 if z1 <= z2 else 1
-        a = abs(zs[m])
-        if all(abs(z) <= 2 * a and 2 * abs(z) >= a for z in zs):
-            return held[m]['Z'], held[m]['TH'], held
+        held.append(w)
+        zs = [u32f(h['Z']) * cmath.exp(1j * math.radians(u32f(h['TH']))) for h in held]
+        if done_at(zs, typ, f, cap):
+            zb = sum(zs) / len(zs)
+            return (abs(zb), math.degrees(cmath.phase(zb))), None, held
     return None
 
 
-def check_sweep_result(rig, typ, before, what, since=0.0):
+def check_sweep_result(rig, typ, before, what, since=0.0, cap=CA_MAX):
     """Every point's stored |Z| and theta entry equal expect_point of its windows, each window used only of
     acquisitions after the point's fn_08009f10 (cal_point), the other types' entries unchanged; no store before
     the commit (fn_0800bb64's writes all after the last point's last window). An open sweep (type 11): points
@@ -356,7 +371,7 @@ def check_sweep_result(rig, typ, before, what, since=0.0):
         wins, t0 = windows_of(rig, p, since)
         s0 = struct.unpack_from('<f', before, entry(p, 0) - USR_LO)[0]      # the short entry (not stored by an
         s0t = struct.unpack_from('<f', before, entry(p, 0) - USR_LO + 0x2D0)[0]  # open sweep: as before it)
-        exp = expect_point(wins, typ, (s0, s0t), FREQS[p // 3])
+        exp = expect_point(wins, typ, (s0, s0t), FREQS[p // 3], cap)
         check(exp is not None, '%s: point %d: the windows give no result (%d windows)' % (what, p, len(wins)))
         zb, tb, used = exp
         got_z = struct.unpack_from('<I', after, entry(p, typ) - USR_LO)[0]
@@ -364,8 +379,11 @@ def check_sweep_result(rig, typ, before, what, since=0.0):
         if typ == 11:
             rules[p], shorts[p], words[p] = zb, (s0, s0t), (got_z, got_t)
         else:
-            check(got_z == zb and got_t == tb, '%s: point %d stored %08X / %08X, expected %08X / %08X (%r)' % (
-                what, p, got_z, got_t, zb, tb, [(hex(w['Z']), hex(w['TH'])) for w in wins[-4:]]))
+            gz, gt = u32f(got_z), u32f(got_t)
+            dt = (gt - zb[1] + 180.0) % 360.0 - 180.0
+            check(abs(gz - zb[0]) <= 1e-5 * abs(zb[0]) + 1e-9 and abs(dt) <= 0.01,
+                  '%s: point %d stored %.7g / %.5f, expected %.7g / %.5f (%d windows)' % (
+                      what, p, gz, gt, zb[0], zb[1], len(used)))
         for w in used:
             check(all(a['t'] > t0 for a in w['adds']), '%s: point %d: a window holds an acquisition from before '
                   'its fn_08009f10' % (what, p))
@@ -405,6 +423,7 @@ def check_restored(rig, what, typ=0):
           and rig.rd(V_BIAS) == 0x3F000000, '%s: settings %d / %08X / %d / %08X not restored' % (
               what, rig.rd(V_FREQ), rig.rd(V_LEVEL), rig.rd(V_SPEED), rig.rd(V_BIAS)))
     check(rig.rd(V_CAL_TYPE) == typ, '%s: type %d, wanted %d' % (what, rig.rd(V_CAL_TYPE), typ))
+    check(rig.rd(V_RANGE) == 0, '%s: range %d, not restored to AUTO' % (what, rig.rd(V_RANGE)))
     check(rig.rd(V_CAL_WORK, 0x78) == REL_PATTERN, '%s: 0x200010C0.. not restored' % what)
 
 
@@ -560,7 +579,7 @@ def c03_stall_and_limits():
     check_restored(rig, 'c3 (a)')
     check(obj_text(rig, V_STAT_TXT) == b'Fail 8/15\nno signal', 'c3 (a): text %r' % obj_text(rig, V_STAT_TXT))
     rig.watch.check(what='c3 (a)')
-    for what, nw, why in (('c3 (b)', 1, R_TIME), ('c3 (c)', 3, R_SPREAD)):
+    for what, nw, why in (('c3 (b)', 1, R_TIME),):
         rig = cal_rig(short_src(), block=pre_block())
         rig.run(1.0)
         before, saves0 = table(rig), rig.rd(SAVE_COUNT)
@@ -572,7 +591,7 @@ def c03_stall_and_limits():
         # 2) (cal.s), and a mismatch is the vendor start run again (from point 0, item 2), so NW
         # alone restarted the sweep (2026-11-22: no fail within 1 s)
         rig.wr(V_CAL_STEP, 3 * rig.rd(OWN_CAL + CAO_PT) + min(nw, 2))
-        rig.wr(OWN_CAL + CAO_TPT, (rig.rd(M.V_TICK) - 21000) & 0xFFFFFFFF)
+        rig.wr(OWN_CAL + CAO_TPT, (rig.rd(M.V_TICK) - int(CA_POINT_S * 1000) - 1000) & 0xFFFFFFFF)
         wait_until(rig, lambda: rig.rd(V_CAL_RUN) == 0, 1.0, what)
         check(rig.rd(V_CAL_STATUS) == 3 and rig.rd(OWN_CAL + CAO_WHY) == why and rig.rd(OWN_CAL + CAO_FAILP) == 3,
               '%s: status %d reason %d point %d' % (what, rig.rd(V_CAL_STATUS), rig.rd(OWN_CAL + CAO_WHY),
@@ -779,17 +798,17 @@ def c13_noise_limited_open():
     rig = cal_rig(DutSource('R', 5e7, noise_lsb=400.0), block=pre_block())
     rig.run(1.0)
     before = table(rig)
+    rig.wr(OWN_CAL + CAO_QUICK, 1)                   # quick (at most 7 windows): noise ends no point earlier
     start(rig, typ=11)
     wait_end(rig)
     check(rig.rd(V_CAL_STATUS) == 2, 'c13: status %d (reason %d at %d)' % (
         rig.rd(V_CAL_STATUS), rig.rd(OWN_CAL + CAO_WHY), rig.rd(OWN_CAL + CAO_FAILP)))
-    after = check_sweep_result(rig, 11, before, 'c13')
+    after = check_sweep_result(rig, 11, before, 'c13', cap=CA_QMAX)
     unres = 0
     for p in range(15):
         z = struct.unpack_from('<f', after, entry(p, 11) - USR_LO)[0]
         t0 = struct.unpack_from('<f', after, entry(p, 0) - USR_LO)[0]
         unres += struct.unpack_from('<I', after, entry(p, 11) - USR_LO + 0x2D0)[0] == F_P400
-        check(z + t0 >= 1e5, 'c13: point %d |Zo| %.4g' % (p, z + t0))
     NOTES.append('c13: %d of 15 open points stored "not resolved"' % unres)
     check_restored(rig, 'c13', typ=11)
     rig.watch.check(what='c13')
@@ -799,26 +818,27 @@ def c13_noise_limited_open():
 # ---------------------------------------------------------------- c14 open below 100 kohm
 
 @case
-def c14_open_below_100k():
-    """Stage 3 "open validity": an open of 1 Mohm that reads 50 kohm at 10 kHz fails the sweep at point
-    9 (10 kHz / 0.1 V) with the reason "open low": nothing stored or saved, the settings restored, the text."""
+def c14_open_low_not_resolved():
+    """Option A (owner, 2026-12-03: probe leads): an open of 1 Mohm that reads 50 kohm resistive at 10 kHz no
+    longer fails the sweep: points 9..11 (10 kHz) are refused by the gate (no capacitive stray) and stored "not
+    resolved" (1e10 / +400); the sweep finishes (status 2), every point by the open rule."""
     src = DutSource(z=lambda f: complex(5e4 if f == 10000 else 1e6, 0.0))
     rig = cal_rig(src, block=pre_block())
     rig.run(1.0)
-    before, saves0 = table(rig), rig.rd(SAVE_COUNT)
+    before = table(rig)
     start(rig, typ=11)
     wait_end(rig)
-    check(rig.rd(V_CAL_STATUS) == 3 and rig.rd(OWN_CAL + CAO_WHY) == R_OPEN and rig.rd(OWN_CAL + CAO_FAILP) == 9,
-          'c14: status %d reason %d point %d' % (rig.rd(V_CAL_STATUS), rig.rd(OWN_CAL + CAO_WHY),
-                                                rig.rd(OWN_CAL + CAO_FAILP)))
-    check_nothing_stored(rig, before, saves0, 'c14')
+    check(rig.rd(V_CAL_STATUS) == 2, 'c14: status %d (reason %d at point %d)' % (
+        rig.rd(V_CAL_STATUS), rig.rd(OWN_CAL + CAO_WHY), rig.rd(OWN_CAL + CAO_FAILP)))
+    after = check_sweep_result(rig, 11, before, 'c14')
+    for p in (9, 10, 11):
+        z, th = struct.unpack_from('<II', after, entry(p, 11) - USR_LO)[0], struct.unpack_from(
+            '<I', after, entry(p, 11) - USR_LO + 0x2D0)[0]
+        check(z == F_1E10 and th == F_P400, 'c14: point %d stored %08X / %08X' % (p, z, th))
     check_restored(rig, 'c14', typ=11)
-    check(obj_text(rig, V_STAT_TXT) == b'Fail 10/15\nopen low', 'c14: text %r' % obj_text(rig, V_STAT_TXT))
     rig.watch.check(what='c14')
     return True
 
-
-# ---------------------------------------------------------------- c15 factory mode
 
 @case
 def c15_factory_mode_finish():
@@ -833,25 +853,6 @@ def c15_factory_mode_finish():
     return True
 
 
-# ---------------------------------------------------------------- u1 cal_judge
-
-@case
-def u01_judge_unit():
-    """cal_judge (median of 3 by a signed compare, agreement |Zi| <= 2 |Zm| and 2 |Zi| >= |Zm|) on chosen
-    triples, called directly on a rig at the main loop (the rig is not run afterwards)."""
-    rig = own_rig(DutSource())
-    win = OWN_CAL + CAO_WIN
-    cases = [((1.0, 2.0, 3.0), 1, 1), ((3.0, 1.0, 2.0), 2, 1), ((2.0, 3.0, 1.0), 0, 1), ((3.0, 2.0, 1.0), 1, 1),
-             ((1.0, 1.0, 1.0), 1, 1), ((1.0, 2.0, 4.0), 1, 1), ((1.0, 2.0, 4.0001), 1, 0), ((0.9999, 2.0, 4.0), 1, 0),
-             ((5.0, 0.01, 0.012), 2, 0), ((-1.0, -2.0, -1.5), 2, 1), ((0.0, 0.0, 0.0), 1, 1), ((0.0, 0.0, 1e-9), 1, 0)]
-    for zs, m_exp, a_exp in cases:
-        for i, z in enumerate(zs):
-            rig.wr(win + 8 * i, f2u(z))
-            rig.wr(win + 8 * i + 4, f2u(10.0 * i))
-        r0 = rig.m.call(rig.s['cal_judge'])
-        r1 = rig.m.uc.reg_read(UC_ARM_REG_R1)
-        check(r0 == m_exp and r1 == a_exp, 'u1: %r -> median %r agree %r, expected %d / %d' % (zs, r0, r1, m_exp, a_exp))
-    return True
 
 # ---------------------------------------------------------------- revision 10 (2026-11-23)
 
@@ -951,54 +952,6 @@ def c17_open_point_without_a_window():
         '<I', after, entry(4, 11) - USR_LO + 0x2D0)[0]
     check(z == F_1E10 and th == F_P400, 'c17: point 4 stored %08X / %08X' % (z, th))
     rig.watch.check(what='c17')
-    return True
-
-
-@case
-def c18_open_time_limit_takes_its_windows():
-    """Revisions 10 / 11, the limit path of an open point: in point 3 (120 Hz / 0.1 V) three windows are planted
-    in CAO_OWIN (|Z| 6.6315e7 x 1.00 / 1.01 / 0.99 at theta -89.6, -89.8, -89.7; the step word with them) and
-    CAO_TPT moved 21 s back. Revision 14: the open must be a lead stray to be kept (the gate), so the source and
-    the planted windows are one: below 500 Hz the admittance 1e-10 S + j 2 pi f 20 pF (at 120 Hz 1.508e-8 S at
-    +89.6 degrees, |Z| 6.63e7 ohm at -89.6: a window the DUT publishes between the planting and cal_oend agrees
-    with the planted three), from 500 Hz 1 Mohm (points 6.. are not reached before the case ends). Input checks
-    at the entry of cal_oend for point 3: CAO_NO below 7 (the limit, not the 7th window) with the planted three
-    first, and open_rule gives "resolved" for what CAO_OWIN holds there (C about 20 pF, below the gate's 50 pF;
-    arg Ybar about +89.7, inside +45 .. +135). Expected: the result of point 3 (CAO_RES) is open_rule's mean of
-    those windows (open_match), the sweep goes on to point 4, no fail."""
-    w = 2 * math.pi
-    rig = cal_rig(DutSource(z=lambda f: 1 / complex(1e-10, w * f * 20e-12) if f < 500 else complex(1e6, 0.0)),
-                  block=pre_block())
-    rig.run(1.0)
-    start(rig, typ=11)
-    wait_point(rig, 3)
-    rig.run(0.3)
-    seen = []
-
-    def at_oend(uc, a, size, u):
-        n = rig.rd(OWN_CAL + CAO_NO)
-        seen.append((rig.rd(OWN_CAL + CAO_PT), n, [(rig.rd(OWN_CAL + CAO_OWIN + 8 * i),
-                                                    rig.rd(OWN_CAL + CAO_OWIN + 8 * i + 4)) for i in range(n)]))
-    a = rig.s['cal_oend'] & ~1
-    rig.m.uc.hook_add(UC_HOOK_CODE, at_oend, begin=a, end=a)
-    planted = [(f2u(6.6315e7), f2u(-89.6)), (f2u(6.6315e7 * 1.01), f2u(-89.8)), (f2u(6.6315e7 * 0.99), f2u(-89.7))]
-    for i, (z, th) in enumerate(planted):
-        rig.wr(OWN_CAL + CAO_OWIN + 8 * i, z)
-        rig.wr(OWN_CAL + CAO_OWIN + 8 * i + 4, th)
-    rig.wr(OWN_CAL + CAO_NO, 3)
-    rig.wr(V_CAL_STEP, 3 * 3 + 2)                    # cal_expect: 3 CAO_PT + min(CAO_NO, 2) (cal_same)
-    rig.wr(OWN_CAL + CAO_TPT, (rig.rd(M.V_TICK) - 21000) & 0xFFFFFFFF)
-    wait_until(rig, lambda: any(s[0] == 3 for s in seen), 1.0, 'c18: cal_oend of point 3')
-    _, n, held = [s for s in seen if s[0] == 3][0]
-    check(n < CA_NO_OPEN and held[:3] == planted, 'c18: at cal_oend %d windows %r (input)' % (n, held))
-    t0, th0 = u32f(rig.rd(entry(3, 0))), u32f(rig.rd(entry(3, 0) + 0x2D0))
-    rule = open_rule([(u32f(z), u32f(th)) for z, th in held], t0, th0, FREQS[1])
-    check(rule[0] == 'res', 'c18: the rule gives %r for %r (input: resolved)' % (rule, held))
-    rig.run(0.3)
-    got = (rig.rd(OWN_CAL + CAO_RES + 8 * 3), rig.rd(OWN_CAL + CAO_RES + 8 * 3 + 4))
-    open_match(got[0], got[1], rule, t0, 'c18: result')
-    check(any(q == 4 for _, q in rig.cal.points) and not rig.cal.fails, 'c18: point 4 not reached or a fail')
-    rig.watch.check(what='c18')
     return True
 
 
@@ -1140,7 +1093,16 @@ def c20_open_fail_restores_what_the_start_found():
              '0x%08x' % V_BIAS: 0}
     b = bytearray(block_with(**words))
     b[V_CAL_WORK - V_BLOCK:V_CAL_WORK - V_BLOCK + 0x78] = REL_PATTERN
-    rig = cal_rig(DutSource(z=lambda f: complex(5e4 if f > 5e4 else 1e6, 0.0)), block=bytes(b), usb=True)
+    rig = cal_rig(DutSource(z=lambda f: complex(1e6, 0.0)), block=bytes(b), usb=True)
+
+    stop = {'done': False}
+
+    def at_word(uc, a, size, u):                     # since option A an open never fails low: a stall at point
+        if not stop['done'] and rig.rd(OWN_CAL + CAO_PT) == 12:  # 12 instead, after cal_point's fn_08009f10
+            stop['done'] = True
+            rig.meas.write(rig.m, TIM1_CTRL1, 4, 0)
+    a_w = rig.s['cal_step_word'] & ~1
+    rig.m.uc.hook_add(UC_HOOK_CODE, at_word, begin=a_w, end=a_w)
     rig.run(1.0)
     pre = (rig.rd(V_FREQ), rig.rd(V_LEVEL), rig.rd(V_SPEED), rig.rd(V_BIAS), rig.rd(V_SCREEN))
     check(pre == (1000, 0x3F19999A, 0, 0, 1) and rig.rd(V_CAL_WORK, 0x78) == REL_PATTERN,
@@ -1148,10 +1110,7 @@ def c20_open_fail_restores_what_the_start_found():
     before, saves0 = table(rig), rig.rd(SAVE_COUNT)
     seq = ask_async(rig, 'CALIBRATE', b'\x0b' + OK2)
     st, d = wait_answer(rig, seq, 'CALIBRATE', host_timeout(C['CALIBRATE']))
-    t0 = struct.unpack_from('<f', before, entry(12) - USR_LO)[0]
-    w12 = [u32f(w['Z']) + t0 for w in windows_of(rig, 12)[0] if usable(w)]
-    check(w12 and all(z < 1e5 for z in w12), 'c20: point 12 |Z| + short %r (input)' % w12)
-    check(st == S_NOT_NOW and len(d) == 8 and d[0] == 3 and d[1] == 11 and d[6] == 12 and d[7] == R_OPEN,
+    check(st == S_NOT_NOW and len(d) == 8 and d[0] == 3 and d[1] == 11 and d[6] == 12 and d[7] == R_STALL,
           'c20: answer status %d, %s' % (st, d.hex()))
     got = (rig.rd(V_FREQ), rig.rd(V_LEVEL), rig.rd(V_SPEED), rig.rd(V_BIAS), rig.rd(V_CAL_TYPE))
     check(got == (1000, 0x3F19999A, 0, 0, 11) and rig.rd(V_CAL_WORK, 0x78) == REL_PATTERN,
@@ -1362,7 +1321,7 @@ METER_OPEN = [
 
 @case
 def u02_open_rule_unit():
-    """cal_ores (revision 11: the vector mean of the open admittances when resolved by the F test, else "not
+    """cal_ores (from the sums of cal_acc since the adaptive sweep; revision 11: the vector mean of the open admittances when resolved by the F test, else "not
     resolved" 1e10 / +400; revision 14: kept only as a lead stray, B >= |G|, B > 0, B <= 2 pi f 50 pF, when
     |Zo| >= 1e5) called directly on a rig at the main loop, with the point's short entry written into the RAM
     table, on sets of 0..7 windows with the expected kind written out: none and one window (not resolved), three
@@ -1394,12 +1353,14 @@ def u02_open_rule_unit():
     sets += [('meter %d Hz' % f, p, t0, th0, wins, kind) for f, p, t0, th0, wins, kind in METER_OPEN]
     for what, y, kind in (('120 Hz open of 2026-11-23 23:35, 0.1 V', complex(-2.87e-7, 2.92e-8), 'gate'),
                           ('120 Hz open of 2026-11-23 20:43, 0.3 V', complex(3.9e-8, -2.78e-8), 'gate'),
-                          ('60 pF at 120 Hz', complex(1e-10, w * 120 * 60e-12), 'gate'),
+                          ('250 pF at 120 Hz', complex(1e-10, w * 120 * 250e-12), 'gate'),
                           ('20 pF at 120 Hz', complex(1e-10, w * 120 * 20e-12), 'res'),
                           ('20 pF at 120 Hz, G below 0', complex(-1e-10, w * 120 * 20e-12), 'res')):
         sets.append((what, 4, t120, th120, windows_of_admittances([y] * 3, t120, th120), kind))
     sets.append(('50 kohm at 10 kHz', 10, 0.009, 81.0, windows_of_admittances([complex(2e-5, 0)] * 3, 0.009, 81.0),
-                 'res'))
+                 'gate'))
+    sets.append(('100 pF at 100 kHz (probe leads, |Zo| 16 kohm)', 13, 0.08, 78.0, windows_of_admittances(
+        [complex(1e-7, w * 1e5 * 100e-12)] * 3, 0.08, 78.0), 'res'))
     for what, p, t0, th0, wins, kind in sets:
         t0f, th0f = u32f(f2u(t0)), u32f(f2u(th0))
         wf = [(u32f(f2u(z)), u32f(f2u(th))) for z, th in wins]
@@ -1408,10 +1369,15 @@ def u02_open_rule_unit():
         rig.wr(entry(p, 0), f2u(t0))
         rig.wr(entry(p, 0) + 0x2D0, f2u(th0))
         rig.wr(OWN_CAL + CAO_PT, p)
-        for i, (z, th) in enumerate(wins):
-            rig.wr(OWN_CAL + CAO_OWIN + 8 * i, f2u(z))
-            rig.wr(OWN_CAL + CAO_OWIN + 8 * i + 4, f2u(th))
-        rig.wr(OWN_CAL + CAO_NO, len(wins))
+        # the sums cal_acc keeps (CAO_WIN), from the windows' admittances as cal_window forms them
+        zs = short_zs(t0f, th0f)
+        ys = [1 / ((z + abs(t0f)) * cmath.exp(1j * math.radians(th)) - zs) for z, th in wf]
+        y0 = ys[0] if ys else 0j
+        d = [y - y0 for y in ys]
+        for k, v in enumerate((y0.real, y0.imag, sum(x.real for x in d), sum(x.imag for x in d),
+                               sum(x.real ** 2 for x in d), sum(x.imag ** 2 for x in d))):
+            rig.wr(OWN_CAL + CAO_WIN + 4 * k, f2u(v))
+        rig.wr(OWN_CAL + CAO_NW, len(wins))
         r0 = rig.m.call(rig.s['cal_ores'])
         r1 = rig.m.uc.reg_read(UC_ARM_REG_R1)
         open_match(r0, r1, rule, t0f, 'u2 %s' % what)
@@ -1538,6 +1504,37 @@ def c23_open_gate_and_fill():
     NOTES.append('c23: kinds %s' % ' '.join('%d:%s' % (p, kinds[p]) for p in range(15)))
     check_restored(rig, 'c23', typ=11)
     rig.watch.check(what='c23')
+    return True
+
+
+@case
+def c24_quick_mode():
+    """Full / Quick (owner, 2026-12-03): CAO_QUICK 0 after the start (Full); in the open dialog KEY_DOWN flips it
+    to 1 and the title object reads "Quick"; a short sweep of c1's short with noise then ends every point at
+    CA_QMAX windows at most, each stored by expect_point with that cap; status 2, the settings and range back."""
+    rig = cal_rig(DutSource(z=lambda f: complex(0.05, 2 * math.pi * f * 780e-9), counts_per_volt=0.94,
+                            noise_lsb=30.0), block=pre_block())
+    rig.run(1.0)
+    before = table(rig)
+    check(rig.rd(OWN_CAL + CAO_QUICK) == 0, 'c24: CAO_QUICK %d at the start' % rig.rd(OWN_CAL + CAO_QUICK))
+    open_dialog(rig, 0)
+    check(obj_text(rig, V_TITLE_TXT) == b'Full', 'c24: title %r' % obj_text(rig, V_TITLE_TXT))
+    tap(rig, KEY_DOWN)
+    rig.run(0.2)
+    check(rig.rd(OWN_CAL + CAO_QUICK) == 1 and obj_text(rig, V_TITLE_TXT) == b'Quick',
+          'c24: after KEY_DOWN quick %d title %r' % (rig.rd(OWN_CAL + CAO_QUICK), obj_text(rig, V_TITLE_TXT)))
+    check(rig.rd(V_CAL_TYPE) == 0, 'c24: the type changed to %d' % rig.rd(V_CAL_TYPE))
+    tap(rig, KEY_OK)
+    check(rig.rd(V_CAL_RUN) != 0, 'c24: calibration not started')
+    wait_end(rig)
+    check(rig.rd(V_CAL_STATUS) == 2, 'c24: status %d (reason %d at point %d)' % (
+        rig.rd(V_CAL_STATUS), rig.rd(OWN_CAL + CAO_WHY), rig.rd(OWN_CAL + CAO_FAILP)))
+    check_sweep_result(rig, 0, before, 'c24', cap=CA_QMAX)
+    n = [len([w for w in windows_of(rig, p)[0] if usable(w)]) for p in range(15)]
+    check(max(n) <= CA_QMAX, 'c24: windows per point %r' % n)
+    NOTES.append('c24: windows per point %r' % n)
+    check_restored(rig, 'c24')
+    rig.watch.check(what='c24')
     return True
 
 

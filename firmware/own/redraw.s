@@ -5,7 +5,7 @@
 	.thumb
 	.section .rodata.own.redraw,"a",%progbits
 	.global	own_s_settings, own_s_level, own_s_offset, own_s_reset, own_s_cancel, own_s_keys, own_s_type
-	.global	own_s_sbeep, own_s_on, own_s_off
+	.global	own_s_sbeep, own_s_on, own_s_off, own_s_probes, own_s_kelvin, own_s_pointy, own_s_calk, own_s_calp
 own_s_settings:	.asciz	"SETTINGS"
 own_s_level:	.asciz	"LEVEL"
 own_s_offset:	.asciz	"OFFSET"
@@ -16,3 +16,8 @@ own_s_type:	.asciz	"TYPE"
 own_s_sbeep:	.asciz	"Settle beep"
 own_s_on:	.asciz	"ON"
 own_s_off:	.asciz	"OFF"
+own_s_probes:	.asciz	"Probes"
+own_s_kelvin:	.asciz	"Kelvin"
+own_s_pointy:	.asciz	"Pointy"
+own_s_calk:	.asciz	"Cal. Kelvin clips"
+own_s_calp:	.asciz	"Cal. probes"

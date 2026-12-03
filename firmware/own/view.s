@@ -85,7 +85,10 @@
 	.equ	VW_WL2,		0x44		@ its voltage line
 	.equ	VW_HCUR,	0x48		@ its cursor: 0..3 the digits, 4 the unit, 5 the voltage, 6 the grade
 	.equ	VW_HON,		0x4C		@ health verdict shown
-	.equ	VW_CMPGO,	0x50		@ long OK in the Sorting dialog: compare screen next
+	.equ	VW_CMPGO,	0x50		@ long OK in the Sorting dialog: compare screen next (1); HOLD
+					@ there: at once (VW_NOW); HOLD on the checker: settings + Sorting
+	.equ	VW_NOW,		2
+	.equ	VW_SORT,	3
 	.equ	VW_AFF,		0x58		@ auto frequency: the frequency the readings ask for
 	.equ	VW_SWAL,	0x5C		@ the long OK that closed the window: its events eaten
 	.equ	VW_PSEQ,	0x60		@ auto frequency: the publish seen last
@@ -231,6 +234,14 @@ own_vw_key:
 	ldr	r7, [r0]
 	cmp	r7, #2
 	bne	.Lk_scr
+	cmp	r6, #KEY_0400		@ HOLD on the checker (owner 2026-12-03): the Sorting dialog
+	bne	.Lk_ck
+	cmp	r5, #KEY_CODE_SHORT
+	bne	.Lk_ck
+	movs	r0, #VW_SORT
+	str	r0, [r4, #VW_CMPGO]
+	b	.Lk_eat
+.Lk_ck:
 	mov	r0, r5			@ the checker (compare screen)
 	mov	r1, r6
 	bl	ck_key
@@ -240,6 +251,22 @@ own_vw_key:
 .Lk_scr:
 	cmp	r7, #3
 	bne	.Lk_not3
+	cmp	r6, #KEY_0400		@ settings: HOLD in the Sorting dialog: the checker at once
+	bne	.Lk_s3
+	cmp	r5, #KEY_CODE_SHORT
+	bne	.Lk_s3
+	ldr	r0, =V_DIALOG
+	ldr	r0, [r0]
+	cmp	r0, #1
+	bne	.Lk_s3
+	ldr	r0, =V_DISP_A8
+	ldr	r0, [r0]
+	cmp	r0, #0
+	bne	.Lk_s3
+	movs	r0, #VW_NOW
+	str	r0, [r4, #VW_CMPGO]
+	b	.Lk_eat
+.Lk_s3:
 	cmp	r5, #KEY_CODE_HELD	@ settings: long OK in the Sorting dialog (menu item 0)
 	bne	.Lk_pass
 	cmp	r6, #KEY_OK
@@ -629,11 +656,16 @@ own_vw_step:
 	str	r1, [r4, #VW_HINT]
 	ldr	r1, [r4, #VW_CMPGO]
 	cbz	r1, .Ls_out
+	cmp	r1, #VW_SORT
+	beq	.Ls_sort
 	cmp	r0, #3
 	bne	.Ls_cg_end
+	cmp	r1, #VW_NOW
+	beq	.Ls_cg_now		@ HOLD in the Sorting dialog: ds_screen closes it
 	ldr	r1, =V_DIALOG
 	ldr	r1, [r1]
 	cbnz	r1, .Ls_out		@ the dialog still open
+.Ls_cg_now:
 	movs	r1, #0
 	str	r1, [r4, #VW_CMPGO]
 	movs	r0, #2
@@ -642,6 +674,19 @@ own_vw_step:
 .Ls_cg_end:
 	movs	r1, #0
 	str	r1, [r4, #VW_CMPGO]
+	b	.Ls_out
+.Ls_sort:				@ HOLD on the checker: the settings screen, next pass the dialog
+	cmp	r0, #2
+	bne	.Ls_sort3
+	movs	r0, #3
+	bl	ds_screen
+	b	.Ls_out
+.Ls_sort3:
+	cmp	r0, #3
+	bne	.Ls_cg_end
+	movs	r1, #0
+	str	r1, [r4, #VW_CMPGO]
+	bl	own_sort_open
 	b	.Ls_out
 .Ls_1:
 	ldr	r0, =V_ROOT		@ the hidden row's unit picture kept hidden (owner 2026-12-02:

@@ -583,7 +583,11 @@ fn_0800f5e8:
 	cmp	r0, #4
 	ldr.w	r6, [r1, #0xc44]
 	add.w	r1, r1, #0x4000
+.ifdef OWN
+	bl	own_cal_key		@ up / down: Full / Quick; r2 = word 0x200050e0 (own/cal.s)
+.else
 	ldr.w	r2, [r1, #0xb64]
+.endif
 	beq.n	.L0800f70a
 	cmp	r0, #0x10
 	beq.n	.L0800f72e

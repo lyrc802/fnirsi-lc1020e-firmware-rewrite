@@ -48,6 +48,11 @@ OWN_SAVE = OWN_RAM + 0x3020
 FLAGS, STATUS, COUNT, LOADED, GATE = (OWN_SAVE + o for o in (0x00, 0x04, 0x08, 0x0C, 0x10))
 OWN_INJECTED = OWN_RAM + 0x3120          # OWN_CTL + CTO_INJECTED
 SP_TOP = 0x200163A8
+# v1.02.1: the other probes' calibration after the block of each copy (own.inc EXT_*, save.s prb_*)
+V_PROBES, PROBES_OFF = 0x2000117C, 0xC00
+OWN_PRB = OWN_RAM + 0x4B20
+EXT_MAGIC, EXT_LEN, EXT_SETLEN = 0x31425250, 0xFC, 0xF0
+USER_TAB = 0x5A4                         # block offset of the user table (0x20000B20)
 SF_HELD, SF_DIFFERS, SF_NOVALID, SF_FAILED = 0x01, 0x02, 0x04, 0x08
 SF_A_ONLY, SF_A_DAMAGED, SF_REWRITE_A, SF_RESTART = 0x10, 0x20, 0x40, 0x80
 SV_OK, SV_HELD, SV_REFUSED, SV_MARK, SV_ERASE, SV_PROGRAM, SV_VERIFY, SV_BADBLOCK, SV_BADCOPY = range(9)
@@ -100,9 +105,16 @@ def block(tag):
     return bytes(b)
 
 
-def copy_image(blk, seq=None, crc=None):
-    """One copy (0x1000 bytes): block, 0xFF, trailer; seq None: vendor format (trailer 0xFF)."""
-    img = bytearray(blk + b'\xff' * (SET_SIZE - len(blk)))
+def ext_image(p, data=bytes(EXT_SETLEN)):
+    """The other probes' set as stored (EXT_*): marker, the probes p it belongs to, 60 words, CRC."""
+    e = struct.pack('<II', EXT_MAGIC, p) + data
+    return e + struct.pack('<I', zlib.crc32(e))
+
+
+def copy_image(blk, seq=None, crc=None, ext=b''):
+    """One copy (0x1000 bytes): block, the other set ext (v1.02.1; b'': none), 0xFF, trailer; seq
+    None: vendor format (trailer 0xFF)."""
+    img = bytearray(blk + ext + b'\xff' * (SET_SIZE - len(blk) - len(ext)))
     if seq is not None:
         if crc is None:
             crc = zlib.crc32(blk + struct.pack('<I', seq))
@@ -214,8 +226,10 @@ def in_copy(addr, base):
     return base <= addr < base + SET_SIZE
 
 
-def valid_copy(img, blk, seq):
-    return img == copy_image(blk, seq)
+def valid_copy(img, blk, seq, ext=b''):
+    """img is the copy our build writes for blk, with the stored other set ext after it (b'': an
+    empty set, which is not stored: save.s stage_word)."""
+    return img == copy_image(blk, seq, ext=ext)
 
 
 # ---------------------------------------------------------------- load combinations
@@ -1001,6 +1015,67 @@ def s25_sixty_hertz_is_saved_as_100():
         check(valid_copy(rig.copy(base), bytes(want), 1), 'accept defaults, copy 0x%08X: not 100 Hz' % base)
     rig2 = loaded_rig(rig.copy(SET_A), rig.copy(SET_B))
     check(rig2.rd(V_BLOCK + FREQ_OFF) == 100, 'load: frequency %d' % rig2.rd(V_BLOCK + FREQ_OFF))
+    return True
+
+
+def set_words(blk):
+    """The 60 words own_probes_swap moves, in OWN_PRB's order: per point p (user-table row
+    USER_TAB + 0x30 p) t0, t11, theta0, theta11 (phases + 0x2D0)."""
+    out = []
+    for p in range(15):
+        row = USER_TAB + 0x30 * p
+        out += [w32(blk, row), w32(blk, row + 0x2C), w32(blk, row + 0x2D0), w32(blk, row + 0x2D0 + 0x2C)]
+    return out
+
+
+@case
+def s26_two_probe_sets():
+    """v1.02.1: Kelvin / Pointy calibration sets. A v1.02.1 copy (nothing after the block) loads with an
+    empty other set (Pointy); the swap moves the 60 short / open words into OWN_PRB, empties the
+    table, flips V_PROBES and saves both copies with the set after the block (old-rule validity
+    kept); a reload gives the same RAM; an unchanged save writes nothing; the swap back restores the
+    table exactly; a damaged set (CRC) or one of the wrong probes loads as empty."""
+    b1 = block(1)
+    rig = loaded_rig(copy_image(b1, 5), copy_image(b1, 5))
+    check(rig.rd(OWN_PRB, EXT_LEN) == ext_image(1), 'v1.02.1 copy: other set not empty Pointy')
+    kelvin = set_words(b1)
+    check(rig.call('own_probes_swap') == 1, 'swap refused')
+    check(rig.rd(V_PROBES) == 1, 'V_PROBES %r' % rig.rd(V_PROBES))
+    ram = rig.ram_block()
+    check(set_words(ram) == [0] * 60, 'table not empty after the swap')
+    other = b''.join(struct.pack('<I', v) for v in kelvin)
+    check(rig.rd(OWN_PRB, EXT_LEN) == ext_image(0, other), 'OWN_PRB is not the Kelvin set')
+    rest = bytearray(ram)          # everything but the 60 words and V_PROBES is unchanged
+    for p in range(15):
+        row = USER_TAB + 0x30 * p
+        for o in (0, 0x2C, 0x2D0, 0x2FC):
+            rest[row + o:row + o + 4] = b1[row + o:row + o + 4]
+    rest[PROBES_OFF:PROBES_OFF + 4] = b1[PROBES_OFF:PROBES_OFF + 4]
+    check(bytes(rest) == b1, 'the swap changed other block bytes')
+    for base in (SET_A, SET_B):
+        img = rig.copy(base)
+        check(valid_copy(img, ram, 6, ext_image(0, other)), 'copy 0x%08X after the swap' % base)
+        check(copy_state(img)[2], 'copy 0x%08X: not valid by the v1.02.1 rule' % base)
+    a, b = rig.copy(SET_A), rig.copy(SET_B)
+    rig2 = loaded_rig(a, b)
+    check(rig2.ram_block() == ram and rig2.rd(OWN_PRB, EXT_LEN) == ext_image(0, other), 'reload differs')
+    rig2.clear_log()
+    check(rig2.call('own_save') == SV_SAME and not rig2.ops(), 'unchanged save wrote')
+    check(rig2.call('own_probes_swap') == 1, 'swap back refused')
+    k1 = bytearray(b1)             # the swap writes 0 (Kelvin) into the probes word
+    k1[PROBES_OFF:PROBES_OFF + 4] = bytes(4)
+    k1 = bytes(k1)
+    check(rig2.rd(V_PROBES) == 0 and rig2.ram_block() == k1, 'swap back: table not restored')
+    check(rig2.rd(OWN_PRB, EXT_LEN) == ext_image(1), 'swap back: OWN_PRB not the empty Pointy set')
+    for base in (SET_A, SET_B):
+        check(valid_copy(rig2.copy(base), k1, 7), 'copy 0x%08X after the swap back (empty set: none stored)' % base)
+    bad = bytearray(a)             # one bit of the stored set: empty at load, block kept
+    bad[BLK + 40] ^= 0x04
+    rig3 = loaded_rig(bytes(bad), bytes(bad))
+    check(rig3.ram_block() == ram and rig3.rd(OWN_PRB, EXT_LEN) == ext_image(0), 'damaged set not empty')
+    wrong = copy_image(ram, 6, ext=ext_image(1, other))   # a set of the probes in use
+    rig4 = loaded_rig(wrong, wrong)
+    check(rig4.rd(OWN_PRB, EXT_LEN) == ext_image(0), 'wrong-probes set not empty')
     return True
 
 

@@ -966,10 +966,16 @@ fn_08009974:
 	add.w r0, r1, r0, lsl #2
 	ldr r1, [r4, #0x4c]             @ word 0x200011a8
 	ldr.w r2, [r0, r1, lsl #2]
+.ifdef OWN
+	bl own_dlg_sfx                  @ r3 = the title suffix: "(FACT)", the probes of item 5, or "" (own/cal.s)
+	nop
+	nop
+.else
 	ldr r0, [r4, #0x64]             @ word 0x200011c0
 	cmp r0, #2
 	beq.n .L08009a36
 	adr r3, .L08009afc              @ r3 = empty string
+.endif
 .L08009a2a:
 	ldr r0, [r5, #0x10]             @ word 0x2000001c
 	pop.w {r4, r5, r6, r7, r8, lr}

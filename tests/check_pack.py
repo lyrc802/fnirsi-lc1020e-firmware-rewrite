@@ -255,8 +255,12 @@ PATCHES = [
     (0x08040F1C, 616, 'picture data of the speed-1 icon d_08041184: AVG for MEDIUM (assets/own/speed_avg.bin)'),
     (0x0800ECDA, 18, 'bl own_warn_text, 7 nop.n for the WarnType name lookup (BOTH)'),
     (0x0800F684, 4, 'bl own_warn_up for str.w r3, [r4, #0xbf0] (WarnType up to BOTH)'),
+    (0x08009A22, 8, 'dialog title suffix: bl own_dlg_sfx + 2 nop (FACT / probes of Calibration, cal.s)'),
+    (0x0800EF68, 8, 'calibration dialog: bl own_cal_show + b.w 0x0800EF64 (v1.02.1 screen, keys.s)'),
+    (0x0800F16E, 4, 'calibration dialog title: bl own_cal_mtitle (Full / Quick, cal.s)'),
+    (0x0800F6F0, 4, 'calibration dialog keys: bl own_cal_key for ldr.w r2, [r1, #0xb64] (up / down: Full / Quick)'),
     (0x0800F6B6, 4, 'bl own_warn_down for str.w r5, [r4, #0xbf0] (WarnType down)'),
-    (0x080510D0, 13, 'System page text Version:1.00 for Version:V1.1 (lyrc802 version)'),
+    (0x080510D0, 16, 'System page text Version:1.02.1 for Version:V1.1 and its padding (lyrc802 version)'),
     (0x080281E2, 4, 'nop.w for bl fn_0800a7ec'),
     # stage 3 (revision 7): the vendor sweep's running test (own/cal.s runs it)
     (0x0800BDBA, 4, 'movs.n r0, #0 / nop.n for ldr.w r0, [r1, #0xb68]'),

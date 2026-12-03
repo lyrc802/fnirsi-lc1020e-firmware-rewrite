@@ -30,8 +30,13 @@
 @   fn_080265be / fn_0802662a (P, 0, 0), fn_08026380(P, 0).
 @   Then for i = 0..4: fn_08023050(row i, 1) and fn_08023520(value object i) (all five rows
 @   stay objects: fn_0800e6c8 calls fn_08023050 on each).
-@   Rows: page 1 (position 0..4) rows 0..4 = items 0, 2, 3, 4, 5; page 2 (positions 5..7) rows
-@   0..2 = items 7 (Keys), 8 (Settle beep), 6 (System) (om_item / om_pos, owner 2026-12-02). Per row r with item n: fn_080228d0(label r, word 0x20000054[9 language + n]),
+@   Rows (v1.02.1, owner 2026-12-03): page 1 (positions 0..4) = items 9 (Probes), 5 (Cal. Kelvin
+@   clips), 10 (Cal. probes, ours), 2, 3; page 2 (positions 5..9) = items 4 (Off Time), 0
+@   (Sorting), 8 (Settle beep), 7 (Keys), 6 (System) (om_item / om_pos). A new menu with item 0
+@   (the vendor's entry value) starts on Probes. After the calibration
+@   dialog of item 10 (PC_RET) the menu shows item 10 again. Per row r with item n:
+@   fn_080228d0(label r, word 0x20000054[9 language + n]; items 5, 9, 10: own_s_calk /
+@   own_s_probes / own_s_calp),
 @   fn_08023558(row r, 1), fn_08021c14(row r, picture 0x0804bbf8 when n is the menu item, else
 @   0x0804a5bc), then the value of item n into value object r, as fn_0800f294 draws it:
 @     0, 5, 6: Q = fn_0802122c(value r), fn_08023170(Q, 9, 0, 0), fn_08021c14(Q, 0x0804bd24);
@@ -51,8 +56,8 @@
 	.equ	MENU_ROWS,	0x200058F0	@ 5 row objects; +0x14 their labels, +0x28 their
 	.equ	MENU_LABELS,	0x14		@ value objects (fn_0800f294: r6, r9, r8)
 	.equ	MENU_VALUES,	0x28
-	.equ	MENU_LAST,	7		@ last position (item 7 Keys, own/keys.s; item 8 Settle beep, ours)
-	.equ	MENU_PAGE2,	5		@ first position of page 2 (System, Keys, Settle beep)
+	.equ	MENU_LAST,	9		@ last position (item 7 Keys, own/keys.s; items 8 Settle beep, 9 Probes, 10 Cal. probes, ours)
+	.equ	MENU_PAGE2,	5		@ first position of page 2 (Off Time, Probes, Settle beep, Keys, System)
 	.equ	V_UI_WORDS,	0x2000000C	@ +8: word 0x20000014, parent of the rows
 	.equ	T_MENU_TXT,	0x20000054	@ menu labels, 9 pointers per language
 	.equ	T_OFF_TXT,	0x20000174	@ off time texts, 4 pointers per language
@@ -82,8 +87,21 @@ own_menu:
 	movs	r2, #0
 	str.w	r2, [r5, #B_SEL]
 	str.w	r2, [r5, #B_DIGIT]
+	ldr	r2, =OWN_PCF		@ back from the calibration of "Cal. probes": that row again
+	ldr	r3, [r2, #PC_RET]
+	cbz	r3, .Lom_new
+	str.w	r3, [r5, #B_MENU]
+	movs	r3, #0
+	str	r3, [r2, #PC_RET]
+.Lom_new:
+	cbz	r0, .Lom_item		@ a new menu (fn_0800d6e4 sets item 0): Probes, the first row
+	ldr.w	r3, [r5, #B_MENU]
+	cbnz	r3, .Lom_item
+	movs	r3, #9
+	str.w	r3, [r5, #B_MENU]
+.Lom_item:
 	ldr.w	r7, [r5, #B_MENU]	@ r7 = position of the menu item (om_pos; any other -> 0)
-	cmp	r7, #8
+	cmp	r7, #10
 	it	hi
 	movhi	r7, #0
 	ldr	r2, =om_pos
@@ -184,6 +202,15 @@ own_menu:
 	add	r0, r0, r8
 	ldr	r1, =T_MENU_TXT
 	ldr.w	r1, [r1, r0, lsl #2]
+	cmp	r8, #9
+	it	eq
+	ldreq	r1, =own_s_probes	@ items 9, 10: not in the vendor's 9 per language
+	cmp	r8, #10
+	it	eq
+	ldreq	r1, =own_s_calp
+	cmp	r8, #5
+	it	eq
+	ldreq	r1, =own_s_calk		@ item 5: "Cal. Kelvin clips" (v1.02.1)
 	ldr.w	r0, [r9, r4, lsl #2]
 	bl	fn_080228d0
 	ldr.w	r0, [r6, r4, lsl #2]
@@ -204,6 +231,8 @@ own_menu:
 	beq	.Lom_offtime
 	cmp	r8, #8
 	beq	.Lom_sbeep
+	cmp	r8, #9
+	beq	.Lom_probes
 	ldr.w	r0, [r10, r4, lsl #2]	@ items 0, 5, 6: the arrow picture
 	bl	fn_0802122c
 	mov	r8, r0
@@ -248,6 +277,14 @@ own_menu:
 	ldreq	r11, =own_s_on
 	ldrne	r11, =own_s_off
 	b	.Lom_text
+.Lom_probes:
+	ldr	r1, =V_PROBES		@ Probes: Pointy / Kelvin
+	ldr	r1, [r1]
+	cmp	r1, #1
+	ite	eq
+	ldreq	r11, =own_s_pointy
+	ldrne	r11, =own_s_kelvin
+	b	.Lom_text
 .Lom_offtime:
 	ldr.w	r1, [r5, #B_LANGUAGE]
 	ldr.w	r0, [r5, #B_OFFTIME]
@@ -271,13 +308,7 @@ own_menu:
 	bl	fn_080228d0
 .Lom_next:
 	adds	r4, r4, #1
-	cmp	r7, #MENU_PAGE2
-	blt	.Lom_p1
-	cmp	r4, #3			@ page 2: three rows
-	blt	.Lom_row
-	b	.Lom_out
-.Lom_p1:
-	cmp	r4, #5
+	cmp	r4, #5			@ five rows on both pages
 	blt	.Lom_row
 .Lom_out:
 	add	sp, #4
@@ -286,8 +317,8 @@ own_menu:
 	.ltorg
 @ the menu order (owner 2026-12-02: System stays last): position -> vendor item, item -> position
 om_item:
-	.byte	0, 2, 3, 4, 5, 7, 8, 6	@ Sorting, Brightness, Volume, Off Time, Calibration | Keys,
-					@ Settle beep, System
+	.byte	9, 5, 10, 2, 3, 4, 0, 8, 7, 6	@ Probes, Cal. Kelvin clips, Cal. probes, Brightness,
+					@ Volume | Off Time, Sorting, Settle beep, Keys, System (v1.02.1)
 om_pos:
-	.byte	0, 0, 1, 2, 3, 4, 7, 5, 6	@ items 0..8 (item 1, Language: position 0)
+	.byte	6, 0, 3, 4, 5, 1, 9, 8, 7, 0, 2	@ items 0..10 (item 1, Language: position 0)
 	.p2align 1

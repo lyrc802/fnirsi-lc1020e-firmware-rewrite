@@ -611,14 +611,16 @@ d_080510c0:
 	.global d_080510d0
 d_080510d0:
 .ifdef OWN
-@ lyrc802's version (also on the splash: tools/redraw/gen_splash.py); same length as V1.1's
-	.asciz "Version:1.02"
+@ lyrc802's version (also on the splash footer: own/logo.s lg_t1); 14 characters + NUL + one
+@ zero byte take V1.1's 13 bytes and its 3 bytes of padding
+	.asciz "Version:1.02.1"
+	.byte 0x00
 .else
 	.asciz "Version:V1.1"
-.endif
 
 @ 3 zero bytes padding to the next 4-byte boundary
 	.byte 0x00, 0x00, 0x00
+.endif
 
 @ String: UTF-8 bytes of the Chinese word for "version" (E7 89 88 E6 9C AC),
 @ then ":V1.1" and NUL (0x080510e0, row 0 of the RAM table 0x20000194). Our build: freed

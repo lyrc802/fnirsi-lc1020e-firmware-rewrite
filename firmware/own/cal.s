@@ -83,22 +83,22 @@
 	.include "own/own.inc"
 
 	.equ	CA_PTS,		15		@ points of a sweep
-	.equ	CA_NO_OPEN,	7		@ usable windows that end an open point [J] (own.inc CAO_OWIN
-						@ holds 7; cal_rk has the limits of n = 2..7)
-	.if	CAO_OWIN + 8 * CA_NO_OPEN > CAO_END
-	.error	"cal.s: CA_NO_OPEN windows do not fit CAO_OWIN"
-	.endif
+	.equ	CA_MIN,		5		@ windows a short or open point takes at least (adaptive)
+	.equ	CA_MAX,		180		@ and at most: a full calibration
+	.equ	CA_QMAX,	7		@ a quick one (CAO_QUICK)
+	.equ	CA_REFN,	10		@ windows of a reference point (types 1..10, factory mode)
+	.equ	RNG_100,	1		@ range word 0x2000114C: 100 ohm, for a short sweep
+	.equ	RNG_100K,	4		@ 100 kohm, for an open sweep
 	.equ	CA_STALL_MS,	1500		@ no re-arm for this long: stall (1.5 s
 						@ [J], so that the stall is seen before meas.s publishes the
 						@ no-reading set after 2 s, whose re-arm changes MO_G again)
-	.equ	CA_POINT_MS,	20000		@ time limit of one point [J], CAL_LIMIT_MS = 15 x this
-						@ + 30 s (ctl.inc)
+	.equ	CA_POINT_MS,	250000		@ time limit of one point (CA_MAX windows of about 1 s
+						@ and margin); CAL_LIMIT_MS (ctl.inc) = 15 x this + 60 s
 	.equ	CA_BEEP,	0x32		@ argument of the vendor's beeps (fn_0800bb64, fn_0800bcd8)
 	.equ	CA_STEP_ALL,	45		@ step word at the store: 3 x 15
 	.equ	F_M400,		0xC3C80000	@ -400.0: theta of the no-reading / overload set
 	.equ	F_1E10,		0x501502F9	@ 1e10: |Z| of that set
 	.equ	F_P400,		0x43C80000	@ +400.0: theta stored for an open "not resolved"
-	.equ	F_1E5,		0x47C35000	@ 1e5: the open limit, ohm
 	.equ	EXPM,		0x7F800000	@ exponent field: all ones = Inf or NaN
 	.equ	V_TYPE_TXT,	0x20005958	@ word: the dialog's type text object (fn_0800e6c8 mode 5)
 	.equ	V_STAT_TXT,	0x20005960	@ word: the dialog's status text object
@@ -108,6 +108,7 @@
 	.equ	VB_LEVEL,	0xBBC		@ 0x20001138
 	.equ	VB_BIAS,	0xBC0		@ 0x2000113C
 	.equ	VB_SPEED,	0xBD4		@ 0x20001150
+	.equ	VB_RANGE,	0xBD0		@ 0x2000114C
 
 @ ============================================================================
 @ cal_step - one pass of the sweep (file header). No arguments, no result.
@@ -207,22 +208,21 @@ cal_step:
 .Lcs_limit:
 	ldr	r0, [r4, #CAO_TPT]
 	bl	since
-	movw	r1, #CA_POINT_MS
+	ldr	r1, =CA_POINT_MS
 	cmp	r0, r1
 	bls	.Lcs_word
 	ldr	r0, =V_CAL_TYPE
 	ldr	r0, [r0]
 	cmp	r0, #11
-	bne	.Lcs_lfail
-	bl	cal_oend		@ an open point ends with the windows it has (revision 10)
-	b	.Lcs_ret
-.Lcs_lfail:
+	beq	.Lcs_end		@ an open point ends with the windows it has
 	ldr	r0, [r4, #CAO_NW]
-	cmp	r0, #3
-	ite	eq
-	moveq	r0, #CAL_R_SPREAD	@ 3 windows, never agreeing
-	movne	r0, #CAL_R_TIME		@ fewer than 3 windows
-	bl	cal_fail
+	cmp	r0, #CA_MIN
+	bhs	.Lcs_end		@ enough windows: the point's mean so far
+	movs	r0, #CAL_R_TIME
+	bl	cal_fail		@ fewer than CA_MIN usable windows in a row
+	b	.Lcs_ret
+.Lcs_end:
+	bl	cal_pend
 	b	.Lcs_ret
 .Lcs_word:
 	bl	cal_step_word
@@ -281,7 +281,7 @@ cal_busy:
 
 @ ----------------------------------------------------------------------------
 @ cal_record - the words a calibration start changes, recorded into OWN_CAL: frequency, level,
-@   bias, speed, the type 0x200050E0 and the 30 words 0x200010C0..0x20001137; CAO_REC = 1.
+@   bias, speed, range (cal_point forces it), the type 0x200050E0 and the 30 words 0x200010C0..0x20001137; CAO_REC = 1.
 @   Changes r0..r3.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -297,6 +297,8 @@ cal_record:
 	str	r0, [r2, #CAO_SBIAS]
 	ldr	r0, [r1, #VB_SPEED]
 	str	r0, [r2, #CAO_SSPEED]
+	ldr	r0, [r1, #VB_RANGE]
+	str	r0, [r2, #CAO_SRANGE]
 	ldr	r1, =V_CAL_TYPE
 	ldr	r0, [r1]
 	str	r0, [r2, #CAO_STYPE]
@@ -313,7 +315,7 @@ cal_record:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ cal_restore - the recorded words back (frequency, level, bias, speed, type, the 30 words at
+@ cal_restore - the recorded words back (frequency, level, bias, speed, range, type, the 30 words at
 @   0x200010C0), then fn_08009f10 (the signal set up for the restored frequency and level).
 @   Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
@@ -331,6 +333,8 @@ cal_restore:
 	str	r0, [r1, #VB_BIAS]
 	ldr	r0, [r4, #CAO_SSPEED]
 	str	r0, [r1, #VB_SPEED]
+	ldr	r0, [r4, #CAO_SRANGE]
+	str	r0, [r1, #VB_RANGE]
 	ldr	r0, [r4, #CAO_STYPE]
 	ldr	r1, =V_CAL_TYPE
 	str	r0, [r1]
@@ -366,19 +370,13 @@ cal_settings:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ cal_expect - r0 = the step word cal_step keeps: 3 x CAO_PT + min(held, 2), held = CAO_NO for an
-@   open (type 11), else CAO_NW. Changes r0, r1.
+@ cal_expect - r0 = the step word cal_step keeps: 3 x CAO_PT + min(CAO_NW, 2). Changes r0, r1.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_expect, %function
 cal_expect:
-	ldr	r1, =V_CAL_TYPE
-	ldr	r0, [r1]
 	ldr	r1, =OWN_CAL
-	cmp	r0, #11
-	ite	eq
-	ldreq	r0, [r1, #CAO_NO]	@ an open: its usable windows
-	ldrne	r0, [r1, #CAO_NW]	@ else the windows held for the agreeing three
+	ldr	r0, [r1, #CAO_NW]	@ the point's usable windows
 	cmp	r0, #2
 	it	hi
 	movhi	r0, #2
@@ -438,9 +436,9 @@ cal_same:
 
 @ ----------------------------------------------------------------------------
 @ cal_point - r0 = point: it becomes the point in progress. Frequency and level words
-@   (cal_settings), fn_08009f10 (the signal and a measurement restart, which meas.s sees as a
-@   change: its window starts again after the 26-ms settle), no window held (CAO_NW and CAO_NO
-@   0), the publish count, the generation and the ticks taken now, the step word, the progress
+@   (cal_settings), the range word forced (a short sweep 100 ohm, an open 100 kohm; the
+@   recorded range comes back at the end), fn_08009f10 (the signal and a measurement restart, which meas.s sees as a
+@   change: its window starts again after the 26-ms settle), no window taken (CAO_NW 0), the publish count, the generation and the ticks taken now, the step word, the progress
 @   text. Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -450,10 +448,21 @@ cal_point:
 	ldr	r4, =OWN_CAL
 	str	r0, [r4, #CAO_PT]
 	bl	cal_settings
+	ldr	r0, =V_CAL_TYPE
+	ldr	r0, [r0]
+	movs	r1, #RNG_100K
+	cmp	r0, #11
+	beq	.Lpt_rng		@ an open: 100 kohm
+	movs	r1, #RNG_100
+	cmp	r0, #0
+	bne	.Lpt_sig		@ a reference (factory mode): the range as it is
+.Lpt_rng:
+	ldr	r0, =V_BLOCK
+	str	r1, [r0, #VB_RANGE]	@ a short: 100 ohm
+.Lpt_sig:
 	bl	fn_08009f10
 	movs	r0, #0
 	str	r0, [r4, #CAO_NW]
-	str	r0, [r4, #CAO_NO]
 	ldr	r1, =OWN_FUNC
 	ldr	r0, [r1, #MF_PSEQ]
 	str	r0, [r4, #CAO_PSEQ]	@ windows published from now on belong to this point
@@ -473,18 +482,19 @@ cal_point:
 @ cal_window - r0 = publishes since the last pass (>= 1); the window is the published |Z|
 @   0x200050C4 and theta 0x200050CC. It is not used when more than one publish came (never with
 @   one own_measure call per pass; then one of them would be unseen) or cal_usable refuses it
-@   (the no-reading / overload set, a non-finite word).
-@   Open point (type 11): a window not used is skipped; a used one goes into CAO_OWIN (CAO_NO + 1)
-@   and the CA_NO_OPEN-th ends the point (cal_oend).
-@   Other types: a window not used drops the point's held windows (CAO_NW = 0); a used one is held
-@   (the oldest of 3 dropped first) and, with 3 held, judged (cal_judge): agreeing gives
-@   cal_accept of the median window, else the next window is waited for.
-@   Returns r0 = 1 when cal_accept ran, else 0. Changes r0..r3, r12, s0..s5.
+@   (the no-reading / overload set, a non-finite word): an open point (type 11) skips it, the other
+@   types start their windows again (CAO_NW 0).
+@   A used window gives the point's sample: short and reference points Z = |Z| e^(j theta); an
+@   open point its admittance Y = conj(D) / |D|^2, D = Zo - Zs, Zo = (|Z| + |t0|) e^(j theta), Zs
+@   and |t0| of the point's short entry (cal_zs; D = 0: skipped). cal_acc adds it; when the point
+@   has its windows, cal_pend gives its result.
+@   Returns r0 = 1 when cal_pend ran, else 0. Changes r0..r3, r12, s0..s15.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_window, %function
 cal_window:
 	push	{r4, r5, r6, r7, r8, lr}
+	vpush	{d8, d9}
 	ldr	r4, =OWN_CAL
 	mov	r7, r0			@ r7 = publishes since the last pass
 	ldr	r1, =V_Z
@@ -498,57 +508,159 @@ cal_window:
 	it	ne
 	movne	r0, #0			@ more than one publish: not used
 	ldr	r1, =V_CAL_TYPE
-	ldr	r1, [r1]
-	cmp	r1, #11
-	beq	.Lcw_open
-	cmp	r0, #0
-	beq	.Lcw_drop		@ a short / reference point starts its windows again
-	ldr	r0, [r4, #CAO_NW]
-	cmp	r0, #3
-	bne	.Lcw_put
-	add	r1, r4, #CAO_WIN	@ 3 held: the oldest out
-	ldrd	r2, r3, [r1, #8]
-	strd	r2, r3, [r1, #0]
-	ldrd	r2, r3, [r1, #16]
-	strd	r2, r3, [r1, #8]
-	movs	r0, #2
-.Lcw_put:
-	add	r1, r4, #CAO_WIN
-	add	r1, r1, r0, lsl #3
-	strd	r5, r6, [r1]
-	adds	r0, r0, #1
-	str	r0, [r4, #CAO_NW]
-	cmp	r0, #3
-	bne	.Lcw_no
-	bl	cal_judge		@ r0 = median slot, r1 = 1 agreeing
-	cmp	r1, #0
-	beq	.Lcw_no			@ not agreeing: wait for the next window
-	add	r2, r4, #CAO_WIN
-	add	r2, r2, r0, lsl #3
-	ldrd	r0, r1, [r2]		@ the median window
-	bl	cal_accept
-	movs	r0, #1
-	pop	{r4, r5, r6, r7, r8, pc}
-.Lcw_open:
-	cmp	r0, #0
+	ldr	r8, [r1]		@ r8 = type
+	cbnz	r0, .Lcw_use
+	cmp	r8, #11
 	beq	.Lcw_no			@ an open point skips it; its windows stay
-	ldr	r0, [r4, #CAO_NO]
-	add	r1, r4, #CAO_OWIN
-	add	r1, r1, r0, lsl #3
-	strd	r5, r6, [r1]
-	adds	r0, r0, #1
-	str	r0, [r4, #CAO_NO]
-	cmp	r0, #CA_NO_OPEN
-	blo	.Lcw_no
-	bl	cal_oend		@ CA_NO_OPEN usable windows: the point's result
+	str	r0, [r4, #CAO_NW]	@ a short / reference point starts its windows again
+	b	.Lcw_no
+.Lcw_use:
+	vmov	s0, r6
+	bl	meas_cis		@ s0 / s1 = cos / sin theta
+	vmov	s2, r5			@ |Z|
+	cmp	r8, #11
+	beq	.Lcw_open
+	vmul.f32	s0, s2, s0	@ Re Z
+	vmul.f32	s1, s2, s1	@ Im Z
+	b	.Lcw_add
+.Lcw_open:
+	vmov.f32	s16, s0
+	vmov.f32	s17, s1
+	vmov.f32	s18, s2
+	ldr	r0, [r4, #CAO_PT]
+	bl	cal_zs			@ s0 / s1 = Zs, s2 = |t0|
+	vadd.f32	s18, s18, s2	@ |Zo| = |Z| + |t0|
+	vmul.f32	s3, s18, s16
+	vsub.f32	s3, s3, s0	@ s3 = Re D
+	vmul.f32	s4, s18, s17
+	vsub.f32	s4, s4, s1	@ s4 = Im D
+	vmul.f32	s5, s3, s3
+	vmla.f32	s5, s4, s4	@ s5 = |D|^2
+	vcmp.f32	s5, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	.Lcw_no			@ Zo = Zs: no admittance, skipped
+	vdiv.f32	s0, s3, s5	@ Re Y
+	vdiv.f32	s1, s4, s5
+	vneg.f32	s1, s1		@ Im Y
+.Lcw_add:
+	bl	cal_acc			@ r0 = 1: the point has its windows
+	cbz	r0, .Lcw_ret
+	bl	cal_pend
 	movs	r0, #1
-	pop	{r4, r5, r6, r7, r8, pc}
-.Lcw_drop:
-	movs	r0, #0
-	str	r0, [r4, #CAO_NW]	@ the point's windows start again
+	b	.Lcw_ret
 .Lcw_no:
 	movs	r0, #0
+.Lcw_ret:
+	vpop	{d8, d9}
 	pop	{r4, r5, r6, r7, r8, pc}
+
+@ ----------------------------------------------------------------------------
+@ cal_acc - s0 / s1 = the sample (x, y) of a used window: added to the point's sums in CAO_WIN
+@   (the first sample x0 / y0 kept, then sums of the differences d = x - x0 and of d^2, so the
+@   spread is not lost in float32 when the mean is far larger than it), CAO_NW + 1. r0 = 1 when
+@   the point has its windows: CA_MAX of them (CA_QMAX in a quick calibration, CAO_QUICK); a reference point (types 1..10) CA_REFN; else
+@   from CA_MIN on, when the standard error of the mean is within the target: a short (type 0)
+@   both Re and Im within cal_tse (0.05 milliohm), an open (type 11) Im Y (the susceptance)
+@   within 2 pi f x 0.05 pF (cal_tc), i.e. its capacitance within 0.05 pF. With v = sum d^2 -
+@   (sum d)^2 / n, the test is v <= T^2 n (n - 1). Else r0 = 0. Changes r0..r3, s0..s9.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	cal_acc, %function
+cal_acc:
+	ldr	r3, =OWN_CAL
+	add	r2, r3, #CAO_WIN
+	ldr	r1, [r3, #CAO_NW]
+	cbnz	r1, .Lca_sum
+	vstr	s0, [r2]		@ the first sample: the reference x0 / y0
+	vstr	s1, [r2, #4]
+	movs	r0, #0
+	str	r0, [r2, #8]
+	str	r0, [r2, #12]
+	str	r0, [r2, #16]
+	str	r0, [r2, #20]
+.Lca_sum:
+	vldr	s2, [r2]
+	vsub.f32	s2, s0, s2	@ dx
+	vldr	s3, [r2, #4]
+	vsub.f32	s3, s1, s3	@ dy
+	vldr	s4, [r2, #8]
+	vadd.f32	s4, s4, s2
+	vstr	s4, [r2, #8]		@ sum dx
+	vldr	s5, [r2, #12]
+	vadd.f32	s5, s5, s3
+	vstr	s5, [r2, #12]		@ sum dy
+	vldr	s6, [r2, #16]
+	vmla.f32	s6, s2, s2
+	vstr	s6, [r2, #16]		@ sum dx^2
+	vldr	s7, [r2, #20]
+	vmla.f32	s7, s3, s3
+	vstr	s7, [r2, #20]		@ sum dy^2
+	adds	r1, r1, #1
+	str	r1, [r3, #CAO_NW]
+	ldr	r0, [r3, #CAO_QUICK]
+	cmp	r0, #0
+	ite	eq
+	moveq	r0, #CA_MAX
+	movne	r0, #CA_QMAX
+	cmp	r1, r0
+	bhs	.Lca_yes
+	ldr	r0, =V_CAL_TYPE
+	ldr	r0, [r0]
+	cmp	r0, #0
+	beq	.Lca_test
+	cmp	r0, #11
+	beq	.Lca_test
+	cmp	r1, #CA_REFN		@ a reference point: a fixed count
+	bhs	.Lca_yes
+	b	.Lca_not
+.Lca_test:
+	cmp	r1, #CA_MIN
+	blo	.Lca_not
+	vmov	s0, r1
+	vcvt.f32.u32	s0, s0		@ n
+	vdiv.f32	s8, s4, s0
+	vmls.f32	s6, s4, s8	@ s6 = vx = sum dx^2 - (sum dx)^2 / n
+	vdiv.f32	s8, s5, s0
+	vmls.f32	s7, s5, s8	@ s7 = vy
+	vmov.f32	s1, #1.0
+	vsub.f32	s1, s0, s1
+	vmul.f32	s9, s0, s1	@ s9 = n (n - 1)
+	cmp	r0, #11
+	beq	.Lca_open
+	ldr	r0, =cal_tse
+	vldr	s8, [r0]		@ T^2, ohm^2
+	b	.Lca_k
+.Lca_open:
+	movs	r0, #0
+	vmov	s6, r0			@ an open: G is not judged
+	ldr	r0, [r3, #CAO_PT]
+	movs	r1, #3
+	udiv	r0, r0, r1
+	ldr	r1, =cal_freqs
+	ldr	r0, [r1, r0, lsl #2]
+	vmov	s8, r0
+	vcvt.f32.u32	s8, s8		@ f
+	ldr	r0, =cal_tc
+	vldr	s1, [r0]
+	vmul.f32	s8, s8, s1	@ T = 2 pi f 0.05 pF
+	vmul.f32	s8, s8, s8	@ T^2
+.Lca_k:
+	vmul.f32	s8, s8, s9	@ T^2 n (n - 1)
+	vcmpe.f32	s6, s8
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Lca_not
+	vcmpe.f32	s7, s8
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Lca_not
+.Lca_yes:
+	movs	r0, #1
+	bx	lr
+.Lca_not:
+	movs	r0, #0
+	bx	lr
+
+	.ltorg
+
 
 @ ----------------------------------------------------------------------------
 @ cal_usable - r0 = |Z| bits, r1 = theta bits of a published window: r0 = 1 when it can be used,
@@ -578,37 +690,63 @@ cal_usable:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ cal_oend - the end of an open point (type 11; at its CA_NO_OPEN-th usable window or at its time
-@   limit): the point's result by cal_ores (the resolved mean open, or "not resolved" |Z| 1e10 and
-@   theta +400), then cal_accept (its open validity check, the next point or the store). Keeps
-@   r4..r11, s16..s31; changes r0..r3, r12, s0..s15 and what cal_accept's callees change.
+@ cal_pend - the end of a point (when it has its windows, or at its time limit): an open (type
+@   11) its result by cal_ores (the resolved mean open, or "not resolved" |Z| 1e10 and theta
+@   +400); a short or reference point the vector mean of its n = CAO_NW (>= CA_MIN) samples, Zbar
+@   = x0 + sum dx / n + j (y0 + sum dy / n), stored as |Zbar| and arg Zbar in degrees (meas_deg).
+@   Then cal_accept (the open validity check, the next point or the store). Keeps r4..r11,
+@   s16..s31; changes r0..r3, r12, s0..s15 and what cal_accept's callees change.
 @ ----------------------------------------------------------------------------
 	.thumb_func
-	.type	cal_oend, %function
-cal_oend:
+	.type	cal_pend, %function
+cal_pend:
 	push	{r4, lr}
+	ldr	r0, =V_CAL_TYPE
+	ldr	r0, [r0]
+	cmp	r0, #11
+	bne	.Lpe_z
 	bl	cal_ores		@ r0 / r1 = |Z| bits / theta bits of the point's result
+	b	.Lpe_acc
+.Lpe_z:
+	ldr	r1, =OWN_CAL
+	ldr	r0, [r1, #CAO_NW]
+	add	r1, r1, #CAO_WIN
+	vmov	s4, r0
+	vcvt.f32.u32	s4, s4		@ n
+	vldr	s0, [r1, #12]
+	vdiv.f32	s0, s0, s4
+	vldr	s2, [r1, #4]
+	vadd.f32	s0, s0, s2	@ s0 = Im Zbar
+	vldr	s1, [r1, #8]
+	vdiv.f32	s1, s1, s4
+	vldr	s2, [r1]
+	vadd.f32	s1, s1, s2	@ s1 = Re Zbar
+	vmul.f32	s2, s0, s0
+	vmla.f32	s2, s1, s1
+	vsqrt.f32	s2, s2
+	vmov	r4, s2			@ r4 = |Zbar| bits
+	bl	meas_deg		@ s0 = arg Zbar, degrees
+	vmov	r1, s0
+	mov	r0, r4
+.Lpe_acc:
 	bl	cal_accept
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ cal_ores - the result of an open point (revision 11) from its n = CAO_NO
-@   (0..CA_NO_OPEN) usable windows in CAO_OWIN (|Z| bits, theta bits as published on screen 3 with
-@   type 11: |Z| = |Zbar| - t0, theta = arg Zbar). The point's short entry (cal_entry): t0 and its
-@   phase theta0; Zs = |t0| e^(j theta0), or |t0| when theta0 is not a finite angle within +-180
-@   (meas_angok; meas_comp then uses no open at that point). Per window Zo_i = (|Z|_i + |t0|) e^(j
-@   theta_i), D_i = Zo_i - Zs, Y_i = conj(D_i) / |D_i|^2 (the window's slot is overwritten with Re /
-@   Im Y_i); Ybar = sum Y_i / n, S = sum |Y_i - Ybar|^2 (two passes). Resolved when n >= 2 and
-@   |Ybar|^2 > cal_rk[n - 2] x S, cal_rk[n - 2] = F(2, 2n - 2; 0.999) / (n (n - 1)): then r0 = |Zo|
+@ cal_ores - the result of an open point from the sums of its n = CAO_NW usable windows'
+@   admittances Y_i = conj(D_i) / |D_i|^2 (cal_window, cal_acc in CAO_WIN). The point's short entry
+@   (cal_zs): Zs = |t0| e^(j theta0), or |t0| when theta0 is not a finite angle within +-180
+@   (meas_angok; meas_comp then uses no open at that point). Ybar = y0 + sum d / n, S = sum |Y_i -
+@   Ybar|^2 = sum |d|^2 - |sum d|^2 / n. Resolved when n >= 2 and
+@   |Ybar|^2 > cal_rkn(n) x S, cal_rkn(n) = F(2, 2n - 2; 0.999) / (n (n - 1)): then r0 = |Zo|
 @   - |t0| and r1 = arg Zo in degrees (meas_deg), Zo = Zs + conj(Ybar) / |Ybar|^2, the form
 @   meas_comp reads back (Zo = (t11 + |t0|) e^(j theta11), Yo = 1 / (Zo - Zs) = Ybar), when
-@   |Zo| is below 1e5 (cal_accept then fails the sweep "open low", reason 3, as in revision 11) or
+@   |Zo| is below 1e5 (cal_accept then fails the sweep "open low", reason 3) or
 @   when the mean passes the gate of revision 14 (a lead stray): B = Im Ybar >= |G| (G = Re
 @   Ybar), B > 0 (arg Ybar from +45 to +135 degrees) and B <= 2 pi f 50 pF (cal_cmax x the
-@   point's frequency cal_freqs[point / 3]). Else, and when some D_i is 0 or |Zo| - |t0| is not
+@   point's frequency cal_freqs[point / 3]). Else, and when |Zo| - |t0| is not
 @   finite (a NaN fails the compares as well): "not resolved", r0 = 1e10 (F_1E10) and r1 = +400
-@   (F_P400). CAO_OWIN is read by nothing after it. Keeps r4..r11, s16..s31; changes r0..r3, r12,
-@   s0..s15.
+@   (F_P400). Keeps r4..r11, s16..s31; changes r0..r3, r12, s0..s15.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_ores, %function
@@ -616,8 +754,7 @@ cal_ores:
 	push	{r4, r5, r6, r7, r8, lr}
 	vpush	{d8, d9, d10, d11}
 	ldr	r7, =OWN_CAL
-	add	r4, r7, #CAO_OWIN	@ r4 = the windows
-	ldr	r5, [r7, #CAO_NO]	@ r5 = n
+	ldr	r5, [r7, #CAO_NW]	@ r5 = n
 	cmp	r5, #2
 	blo	.Lor_none		@ fewer than 2 windows: no scatter to judge the mean by
 	ldr	r0, [r7, #CAO_PT]
@@ -625,60 +762,29 @@ cal_ores:
 	vmov.f32	s16, s0		@ s16 = Re Zs
 	vmov.f32	s17, s1		@ s17 = Im Zs
 	vmov.f32	s21, s2		@ s21 = |t0|
-	movs	r0, #0
-	vmov	s18, r0			@ s18 = sum Re Y_i
-	vmov	s19, r0			@ s19 = sum Im Y_i
-	movs	r6, #0			@ r6 = i
-.Lor_y:
-	add	r0, r4, r6, lsl #3
-	vldr	s0, [r0, #4]		@ theta_i
-	bl	meas_cis		@ s0 / s1 = cos / sin theta_i
-	add	r0, r4, r6, lsl #3
-	vldr	s2, [r0]		@ |Z|_i
-	vadd.f32	s2, s2, s21	@ |Zo_i| = |Z|_i + |t0|
-	vmul.f32	s3, s2, s0
-	vsub.f32	s3, s3, s16	@ s3 = Re D_i
-	vmul.f32	s4, s2, s1
-	vsub.f32	s4, s4, s17	@ s4 = Im D_i
-	vmul.f32	s5, s3, s3
-	vmla.f32	s5, s4, s4	@ s5 = |D_i|^2
-	vcmp.f32	s5, #0
-	vmrs	APSR_nzcv, fpscr
-	beq	.Lor_none		@ Zo_i = Zs: no admittance
-	vdiv.f32	s3, s3, s5	@ Re Y_i
-	vdiv.f32	s4, s4, s5
-	vneg.f32	s4, s4		@ Im Y_i
-	vstr	s3, [r0]		@ the slot now holds Y_i
-	vstr	s4, [r0, #4]
-	vadd.f32	s18, s18, s3
-	vadd.f32	s19, s19, s4
-	adds	r6, r6, #1
-	cmp	r6, r5
-	blo	.Lor_y
+	add	r4, r7, #CAO_WIN
 	vmov	s22, r5
 	vcvt.f32.u32	s22, s22	@ s22 = n
-	vdiv.f32	s18, s18, s22	@ s18 = Re Ybar
-	vdiv.f32	s19, s19, s22	@ s19 = Im Ybar
-	movs	r0, #0
-	vmov	s20, r0			@ s20 = S
-	movs	r6, #0
-.Lor_dev:
-	add	r0, r4, r6, lsl #3
-	vldr	s0, [r0]
-	vldr	s1, [r0, #4]
-	vsub.f32	s0, s0, s18
-	vsub.f32	s1, s1, s19
-	vmla.f32	s20, s0, s0
-	vmla.f32	s20, s1, s1	@ S += |Y_i - Ybar|^2
-	adds	r6, r6, #1
-	cmp	r6, r5
-	blo	.Lor_dev
+	vldr	s0, [r4, #8]
+	vdiv.f32	s2, s0, s22
+	vldr	s1, [r4]
+	vadd.f32	s18, s1, s2	@ s18 = Re Ybar
+	vldr	s3, [r4, #16]
+	vmls.f32	s3, s0, s2	@ sum dx^2 - (sum dx)^2 / n
+	vldr	s0, [r4, #12]
+	vdiv.f32	s2, s0, s22
+	vldr	s1, [r4, #4]
+	vadd.f32	s19, s1, s2	@ s19 = Im Ybar
+	vldr	s4, [r4, #20]
+	vmls.f32	s4, s0, s2
+	vadd.f32	s20, s3, s4	@ s20 = S
 	vmul.f32	s0, s18, s18
 	vmla.f32	s0, s19, s19	@ s0 = |Ybar|^2
-	ldr	r0, =cal_rk
-	subs	r1, r5, #2
-	add	r0, r0, r1, lsl #2
-	vldr	s1, [r0]		@ F(2, 2n - 2; 0.999) / (n (n - 1))
+	vmov	r6, s0			@ |Ybar|^2 kept over the call
+	mov	r0, r5
+	bl	cal_rkn			@ s0 = F(2, 2n - 2; 0.999) / (n (n - 1))
+	vmov.f32	s1, s0
+	vmov	s0, r6
 	vmul.f32	s1, s1, s20
 	vcmpe.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
@@ -690,11 +796,6 @@ cal_ores:
 	vmul.f32	s4, s2, s2
 	vmla.f32	s4, s3, s3
 	vsqrt.f32	s23, s4		@ |Zo|
-	ldr	r0, =F_1E5
-	vmov	s4, r0
-	vcmpe.f32	s23, s4
-	vmrs	APSR_nzcv, fpscr
-	blt	.Lor_keep		@ below 1e5: cal_accept fails the sweep (open low)
 	vabs.f32	s4, s18		@ the gate (revision 14): a lead stray; s4 = |G|
 	vcmpe.f32	s19, s4
 	vmrs	APSR_nzcv, fpscr
@@ -710,11 +811,11 @@ cal_ores:
 	vmov	s4, r0
 	vcvt.f32.u32	s4, s4		@ f
 	ldr	r0, =cal_cmax
-	vldr	s5, [r0]		@ 2 pi 50 pF
-	vmul.f32	s4, s4, s5	@ the susceptance of 50 pF at f
+	vldr	s5, [r0]		@ 2 pi 200 pF
+	vmul.f32	s4, s4, s5	@ the susceptance of 200 pF at f
 	vcmpe.f32	s19, s4
 	vmrs	APSR_nzcv, fpscr
-	bgt	.Lor_none		@ C above 50 pF: no lead stray
+	bgt	.Lor_none		@ C above 200 pF: no lead stray
 .Lor_keep:
 	vsub.f32	s23, s23, s21	@ s23 = |Zo| - |t0|, the entry's form
 	vmov	r0, s23
@@ -880,75 +981,121 @@ cal_ofill:
 	pop	{r4, r5, r6, r7, r8, pc}
 
 @ ----------------------------------------------------------------------------
-@ cal_judge - the 3 held windows (CAO_WIN; |Z| finite): r0 = slot 0..2 of the median |Z| (signed
-@   compare), r1 = 1 when every |Zi| <= 2 |Zm| and 2 |Zi| >= |Zm|, else 0. Changes r0..r3,
-@   s0..s5.
+@ cal_rkn - r0 = n (2..CA_MAX): s0 = (1000^(1 / (n - 1)) - 1) / n, the F-test limit of cal_ores;
+@   n <= 9 from cal_rk, else e^x - 1 for x = ln 1000 / (n - 1) <= 0.768 by its series to x^7 / 7!
+@   (Horner; the next term is below 2e-6 of the sum). Changes r0, r1, s0..s3.
 @ ----------------------------------------------------------------------------
 	.thumb_func
-	.type	cal_judge, %function
-cal_judge:
-	ldr	r3, =OWN_CAL + CAO_WIN
-	vldr	s0, [r3, #0]
-	vldr	s1, [r3, #8]
-	vldr	s2, [r3, #16]
-	vcmpe.f32	s0, s1
-	vmrs	APSR_nzcv, fpscr
-	bgt	.Ljg_gt
-	vcmpe.f32	s1, s2		@ z0 <= z1
-	vmrs	APSR_nzcv, fpscr
-	ble	.Ljg_m1			@ z0 <= z1 <= z2
-	vcmpe.f32	s0, s2
-	vmrs	APSR_nzcv, fpscr
-	ble	.Ljg_m2			@ z0 <= z2 < z1
-	b	.Ljg_m0			@ z2 < z0 <= z1
-.Ljg_gt:
-	vcmpe.f32	s0, s2		@ z1 < z0
-	vmrs	APSR_nzcv, fpscr
-	ble	.Ljg_m0			@ z1 < z0 <= z2
-	vcmpe.f32	s1, s2
-	vmrs	APSR_nzcv, fpscr
-	ble	.Ljg_m2			@ z1 <= z2 < z0
-.Ljg_m1:
-	movs	r0, #1			@ z2 < z1 < z0, or z0 <= z1 <= z2
-	b	.Ljg_have
-.Ljg_m0:
-	movs	r0, #0
-	b	.Ljg_have
-.Ljg_m2:
-	movs	r0, #2
-.Ljg_have:
-	add	r2, r3, r0, lsl #3
-	vldr	s3, [r2]
-	vabs.f32	s3, s3		@ s3 = |Zm|
-	vadd.f32	s4, s3, s3	@ s4 = 2 |Zm|
-	vabs.f32	s0, s0
-	vabs.f32	s1, s1
-	vabs.f32	s2, s2
-	movs	r1, #0
-	vcmpe.f32	s0, s4
-	vmrs	APSR_nzcv, fpscr
-	bgt	.Ljg_ret
-	vcmpe.f32	s1, s4
-	vmrs	APSR_nzcv, fpscr
-	bgt	.Ljg_ret
-	vcmpe.f32	s2, s4
-	vmrs	APSR_nzcv, fpscr
-	bgt	.Ljg_ret
-	vadd.f32	s5, s0, s0
-	vcmpe.f32	s5, s3
-	vmrs	APSR_nzcv, fpscr
-	blt	.Ljg_ret
-	vadd.f32	s5, s1, s1
-	vcmpe.f32	s5, s3
-	vmrs	APSR_nzcv, fpscr
-	blt	.Ljg_ret
-	vadd.f32	s5, s2, s2
-	vcmpe.f32	s5, s3
-	vmrs	APSR_nzcv, fpscr
-	blt	.Ljg_ret
-	movs	r1, #1
-.Ljg_ret:
+	.type	cal_rkn, %function
+cal_rkn:
+	cmp	r0, #9
+	bhi	.Lrk_series
+	ldr	r1, =cal_rk - 8
+	add	r1, r1, r0, lsl #2
+	vldr	s0, [r1]
 	bx	lr
+.Lrk_series:
+	vmov	s2, r0
+	vcvt.f32.u32	s2, s2		@ n
+	vmov.f32	s1, #1.0
+	vsub.f32	s3, s2, s1	@ n - 1
+	ldr	r1, =cal_ln1k
+	vldr	s0, [r1]
+	vdiv.f32	s3, s0, s3	@ s3 = x
+	vmov.f32	s0, s1		@ s0 = 1 (the innermost factor)
+	movs	r1, #7
+.Lrk_h:
+	vmov	s1, r1
+	vcvt.f32.u32	s1, s1
+	vdiv.f32	s1, s3, s1	@ x / k
+	vmov.f32	s2, #1.0
+	vmla.f32	s2, s1, s0	@ 1 + (x / k) acc
+	vmov.f32	s0, s2
+	subs	r1, r1, #1
+	cmp	r1, #1
+	bhi	.Lrk_h
+	vmul.f32	s0, s0, s3	@ e^x - 1 = x (1 + x/2 (1 + x/3 (...)))
+	vmov	s1, r0
+	vcvt.f32.u32	s1, s1
+	vdiv.f32	s0, s0, s1	@ / n
+	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ own_cal_key - in place of ldr.w r2, [r1, #0xb64] in fn_0800f5e8's calibration item (ui_44.s
+@   0x0800F6F0): r2 = the type word 0x200050E0 ([r1 + 0xb64]); r0 = the key. Up (2) or down (0x20)
+@   while no sweep runs (cal_busy 0) flips CAO_QUICK and gives r0 = 0 (no vendor branch then: the
+@   dialog is redrawn by fn_0800e6c8, own_cal_mtitle shows the mode). Ends with cmp r0, #4 (the
+@   flags of the vendor's beq after the site). Keeps r1, r3..r11.
+@ ----------------------------------------------------------------------------
+	.global	own_cal_key
+	.thumb_func
+	.type	own_cal_key, %function
+own_cal_key:
+	ldr	r2, [r1, #0xb64]
+	cmp	r0, #2
+	beq	.Lck_flip
+	cmp	r0, #0x20
+	bne	.Lck_out
+.Lck_flip:
+	push	{r1, r2, r3, lr}
+	bl	cal_busy
+	cbnz	r0, .Lck_busy
+	ldr	r1, =OWN_CAL
+	ldr	r0, [r1, #CAO_QUICK]
+	eor	r0, r0, #1
+	str	r0, [r1, #CAO_QUICK]
+.Lck_busy:
+	movs	r0, #0			@ busy too: the key does nothing
+	pop	{r1, r2, r3, lr}
+.Lck_out:
+	cmp	r0, #4
+	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ own_cal_mtitle - in place of ldr.w r1, [r1, r0, lsl #2] (the dialog title 0x20000034[lang], ui_43.s
+@   0x0800F16E) in fn_0800e6c8 mode 5: r1 = "Full" or "Quick" by CAO_QUICK. Changes r1.
+@ ----------------------------------------------------------------------------
+@ own_dlg_sfx - in place of the suffix choice at 0x08009A22 (app_01.s fn_08009974, OK on items
+@   0 / 5 / 6: the dialog title "%s%s"); r1 = the menu item, r4 = 0x2000115C. Returns r3 =
+@   "(FACT)" (0x08009B08) in factory mode (word 0x200011C0 = 2), else for item 5 r2 = "Calibrate"
+@   and r3 = " Kelvin clips" / " probes" (V_PROBES 1: the set the sweep writes, v1.02.1), else ""
+@   (0x08009AFC). Changes r0, r2 (item 5), r3, flags.
+	.global	own_dlg_sfx
+	.thumb_func
+	.type	own_dlg_sfx, %function
+own_dlg_sfx:
+	ldr	r0, [r4, #0x64]
+	cmp	r0, #2
+	beq	.Lds_fact
+	ldr	r3, =0x08009AFC
+	cmp	r1, #5
+	it	ne
+	bxne	lr
+	ldr	r2, =txt_calib
+	ldr	r0, =V_PROBES
+	ldr	r0, [r0]
+	cmp	r0, #1
+	ite	eq
+	ldreq	r3, =txt_pointy
+	ldrne	r3, =txt_kelvin
+	bx	lr
+.Lds_fact:
+	ldr	r3, =0x08009B08
+	bx	lr
+
+	.global	own_cal_mtitle
+	.thumb_func
+	.type	own_cal_mtitle, %function
+own_cal_mtitle:
+	ldr	r1, =OWN_CAL
+	ldr	r1, [r1, #CAO_QUICK]
+	cmp	r1, #0
+	ite	eq
+	ldreq	r1, =txt_full
+	ldrne	r1, =txt_quick
+	bx	lr
+
+	.ltorg
 
 @ ----------------------------------------------------------------------------
 @ cal_accept - r0 = |Z| bits, r1 = theta bits: the result of the point in progress. An open
@@ -964,24 +1111,6 @@ cal_accept:
 	ldr	r4, =OWN_CAL
 	mov	r5, r0
 	mov	r6, r1
-	ldr	r0, =V_CAL_TYPE
-	ldr	r0, [r0]
-	cmp	r0, #11
-	bne	.Lac_keep
-	ldr	r0, [r4, #CAO_PT]
-	bl	cal_entry		@ r0 = the point's type-0 (short) entry
-	vldr	s0, [r0]
-	vmov	s1, r5
-	vadd.f32	s0, s0, s1	@ |Zo| = |Z| (published minus the short) + the short
-	ldr	r0, =F_1E5
-	vmov	s1, r0
-	vcmpe.f32	s0, s1
-	vmrs	APSR_nzcv, fpscr
-	bge	.Lac_keep
-	movs	r0, #CAL_R_OPEN
-	bl	cal_fail		@ an open below 100 kohm
-	pop	{r4, r5, r6, pc}
-.Lac_keep:
 	ldr	r0, [r4, #CAO_PT]
 	add	r1, r4, #CAO_RES
 	add	r1, r1, r0, lsl #3
@@ -1254,6 +1383,8 @@ cal_text_point:
 	ldr	r3, [r1, r3, lsl #2]
 	ldr	r1, =txt_point
 	bl	fn_080228d0
+	ldr	r0, [r4, #CAO_PT]	@ the bar: the points done
+	bl	cal_bar
 .Ltp_ret:
 	pop	{r4, pc}
 
@@ -1280,9 +1411,13 @@ cal_text_fail:
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ cal_text_status - the vendor's status text of the finish: font F2 (d_0802f0d8, the dialog's
-@   own) and fn_080228d0(word 0x20005960, word 0x200000FC[4 language + status 0x200050EC]) as
-@   fn_0800bcd8 ends. Nothing when the object word is 0. Changes r0..r3, r12.
+@ cal_text_status - the status text when no point runs (v1.02.1): font F2 (d_0802f0d8) and
+@   "Short saved" / "Open saved" (type 0x200050E0) after a finish (status 0x200050EC = 2, the
+@   bar full), else "Ready" (the bar empty). Nothing when the object word is 0. Changes r0..r3, r12.
+@ own_cal_stxt - the status text of the state now, for own_cal_show (keys.s): status 1
+@   cal_text_point, 3 cal_text_fail, else cal_text_status. Changes r0..r3, r12.
+@ cal_bar - r0 = points done (0..15): the screen's bar fill (OWN_PCF PC_BAR) 296 * r0 / 15 wide
+@   (at least 1). Nothing when the status object word is 0 or there is no bar. Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_text_status, %function
@@ -1295,17 +1430,64 @@ cal_text_status:
 	ldr	r1, =d_0802f0d8
 	movs	r2, #0
 	bl	fn_080266ac		@ the font back to F2
-	ldr	r1, =V_LANGUAGE
-	ldr	r1, [r1]
 	ldr	r2, =V_CAL_STATUS
 	ldr	r2, [r2]
-	add	r2, r2, r1, lsl #2
-	ldr	r1, =V_STAT_NAMES
-	ldr	r1, [r1, r2, lsl #2]
+	cmp	r2, #2
+	ite	eq
+	moveq	r0, #15
+	movne	r0, #0
+	bl	cal_bar
+	ldr	r2, =V_CAL_STATUS
+	ldr	r2, [r2]
+	ldr	r1, =txt_ready
+	cmp	r2, #2
+	bne	.Lts_put
+	ldr	r1, =txt_sshort
+	ldr	r3, =V_CAL_TYPE
+	ldr	r3, [r3]
+	cmp	r3, #0
+	it	ne
+	ldrne	r1, =txt_sopen
+.Lts_put:
 	ldr	r0, [r4]
 	bl	fn_080228d0
 .Lts_ret:
 	pop	{r4, pc}
+
+	.global	own_cal_stxt
+	.thumb_func
+	.type	own_cal_stxt, %function
+own_cal_stxt:
+	ldr	r0, =V_CAL_STATUS
+	ldr	r0, [r0]
+	cmp	r0, #1
+	beq	cal_text_point
+	cmp	r0, #3
+	beq	cal_text_fail
+	b	cal_text_status
+
+	.thumb_func
+	.type	cal_bar, %function
+cal_bar:
+	ldr	r1, =V_STAT_TXT
+	ldr	r1, [r1]
+	cbz	r1, .Lcb_ret
+	ldr	r1, =OWN_PCF
+	ldr	r3, [r1, #PC_BAR]
+	cbz	r3, .Lcb_ret
+	movw	r1, #296
+	mul	r1, r0, r1
+	movs	r2, #15
+	udiv	r1, r1, r2
+	cmp	r1, #1
+	it	lo
+	movlo	r1, #1
+	mov	r0, r3
+	movs	r2, #6
+	movs	r3, #0
+	b.w	fn_080263a8
+.Lcb_ret:
+	bx	lr
 
 @ ----------------------------------------------------------------------------
 @ cal_font_f1 - r0 = the status text object (word 0x20005960); when it is not 0 its font is set
@@ -1341,23 +1523,31 @@ cal_freqs:
 @ literals of fn_0800bd5c)
 cal_levels:
 	.word	0x3DCCCCCD, 0x3E99999A, 0x3F19999A
-@ cal_rk - the limits of cal_ores for n = 2..7 windows: x / (n (n - 1)), x the 0.999 quantile of
-@   F(2, m), m = 2n - 2, x = (m / 2) (1e-3^(-2 / m) - 1) (P(F(2, m) > x) = (1 + 2x / m)^(-m / 2)):
-@   x = 999, 61.24555, 27, 18.49365, 14.90536, 12.97367 (revision 11)
-	.if	CA_NO_OPEN != 7
-	.error	"cal.s: cal_rk holds the limits of n = 2..7"
-	.endif
+@ cal_rk - the limits of cal_ores for n = 2..9 windows (cal_rkn computes the rest): x / (n (n - 1)),
+@   x the 0.999 quantile of F(2, m), m = 2n - 2, x = (m / 2) (1e-3^(-2 / m) - 1) (P(F(2, m) > x) =
+@   (1 + 2x / m)^(-m / 2)), so x / (n (n - 1)) = (1000^(1 / (n - 1)) - 1) / n
 cal_rk:
 	.word	0x43F9C000		@ n = 2: 499.5
 	.word	0x4123524C		@ n = 3: 10.207592
 	.word	0x40100000		@ n = 4: 2.25
-	.word	0x3F6CB801		@ n = 5: 0.92468268
+	.word	0x3F6CB801		@ n = 5: 0.92468265
 	.word	0x3EFE6281		@ n = 6: 0.49684528
 	.word	0x3E9E27B9		@ n = 7: 0.30889681
-@ cal_cmax - the gate's bound of cal_ores (revision 14, the owner's 50 pF): 2 pi x 50e-12 =
-@   3.1415925e-10 (float 0x2FACB5FC); B <= f cal_cmax is C = B / (2 pi f) <= 50 pF
+	.word	0x3E576293		@ n = 8: 0.21033697
+	.word	0x3E1C0828		@ n = 9: 0.15237486
+@ cal_ln1k - ln 1000, the exponent of cal_rkn
+cal_ln1k:
+	.word	0x40DD0C55
+@ cal_tse - the target of a short point (cal_acc): (0.05 milliohm)^2 = 2.5e-9 ohm^2
+cal_tse:
+	.word	0x312BCC77
+@ cal_tc - the target of an open point (cal_acc): 2 pi x 0.05e-12 F; T = f cal_tc
+cal_tc:
+	.word	0x2AB0DB1F
+@ cal_cmax - the gate's bound of cal_ores (the owner's 200 pF, for probe leads; was 50 pF): 2 pi x
+@   200e-12; B <= f cal_cmax is C = B / (2 pi f) <= 200 pF
 cal_cmax:
-	.word	0x2FACB5FC
+	.word	0x30ACB5FC
 @ cal_fsrc - the sources of cal_ofill by level index 0 / 1 / 2 (points: 6..8 1 kHz, 9..11 10 kHz):
 @   the same level at 1 kHz, the same level at 10 kHz, the other 1 kHz levels ascending
 cal_fsrc:
@@ -1395,5 +1585,13 @@ why_check:	.asciz	"check"
 why_spread:	.asciz	"spread"
 why_abort:	.asciz	"aborted"
 @ the format strings of fn_080228d0 (r2 = n, r3 = the second line)
+txt_full:	.asciz	"Full"
+txt_quick:	.asciz	"Quick"
+txt_kelvin:	.asciz	" Kelvin clips"
+txt_pointy:	.asciz	" probes"
+txt_calib:	.asciz	"Calibrate"
+txt_ready:	.asciz	"Ready"
+txt_sshort:	.asciz	"Short saved"
+txt_sopen:	.asciz	"Open saved"
 txt_point:	.asciz	"%d/15\n%s"
 txt_fail:	.asciz	"Fail %d/15\n%s"

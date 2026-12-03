@@ -79,7 +79,7 @@ T_SAVE = 4.0                    # one save: up to 1.5 s inside one main-loop pas
 T_DIRECT = 4.0                  # a direct change (capability bit 21): at most 2000 ms in the meter
 TIMEOUT = {
     C['SCREEN']: 23.0, C['LCR_SET']: 23.0, C['HOLD']: 23.0, C['SETTINGS_SET']: 23.0,
-    C['COMPARE_SET']: 63.0, C['CALIBRATE']: 366.0,
+    C['COMPARE_SET']: 63.0, C['CALIBRATE']: 3816.0,
     C['BOOT_BEGIN']: 13.0, C['BOOT_INSTALL']: 4.0,
     C['SETTINGS_SAVE']: T_SAVE, C['RESTORE_DEFAULTS']: T_SAVE, C['SETTINGS_RESTORE_B']: T_SAVE,
     C['SETTINGS_ACCEPT_A']: T_SAVE, C['SETTINGS_ACCEPT_B']: T_SAVE,
@@ -90,7 +90,7 @@ TIMEOUT = {
 # without the bit runs them as key jobs with the times of TIMEOUT.
 CAP_DIRECT = 21
 DIRECT = (C['SCREEN'], C['LCR_SET'], C['HOLD'], C['SETTINGS_SET'], C['COMPARE_SET'])
-# Capability bit 25: the calibration sweep of firmware/own/cal.s (limit 360 s, so 366 s); a firmware
+# Capability bit 25: the calibration sweep of firmware/own/cal.s (limit 3810 s, so 3816 s); a firmware
 # without it runs the vendor's 45-s sweep (limit 120 s, so 126 s).
 CAP_CAL3 = 25
 T_CAL_OLD = 126.0

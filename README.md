@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.02.**
+**Current version: 1.02.1.**
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -37,6 +37,7 @@ Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNI
 - **[MEASURING and settle beep](#measuring-and-settle-beep):** see, or hear, when a reading is ready.
 - **[Custom frequency](#custom-frequency):** measure at any frequency from 20 Hz to 200 kHz.
 - **[Display](#display):** `----` and `SHORT` instead of `0L`, and a few smaller changes.
+- **[Calibration](#calibration):** separate calibrations for Kelvin clips and pointy probes; Full or Quick; each point averages until it is steady.
 - **[New look and key help](#new-look-and-key-help):** redrawn screens, and a help page for every key.
 
 ## One big reading
@@ -304,7 +305,8 @@ ones. A new alarm setting can beep for every part, good or bad.
 <details>
 <summary>More detail</summary>
 
-**Hold HOLD** to open the checker (or Settings → Sorting → long OK); hold it again to go back.
+**Hold HOLD** to open the checker (or Settings → Sorting → long OK); hold it again to go back. In the checker,
+**press HOLD** to open the Sorting screen (the alarm, below) and press it again to come back.
 
 - **TYPE** (the RANGE key here): ELCO → TANTAL → CERAMIC → FILM → RES → IND. It sets everything: the
   function, frequency, level, offset and tolerance (ELCO ±20 %, TANTAL ±10 %, CERAMIC ±10 %, FILM ±5 %,
@@ -320,7 +322,7 @@ ones. A new alarm setting can beep for every part, good or bad.
 
 **The alarm (Settings → Sorting)**
 
-Settings → **Sorting** has three rows: **Warn**, **Beep** and **LED**. Warn picks when the checker alarms:
+Settings → page 2 → **Sorting** (or HOLD in the checker) has three rows: **Warn**, **Beep** and **LED**. Warn picks when the checker alarms:
 
 - **BAD**: only for a part outside the tolerance,
 - **OK**: only for a part inside it,
@@ -410,6 +412,49 @@ Long-press **FREQ** to set a custom frequency from 20 Hz to 200 kHz.
   running average settles on its own.
 - **Orange digits** mean the reading is outside the manual's accuracy table for that range and frequency.
 
+## Calibration
+
+Settings → **Cal. Kelvin clips** or **Cal. probes** runs a short or an open calibration over all 15 points (100 Hz, 120 Hz, 1 kHz,
+10 kHz and 100 kHz, each at 0.1, 0.3 and 0.6 V). Calibrate with the leads you measure with, laid out the way
+you use them, and don't touch them while it runs.
+
+- **Short:** clip both Kelvin clips onto a short piece of thick bare wire, side by side where a part's leads
+  would go.
+- **Open:** the clips apart, not touching anything.
+
+**Two calibrations: Kelvin clips and pointy probes.** Each kind of lead keeps its own short and open
+calibration. Settings page 1 has an entry for each: **Cal. Kelvin clips** and **Cal. probes**. Calibrating
+also makes those leads the ones in use. **Probes** (Kelvin / Pointy), the first row of Settings, switches leads
+without calibrating: it asks first ("Use pointy probes? Make sure the pointy probes are attached."), then
+switches to that calibration at once. The pointy set starts empty (no correction) until you calibrate it.
+
+<p align="center">
+  <img src=".github/assets/fork/20-calibrate-probes.png" alt="The calibration screen for the pointy probes" width="260">
+  <img src=".github/assets/fork/20b-probes-question.png" alt="Switching Probes asks first" width="260">
+</p>
+
+**The calibration screen** says which leads to attach, shows the step (Short / Open, ◀ / ▶), the mode (Full /
+Quick, ▲ / ▼), what the step needs, the live value, the point being measured with a progress bar, and
+"Short saved" / "Open saved" at the end. OK starts. Cal. Kelvin clips starts in Full, Cal. probes in Quick.
+
+| | Full (best for Kelvin clips) | Quick (best for probe leads) |
+|---|---|---|
+| Readings per point | 5 to 180 | 5 to 7 |
+| Time, short or open | about 8 to 9 minutes | about 2 minutes |
+| Noisiest points (0.1 V at 100 / 120 Hz) | about ±0.07 mΩ | about ±0.35 mΩ |
+
+**How a point is measured.** Each point keeps averaging one-second readings until its value is steady: the
+short until R and X are both within ±0.05 mΩ, the open until the stray capacitance is within ±0.05 pF, or until
+the mode's limit. Most points are done in 5 or 6 seconds in either mode; only the noisy ones at 0.1 V and low
+frequency use the extra time of Full. The range is fixed while it runs (100 Ω for the short, 100 kΩ for the
+open), and your settings come back afterwards.
+
+**Probe leads.** The open calibration also works with the pointy + / − probes, which pick up much more
+capacitance than Kelvin clips. An open point that looks like lead capacitance (up to 200 pF) is stored and
+removed from every reading. A point that doesn't (a part left on the clips, a touching lead) is marked unused,
+and that point uses the short calibration only; the calibration never fails for it. At 100 Hz and 120 Hz an
+unused open point takes the capacitance measured at 1 kHz instead.
+
 ## New look and key help
 
 Redrawn screens, fonts and colors; none of FNIRSI's artwork is used. Settings → **Keys** shows what every key
@@ -432,14 +477,15 @@ does.
 | **OFFSET** | next DC offset | checker: clear the counters |
 | **RANGE** | next part type | health check: open its window |
 | **SPEED** | SLOW → AVG → FAST | series / parallel / auto |
-| **HOLD** | hold the reading | checker |
+| **HOLD** | hold the reading; in the checker: Sorting screen | checker |
 | **OK** | open / set | settings |
 | **▲ ▼** | change a value, move in a menu | - |
 | **◀ ▶** | next field, next health-check page | - |
 | **⏻** | - | power off |
 
-Settings page 1: Sorting, Brightness, Volume, Off Time, Calibration. Page 2: **Keys**, **Settle beep**,
-System. ▶ opens an item like OK. Restore defaults asks before it resets (CANCEL / YES). Measurement settings
+Settings page 1: **Probes** (Kelvin / Pointy: [which calibration is used](#calibration)), **Cal. Kelvin
+clips**, **Cal. probes**, Brightness, Volume. Page 2: Off Time, Sorting, **Settle beep**, **Keys**, System.
+Settings opens on Probes. ▶ opens an item like OK. Restore defaults asks before it resets (CANCEL / YES). Measurement settings
 are saved at a normal power-off, as before; the custom frequency isn't saved.
 
 <p align="center">
@@ -453,6 +499,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
+- **1.02.1** (2026-12-03): Calibration: separate calibrations for Kelvin clips and pointy probes (Cal. Kelvin clips / Cal. probes; Settings → Probes asks before switching) on a new full calibration screen; Full or Quick (▲ / ▼); each point averages until it is steady (at most 180 readings in Full, 7 in Quick) instead of taking 3 (short) or 7 (open), on a fixed range; the open calibration no longer fails with probe leads (lead capacitance up to 200 pF is used). The splash screen's small text lines use the menu font. Settings: Probes and the two calibrations first, Sorting moves to page 2; HOLD in the checker opens and closes the Sorting screen. From now on versions go 1.02.1, 1.02.2, ...
 - **1.02** (2026-12-03): Health check, TANTAL: loss limits raised a little (0.10 up to 68 µF, 0.15 up to 220 µF), so no tantalum within its datasheet is called BAD. AVG: the display no longer holds the last digit, so the running average settles on its own.
 - **1.01** (2026-12-03): Health check, ELCO: choose Standard or Low ESR. Standard (the default) judges ESR against typical values for ordinary electrolytics (Peak Atlas table), so a good ordinary part is no longer called BAD.
 - **1.00** (2026-12-03): first release.
@@ -511,7 +558,7 @@ cannot break, and full control over USB.
 | **60 Hz** | A test frequency next to 100 Hz, 120 Hz, 1 kHz, 10 kHz and 100 kHz |
 | **Honest readings** | OL outside the manual's measurement range, amber digits outside its accuracy table, no impossible negative values |
 | **AUTO** | R / C / L and series / parallel chosen with hysteresis, so the display does not flip back and forth |
-| **Calibration** | New open / short sweep with complex compensation, plus a separate gain calibration area |
+| **Calibration** | New open / short sweep with complex compensation, adaptive averaging per point, plus a separate gain calibration area |
 | **Compare mode** | HI / IN / LO judged once per part, asymmetric and IEC-letter tolerances, a secondary limit, counters |
 | **Settings** | Kept in two copies, so a power cut during a save never loses them or the calibration |
 | **Updates** | Copy a `.uf2` file to the meter's USB drive; an interrupted update leaves the meter in update mode |
