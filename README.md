@@ -82,11 +82,11 @@ In **C**, the **RANGE** key picks the kind of capacitor: electrolytic (ELCO), ta
 meter then sets the right test frequency, level and DC offset for it. Ceramic and film even pick their
 frequency from the value they measure.
 
-In **L**, RANGE picks an inductance band, from µH to H, each with its own test frequency. On AUTO, the meter
-finds the band by itself.
+In **L**, RANGE picks an inductance band (µH to H, each with its own test frequency). Leave RANGE on AUTO
+and the meter finds the band by itself.
 
-In **R** and **Z**, RANGE picks the resistor range as before. On AUTO, the meter locks onto the right range
-once the reading settles, so the value stops hopping between ranges.
+In **R** and **Z**, RANGE picks the resistor range as before. Leave RANGE on AUTO and the meter finds the
+right range by itself.
 
 <p align="center">
   <img src=".github/assets/fork/02-c-esr.png" alt="C:[ESR] with part type ELCO: 100 kHz, 0.3 V, offset 0.5 V" width="260">
