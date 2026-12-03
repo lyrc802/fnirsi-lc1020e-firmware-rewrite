@@ -428,6 +428,11 @@ also makes those leads the ones in use. **Probes** (Kelvin / Pointy), the first 
 without calibrating: it asks first ("Use pointy probes? Make sure the pointy probes are attached."), then
 switches to that calibration at once. The pointy set starts empty (no correction) until you calibrate it.
 
+> **Twist the pointy probe leads.** The pointy probes that come with the meter are very noisy: they have no
+> extra guard wire, so untwisted leads pick up a lot of noise. For best results, twist the two leads together
+> as much as possible, so that the untwisted part near the tips is as short as possible. That cancels out
+> most of the noise. Twist them before you calibrate, and keep them that way when you measure.
+
 <p align="center">
   <img src=".github/assets/fork/20-calibrate-probes.png" alt="The calibration screen for the pointy probes" width="260">
   <img src=".github/assets/fork/20b-probes-question.png" alt="Switching Probes asks first" width="260">
