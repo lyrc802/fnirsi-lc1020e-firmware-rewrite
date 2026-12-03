@@ -426,10 +426,13 @@ shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own co
 
 </details>
 
----
+<br>
 
-*Below is zombu4's original README, unchanged. It describes the original firmware; its install and build
-steps apply to this version too.*
+<p align="center">
+  <img src=".github/assets/fork/zombu4-banner.png" alt="zombu4's original README. Everything below is zombu4's, unchanged, and describes their original firmware." width="100%">
+</p>
+
+*Its install and build steps apply to my version too.*
 
 # FNIRSI LC1020E firmware rewrite
 
