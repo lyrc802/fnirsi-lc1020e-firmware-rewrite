@@ -8,7 +8,8 @@ Checks, in a stopped own_rig (test_own_measure), calling the functions of the bu
   - the display texts (MF_DISP 1, as dfmt_hys formats a row): C in units of 1 .. 999 (uF up to 9999),
     4 digits; D 3 decimals; Q 1 decimal below 100, none from 100; theta 0.1 degree; R 4 digits; a whole
     number gets a blank after it (fmt_pad). USB texts (MF_DISP 0) keep 19,999 counts;
-  - vw_limit against the fitted Panasonic FC model (view.s header) within 3 % on and between the grid;
+  - vw_limit: Low ESR against the fitted Panasonic FC model (view.s header) within 3 % on and between the
+    grid; Standard = max(k / C, Low ESR) and never below the Peak typical table; vw_hest by grade;
   - vw_band: the frequency for a C;
   - the health check: vw_dlimit (D limits by type / voltage / C), vw_hfreq0, vw_hjudge (ESR / D / C
     verdict), vw_hsignal (LED and beeps); the window titles fit.
@@ -134,7 +135,9 @@ check(width('MANUAL') <= 70, 'MANUAL width')
 for k in range(6):                        # the window titles: 300 px window, 10 px margins
     t = istr(iw(rig.s['vw_wtitles'] + 4 * k))
     check(all(c in GID for c in t) and width(t) <= 280, 'title %r' % t)
-for t in ('max ESR 0.332O est.  D 0.240', 'ESR 9999%  D 9999%  C -100%', 'max D 0.025 est.'):   # line 2, O for ohm
+for t in ('max ESR 0.332O est.  D 0.240', 'max ESR 234.0O est.  D 0.240', 'ESR 9999%  D 9999%  C -100%',
+          'max D 0.025 est.', 'Rated voltage  [450] V  Standard', 'Rated voltage  450 V  [Standard]',
+          'Rated voltage  450 V  [Low ESR]', '9999 uF 450 V Low ESR'):   # line 2, O for ohm
     check(width(t) <= 300, 'line 2 %r %.0f px' % (t, width(t)))
 
 # ------------------------------------------------------------------ display texts
@@ -177,13 +180,40 @@ def zmodel(c, v):
     return z * (v / 100) ** 0.5 if v > 100 else z
 
 
+VW_HGR = 0x1EC
+KSTD = [234, 200, 165, 140, 113, 101, 94, 87, 80, 73, 66, 66, 66, 66]    # Standard: ESR = k / C
+PEAK = {10: [20, 16, 14, 11, 9.3, 7.7, 6.3], 22: [9, 7.5, 6.2, 5.1, 4.2, 3.5, 2.9],     # Peak Atlas typical
+        47: [4.2, 3.5, 2.9, 2.4, 2.0, 1.6, 1.4], 100: [2.0, 1.6, 1.4, 1.1, .93, .77, .63],   # ESR, 10 16 25 35
+        220: [.9, .75, .62, .51, .42, .35, .29], 470: [.42, .35, .29, .24, .2, .16, .13],    # 63 160 250 V
+        1000: [.2, .16, .14, .11, .09, .08, .06]}
 for c in (1, 3, 10, 33, 100, 150, 330, 1000, 1500, 3300, 6800, 9999):
     for k, v in enumerate(VOLTS):
         wr(OWN_PICK + VW_HC, c)
         wr(OWN_PICK + VW_HV, k)
+        wr(OWN_PICK + VW_HGR, 1)                # Low ESR: the Panasonic FC fit
         z = u2f(call('vw_limit')[1])
         m = zmodel(c, v)
         check(abs(z / m - 1) < 0.03, 'limit %d uF %g V: %.4g, model %.4g' % (c, v, z, m))
+        wr(OWN_PICK + VW_HGR, 0)                # Standard: k / C, never below Low ESR
+        zs = u2f(call('vw_limit')[1])
+        want = max(KSTD[k] / c, z)
+        check(abs(zs / want - 1) < 1e-4, 'Standard limit %d uF %g V: %.4g, want %.4g' % (c, v, zs, want))
+# Standard: never below the Peak typical value (no ordinary part called BAD at its typical ESR)
+for c, row in PEAK.items():
+    for v, typ in zip((10, 16, 25, 35, 63, 160, 250), row):
+        wr(OWN_PICK + VW_HC, c)
+        wr(OWN_PICK + VW_HV, VOLTS.index(v))
+        zs = u2f(call('vw_limit')[1])
+        check(zs >= typ * 0.995, 'Standard %d uF %g V: limit %.3g below Peak %.3g' % (c, v, zs, typ))
+# est.: Standard at 6.3 V and above 250 V; Low ESR above 100 V
+wr(OWN_PICK + 0x04, 0)
+for g in (0, 1):
+    wr(OWN_PICK + VW_HGR, g)
+    for k, v in enumerate(VOLTS):
+        wr(OWN_PICK + VW_HV, k)
+        want = (v == 6.3 or v > 250) if g == 0 else v > 100
+        check(call('vw_hest')[0] == want, 'est. grade %d %g V: want %r' % (g, v, want))
+wr(OWN_PICK + VW_HGR, 0)
 for c, f in [(0.05, 100000), (0.0999, 100000), (0.1, 100000), (0.99, 100000), (1.0, 1000), (9999.0, 1000),
              (10000.0, 120), (1e6, 120)]:
     got = call('vw_band', s0=c)[0]
@@ -236,6 +266,7 @@ for t, c, u, v, esr, d, cm, want in [
         (3, 100, 2, 50, 0, 0.0004, 0.092, (None, 8, -8, 2)),
         (4, 1, 0, 400, 0, 0.0003, float('nan'), (None, 6, -100, 3))]:
     hset(t, c, u, v)
+    wr(OWN_PICK + 0x1EC, 1)                        # Low ESR (zmodel)
     wr(OWN_PICK + VW_HESR, f2u(esr))
     wr(OWN_PICK + VW_HD, f2u(d))
     wr(OWN_PICK + VW_HCM, f2u(cm))
@@ -245,6 +276,14 @@ for t, c, u, v, esr, d, cm, want in [
     ver = rdw(OWN_PICK + VW_HVER)
     ok = (want[0] is None or t != 0 or abs(pe - want[0]) <= 3) and abs(pd - want[1]) <= 1 and pc == want[2] and ver == want[3]
     check(ok, 'judge type %d C %g D %g ESR %g: ESR %d%% D %d%% C %d%% class %d, want %r' % (t, cm, d, esr, pe, pd, pc, ver, want))
+wr(OWN_PICK + 0x1EC, 0)
+# Standard: 100 uF 25 V, k 140 -> limit 1.40 ohm: 1.0 GOOD, 2.5 CHECK, 3.0 BAD (Low ESR would say BAD at 1.0)
+for esr, pe, ver in [(1.0, 71, 1), (2.5, 179, 2), (3.0, 214, 3)]:
+    hset(0, 100, 0, 25)
+    wr(OWN_PICK + VW_HESR, f2u(esr)); wr(OWN_PICK + VW_HD, f2u(0.05)); wr(OWN_PICK + VW_HCM, f2u(100000.0))
+    call('vw_hjudge')
+    got = (rdw(OWN_PICK + VW_HPE), rdw(OWN_PICK + VW_HVER))
+    check(abs(got[0] - pe) <= 1 and got[1] == ver, 'Standard 100 uF 25 V ESR %g: %r, want %r' % (esr, got, (pe, ver)))
 # the steps by type and C (vw_hplan): 1 ESR, 2 C/D, 3 leak, 4 D at 10 kHz
 for t, c, u, want in [(0, 82, 0, [1, 2]), (1, 10, 0, [1, 2]), (2, 47, 1, [2]), (2, 100, 1, [2, 3]), (2, 22, 0, [2, 3]),
                       (3, 100, 2, [2]), (4, 470, 2, [2]), (4, 2200, 2, [2, 4]), (4, 470, 1, [2, 3, 4]), (5, 22, 0, [2, 3])]:

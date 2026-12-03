@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.00.** It shows on the splash screen and in Settings → System.
+**Current version: 1.01.** It shows on the splash screen and in Settings → System.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -155,7 +155,7 @@ for that type of capacitor, and explains each result on its own page.
 It works with electrolytic, tantalum, ceramic (X7R and C0G) and film (PP and PET) capacitors.
 
 <p align="center">
-  <img src=".github/assets/fork/03-health-window.png" alt="Health check: enter the capacitance and rated voltage" width="260">
+  <img src=".github/assets/fork/03-health-window.png" alt="Health check: enter the capacitance, rated voltage and grade" width="260">
   <img src=".github/assets/fork/05-health-result.png" alt="Result: GOOD" width="260">
   <img src=".github/assets/fork/06-health-page2.png" alt="Result page: value OK" width="260">
 </p>
@@ -167,7 +167,9 @@ It works with electrolytic, tantalum, ceramic (X7R and C0G) and film (PP and PET
 
 1. **Set it up.** The window opens by itself. RANGE picks the type: **ELCO · TANTAL · X7R · C0G · PP FILM ·
    PET FILM**. Enter the capacitance printed on the part and, for ELCO and X7R, the rated voltage; for
-   TANTAL the case size (A-E or POLYMER, or leave it unknown). ◀ ▶ move, ▲ ▼ change, **OK starts**, long OK
+   TANTAL the case size (A-E or POLYMER, or leave it unknown). For ELCO also pick the grade: **Standard**
+   (the default, for ordinary electrolytics) or **Low ESR** (parts sold as low-ESR / low-impedance,
+   such as those in switching power supplies). If you don't know, leave it on Standard. ◀ ▶ move, ▲ ▼ change, **OK starts**, long OK
    cancels. The values stay until power-off; OK or long RANGE opens the window again.
 2. **Measure.** Clip the part on. The meter runs the steps for that type and waits for each reading to
    settle, showing the limits it will judge by:
@@ -203,12 +205,20 @@ It works with electrolytic, tantalum, ceramic (X7R and C0G) and film (PP and PET
   up to 200 % CHECK, beyond that BAD (my own choice).
 - The overall verdict is the worst of the checks.
 
-The limits come from **manufacturers' published datasheet maximums**, not from my own measurements. Your
-part's own datasheet always wins.
+The limits come from **manufacturers' published datasheet maximums** (and, for ordinary electrolytics, a
+published table of typical values), not from my own measurements. Your part's own datasheet always wins.
+
+Why electrolytics have two grades: ESR varies a lot between series. A low-ESR part can have 3-10 times
+less ESR than an ordinary one of the same size, so a single limit either lets worn low-ESR parts pass or
+calls good ordinary parts BAD. Makers also rarely publish ESR for parts above 100 V: of seven 160-450 V
+datasheets checked (Rubycon BXW, BXC, BXG, QXW; Chemi-con KHVN, TXKN; one low-impedance series), none gives it.
+A dried-out electrolytic usually reads many times its normal ESR, so the lenient Standard limits still
+catch the bad ones.
 
 | Check | Type | Based on |
 |---|---|---|
-| ESR | ELCO | Panasonic **FC-A** (general-purpose low-impedance electrolytics): maximum impedance at 100 kHz, 20 °C, of 310 parts, fitted to one formula in capacitance and voltage. At 100 kHz an electrolytic's impedance is nearly all ESR. Above 100 V the limit is extrapolated and marked as an estimate |
+| ESR | ELCO Standard | The Peak Atlas ESR meter's table of typical ESR for standard-grade electrolytics at 100 kHz (10-250 V, 4.7-10,000 µF; also in the Velleman ESR70 manual). Each voltage column of that table is one number divided by the capacitance, so the meter uses that rule, rounded toward the more lenient side. 50, 100 and 200 V are interpolated. 6.3 V and 350-450 V lie outside the table and are marked as an estimate (350-450 V use the 250 V value). Never stricter than the Low ESR limit |
+| ESR | ELCO Low ESR | Panasonic **FC-A** (a low-impedance series): maximum impedance at 100 kHz, 20 °C, of 310 parts, fitted to one formula in capacitance and voltage. At 100 kHz an electrolytic's impedance is nearly all ESR. Above 100 V the limit is extrapolated and marked as an estimate |
 | ESR | TANTAL A-E | KYOCERA AVX **TAJ** (standard tantalum), 599 parts: maximum ESR at 100 kHz, fitted per case size and raised until no TAJ part's own maximum is above it |
 | ESR | TANTAL unknown, POLYMER | All TAJ parts, or the 403 AVX **TCJ** polymer parts, at their 95th percentile: an **estimate**. Setting the case size gives a firmer limit |
 | D | ELCO | The standard maximum tan δ at 120 Hz that general-purpose aluminum series list (Panasonic, Nichicon and others): 0.22 at 6.3 V, 0.19 at 10 V, 0.16 at 16 V, 0.14 at 25 V, 0.12 at 35 V, 0.10 at 50 V, 0.09 at 63 V, 0.08 at 100 V, 0.15 at 160-250 V, 0.20 at 350 V, 0.24 at 400-450 V, plus 0.02 per 1000 µF above 1000 µF |
@@ -399,6 +409,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
+- **1.01** (2026-12-03): Health check, ELCO: choose Standard or Low ESR. Standard (the default) judges ESR against typical values for ordinary electrolytics (Peak Atlas table), so a good ordinary part is no longer called BAD.
 - **1.00** (2026-12-03): first release.
 
 ## Installing and building

@@ -83,7 +83,7 @@
 	.equ	VW_WIN,		0x3C		@ input window
 	.equ	VW_WL1,		0x40		@ its C line
 	.equ	VW_WL2,		0x44		@ its voltage line
-	.equ	VW_HCUR,	0x48		@ its cursor: 0..3 the digits, 4 the unit, 5 the voltage
+	.equ	VW_HCUR,	0x48		@ its cursor: 0..3 the digits, 4 the unit, 5 the voltage, 6 the grade
 	.equ	VW_HON,		0x4C		@ health verdict shown
 	.equ	VW_CMPGO,	0x50		@ long OK in the Sorting dialog: compare screen next
 	.equ	VW_AFF,		0x58		@ auto frequency: the frequency the readings ask for
@@ -159,7 +159,8 @@
 	.equ	VW_FOPN,	0x1C4		@ vw_finder: open publishes in a row
 	.equ	VW_FCLS,	0x1C8		@ vw_finder: the class being caught
 	.equ	VW_MTXT,	0x1CC		@ 32 bytes: mode name with its colour commands (vw_mode_text)
-	.equ	VW_END,		0x1EC
+	.equ	VW_HGR,		0x1EC		@ health: ELCO grade 0 Standard, 1 Low ESR (window field 6)
+	.equ	VW_END,		0x1F0
 	.equ	IDX_CERAMIC,	2		@ vl_c: ELCO, TANTAL, CERAMIC, FILM, AUTO
 	.if	VW_END > PICK_SIZE
 	.error	"view.s: state larger than PICK_SIZE"
@@ -480,8 +481,12 @@ vw_win_key:
 	bl	vw_needv
 	cmp	r0, #0
 	ite	ne
-	movne	r1, #5			@ the last field: 5 the voltage / case, else 4 the unit
+	movne	r1, #5			@ the last field: 5 the voltage / case, else 4 the unit,
 	moveq	r1, #4
+	ldr	r2, [r4, #VW_CH]
+	cmp	r2, #HT_ELCO
+	it	eq
+	moveq	r1, #6			@ ELCO: 6 the grade
 	ldr	r0, [r4, #VW_HCUR]
 	cmp	r0, r1
 	it	lo
@@ -519,6 +524,13 @@ vw_win_key:
 	str	r0, [r4, #VW_HU]
 	b	.Lw_draw
 .Lw_volt:
+	cmp	r0, #6
+	bne	.Lw_v5
+	ldr	r0, [r4, #VW_HGR]	@ the grade: Standard / Low ESR
+	eor	r0, r0, #1
+	str	r0, [r4, #VW_HGR]
+	b	.Lw_draw
+.Lw_v5:
 	mov	r2, r1
 	bl	vw_needv		@ the voltage (1) or the case (2): the next / previous one, around
 	cmp	r0, #2
@@ -1711,6 +1723,14 @@ vw_paint_info:
 	bne	.Lpi_hs
 	ldr	r1, =vt_wv
 	bl	vw_cat
+	ldr	r1, [r4, #VW_CH]
+	ldr	r2, [r4, #VW_HGR]
+	cmp	r1, #HT_ELCO
+	it	eq
+	cmpeq	r2, #1
+	bne	.Lpi_hs
+	ldr	r1, =vt_glow		@ ELCO Low ESR: " Low ESR" (Standard not shown)
+	bl	vw_cat
 .Lpi_hs:
 	mov	r0, r6
 	mov	r1, r7
@@ -1742,8 +1762,9 @@ vw_ccol:
 	bl	fn_08026694
 	pop	{r4, pc}
 
-@ vw_hest - r0 = 1 when the ESR limit is an estimate: ELCO above 100 V, TANTAL with the case
-@   unknown or POLYMER. Changes r0, r1.
+@ vw_hest - r0 = 1 when the ESR limit is an estimate: ELCO Standard at 6.3 V or above 250 V (outside
+@   the Peak table), ELCO Low ESR above 100 V, TANTAL with the case unknown or POLYMER.
+@   Changes r0, r1.
 	.thumb_func
 	.type	vw_hest, %function
 vw_hest:
@@ -1751,8 +1772,15 @@ vw_hest:
 	ldr	r0, [r1, #VW_CH]
 	cmp	r0, #HT_TANT
 	beq	.Lhe_t
-	ldr	r0, [r1, #VW_HV]
-	cmp	r0, #7			@ above 100 V (index 7)
+	ldr	r0, [r1, #VW_HGR]
+	ldr	r1, [r1, #VW_HV]
+	cbz	r0, .Lhe_std
+	cmp	r1, #7			@ Low ESR: above 100 V (index 7)
+	b	.Lhe_hi
+.Lhe_std:
+	subs	r1, r1, #1		@ Standard: index 0 (6.3 V) or above 10 (250 V)
+	cmp	r1, #9
+.Lhe_hi:
 	ite	hi
 	movhi	r0, #1
 	movls	r0, #0
@@ -3567,6 +3595,24 @@ vw_win_draw:
 	bne	.Lwd_vs
 	ldr	r1, =vt_wv
 	bl	vw_cat
+	ldr	r1, [r4, #VW_CH]
+	cmp	r1, #HT_ELCO
+	bne	.Lwd_vs
+	ldr	r1, =vt_sp2		@ ELCO: "  [Standard]"
+	bl	vw_cat
+	cmp	r5, #6
+	bne	.Lwd_g
+	ldr	r1, =vt_lb
+	bl	vw_cat
+.Lwd_g:
+	ldr	r1, [r4, #VW_HGR]
+	ldr	r2, =vw_grades
+	ldr	r1, [r2, r1, lsl #2]
+	bl	vw_cat
+	cmp	r5, #6
+	bne	.Lwd_vs
+	ldr	r1, =vt_rb
+	bl	vw_cat
 .Lwd_vs:
 	ldr	r0, [r4, #VW_WL2]
 	mov	r1, r6
@@ -3931,13 +3977,41 @@ own_freq_label:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ vw_limit - s0 = the ESR limit (ohm) of the C set (vw_hcuf): ELCO at vw_volts[VW_HV] (esr_tab),
-@   TANTAL of the case VW_HCASE (tan_tab); 1 / ESR linear in C between the grid points,
-@   proportional to C outside the grid.
+@ vw_limit - s0 = the ESR limit (ohm) of the C set (vw_hcuf): ELCO Standard (VW_HGR 0) the larger
+@   of esr_std[VW_HV] / C and the Low ESR limit; else vw_limit_t. Changes r0..r3, r12, s0..s5.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	vw_limit, %function
 vw_limit:
+	push	{r4, lr}
+	bl	vw_limit_t		@ s0 = the table limit
+	ldr	r0, =OWN_PICK
+	ldr	r1, [r0, #VW_CH]
+	ldr	r2, [r0, #VW_HGR]
+	orrs	r1, r1, r2
+	bne	.Llt_out		@ not ELCO Standard
+	vmov	r4, s0
+	bl	vw_hcuf			@ s0 = C, uF
+	ldr	r0, =OWN_PICK
+	ldr	r1, [r0, #VW_HV]
+	ldr	r2, =esr_std
+	add	r2, r2, r1, lsl #2
+	vldr	s1, [r2]
+	vdiv.f32	s0, s1, s0	@ k / C
+	vmov	s1, r4
+	vcmpe.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	it	lt
+	vmovlt.f32	s0, s1		@ never below the Low ESR limit
+.Llt_out:
+	pop	{r4, pc}
+
+@ vw_limit_t - s0 = the table ESR limit (ohm) of the C set (vw_hcuf): ELCO Low ESR at
+@   vw_volts[VW_HV] (esr_tab), TANTAL of the case VW_HCASE (tan_tab); 1 / ESR linear in C between
+@   the grid points, proportional to C outside the grid.
+	.thumb_func
+	.type	vw_limit_t, %function
+vw_limit_t:
 	push	{r4, lr}
 	bl	vw_hcuf			@ s0 = C, uF
 	ldr	r0, =OWN_PICK
@@ -4386,6 +4460,8 @@ vw_units:
 	.word	vt_uf, vt_nf, vt_pf
 vw_wtitles:
 	.word	vt_wt0, vt_wt1, vt_wt2, vt_wt3, vt_wt4, vt_wt5
+vw_grades:
+	.word	vt_g0, vt_g1
 vw_volts:
 	.word	vv_0, vv_1, vv_2, vv_3, vv_4, vv_5, vv_6, vv_7, vv_8, vv_9, vv_10, vv_11, vv_12, vv_13
 vw_pow10:
@@ -4425,7 +4501,15 @@ tan_tab:
 	.float	0.0905543, 0.143285, 0.226445, 0.354771, 0.561356, 0.887161, 1.38991	@ D
 	.float	0.14577, 0.208141, 0.29692, 0.420714, 0.600727, 0.856957, 1.21425	@ E
 	.float	0.343233, 0.667137, 1.29443, 2.4801, 4.82053, 9.35317, 17.9204	@ POLY
-@ esr_tab: 1 / Zmax (siemens) at 100 kHz, 20 C, per rated voltage (rows, vw_volts) and C
+@ esr_std: ELCO Standard: ESR = k / C (ohm uF) per rated voltage (vw_volts). The Peak Atlas ESR
+@   table of typical ESR for standard grade electrolytics at 100 kHz (Velleman ESR70 manual, 10..250 V,
+@   4.7..10000 uF) is k / C within 3 %: k = its largest row value x C (owner 2026-12-03: no good
+@   part called BAD). 50 / 100 / 200 V log-interpolated; 6.3 V extrapolated (V^-0.344) and 350..450 V
+@   the 250 V value: est. (vw_hest).
+	.p2align 2
+esr_std:
+	.float	234, 200, 165, 140, 113, 101, 94, 87, 80, 73, 66, 66, 66, 66
+@ esr_tab: ELCO Low ESR: 1 / Zmax (siemens) at 100 kHz, 20 C, per rated voltage (rows, vw_volts) and C
 @   (columns, esr_cg uF). Fit of 310 Panasonic FC-A parts (view.s header); above 100 V Z(100 V) * sqrt(V / 100).
 	.p2align 2
 esr_cg:
@@ -4555,6 +4639,9 @@ vt_xhf:		.asciz	"Weak joint inside, where the\nleads meet the film. Often\nfails
 vt_xest:	.asciz	"\nLimit is an estimate."
 vt_xcase:	.asciz	"\nEstimate: set the Case size."
 vt_wvolt:	.asciz	"Rated voltage  "
+vt_g0:		.asciz	"Standard"	@ vw_grades (VW_HGR)
+vt_glow:	.ascii	" "		@ " Low ESR" (the values set) runs on into vt_g1
+vt_g1:		.asciz	"Low ESR"
 vt_lb:		.asciz	"["
 vt_rb:		.asciz	"]"
 vt_wv:		.asciz	" V"
