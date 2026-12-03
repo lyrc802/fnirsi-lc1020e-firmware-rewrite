@@ -400,22 +400,12 @@ Hold **FREQ** to type in any test frequency from 20 Hz to 200 kHz.
 
 ## Display
 
-`----` when nothing is connected and `SHORT` for a short, instead of `0L`.
-
-<details>
-<summary>More detail</summary>
-
 - 4 digits (9,999 counts). Capacitance stays in µF up to 9999 µF; values below 1 Ω show in mΩ.
-- `----` for no part, no reading or out of range; `SHORT` in C for shorted probes.
-- The value only changes once the reading moves by 1.5 counts of the last digit (immediately for a new
-  part), so the last digit doesn't flicker. USB still gets the raw values.
+- `----` when nothing is connected (no part, no reading, or out of range) and, in C, `SHORT` for shorted
+  probes, instead of `0L`.
+- At every speed (SLOW, AVG and FAST), the shown value only changes once the reading moves by 1.5 counts of
+  the last digit (at once for a new part), so the last digit doesn't flicker.
 - **Orange digits** mean the reading is outside the manual's accuracy table for that range and frequency.
-- With a resistor range forced in C or L, the RANGE field shows the capacitance or inductance band that
-  range measures best (e.g. `50-500n` at 1 kHz; `u` = µ).
-- Faster readings after switching to a setting with a different DC offset (e.g. from L back to an
-  electrolytic).
-
-</details>
 
 ## New look and key help
 
