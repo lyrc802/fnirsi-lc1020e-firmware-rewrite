@@ -173,7 +173,11 @@ It works with electrolytic, tantalum, ceramic (X7R and C0G) and film (PP and PET
    - **Grade:** for ELCO: **Standard** (the default, for ordinary electrolytics) or **Low ESR** (parts
      sold as low-ESR / low-impedance, such as those in switching power supplies). If you don't know,
      leave it on Standard.
-2. **Measure.** Clip the part on. The meter runs the steps for that type and waits for each reading to
+2. **Measure.** Clip the part on. For **ELCO** and **TANTAL**, connect the part's **+** lead to the **red**
+   clip and the **−** lead (the stripe) to black. The meter puts a small DC offset (0.5 V) across the part
+   while measuring, which is how these capacitors are tested properly. Reversed, the readings are less
+   accurate, mostly the loss (D) and ESR. A short test at that low voltage is unlikely to harm the part.
+   The meter runs the steps for that type and waits for each reading to
    settle, showing the limits it will judge by:
 
    | Type | Steps |
@@ -198,13 +202,59 @@ It works with electrolytic, tantalum, ceramic (X7R and C0G) and film (PP and PET
 </details>
 
 <details>
+<summary>What the checks mean</summary>
+
+**ESR (equivalent series resistance)** is the resistance inside the capacitor: the leads, the foils or
+plates, and, in electrolytics, the liquid electrolyte. A perfect capacitor would have none. In
+electrolytics and tantalums it is the best early warning. As an electrolytic ages, especially when hot,
+its electrolyte slowly dries out and the ESR climbs, often long before the capacitance drops. A higher ESR
+also makes the part heat itself under ripple current, which speeds up the drying, so a part that has
+started to rise tends to fail faster. A worn electrolytic usually reads several times its normal ESR. The
+meter measures ESR at 100 kHz, where an electrolytic's impedance is almost all ESR.
+
+**Loss (D, the dissipation factor or tan δ)** is how much energy the capacitor wastes as heat on each
+cycle, compared with the energy it stores. It is measured at the frequency datasheets use: 120 Hz for
+electrolytics and tantalum, 1 kHz for most others. In electrolytics, D rises with ESR as the part dries
+out. In ceramics and films it reflects the dielectric itself. A rise means the material is damaged, has
+taken in moisture, or has been overheated. Good C0G and PP film parts have so little loss that the meter
+can't resolve it, so for them it only catches a clearly bad part.
+
+**Leakage** is current that flows straight through the dielectric instead of being stored. A real leakage
+test applies the rated DC voltage and measures that current, which this meter can't do. Instead it uses a
+side effect: a leakage path adds loss that grows as the frequency falls (about 8 times more at 120 Hz than
+at 1 kHz). So for X7R and films from 100 nF up, it measures D at a second, lower frequency and judges the
+rise. Typical causes are a cracked ceramic (often from board flexing or soldering heat) or moisture in a
+film. A part that only leaks near its full rated voltage won't show up here.
+
+**HF loss (films only)** is D measured again at 10 kHz. A film capacitor is a roll of plastic film whose
+ends are sprayed with metal so the leads can be attached. If that end contact cracks or corrodes, it adds
+a small series resistance. At 1 kHz it hides behind the normal loss, but at 10 kHz it stands out. Such
+parts often still measure the right capacitance, then fail under load or get hot in audio and power
+circuits. The check runs up to 1 µF, where WIMA publishes a 10 kHz limit.
+
+**What the verdicts mean:**
+
+- $\color{green}{\textsf{GOOD}}$: within the limit for this type of part.
+- $\color{orange}{\textsf{CHECK}}$: doesn't mean the part is bad. It is above the typical limit but within twice it, and many good
+  parts sit there, depending on the series. Try to find the datasheet for your exact part and compare its
+  own maximum with the value on the result page. If the part matters, for example in a power supply,
+  replace it when in doubt.
+- $\color{red}{\textsf{BAD}}$: more than twice the limit. The part is very likely worn or damaged, though its own datasheet still
+  has the final word.
+
+All checks run at a low test voltage (0.3-0.6 V) and room temperature. A fault that only appears near the
+rated voltage or when hot can pass. A GOOD result means nothing wrong was found, not a guarantee.
+
+</details>
+
+<details>
 <summary>How it judges, and where the limits come from</summary>
 
-- **Value:** how far C is from what you entered. GOOD within the usual tolerance class: ±20 % (M) for
-  electrolytics, tantalum and X7R, ±10 % (K) for films, ±5 % (J) for C0G. BAD more than 30 % / 20 % / 10 %
-  low (aging capacitors lose capacitance; this margin is my own choice). CHECK in between, or too high.
-- **ESR, loss (D), leakage, HF loss:** the measured value as a percentage of the limit: up to 100 % GOOD,
-  up to 200 % CHECK, beyond that BAD (my own choice).
+- **Value:** how far C is from what you entered. $\color{green}{\textsf{GOOD}}$ within the usual tolerance class: ±20 % (M) for
+  electrolytics, tantalum and X7R, ±10 % (K) for films, ±5 % (J) for C0G. $\color{red}{\textsf{BAD}}$ more than 30 % / 20 % / 10 %
+  low (aging capacitors lose capacitance; this margin is my own choice). $\color{orange}{\textsf{CHECK}}$ in between, or too high.
+- **ESR, loss (D), leakage, HF loss:** the measured value as a percentage of the limit: up to 100 % $\color{green}{\textsf{GOOD}}$,
+  up to 200 % $\color{orange}{\textsf{CHECK}}$, beyond that $\color{red}{\textsf{BAD}}$ (my own choice).
 - The overall verdict is the worst of the checks.
 
 The limits come from **manufacturers' published datasheet maximums** (and, for ordinary electrolytics, a
