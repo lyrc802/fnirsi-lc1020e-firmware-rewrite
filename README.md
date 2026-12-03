@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.01.** It shows on the splash screen and in Settings → System.
+**Current version: 1.02.** It shows on the splash screen and in Settings → System.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -222,7 +222,7 @@ catch the bad ones.
 | ESR | TANTAL A-E | KYOCERA AVX **TAJ** (standard tantalum), 599 parts: maximum ESR at 100 kHz, fitted per case size and raised until no TAJ part's own maximum is above it |
 | ESR | TANTAL unknown, POLYMER | All TAJ parts, or the 403 AVX **TCJ** polymer parts, at their 95th percentile: an **estimate**. Setting the case size gives a firmer limit |
 | D | ELCO | The standard maximum tan δ at 120 Hz that general-purpose aluminum series list (Panasonic, Nichicon and others): 0.22 at 6.3 V, 0.19 at 10 V, 0.16 at 16 V, 0.14 at 25 V, 0.12 at 35 V, 0.10 at 50 V, 0.09 at 63 V, 0.08 at 100 V, 0.15 at 160-250 V, 0.20 at 350 V, 0.24 at 400-450 V, plus 0.02 per 1000 µF above 1000 µF |
-| D | TANTAL | AVX TAJ maximum DF at 120 Hz (90th percentile of the 599 parts): 0.06 up to 4.7 µF, 0.08 up to 68 µF, 0.12 up to 220 µF, 0.30 above |
+| D | TANTAL | AVX TAJ maximum DF at 120 Hz (599 parts): about the 90th percentile, raised so that no TAJ part at its own datasheet maximum can read BAD (CHECK at worst): 0.06 up to 4.7 µF, 0.10 up to 68 µF, 0.15 up to 220 µF, 0.30 above |
 | D | X7R / X5R | Typical class 2 ceramic datasheets (Vishay, KEMET, Johanson) at 1 kHz: 0.025 above 25 V, 0.035 at 16-25 V, 0.05 at 10 V or below (0.10 from 1 µF) |
 | D | C0G, PP film | Real parts are around 0.001 and 0.0005, below what the meter can resolve, so 0.005 is used: it only catches a clearly bad part |
 | D | PET film | WIMA **MKS** polyester film: 0.008-0.010 at 1 kHz, so 0.010 |
@@ -409,6 +409,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
+- **1.02** (2026-12-03): Health check, TANTAL: loss limits raised a little (0.10 up to 68 µF, 0.15 up to 220 µF), so no tantalum within its datasheet is called BAD.
 - **1.01** (2026-12-03): Health check, ELCO: choose Standard or Low ESR. Standard (the default) judges ESR against typical values for ordinary electrolytics (Peak Atlas table), so a good ordinary part is no longer called BAD.
 - **1.00** (2026-12-03): first release.
 

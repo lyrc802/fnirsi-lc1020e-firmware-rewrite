@@ -612,7 +612,7 @@ d_080510c0:
 d_080510d0:
 .ifdef OWN
 @ lyrc802's version (also on the splash: tools/redraw/gen_splash.py); same length as V1.1's
-	.asciz "Version:1.01"
+	.asciz "Version:1.02"
 .else
 	.asciz "Version:V1.1"
 .endif

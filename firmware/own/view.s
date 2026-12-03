@@ -4430,12 +4430,13 @@ vw_dtab:
 	.hword	5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5
 	.hword	10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10
 	.p2align 2
-@ TANTAL D limits at 120 Hz by C, thousandths: the 90th percentile of the KYOCERA AVX TAJ ratings
-@   (599 parts, 2026-12-03; the TCJ polymers lie within): up to C uF
+@ TANTAL D limits at 120 Hz by C, thousandths: about the 90th percentile of the KYOCERA AVX TAJ ratings
+@   (599 parts; the TCJ polymers lie within), raised so no TAJ part's own maximum is above 2x the
+@   limit (owner 2026-12-03: an in-spec part reads CHECK at worst, never BAD): up to C uF
 vw_ttab:
 	.float	4.7, 60.0
-	.float	68.0, 80.0
-	.float	220.0, 120.0
+	.float	68.0, 100.0
+	.float	220.0, 150.0
 	.float	1.0e9, 300.0
 vw_hpoff:	.hword	VW_HPC, VW_HPE, VW_HPD, VW_HPL, VW_HPF	@ % of each check (HC_*)
 	.p2align 2

@@ -48,7 +48,7 @@ def draw():
         d.text((x, 152 * SS), c, font=fs, fill=MUTED, anchor='ls')
         x += fs.getlength(c) + sp
     fv = ImageFont.truetype(g.SEMI, 12 * SS)        # the footer (owner 2026-12-02): version + author,
-    d.text((W * SS / 2, (H - 27) * SS), 'v1.01 · by lyrc802 using Claude', font=fv, fill=TXT, anchor='ms')
+    d.text((W * SS / 2, (H - 27) * SS), 'v1.02 · by lyrc802 using Claude', font=fv, fill=TXT, anchor='ms')
     ff = ImageFont.truetype(g.MED, 10 * SS)         # then the credit, as small as before
     d.text((W * SS / 2, (H - 12) * SS), 'based on the zombu4 rewrite', font=ff, fill=MUTED, anchor='ms')
     return big.resize((W, H), Image.LANCZOS)
