@@ -377,7 +377,7 @@ verdict beeps instead.
 
 ## Custom frequency
 
-Hold **FREQ** to type in any test frequency from 20 Hz to 200 kHz.
+Long-press **FREQ** to set a custom frequency from 20 Hz to 200 kHz.
 
 <p align="center">
   <img src=".github/assets/fork/13-custom-freq.png" alt="Custom frequency editor: 1325 Hz" width="260">
@@ -387,12 +387,14 @@ Hold **FREQ** to type in any test frequency from 20 Hz to 200 kHz.
 <details>
 <summary>More detail</summary>
 
-- **Hold FREQ** to open the editor: six digits in Hz. ◀ ▶ pick a digit, ▲ ▼ change it, **OK sets it**, long OK
+- **Long-press FREQ** to open the editor: six digits in Hz. ◀ ▶ pick a digit, ▲ ▼ change it, **OK sets it**, long OK
   cancels. Anything from 20 Hz to 200 kHz.
 - The line below shows the frequency the meter can actually make (`= 1325.09 Hz`): within 0.2 % up to
   10 kHz, 0.85 % up to 100 kHz, 1.7 % above. The calculations use that exact frequency.
-- The meter is calibrated at 100 Hz, 120 Hz, 1 kHz, 10 kHz and 100 kHz; a custom frequency blends the two
-  nearest calibrations.
+- The meter is calibrated at 100 Hz, 120 Hz, 1 kHz, 10 kHz and 100 kHz; a custom frequency between them
+  blends the two nearest calibrations. **Below 100 Hz and above 100 kHz there is no calibration:** the
+  meter reuses the 100 Hz or 100 kHz one, so readings there are less accurate, and more so the further out
+  you go.
 - It joins the FREQ key's list until power-off (a new one replaces it).
 - The accuracy table only covers the standard frequencies, so custom-frequency readings show in orange.
 
