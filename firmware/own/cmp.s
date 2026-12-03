@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ cmp.s - AUTO L / C / R with hysteresis (S2.5), the tolerance modes
 @ (S2.9) and the compare judgement with its non-blocking beeper / LED (stage 2G, S2.8).
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
@@ -94,6 +95,7 @@
 	.equ	LED_B,		0x1000		@ PB12
 	.equ	CNT_MAX,	999
 	.equ	T_BEEP,		200		@ ms (fn_08008120(200) in fn_0800a7ec)
+	.equ	LED_MS,		1000		@ own_led: how long the LED stays lit (owner 2026-12-01: 500 doubled)
 	.equ	T_GAP,		150		@ ms (fn_08011c68(0x96))
 	.equ	KEY_RESET,	0x0100		@ the counter reset: long press of this mask
 	.equ	TOL_LEN,	15		@ TOLERANCE_SET payload bytes
@@ -615,9 +617,9 @@ cmp_stab_lim:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ cmp_alarm - r0 = the counted result: the vendor's WarnType choice (header) decides whether it
-@   alarms; then the LED level (LED word set) and the beeps (sound word set: 1 for IN, 2 for any
-@   other result; the first starts now, own_cmp_step times the rest). Changes r0..r3, r12.
+@ cmp_alarm - r0 = the counted result: the WarnType choice (header; 2 BOTH is ours) decides
+@   whether it alarms; then the LED level (LED word set) and the beeps (sound word set: 1 for IN,
+@   2 for any other result; the first starts now, own_cmp_step times the rest). Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cmp_alarm, %function
@@ -628,7 +630,9 @@ cmp_alarm:
 	moveq	r4, #1			@ r4 = 1 IN, 2 other
 	movne	r4, #2
 	ldr	r5, =V_WARN_TYPE
-	ldr	r0, [r5, #0]		@ WarnType: 1 alarm on IN, 0 on the others
+	ldr	r0, [r5, #0]		@ WarnType: 0 alarm on the others, 1 on IN, 2 on both
+	cmp	r0, #WT_BOTH
+	beq	.Lal_go
 	cmp	r4, #1
 	bne	.Lal_ng
 	cmp	r0, #1
@@ -645,21 +649,107 @@ cmp_alarm:
 .Lal_sound:
 	ldr	r0, [r5, #V_WARN_SOUND - V_WARN_TYPE]
 	cbz	r0, .Lal_ret
-	ldr	r6, =OWN_FUNC
-	str	r4, [r6, #MF_BEEPN]	@ 1 or 2 beeps
-	bl	cmp_beeper_on
-	movs	r0, #1
-	str	r0, [r6, #MF_BEEPS]
-	ldr	r0, =MS_TICK
-	ldr	r0, [r0]
-	adds	r0, r0, #T_BEEP
-	str	r0, [r6, #MF_BEEPT]
+	mov	r0, r4			@ 1 or 2 beeps
+	bl	own_beep
 .Lal_ret:
 	pop	{r4, r5, r6, pc}
 
 @ ----------------------------------------------------------------------------
+@ own_warn_up / own_warn_down - the sorting dialog's Warn row being edited (fn_0800f5e8,
+@   ui_44.s 0x0800F684 / 0x0800F6B6, .ifdef OWN; the vendor set WarnType to 1 / 0): WarnType
+@   steps NG 0 -> OK 1 -> BOTH 2 and back, no wrap; a value above 2 counts as 2. Changes r0, r1.
+@ own_warn_text - r2 = the WarnType's name for the dialog (ui_43.s 0x0800ECDA, .ifdef OWN, in
+@   place of the vendor's 0x20000144[lang * 2 + WarnType]). Changes r1, r2.
+@ ----------------------------------------------------------------------------
+	.global	own_warn_up
+	.thumb_func
+	.type	own_warn_up, %function
+own_warn_up:
+	ldr	r0, =V_WARN_TYPE
+	ldr	r1, [r0]
+	cmp	r1, #WT_BOTH
+	ite	lo
+	addlo	r1, r1, #1
+	movhs	r1, #WT_BOTH
+	str	r1, [r0]
+	bx	lr
+
+	.global	own_warn_down
+	.thumb_func
+	.type	own_warn_down, %function
+own_warn_down:
+	ldr	r0, =V_WARN_TYPE
+	ldr	r1, [r0]
+	cbz	r1, .Lwd_out
+	cmp	r1, #WT_BOTH
+	it	hi
+	movhi	r1, #WT_BOTH
+	subs	r1, r1, #1
+	str	r1, [r0]
+.Lwd_out:
+	bx	lr
+
+	.global	own_warn_text
+	.thumb_func
+	.type	own_warn_text, %function
+own_warn_text:
+	ldr	r1, =V_WARN_TYPE
+	ldr	r2, [r1]
+	cmp	r2, #WT_BOTH
+	it	hi
+	movhi	r2, #WT_BOTH
+	ldr	r1, =own_warn_names
+	ldr	r2, [r1, r2, lsl #2]
+	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ own_beep - r0 = number of beeps: a sequence of T_BEEP beeps T_GAP apart, stepped by
+@   own_cmp_step (also view.s, the health check). AAPCS.
+@ ----------------------------------------------------------------------------
+	.global	own_beep
+	.thumb_func
+	.type	own_beep, %function
+own_beep:
+	movs	r1, #T_BEEP
+@ own_beep_ms - as own_beep, the first beep r1 ms long (view.s: the settle beep, one short beep).
+	.global	own_beep_ms
+	.thumb_func
+	.type	own_beep_ms, %function
+own_beep_ms:
+	push	{r4, r5, r6, lr}
+	mov	r5, r1
+	ldr	r4, =OWN_FUNC
+	str	r0, [r4, #MF_BEEPN]
+	bl	cmp_beeper_on
+	movs	r0, #1
+	str	r0, [r4, #MF_BEEPS]
+	ldr	r0, =MS_TICK
+	ldr	r0, [r0]
+	add	r0, r0, r5
+	str	r0, [r4, #MF_BEEPT]
+	pop	{r4, r5, r6, pc}
+
+@ ----------------------------------------------------------------------------
+@ own_led - r0 = level 1 (OK, green) / 2 (NG, red): the result LED of the compare screen for
+@   LED_MS, then idle (own_cmp_step; view.s health verdict). AAPCS.
+@ ----------------------------------------------------------------------------
+	.global	own_led
+	.thumb_func
+	.type	own_led, %function
+own_led:
+	push	{r4, lr}
+	bl	cmp_led
+	ldr	r4, =OWN_FUNC
+	ldr	r0, =MS_TICK
+	ldr	r0, [r0]
+	add	r0, r0, #LED_MS
+	orr	r0, r0, #1
+	str	r0, [r4, #MF_LEDT]
+	pop	{r4, pc}
+
+@ ----------------------------------------------------------------------------
 @ cmp_led - r0 = level: 0 idle (PB13 and PB12 high), 1 IN (PB13 low, PB12 high), 2 other (PB13
-@   high, PB12 low), the vendor's levels (fn_0800a7ec, fn_08008350 flag 0 = BRR low, 1 = BSRR
+@   high, PB12 low), 3 both low (ours: view.s health CHECK), the vendor's levels (fn_0800a7ec, fn_08008350 flag 0 = BRR low, 1 = BSRR
 @   high); MF_LED = the level. Level 0 is written only when MF_LED is not 0. Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -674,17 +764,17 @@ cmp_led:
 .Lld_set:
 	str	r4, [r5, #MF_LED]
 	ldr	r6, =GPIOB
-	cmp	r4, #1
-	ite	eq
-	moveq	r2, #0			@ IN: PB13 low
-	movne	r2, #1			@ else high
+	tst	r4, #1
+	ite	ne
+	movne	r2, #0			@ IN (and level 3): PB13 low
+	moveq	r2, #1			@ else high
 	mov	r1, #LED_A
 	mov	r0, r6
 	bl	fn_08008350
-	cmp	r4, #2
-	ite	eq
-	moveq	r2, #0			@ other: PB12 low
-	movne	r2, #1			@ else high
+	tst	r4, #2
+	ite	ne
+	movne	r2, #0			@ other (and level 3): PB12 low
+	moveq	r2, #1			@ else high
 	mov	r1, #LED_B
 	mov	r0, r6
 	bl	fn_08008350
@@ -753,6 +843,15 @@ own_cmp_step:
 	ldr	r0, [r0]
 	cmp	r0, #2
 	beq	.Lcs_beep
+	ldr	r0, [r4, #MF_LEDT]
+	cbz	r0, .Lcs_idle
+	ldr	r1, =MS_TICK
+	ldr	r1, [r1]
+	subs	r0, r1, r0
+	bmi	.Lcs_beep		@ an own_led signal still lit
+	movs	r0, #0
+	str	r0, [r4, #MF_LEDT]
+.Lcs_idle:
 	movs	r0, #0
 	bl	cmp_led			@ idle (written only when it was set)
 .Lcs_beep:
@@ -960,32 +1059,7 @@ own_cmp_show:
 	ldr	r1, =txt_s
 	ldr	r0, [r5, #OB_DEV]
 	bl	fn_080228d0
-	@ the nominal, as the vendor
-	movs	r0, #0
-	str	r0, [sp, #0]
-	str	r0, [sp, #4]
-	str	r0, [sp, #8]
-	str	r0, [sp, #0xC]
-	str	r0, [sp, #0x10]
-	ldr	r0, =V_CMP_TYPE
-	ldr	r0, [r0]
-	subs	r0, r0, #1
-	cmp	r0, #2
-	bhi	.Lsh_nom_txt		@ no quantity: an empty text, as the vendor
-	ldr	r1, =nom_fmt
-	ldr	r3, [r1, r0, lsl #2]
-	ldr	r0, =V_NOMINAL
-	vldr	s0, [r0]
-	mov	r2, sp
-	add	r1, sp, #0xC
-	add	r0, sp, #4
-	blx	r3
-.Lsh_nom_txt:
-	add	r3, sp, #0xC
-	add	r2, sp, #4
-	ldr	r1, =txt_ss
-	ldr	r0, [r5, #OB_NOMINAL]
-	bl	fn_080228d0
+	bl	own_ck_paint		@ the nominal, TOL and CNT (view.s, the checker)
 	add	sp, sp, #0x28
 	pop	{r4, r5, r6, r7, r8, pc}
 
@@ -1111,6 +1185,16 @@ own_tol_set:
 	.section .rodata.own.cmp,"a",%progbits
 	.p2align 2
 
+@ WarnType names by value (dialog: own_warn_text; USB SETTINGS_TABLES: cmd.s set_tab)
+	.global	own_warn_names
+own_warn_names:
+	.word	txt_warn_bad, d_08051150, txt_warn_both	@ BAD (was the vendor's NG; owner 2026-12-02), OK, BOTH
+txt_warn_both:
+	.asciz	"BOTH"
+txt_warn_bad:
+	.asciz	"BAD"
+	.p2align 2
+
 @ floats (offsets CK_*, defined at the top)
 cmp_k:
 	.word	0x43340000		@ 180: |theta| above it is no angle (the -400 set)
@@ -1155,17 +1239,15 @@ res_texts:
 sec_texts:
 	.word	res_none, res_dhi, res_qlo, res_rhi
 res_colors:
-	.byte	0xFF, 0xFF, 0xFF, 0		@ no part: white
-	.byte	0x00, 0xFF, 0x00, 0		@ IN: green (the vendor's OK)
-	.byte	0xFF, 0x00, 0x00, 0		@ HI: red (the vendor's NG)
-	.byte	0xFF, 0x00, 0x00, 0		@ LO
-	.byte	0xFF, 0x00, 0x00, 0		@ secondary
-	.byte	0xFD, 0xD0, 0x1B, 0		@ out of range: amber (fmt.s's marker colour)
-	.byte	0xFF, 0xFF, 0xFF, 0		@ not stable: white
+	.byte	0xEE, 0xF6, 0xFF, 0		@ no part: white
+	.byte	0x4A, 0xDE, 0x80, 0		@ IN: green (the vendor's OK)
+	.byte	0xFF, 0x6B, 0x6B, 0		@ HI: red (the vendor's NG)
+	.byte	0xFF, 0x6B, 0x6B, 0		@ LO
+	.byte	0xFF, 0x6B, 0x6B, 0		@ secondary
+	.byte	0xF5, 0xB5, 0x44, 0		@ out of range: amber (fmt.s's marker colour)
+	.byte	0xEE, 0xF6, 0xFF, 0		@ not stable: white
 
 @ the formatters of the nominal by quantity 1 R, 2 C, 3 L (ui_44.s 930-948)
-nom_fmt:
-	.word	fn_0800e028, fn_0800db24, fn_0800de2c
 
 res_none:
 	.asciz	"---"

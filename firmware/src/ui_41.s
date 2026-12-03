@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ ui_41.s - user-interface code: screen object-tree builders and display-row updaters at 0x0800c848..0x0800d50c
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 	.syntax unified
@@ -187,9 +188,15 @@ fn_0800c86c:
 	.inst.n	0x1c64	@ adds r4, r4, #1
 	cmp	r4, #2
 	blt.n	.L0800c8e4
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 	bl	rgb_to_565_0801d7f2
 	mov	r1, r0
 	ldr.w	r0, [r9, #0xbe0]
@@ -197,9 +204,15 @@ fn_0800c86c:
 	movs	r2, #0
 	ldr.w	r0, [r5, r0, lsl #2]
 	bl	fn_0802659c
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 	bl	rgb_to_565_0801d7f2
 	mov	r1, r0
 	ldr.w	r0, [r4, #0xbe0]
@@ -311,10 +324,17 @@ fn_0800ca2c:
 	str	r0, [r6, #0x6c]
 	bl	fn_08023678
 	ldr	r4, .L0800cde8
+.ifdef OWN
+	movs	r2, #0x24		@ redraw: navy background #0A1424 (notes/redraw.md)
+	movs	r1, #0x14
+	str	r0, [r4, #4]
+	movs	r0, #0x0a
+.else
 	movs	r2, #0
 	mov	r1, r2
 	str	r0, [r4, #4]
 	mov	r0, r2
+.endif
 	bl	rgb_to_565_0801d7c2
 	str	r0, [sp]
 	ldrh.w	r1, [sp]
@@ -558,12 +578,20 @@ fn_0800ca2c:
 	ldr	r0, [r4, #0x24]
 	bl	fn_0802122c
 	str	r0, [r4, #0x18]
+.ifdef OWN
+	movs	r3, #0			@ redraw: the part letter centred in its box (no 1ST / 2ND)
+.else
 	movs	r3, #0xa
+.endif
 	movs	r2, #0
 	movs	r1, #9
 	ldr	r0, [r4, #0x14]
 	bl	fn_08023170
+.ifdef OWN
+	movs	r3, #0			@ redraw: the part letter centred in its box (no 1ST / 2ND)
+.else
 	movs	r3, #0xa
+.endif
 	movs	r2, #0
 	movs	r1, #9
 	ldr	r0, [r4, #0x18]
@@ -1353,7 +1381,7 @@ fn_0800d294:
 	vabs.f32	s0, s0
 	add	r0, sp, #4
 .ifdef OWN
-	bl	own_fmt_rs		@ 0x0800D2E4: the signed R (own/fmt.s, S2.1 / S2.2 / S2.4)
+	bl	own_dfmt_rs		@ 0x0800D2E4: the signed R (own/fmt.s, S2.1 / S2.2 / S2.4)
 .else
 	bl	fn_0800e028
 .endif
@@ -1394,7 +1422,7 @@ fn_0800d294:
 	add	r1, sp, #0xc
 	add	r0, sp, #4
 .ifdef OWN
-	bl	own_fmt_x		@ 0x0800D32A: X, signed (own/fmt.s; one '-' only)
+	bl	own_dfmt_x		@ 0x0800D32A: X, signed (own/fmt.s; one '-' only)
 .else
 	bl	fn_0800e028
 .endif
@@ -1426,7 +1454,7 @@ fn_0800d294:
 	add	r1, sp, #0xc
 	add	r0, sp, #4
 .ifdef OWN
-	bl	own_fmt_dqs		@ 0x0800D356: D (0) or Q (OL) below 0 by r3 (own/fmt.s, revision 14)
+	bl	own_dfmt_dqs		@ 0x0800D356: D (0) or Q (OL) below 0 by r3 (own/fmt.s, revision 14)
 .else
 	bl	fn_0800dd44
 .endif
@@ -1443,7 +1471,7 @@ fn_0800d294:
 	add	r1, sp, #0xc
 	add	r0, sp, #4
 .ifdef OWN
-	bl	own_fmt_th		@ 0x0800D378: theta (own/fmt.s: no marker)
+	bl	own_dfmt_th		@ 0x0800D378: theta (own/fmt.s: no marker)
 .else
 	bl	fn_0800dfc4
 .endif
@@ -1476,7 +1504,11 @@ fn_0800d294:
 .L0800d3ac:
 	.word	0x200001d4
 .L0800d3b0:
+.ifdef OWN
+	.word	own_r2_img		@ R of the second row in blue (own/colors.s)
+.else
 	.word	d_0803d2fc
+.endif
 .L0800d3b4:
 	.word	d_08036b24
 .L0800d3b8:
@@ -1585,7 +1617,7 @@ fn_0800d3d8:
 	add	r1, sp, #0xc
 	add	r0, sp, #4
 .ifdef OWN
-	bl	own_fmt_rz		@ 0x0800D43C: R or |Z| by r3 (own/fmt.s, S2.1 / S2.4, revision 14)
+	bl	own_dfmt_rz		@ 0x0800D43C: R or |Z| by r3 (own/fmt.s, S2.1 / S2.4, revision 14)
 .else
 	bl	fn_0800e028
 .endif
@@ -1599,7 +1631,7 @@ fn_0800d3d8:
 	add	r1, sp, #0xc
 	add	r0, sp, #4
 .ifdef OWN
-	bl	own_fmt_c		@ 0x0800D452: C (own/fmt.s)
+	bl	own_dfmt_c		@ 0x0800D452: C (own/fmt.s)
 .else
 	bl	fn_0800db24
 .endif
@@ -1635,7 +1667,7 @@ fn_0800d3d8:
 	add	r1, sp, #0xc
 	add	r0, sp, #4
 .ifdef OWN
-	bl	own_fmt_l		@ 0x0800D48C: L (own/fmt.s)
+	bl	own_dfmt_l		@ 0x0800D48C: L (own/fmt.s)
 .else
 	bl	fn_0800de2c
 .endif

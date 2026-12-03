@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """test_own_control.py - the USB control channel of our application build, in the emulator.
 
 Usage (from the repository root, after `make -C starter`, `make -C bootloader slot` and
@@ -2058,40 +2059,27 @@ def k33_crystal_fault_screen_then_power_off():
     return True
 
 
-def logo_compose(rig, pic, rows, table):
-    """Test's own composition of the start-up word from the piece table in the image (logo.s format:
-    count word, 8 bytes per piece), the brighter pixel staying (R + G / 2 + B). Returns
-    {(column, row): colour} for the 244 columns."""
-    mem = rig.m.uc
-    n = struct.unpack('<I', bytes(mem.mem_read(table, 4)))[0]
-    raw = bytes(mem.mem_read(table + 4, 8 * n))
-    src = struct.unpack('<%dH' % (160 * rows), bytes(mem.mem_read(pic, 2 * 160 * rows)))
-
-    def lum(c):
-        return ((c >> 6) & 31) + (c >> 11) + (c & 31)
-    out = {}
-    for k in range(n):
-        sx, sy, w, h, fl, dx, dy, rep = raw[8 * k:8 * k + 8]
-        check(sx + w <= 160 and sy + h <= rows and dy + h <= rows and dx + w * rep <= 244,
-              'piece %d %r outside the picture or the word' % (k, raw[8 * k:8 * k + 8]))
-        for r in range(rep):
-            for i in range(w):
-                col = sx + (w - 1 - i if fl & 1 else i)
-                for j in range(h):
-                    c = src[col * rows + sy + j]
-                    xy = (dx + r * w + i, dy + j)
-                    if lum(c) > lum(out.get(xy, 0)):
-                        out[xy] = c
-    return out
+def splash_decode(blob):
+    """Test's own decoding of assets/own/splash.bin (logo.s format) -> (window, pixels, colour 0)."""
+    x0, y0, x1, y1, n = struct.unpack_from('<4HI', blob, 0)
+    pal = struct.unpack_from('<16H', blob, 12)
+    out, i = [], 44
+    while len(out) < n:
+        b = blob[i]; i += 1
+        run = (b & 15) + 1
+        if b & 15 == 15:
+            run = 16 + blob[i]; i += 1
+        out += [pal[b >> 4]] * run
+    check(len(out) == n == (x1 - x0 + 1) * (y1 - y0 + 1), 'splash: %d pixels for the window' % len(out))
+    return (x0, y0, x1, y1), out, pal[0]
 
 
 @case
-def k34_start_up_logo_fu_nirsi():
-    """Fix F9 (start-up logo): own_logo (logo.s) draws the white word, the three drops and the blue
-    word. Expected (panel model, the windows between own_logo and the GUI set-up fn_08021e98):
-    244 one-column windows of 27 rows at x 38.., y 106 with this test's composition of the white
-    table, then 244 of 28 rows at y 105 with the blue one; the drops' one-pixel windows (fn_08009ba0)
-    between them at x 263..281, y 0..112; the start-up then reaches the main loop."""
+def k34_start_up_splash_reactance():
+    """Redraw (start-up splash): own_logo (logo.s) fills the panel with the background colour, then
+    draws assets/own/splash.bin in its window. Expected (panel model, the windows between own_logo
+    and the GUI set-up fn_08021e98): first the whole panel (0, 0, 319, 239) in colour 0, then the
+    picture's window with this test's decoding of the file; the start-up then reaches the main loop."""
     rig = Ctl(panel=True, usb=False)
     m, p = rig.m, rig.m.panel
     marks = {}
@@ -2103,20 +2091,14 @@ def k34_start_up_logo_fu_nirsi():
     rig.to_main_loop()
     check('own_logo' in marks and 'fn_08021e98' in marks, 'marks %r' % marks)
     fl = p.flushes[marks['own_logo']:marks['fn_08021e98']]
-    cols = [f for f in fl if f[0] == f[2] and f[3] - f[1] + 1 in (27, 28)]
-    check(len(cols) == 488, '%d one-column windows' % len(cols))
-    for k0, rows, y, pic, table in ((0, 27, 106, 'd_08046c9c', 'logo_white'), (244, 28, 105, 'd_0804499c', 'logo_blue')):
-        want = logo_compose(rig, rig.s[pic], rows, rig.s[table])
-        for k in range(244):
-            x1, y1, x2, y2, px = cols[k0 + k]
-            check(x1 == 38 + k and y1 == y and y2 == y + rows - 1, '%s column %d: window %r' % (table, k, (x1, y1, x2, y2)))
-            exp = [want.get((k, j), 0) for j in range(rows)]
-            check(px == exp, '%s column %d: %r, expected %r' % (table, k, px, exp))
-    first_blue = next(i for i, f in enumerate(fl) if f is cols[244])
-    drops = [f for f in fl[:first_blue] if f[0] == f[2] and f[1] == f[3]]
-    xs, ys = sorted({f[0] for f in drops}), sorted({f[1] for f in drops})
-    check(drops and xs[0] == 263 and xs[-1] == 281 and ys[0] == 0 and ys[-1] == 112,
-          'drop pixels x %r..%r, y %r..%r' % (xs[:1], xs[-1:], ys[:1], ys[-1:]))
+    blob = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'firmware', 'assets', 'own', 'splash.bin'), 'rb').read()
+    win, want, bg = splash_decode(blob)
+    check(len(fl) == 2, '%d windows drawn, expected 2' % len(fl))
+    check(tuple(fl[0][:4]) == (0, 0, 319, 239) and set(fl[0][4]) == {bg} and len(fl[0][4]) == 76800,
+          'fill: window %r, %d pixels, colours %r, expected 0x%04X' % (tuple(fl[0][:4]), len(fl[0][4]), sorted(set(fl[0][4]))[:4], bg))
+    check(tuple(fl[1][:4]) == win, 'splash window %r, expected %r' % (tuple(fl[1][:4]), win))
+    check(fl[1][4] == want, 'splash pixels differ from the file (%d of %d)' % (
+        sum(1 for u, v in zip(fl[1][4], want) if u != v), len(want)))
     check(not m.st['viol'], 'violations %r' % m.st['viol'])
     return True
 

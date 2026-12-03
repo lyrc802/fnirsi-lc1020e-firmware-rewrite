@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ measure_33.s - measurement helpers: float range class, rate-code lookups, and the two-channel FFT phase/impedance routine (first part of the batch)
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 	.syntax unified
@@ -77,9 +78,9 @@ fn_0800a004:
 @ 0xbc8). Returns r0 = 0x068e7780 (110000000) when the word is 100, 0x78 or
 @ 1000, r0 = 0x00a7d8c0 (11000000) when it is 10000, else r0 = 0x0010c8e0
 @ (1100000).
-@ Our build (.ifdef OWN, 0x0800A03A): bls.n for the first beq.n, so every word
-@ up to 100 unsigned, 60 Hz among them, returns 110000000 (S2.12); the only other word below 100, an invalid loaded one, is repaired at
-@ load (own/save.s load_fix, S2.11).
+@ Our build (.ifdef OWN, 0x0800A036): b.w own_open_lim (own/meas.s) with the word in
+@ r1: 110000000 up to 1 kHz (60 Hz of S2.12 among them), else 110000000 / f * 1000
+@ (the vendor's values at 10 / 100 kHz; a custom frequency in between).
 @ ----------------------------------------------------------------------------
 	.section .text.fn_0800a030,"ax",%progbits
 	.p2align 2
@@ -89,13 +90,13 @@ fn_0800a004:
 fn_0800a030:
 	ldr	r0, .L0800a058
 	ldr.w	r1, [r0, #0xbc8]	@ word 0x20001144
+.ifdef OWN
+	b.w	own_open_lim		@ 0x0800A036: by the frequency, also a custom one (own/meas.s)
+.else
 	ldr	r0, .L0800a05c
 	cmp	r1, #0x64
-.ifdef OWN
-	bls.n	.L0800a050		@ 0x0800A03A: 60 and 100 (S2.12)
-.else
-	beq.n	.L0800a050
 .endif
+	beq.n	.L0800a050
 	cmp	r1, #0x78
 	beq.n	.L0800a050
 	cmp.w	r1, #0x3e8

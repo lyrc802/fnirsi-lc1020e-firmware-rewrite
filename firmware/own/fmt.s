@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ fmt.s - the measured-value formatters of our build (stage 2: S2.1 OL
 @ and the specified range, S2.2 signs, S2.4 digits).
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
@@ -43,8 +44,8 @@
 @   magnitudes, so neither is negative there today); theta keeps its sign. Beside a main row C or L
 @   whose text is 0 ("0.0" pF / uH, fmt_dq), D is OL and Q is "0.0000" (revision 15).
 @ own_row_draw draws the row's text with the vendor's fn_0800d14c and then, when MF_MARK is 1, puts
-@ an amber multiply cover over each of the row's seven glyph objects (0x200059A8 + 32 row + 4 i,
-@ i = 0..6; ui_41.s 1111, 274), so the digits are drawn amber with their shapes; an unmarked row
+@ a dark orange multiply cover over each of the row's seven glyph objects (0x200059A8 + 32 row + 4 i,
+@ i = 0..6; ui_41.s 1111, 274), so the digits are drawn dark orange with their shapes; an unmarked row
 @ hides the covers again (own_row_draw below: why the image recolour cannot do it).
 @
 @ RAM: only MF_MARK, MF_ROW0, MF_ROW1 (OWN_FUNC, own.inc) written; read: 0x20001144 (frequency),
@@ -250,6 +251,160 @@ own_fmt_th:
 	b	fmt_core
 
 @ ----------------------------------------------------------------------------
+@ own_dfmt_* - the seven formatter calls of the two display rows (src/ui_41.s, .ifdef OWN) come
+@   here; the host (own/cmd.s fmt_fn) keeps calling own_fmt_* with the raw value. Each loads the
+@   value as its own_fmt_* would, names the quantity and the row, and goes to dfmt_hys with the
+@   wrapper to call: row 0 (main) own_dfmt_rz (R / |Z| by r3), own_dfmt_c, own_dfmt_l; row 1
+@   (secondary) own_dfmt_rs, own_dfmt_x, own_dfmt_dqs (D / Q by r3), own_dfmt_th.
+@ dfmt_hys - the display hysteresis: s0 = value, r0..r2 the vendor interface, r3 = the own_fmt_*
+@   to call, r12 = quantity id 1..8 + 0x100 for row 1. When the row showed the same quantity last,
+@   its text had digits (N > 0), the new value is finite with the same sign, and |new - shown| <
+@   1.5 |shown| / N (1.5 counts of the last digit shown: |shown| / N is the value of one count in
+@   any unit), the shown value is formatted again, so the text stays; otherwise the new value. Then
+@   the row's state = quantity, the value formatted, N of the new text (fmt_count). AAPCS.
+@ ----------------------------------------------------------------------------
+	.equ	Q_R, 1
+	.equ	Q_Z, 2
+	.equ	Q_C, 3
+	.equ	Q_L, 4
+	.equ	Q_X, 5
+	.equ	Q_D, 6
+	.equ	Q_Q, 7
+	.equ	Q_TH, 8
+	.equ	ROW1, 0x100
+
+	.global	own_dfmt_rz
+	.thumb_func
+	.type	own_dfmt_rz, %function
+own_dfmt_rz:
+	vldr	s0, [r3]		@ the word the case chose
+	ldr	r12, =V_Z
+	cmp	r3, r12
+	ldr	r3, =own_fmt_r
+	mov	r12, #Q_R
+	bne	dfmt_hys		@ case 1: R
+	ldr	r3, =own_fmt_z
+	mov	r12, #Q_Z
+	b	dfmt_hys		@ case 4: |Z|
+
+	.global	own_dfmt_c
+	.thumb_func
+	.type	own_dfmt_c, %function
+own_dfmt_c:
+	ldr	r3, =own_fmt_c
+	mov	r12, #Q_C
+	b	dfmt_hys
+
+	.global	own_dfmt_l
+	.thumb_func
+	.type	own_dfmt_l, %function
+own_dfmt_l:
+	ldr	r3, =own_fmt_l
+	mov	r12, #Q_L
+	b	dfmt_hys
+
+	.global	own_dfmt_rs
+	.thumb_func
+	.type	own_dfmt_rs, %function
+own_dfmt_rs:
+	ldr	r3, =V_R
+	vldr	s0, [r3]		@ the signed R, as own_fmt_rs
+	ldr	r3, =own_fmt_r
+	movw	r12, #Q_R + ROW1
+	b	dfmt_hys
+
+	.global	own_dfmt_x
+	.thumb_func
+	.type	own_dfmt_x, %function
+own_dfmt_x:
+	ldr	r3, =own_fmt_x
+	movw	r12, #Q_X + ROW1
+	b	dfmt_hys
+
+	.global	own_dfmt_dqs
+	.thumb_func
+	.type	own_dfmt_dqs, %function
+own_dfmt_dqs:
+	vldr	s0, [r3]		@ the word the case chose
+	ldr	r12, =V_D
+	cmp	r3, r12
+	ldr	r3, =own_fmt_q
+	movw	r12, #Q_Q + ROW1
+	bne	dfmt_hys		@ case 3: Q
+	ldr	r3, =own_fmt_d
+	movw	r12, #Q_D + ROW1
+	b	dfmt_hys		@ case 2: D
+
+	.global	own_dfmt_th
+	.thumb_func
+	.type	own_dfmt_th, %function
+own_dfmt_th:
+	ldr	r3, =own_fmt_th
+	movw	r12, #Q_TH + ROW1
+					@ fall through to dfmt_hys
+
+	.thumb_func
+	.type	dfmt_hys, %function
+dfmt_hys:
+	push	{r4, r5, r6, r7, r8, lr}
+	vpush	{d8}			@ 32 bytes: the stack stays 8-aligned
+	mov	r4, r0
+	mov	r5, r1
+	mov	r6, r2
+	mov	r7, r3
+	ldr	r8, =OWN_FUNC + MF_HYS0
+	tst	r12, #ROW1
+	it	ne
+	addne	r8, r8, #MF_HYS1 - MF_HYS0
+	and	r12, r12, #0xFF		@ r12 = quantity id
+	vmov.f32	s16, s0		@ s16 = the value to format
+	ldr	r0, [r8, #HYS_ID]
+	cmp	r0, r12
+	bne	.Ldh_fmt		@ another quantity (or none) shown last
+	ldr	r1, [r8, #HYS_N]
+	cbz	r1, .Ldh_fmt		@ OL or a text of 0 shown: no hold
+	vmov	r3, s16
+	and	r2, r3, #0x7F800000
+	cmp	r2, #0x7F800000
+	beq	.Ldh_fmt		@ Inf or NaN: as it is (OL)
+	vldr	s1, [r8, #HYS_VAL]	@ s1 = the value shown
+	vmov	r2, s1
+	eors	r2, r2, r3
+	bmi	.Ldh_fmt		@ the sign changed
+	vsub.f32	s2, s16, s1
+	vabs.f32	s2, s2		@ |new - shown|
+	vabs.f32	s3, s1
+	vmov	s4, r1
+	vcvt.f32.u32	s4, s4
+	vdiv.f32	s3, s3, s4	@ one count
+	vmov.f32	s5, #1.5
+	vmul.f32	s3, s3, s5	@ 1.5 counts
+	vcmpe.f32	s2, s3
+	vmrs	APSR_nzcv, fpscr
+	bge	.Ldh_fmt		@ moved by 1.5 counts or more: the new value
+	vmov.f32	s16, s1		@ within: the value shown stays
+.Ldh_fmt:
+	str	r12, [r8, #HYS_ID]
+	vstr	s16, [r8, #HYS_VAL]
+	ldr	r0, =OWN_FUNC
+	movs	r1, #1
+	str	r1, [r0, #MF_DISP]	@ the display digit rules for this call
+	vmov.f32	s0, s16
+	mov	r0, r4
+	mov	r1, r5
+	mov	r2, r6
+	blx	r7			@ the wrapper: text, unit, index, MF_MARK
+	ldr	r0, =OWN_FUNC
+	movs	r1, #0
+	str	r1, [r0, #MF_DISP]
+	mov	r0, r4
+	bl	fmt_count		@ r0 = N of the text now shown
+	str	r0, [r8, #HYS_N]
+	vpop	{d8}
+	pop	{r4, r5, r6, r7, r8, pc}
+	.ltorg
+
+@ ----------------------------------------------------------------------------
 @ fmt_core - the wrappers' work (file header): s0 = value, r0 = text, r1 = unit text, r2 = index
 @   word address, r3 = kind K_* plus the rule for a negative value, F_ZERO (0) or F_OL (OL) or
 @   none (X, theta), plus F_SP for R, C, L (the rule is the series one; with 0x200011EC not 0 the
@@ -348,6 +503,15 @@ fmt_core:
 .Lfc_call:
 	ldr	r3, =fmt_vendor
 	ldr	r3, [r3, r7, lsl #2]
+	ldr	r0, [r8, #MF_DISP]
+	cbz	r0, .Lfc_blx		@ USB texts: the vendor's
+	cmp	r7, #K_C
+	it	eq
+	ldreq	r3, =own_c_disp		@ the display: units of 1 .. 999 (uF up to 9999)
+	cmp	r7, #K_R
+	it	eq
+	ldreq	r3, =own_r_disp		@ the display: below 1 ohm in mohm
+.Lfc_blx:
 	mov	r0, r4
 	mov	r1, r5
 	mov	r2, r6
@@ -359,7 +523,17 @@ fmt_core:
 	cmp	r0, #'L'
 	beq	.Lfc_out_nomark		@ the vendor's own OL (D / Q at 1e5, theta at 360)
 .Lfc_digits:
-	bl	fmt_reduce		@ S2.4
+	bl	fmt_limits		@ MF_RMAXC / MF_RMAXD for this call
+	movs	r0, #4
+.Lfc_red:
+	push	{r0, r1}
+	bl	fmt_reduce		@ S2.4: r0 = 1 when the text was printed with a decimal less
+	mov	r2, r0
+	pop	{r0, r1}
+	cbz	r2, .Lfc_red_end
+	subs	r0, r0, #1
+	bne	.Lfc_red
+.Lfc_red_end:
 	cmp	r7, #K_L
 	bhi	.Lfc_mark		@ D, Q, theta: no sign of ours (theta keeps the vendor's)
 	vcmpe.f32	s16, #0
@@ -381,6 +555,7 @@ fmt_core:
 	movs	r0, #'-'
 	strb	r0, [r4]
 .Lfc_mark:
+	bl	fmt_pad			@ the display: a blank after a text without '.'
 	str	r9, [r8, #MF_MARK]
 	b	.Lfc_ret
 .Lfc_ol:
@@ -469,6 +644,36 @@ fmt_len:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
+@ fmt_count - r0 = text: r0 = N, the digits of the text read as one integer ('-', '.', letters
+@   and spaces skipped; OL "0L  " and every text of 0 give 0), r1 = the digits after its point.
+@   Changes r2, r3, r12.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fmt_count, %function
+fmt_count:
+	mov	r12, r0
+	movs	r0, #0			@ r0 = N
+	movs	r1, #0			@ r1 = decimals
+	movs	r2, #0			@ r2 = 1 after the point
+.Lct_ch:
+	ldrb	r3, [r12], #1
+	cbz	r3, .Lct_end
+	cmp	r3, #'.'
+	bne	.Lct_dig
+	movs	r2, #1
+	b	.Lct_ch
+.Lct_dig:
+	subs	r3, r3, #'0'
+	cmp	r3, #9
+	bhi	.Lct_ch			@ '-' or another character: not a digit
+	add	r0, r0, r0, lsl #2	@ N = 10 N + digit
+	add	r0, r3, r0, lsl #1
+	adds	r1, r1, r2
+	b	.Lct_ch
+.Lct_end:
+	bx	lr
+
+@ ----------------------------------------------------------------------------
 @ fmt_reduce - S2.4 on the text at r4 (fmt_core's registers: r6 index address, r7 kind, s16 / s17
 @   value / magnitude): N = the digits of the text read as one integer, d = the digits after its
 @   point. N > 19,999 and d > 0: the text is printed again with d - 1 decimals from the value in
@@ -484,31 +689,18 @@ fmt_len:
 	.type	fmt_reduce, %function
 fmt_reduce:
 	push	{r3, lr}		@ 8 bytes: the stack stays 8-aligned
-	movs	r0, #0			@ r0 = N
-	movs	r1, #0			@ r1 = decimals
-	movs	r2, #0			@ r2 = 1 after the point
-	mov	r12, r4
-.Lrd_ch:
-	ldrb	r3, [r12], #1
-	cbz	r3, .Lrd_end
-	cmp	r3, #'.'
-	bne	.Lrd_dig
-	movs	r2, #1
-	b	.Lrd_ch
-.Lrd_dig:
-	subs	r3, r3, #'0'
-	cmp	r3, #9
-	bhi	.Lrd_ch			@ '-' or another character: not a digit
-	movs	r10, #10
-	mla	r0, r0, r10, r3		@ N = 10 N + digit
-	adds	r1, r1, r2
-	b	.Lrd_ch
-.Lrd_end:
-	movw	r3, #MAX_COUNT
-	cmp	r0, r3
-	bls	.Lrd_ret		@ 19,999 counts or less: kept
+	mov	r0, r4
+	bl	fmt_count		@ r0 = N, r1 = decimals
 	cmp	r1, #0
 	beq	.Lrd_ret		@ no decimal left to drop
+	ldr	r12, =OWN_FUNC
+	ldr	r3, [r12, #MF_RMAXD]
+	cmp	r1, r3
+	bhi	.Lrd_go			@ more decimals than this quantity shows
+	ldr	r3, [r12, #MF_RMAXC]
+	cmp	r0, r3
+	bls	.Lrd_ret		@ within the count limit: kept
+.Lrd_go:
 	cmp	r1, #4
 	bhi	.Lrd_ret		@ more than the vendor's 4 decimals: not a vendor text
 	ldr	r0, [r6]		@ the unit index the formatter stored
@@ -525,6 +717,10 @@ fmt_reduce:
 	bne	.Lrd_val
 	cmp	r1, #1
 	bne	.Lrd_val
+	ldr	r12, =OWN_FUNC
+	ldr	r12, [r12, #MF_DISP]
+	cmp	r12, #0
+	bne	.Lrd_val		@ the display keeps uF (fmt_pad places the text)
 	movs	r0, #'m'		@ C in uF with one decimal (2000.0 .. 7999.9 uF, the vendor's
 	strb	r0, [r5, #0]		@ "%0.1f" range): no decimal would be left and the row draw
 	movs	r0, #'F'		@ fn_0800d14c places a text without '.' 33 px further right,
@@ -574,10 +770,204 @@ fmt_reduce:
 	mov	r1, r10
 	mov	r0, r4
 	bl	fn_08010370
+	movs	r0, #1			@ printed again
+	pop	{r3, pc}
 .Lrd_ret:
+	movs	r0, #0			@ kept
 	pop	{r3, pc}
 
 	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fmt_limits - fmt_core's registers (r7 kind, r10 the rule, s16 value): MF_RMAXC / MF_RMAXD for
+@   fmt_reduce. USB and every caller but the display (MF_DISP 0): 19,999 counts, 4 decimals (S2.4
+@   as before). The display (owner 2026-12-01, the accuracy of the meter): 9,999 counts (4 digits)
+@   for R, C, L, |Z|, X; D 3 decimals; Q 1 decimal below 100, none from 100; theta 1 decimal.
+@   Changes r0, r1.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fmt_limits, %function
+fmt_limits:
+	movw	r0, #MAX_COUNT
+	movs	r1, #4
+	ldr	r12, [r8, #MF_DISP]
+	cmp	r12, #0
+	beq	.Lfl_set
+	movw	r0, #9999
+	cmp	r7, #K_DQ
+	blo	.Lfl_set		@ R, C, L: 4 digits
+	mov	r1, #1			@ theta: 0.1 degree (mov: the flags of the cmp kept)
+	bhi	.Lfl_set
+	movs	r1, #3			@ D: 3 decimals
+	tst	r10, #F_OL
+	beq	.Lfl_set
+	movs	r1, #1			@ Q: 1 decimal ...
+	vmov.f32	s1, #10.0
+	vmul.f32	s1, s1, s1	@ 100
+	vabs.f32	s0, s16
+	vcmpe.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	blt	.Lfl_set
+	movs	r1, #0			@ ... none from 100
+.Lfl_set:
+	str	r0, [r8, #MF_RMAXC]
+	str	r1, [r8, #MF_RMAXD]
+	bx	lr
+
+@ fmt_pad - fmt_core's registers: on the display (MF_DISP), a text without '.' and without 'L'
+@   (OL) and shorter than 7 gets a blank after it. fn_0800d14c draws a text with a '.' 33 px
+@   further left (the point is narrower than a digit), so a whole number ("1000" uF, Q "230")
+@   would sit over the unit picture; the blank (its index 13 image is empty) puts its last digit
+@   where the last digit of a text with a point is. fmt_count skips the blank. Changes r0..r3.
+	.thumb_func
+	.type	fmt_pad, %function
+fmt_pad:
+	ldr	r0, [r8, #MF_DISP]
+	cbz	r0, .Lpd_ret
+	movs	r1, #0			@ r1 = length
+.Lpd_ch:
+	ldrb	r2, [r4, r1]
+	cbz	r2, .Lpd_end
+	cmp	r2, #'.'
+	beq	.Lpd_ret
+	cmp	r2, #'L'
+	beq	.Lpd_ret
+	adds	r1, r1, #1
+	b	.Lpd_ch
+.Lpd_end:
+	cmp	r1, #7
+	bhs	.Lpd_ret
+	cbz	r1, .Lpd_ret
+	movs	r2, #' '
+	strb	r2, [r4, r1]
+	adds	r1, r1, #1
+	movs	r2, #0
+	strb	r2, [r4, r1]
+.Lpd_ret:
+	bx	lr
+
+@ own_c_disp - the display's C formatter (fmt_core with MF_DISP, in place of 0x0800DB24): s0 = C
+@   in nF (fmt_core gives the magnitude), r0 = text, r1 = unit text, r2 = index word, as the
+@   vendor's. Units so the value reads 1 .. 999 (owner 2026-12-01): pF below 1 nF ("%0.1f"), nF
+@   below 1000 nF, uF below 10,000 uF (the owner prefers 1000 uF to 1 mF), mF up to the vendor's
+@   end (120 mF); the vendor's decimals per decade (fmt_reduce then keeps 4 digits) and its unit
+@   texts / indexes (1 pF, 2 nF, 3 uF, 4 mF: fmt_scale). The vendor's OL rule for a value whose
+@   bits lie above 0xBB03126F, and above the table. AAPCS.
+	.global	own_c_disp
+	.thumb_func
+	.type	own_c_disp, %function
+own_c_disp:
+	push	{r4, r5, r6, r7, r8, lr}
+	mov	r4, r0
+	mov	r5, r1
+	mov	r6, r2
+	vmov	r0, s0
+	ldr	r1, =0xBB03126F
+	cmp	r0, r1
+	bhi	.Lcd_ol
+	vabs.f32	s0, s0
+	ldr	r7, =cdisp_tab
+.Lcd_find:
+	ldr	r0, [r7]
+	cbz	r0, .Lcd_ol		@ above the last entry
+	vldr	s1, [r7]
+	vcmpe.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	blt	.Lcd_found
+	adds	r7, r7, #20
+	b	.Lcd_find
+.Lcd_found:
+	vldr	s1, [r7, #4]
+	vmul.f32	s0, s0, s1
+	vmov	r0, s0
+	bl	float_to_double
+	mov	r2, r0
+	mov	r3, r1
+	ldr	r1, [r7, #8]
+	mov	r0, r4
+	bl	fn_08010370
+	mov	r0, r5
+	ldr	r1, [r7, #12]
+	bl	string_copy
+	ldr	r0, [r7, #16]
+	str	r0, [r6]
+	pop	{r4, r5, r6, r7, r8, pc}
+.Lcd_ol:
+	ldr	r0, =0x20204C30		@ "0L  "
+	str	r0, [r4]
+	movs	r0, #0
+	strb	r0, [r4, #4]
+	strb	r0, [r5]
+	str	r0, [r6]
+	pop	{r4, r5, r6, r7, r8, pc}
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ own_r_disp - the display's ohm formatter (owner 2026-12-01): fn_0800e028's interface (s0, r0
+@   text, r1 unit text, r2 index word). Below 1 ohm (magnitude): the value in mohm, "%0.3f" below
+@   10, "%0.2f" below 100, else "%0.1f", unit "m" + ohm, index 4 (the vendor's unused mohm picture
+@   0x08036b24); the sign word 0x20001198 as the vendor. Else (also NaN): fn_0800e028.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	own_r_disp, %function
+own_r_disp:
+	vabs.f32	s1, s0
+	vmov.f32	s2, #1.0
+	vcmpe.f32	s1, s2
+	vmrs	APSR_nzcv, fpscr
+	bhs	.Lrdp_vendor		@ 1 ohm and above, or NaN
+	push	{r4, r5, r6, lr}
+	mov	r4, r0
+	mov	r5, r1
+	mov	r6, r2
+	ldr	r2, =0x2000057C
+	movs	r3, #0
+	vcmpe.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	bcs	.Lrdp_sign
+	ldr	r0, [r2, #0xC1C]
+	cmp	r0, #2
+	beq	.Lrdp_sign
+	movs	r3, #1
+	vneg.f32	s0, s0
+.Lrdp_sign:
+	str	r3, [r2, #0xC1C]	@ word 0x20001198, as fn_0800e028
+	ldr	r0, =fmt_kilo
+	vldr	s1, [r0]
+	vmul.f32	s0, s0, s1	@ mohm
+	vabs.f32	s1, s0
+	ldr	r1, =fmt_formats + 24	@ "%0.3f"
+	vmov.f32	s2, #10.0
+	vcmpe.f32	s1, s2
+	vmrs	APSR_nzcv, fpscr
+	blo	.Lrdp_print
+	subs	r1, r1, #8		@ "%0.2f"
+	vmul.f32	s2, s2, s2	@ 100
+	vcmpe.f32	s1, s2
+	vmrs	APSR_nzcv, fpscr
+	blo	.Lrdp_print
+	subs	r1, r1, #8		@ "%0.1f"
+.Lrdp_print:
+	push	{r1}
+	vmov	r0, s0
+	bl	float_to_double
+	mov	r2, r0
+	mov	r3, r1
+	pop	{r1}
+	mov	r0, r4
+	bl	fn_08010370
+	mov	r0, r5
+	ldr	r1, =rdp_unit
+	bl	string_copy
+	movs	r0, #4
+	str	r0, [r6]
+	pop	{r4, r5, r6, pc}
+.Lrdp_vendor:
+	b.w	fn_0800e028
+	.ltorg
+rdp_unit:
+	.byte	'm', 0xCE, 0xA9, 0
+	.p2align 1
 
 @ ----------------------------------------------------------------------------
 @ own_row_draw - replaces bl fn_0800d14c at 0x0800D380 (row 1) and 0x0800D4B8 (row 0):
@@ -630,7 +1020,12 @@ fmt_reduce:
 own_row_draw:
 	push	{r3, r4, r5, r6, r7, r8, r9, lr}	@ 32 bytes (8-aligned)
 	mov	r4, r0			@ r4 = row
+	bl	row_ol_word		@ r1 = "0L" as the display's word (USB keeps "0L")
+	mov	r5, r1
 	bl	fn_0800d14c
+	mov	r0, r4
+	mov	r1, r5
+	bl	row_letters		@ the letters of that word
 	ldr	r5, =OWN_FUNC
 	ldr	r6, [r5, #MF_MARK]	@ r6 = marker of this row's value
 	movs	r0, #0
@@ -654,10 +1049,10 @@ own_row_draw:
 	str	r0, [r5, #MF_ROW0]
 	b	.Lrw_ret
 .Lrw_mark:
-	movs	r2, #0x1B
-	movs	r1, #0xD0
-	movs	r0, #0xFD
-	bl	rgb_to_565_0801d792	@ the vendor's highlight colour (ui_43.s 1146-1149)
+	movs	r2, #0x10
+	movs	r1, #0x70
+	movs	r0, #0xF0
+	bl	rgb_to_565_0801d792	@ dark orange (owner 2026-12-01; was the vendor's amber 0xFD, 0xD0, 0x1B)
 	uxth	r6, r0			@ r6 = RGB565
 	movs	r4, #0
 .Lrw_on:
@@ -722,7 +1117,112 @@ own_row_draw:
 	movs	r0, #1
 	str	r0, [r5, #MF_ROW0]
 .Lrw_ret:
+	bl	own_vw_paint		@ the one-reading screen (view.s)
 	pop	{r3, r4, r5, r6, r7, r8, r9, pc}
+
+@ ----------------------------------------------------------------------------
+@ row_ol_word - r0 = row, r1 = text: a text "0L.." becomes the word for the display (owner
+@   2026-12-02; USB keeps "0L"): "SHORT" in Func C for shorted probes (|Z| below 1 ohm, finite,
+@   theta from -45 degrees up: Cs = -1 / (w Xs) of Xs near 0), else "----" (no part, no reading,
+@   or beyond the range alike: owner 2026-12-02, "OVER" dropped, it flickered with "----" on
+@   open probes as the phase noise crossed the line). Other texts unchanged. For row 0 also
+@   MF_DASH = 1 when it shows a word, else 0 (view.s vw_busy: a word is no part). Keeps r0, r2,
+@   r4..r11.
+@ row_letters - r0 = row, r1 = the text drawn: each letter of own_letters in it gets its picture
+@   (fn_0800d14c drew the blank there). AAPCS but r4, r5 kept.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	row_ol_word, %function
+row_ol_word:
+	push	{r0, r2, r3, lr}
+	ldrh	r12, [r1]
+	movw	r3, #0x4C30		@ "0L"
+	cmp	r12, r3
+	ite	eq
+	moveq	r12, #1
+	movne	r12, #0
+	cbnz	r0, .Low_row		@ row 0 (the main reading): MF_DASH = it shows a word
+	ldr	r3, =OWN_FUNC
+	str	r12, [r3, #MF_DASH]
+.Low_row:
+	cmp	r12, #0
+	beq	.Low_out		@ not "0L": the text stays
+	ldr	r1, =ow_none
+	ldr	r0, =V_FUNC
+	ldr	r0, [r0]
+	cmp	r0, #2
+	bne	.Low_out		@ not Func C: "----"
+	ldr	r0, =0x200050C4		@ |Z|
+	vldr	s0, [r0]
+	vabs.f32	s0, s0
+	vmov.f32	s3, #1.0
+	vcmpe.f32	s0, s3
+	vmrs	APSR_nzcv, fpscr
+	bhs	.Low_out		@ 1 ohm or more, or not a number (unordered: hs)
+	ldr	r0, =V_THETA
+	vldr	s1, [r0]
+	ldr	r0, =0xC2340000		@ -45
+	vmov	s2, r0
+	vcmpe.f32	s1, s2
+	vmrs	APSR_nzcv, fpscr
+	blt	.Low_out		@ below -45 (also the no-reading -400)
+	ldr	r1, =ow_short
+.Low_out:
+	pop	{r0, r2, r3, pc}
+
+	.thumb_func
+	.type	row_letters, %function
+row_letters:
+	push	{r4, r5, r6, r7, r8, lr}
+	ldr	r7, =GLYPHS
+	add	r7, r7, r0, lsl #5	@ the row's glyph objects
+	mov	r6, r1
+	movs	r4, #0			@ r4 = place
+.Lrl_place:
+	ldrb	r0, [r6, r4]
+	cbz	r0, .Lrl_out
+	ldr	r1, =own_letters
+	movs	r5, #0
+.Lrl_find:
+	ldrb	r2, [r1, r5]
+	cbz	r2, .Lrl_next
+	cmp	r2, r0
+	beq	.Lrl_set
+	adds	r5, r5, #1
+	b	.Lrl_find
+.Lrl_set:
+	ldr	r0, [r7, r4, lsl #2]
+	cbz	r0, .Lrl_next
+	ldr	r1, =own_let_imgs
+	add	r1, r1, r5, lsl #2
+	add	r1, r1, r5, lsl #3	@ 12 bytes a descriptor
+	bl	fn_08021c14
+.Lrl_next:
+	adds	r4, r4, #1
+	cmp	r4, #7
+	blo	.Lrl_place
+.Lrl_out:
+	pop	{r4, r5, r6, r7, r8, pc}
+	.ltorg
+
+	.section .rodata.own.letters,"a",%progbits
+	.p2align 2
+ow_none:	.ascii	"----\0\0\0\0"		@ fn_0800d14c reads 7 bytes
+ow_short:	.ascii	"SHORT\0\0\0"
+own_letters:	.asciz	"OVERSHT"
+	.p2align 2
+own_let_imgs:				@ cf 9, 28 x 47, as own_letters (lc1020e/tools/redraw/gen_letters.py)
+	.irp	c, O, V, E, R, S, H, T
+	.word	0x05E07009, 722, own_let_\c
+	.endr
+own_let_O:	.incbin	"assets/own/pic/let_O.bin"
+own_let_V:	.incbin	"assets/own/pic/let_V.bin"
+own_let_E:	.incbin	"assets/own/pic/let_E.bin"
+own_let_R:	.incbin	"assets/own/pic/let_R.bin"
+own_let_S:	.incbin	"assets/own/pic/let_S.bin"
+own_let_H:	.incbin	"assets/own/pic/let_H.bin"
+own_let_T:	.incbin	"assets/own/pic/let_T.bin"
+	.section .text.own.fmt,"ax",%progbits
 
 @ ----------------------------------------------------------------------------
 @ row_cover_of - r0 = glyph object or 0; returns r0 = its first child (the cover of
@@ -811,7 +1311,7 @@ fmt_cols:
 @ headers: ohm 5 / 6 / 7; C 1 pF, 2 nF, 3 uF, 4 mF; L 3 uH, 4 mH, 5 H; D / Q and theta store 0
 @ and 1)
 fmt_scale:
-	.byte	0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 1, 2		@ ohm
+	.byte	0xFF, 0xFF, 0xFF, 0xFF, 3, 0, 1, 2		@ ohm (4: mohm, own_r_disp)
 	.byte	0xFF, 3, 0, 1, 2, 0xFF, 0xFF, 0xFF		@ C
 	.byte	0xFF, 0xFF, 0xFF, 0, 1, 2, 0xFF, 0xFF		@ L
 	.byte	0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF	@ D / Q
@@ -831,3 +1331,42 @@ fmt_formats:
 	.byte	0, 0
 	.asciz	"%0.3f"
 	.byte	0, 0
+
+@ own_c_disp: upper limit (nF), factor, format, unit text, index
+	.p2align 2
+cdisp_tab:				@ the format gives 4 digits at the decade's start
+	.float	1.0
+	.float	1000.0
+	.word	fmt_formats + 8, cd_pf, 1		@ 100.0 .. 999.9 pF (below 100 pF fewer)
+	.float	10.0
+	.float	1.0
+	.word	fmt_formats + 24, cd_nf, 2		@ 1.000 nF
+	.float	100.0
+	.float	1.0
+	.word	fmt_formats + 16, cd_nf, 2		@ 10.00 nF
+	.float	1000.0
+	.float	1.0
+	.word	fmt_formats + 8, cd_nf, 2		@ 100.0 nF
+	.float	10000.0
+	.float	0.001
+	.word	fmt_formats + 24, cd_uf, 3		@ 1.000 uF
+	.float	100000.0
+	.float	0.001
+	.word	fmt_formats + 16, cd_uf, 3		@ 10.00 uF
+	.float	1000000.0
+	.float	0.001
+	.word	fmt_formats + 8, cd_uf, 3		@ 100.0 uF
+	.float	10000000.0
+	.float	0.001
+	.word	fmt_formats + 0, cd_uf, 3		@ 1000 uF (the owner: not 1 mF)
+	.float	80000000.0
+	.float	0.000001
+	.word	fmt_formats + 16, cd_mf, 4		@ 10.00 mF
+	.float	120000000.0
+	.float	0.000001
+	.word	fmt_formats + 8, cd_mf, 4		@ 80.0 mF up to the vendor's end
+	.word	0
+cd_pf:	.asciz	"pF"
+cd_nf:	.asciz	"nF"
+cd_uf:	.asciz	"uF"
+cd_mf:	.asciz	"mF"

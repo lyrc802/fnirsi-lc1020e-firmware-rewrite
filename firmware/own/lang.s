@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ lang.s - English only in our build: the settings menu without the language item.
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
 @
@@ -29,8 +30,8 @@
 @   fn_080265be / fn_0802662a (P, 0, 0), fn_08026380(P, 0).
 @   Then for i = 0..4: fn_08023050(row i, 1) and fn_08023520(value object i) (all five rows
 @   stay objects: fn_0800e6c8 calls fn_08023050 on each).
-@   Rows: page 1 (position 0..4) rows 0..4 = items 0, 2, 3, 4, 5; page 2 (position 5) row 0 =
-@   item 6. Per row r with item n: fn_080228d0(label r, word 0x20000054[9 language + n]),
+@   Rows: page 1 (position 0..4) rows 0..4 = items 0, 2, 3, 4, 5; page 2 (positions 5..7) rows
+@   0..2 = items 7 (Keys), 8 (Settle beep), 6 (System) (om_item / om_pos, owner 2026-12-02). Per row r with item n: fn_080228d0(label r, word 0x20000054[9 language + n]),
 @   fn_08023558(row r, 1), fn_08021c14(row r, picture 0x0804bbf8 when n is the menu item, else
 @   0x0804a5bc), then the value of item n into value object r, as fn_0800f294 draws it:
 @     0, 5, 6: Q = fn_0802122c(value r), fn_08023170(Q, 9, 0, 0), fn_08021c14(Q, 0x0804bd24);
@@ -50,7 +51,8 @@
 	.equ	MENU_ROWS,	0x200058F0	@ 5 row objects; +0x14 their labels, +0x28 their
 	.equ	MENU_LABELS,	0x14		@ value objects (fn_0800f294: r6, r9, r8)
 	.equ	MENU_VALUES,	0x28
-	.equ	MENU_LAST,	5		@ last position (vendor item 6)
+	.equ	MENU_LAST,	7		@ last position (item 7 Keys, own/keys.s; item 8 Settle beep, ours)
+	.equ	MENU_PAGE2,	5		@ first position of page 2 (System, Keys, Settle beep)
 	.equ	V_UI_WORDS,	0x2000000C	@ +8: word 0x20000014, parent of the rows
 	.equ	T_MENU_TXT,	0x20000054	@ menu labels, 9 pointers per language
 	.equ	T_OFF_TXT,	0x20000174	@ off time texts, 4 pointers per language
@@ -80,10 +82,12 @@ own_menu:
 	movs	r2, #0
 	str.w	r2, [r5, #B_SEL]
 	str.w	r2, [r5, #B_DIGIT]
-	ldr.w	r7, [r5, #B_MENU]	@ r7 = position of the menu item
-	subs	r7, r7, #1		@ item n -> n - 1; items 0 and 1 -> 0
-	it	mi
-	movmi	r7, #0
+	ldr.w	r7, [r5, #B_MENU]	@ r7 = position of the menu item (om_pos; any other -> 0)
+	cmp	r7, #8
+	it	hi
+	movhi	r7, #0
+	ldr	r2, =om_pos
+	ldrb	r7, [r2, r7]
 	adds	r7, r7, r1		@ + step
 	cmp	r7, #MENU_LAST
 	it	gt
@@ -91,16 +95,15 @@ own_menu:
 	cmp	r7, #0
 	it	lt
 	movlt	r7, #0
-	adds	r1, r7, #1		@ menu item of the position
-	cmp	r7, #0
-	it	eq
-	moveq	r1, #0
+	ldr	r1, =om_item
+	ldrb	r1, [r1, r7]		@ menu item of the position
 	str.w	r1, [r5, #B_MENU]
 	ldr	r6, =MENU_ROWS
 	add	r9, r6, #MENU_LABELS
 	add	r10, r6, #MENU_VALUES
 	cmp	r0, #0
 	beq	.Lom_hide
+	bl	own_keys_reset		@ a new screen: no Keys panel (own/keys.s)
 	ldr	r11, =V_UI_WORDS
 	movs	r4, #0
 .Lom_create:
@@ -171,14 +174,11 @@ own_menu:
 	blt	.Lom_hide_row
 	movs	r4, #0			@ r4 = row
 .Lom_row:
-	movs	r8, #6			@ r8 = item of the row: page 2, item 6
-	cmp	r7, #MENU_LAST
-	beq	.Lom_label
-	adds	r8, r4, #1		@ page 1: rows 0..4 = items 0, 2, 3, 4, 5
-	cmp	r4, #0
-	it	eq
-	moveq	r8, #0
-.Lom_label:
+	ldr	r8, =om_item		@ r8 = item of the row: page 1 rows 0..4 = positions 0..4,
+	cmp	r7, #MENU_PAGE2		@ page 2 rows 0..2 = positions 5..7
+	it	ge
+	addge	r8, r8, #MENU_PAGE2
+	ldrb	r8, [r8, r4]
 	ldr.w	r0, [r5, #B_LANGUAGE]
 	add.w	r0, r0, r0, lsl #3	@ 9 language
 	add	r0, r0, r8
@@ -202,6 +202,8 @@ own_menu:
 	beq	.Lom_volume
 	cmp	r8, #4
 	beq	.Lom_offtime
+	cmp	r8, #8
+	beq	.Lom_sbeep
 	ldr.w	r0, [r10, r4, lsl #2]	@ items 0, 5, 6: the arrow picture
 	bl	fn_0802122c
 	mov	r8, r0
@@ -238,7 +240,21 @@ own_menu:
 	adds	r8, r8, #9
 	subs	r11, r11, #1
 	b	.Lom_bar
+.Lom_sbeep:
+	ldr	r1, =V_SBEEP		@ Settle beep: OFF / ON text, as the off time
+	ldr	r1, [r1]
+	cmp	r1, #1
+	ite	eq
+	ldreq	r11, =own_s_on
+	ldrne	r11, =own_s_off
+	b	.Lom_text
 .Lom_offtime:
+	ldr.w	r1, [r5, #B_LANGUAGE]
+	ldr.w	r0, [r5, #B_OFFTIME]
+	ldr	r2, =T_OFF_TXT
+	add.w	r1, r2, r1, lsl #4	@ 4 pointers per language
+	ldr.w	r11, [r1, r0, lsl #2]
+.Lom_text:
 	ldr.w	r0, [r10, r4, lsl #2]
 	bl	fn_08021f5c
 	mov	r8, r0
@@ -250,17 +266,17 @@ own_menu:
 	ldr	r1, =d_0802f0d8
 	mov	r0, r8
 	bl	fn_080266ac
-	ldr.w	r1, [r5, #B_LANGUAGE]
-	ldr.w	r0, [r5, #B_OFFTIME]
-	ldr	r2, =T_OFF_TXT
-	add.w	r1, r2, r1, lsl #4	@ 4 pointers per language
-	ldr.w	r1, [r1, r0, lsl #2]
+	mov	r1, r11
 	mov	r0, r8
 	bl	fn_080228d0
 .Lom_next:
 	adds	r4, r4, #1
-	cmp	r7, #MENU_LAST
-	beq	.Lom_out		@ page 2: one row
+	cmp	r7, #MENU_PAGE2
+	blt	.Lom_p1
+	cmp	r4, #3			@ page 2: three rows
+	blt	.Lom_row
+	b	.Lom_out
+.Lom_p1:
 	cmp	r4, #5
 	blt	.Lom_row
 .Lom_out:
@@ -268,3 +284,10 @@ own_menu:
 	pop.w	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
 
 	.ltorg
+@ the menu order (owner 2026-12-02: System stays last): position -> vendor item, item -> position
+om_item:
+	.byte	0, 2, 3, 4, 5, 7, 8, 6	@ Sorting, Brightness, Volume, Off Time, Calibration | Keys,
+					@ Settle beep, System
+om_pos:
+	.byte	0, 0, 1, 2, 3, 4, 7, 5, 6	@ items 0..8 (item 1, Language: position 0)
+	.p2align 1

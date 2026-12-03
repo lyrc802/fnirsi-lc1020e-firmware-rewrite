@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """test_own_func.py - the instrument functions of our build (revision 6: stage 2
 S2.1..S2.7, S2.9; stage 2F S2.12 (60 Hz); stage 2G S2.8; firmware/own/fmt.s, cmp.s and the stage-2 parts
 of meas.s), in the emulator. Cases f20..f29 are the lists m20..m28 and the F60 list; the
@@ -210,6 +211,7 @@ def f20_ol_and_marker():
     show = entry_hook(rig, 'fn_08023558', (UC_ARM_REG_R0, UC_ARM_REG_R1))
     made = entry_hook(rig, 'fn_08023678', (UC_ARM_REG_R0,))
     amber = fcall(rig, 'rgb_to_565_0801d792', 0xFD, 0xD0, 0x1B) & 0xFFFF
+    dorange = fcall(rig, 'rgb_to_565_0801d792', 0xF0, 0x70, 0x10) & 0xFFFF
     objs = [rig.rd(GLYPHS + 4 * i) for i in range(7)]
     check(all(objs), 'row 0 glyph objects %r' % [hex(o) for o in objs])
     # the shared rig stops at the main loop just after its first row-0 draw, of the value 0 ohm
@@ -233,7 +235,7 @@ def f20_ol_and_marker():
         wh = rig.rd(g + 0x2C)                                 # halfwords +0x2C width, +0x2E height
         check(size == (wh & 0xFFFF, wh >> 16), 'cover 0x%X size %r, glyph image 0x%08X' % (c, size, wh))
         style = tuple(fcall(rig, 'fn_08024bac', c, 0, k) & 0xFFFF for k in (0x20, 0x21, 0x0B, 0x32, 0x67))
-        check(style == (amber, 0xFF, 0, 0, 3) and not rig.rd(c + 0x1C) & 1,
+        check(style == (dorange, 0xFF, 0, 0, 3) and not rig.rd(c + 0x1C) & 1,
               'cover 0x%X: keys 0x20 0x21 0x0B 0x32 0x67 %r, flags 0x%X' % (c, style, rig.rd(c + 0x1C)))
     check(not c47 and not c48, 'image recolour keys set: %r %r' % (c47, c48))
     check(mf(rig, 'ROW0') == 1 and mf(rig, 'MARK') == 0, 'MF_ROW0 %d, MF_MARK %d' % (mf(rig, 'ROW0'), mf(rig, 'MARK')))
@@ -901,7 +903,7 @@ def f30_marked_value_amber_digits():
                   panel=True)
     rig.up()
     draws = entry_hook(rig, 'own_row_draw', (UC_ARM_REG_R0,))
-    amber = fcall(rig, 'rgb_to_565_0801d792', 0xFD, 0xD0, 0x1B) & 0xFFFF
+    amber = fcall(rig, 'rgb_to_565_0801d792', 0xF0, 0x70, 0x10) & 0xFFFF    # the marker colour: dark orange
     bg = fcall(rig, 'rgb_to_565_0801d7c2', 0, 0, 0) & 0xFFFF
     seen, blanks = [], []
     for step, (fi, marked) in enumerate(((5, True), (2, False), (5, True))):

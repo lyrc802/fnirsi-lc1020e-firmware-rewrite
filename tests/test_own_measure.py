@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """test_own_measure.py - the measurement core of our build (firmware/own/meas.s,
 revision 4, stage 1: S1.1..S1.9), in the emulator.
 
@@ -227,11 +228,17 @@ def settings(**words):
     return block_with(**{'0x%08x' % names[k]: v for k, v in words.items()})
 
 
-def own_rig(source, block=None, usb=False, keys_at_start=0, panel=False, **words):
+def own_rig(source, block=None, usb=False, keys_at_start=0, panel=False, keep_auto=False, **words):
     """Our build with the settings block (block or settings(**words)) in copies A and B, the table watch
     and the probe armed from reset, run to the main loop; panel: the panel model logs every RAMWR window
-    (test_own_control.Panel)."""
+    (test_own_control.Panel). Func AUTO (0) in the block becomes Z (4) unless keep_auto: AUTO is the
+    finder since 2026-12-02 (view.s vw_finder switches Func to R / C / L and sets the frequency), and
+    these cases test the measurement at the settings they give; Z has no automatic step."""
     blk = block if block is not None else settings(**words)
+    if not keep_auto and struct.unpack_from('<I', blk, T.V_FUNC - T.V_BLOCK)[0] == 0:
+        b = bytearray(blk)
+        struct.pack_into('<I', b, T.V_FUNC - T.V_BLOCK, 4)
+        blk = bytes(b)
     rig = Ctl(a=copy_image(blk, 2), b=copy_image(blk, 1), usb=usb, source=source, panel=panel)
     rig.block = blk
     rig.vendor = False
@@ -824,24 +831,25 @@ def m05_outliers_and_part_change():
     rig.watch.check(what='m05 outlier')
     # 1.0 -> 1.2 kohm
     sw = {}
-    rig = own_rig(TDut(lambda f, t: 1200.0 if t >= sw.get('t', 9e9) else 1000.0, noise_lsb=0.5))
+    rig = own_rig(TDut(lambda f, t: 1200.0 if t >= sw.get('t', 9e9) else 1000.0, noise_lsb=0.5), speed=2)
     rig.run(1.5)
     p0 = rig.probe.pubs[-1]
-    sw['t'] = p0['t'] + 0.25                      # speed 1: T_win 0.5 s; the switch in the middle
+    sw['t'] = p0['t'] + 0.125                     # speed 2: T_win 0.25 s; the switch in the middle
+                                                  # (speed 1 is AVG, a running average: test_own_avg)
     rig.run(3.0)
     for p in rig.probe.normal(1.0):
         z = u32f(p['Z'])
         check(abs(z / 1000.0 - 1) < 2e-3 or abs(z / 1200.0 - 1) < 2e-3, 'm05 step: a mixed window |Z| %.3f' % z)
         check(p['n'] >= 3, 'm05 step: a window of %d' % p['n'])
     first = [p for p in rig.probe.normal(sw['t']) if abs(u32f(p['Z']) / 1200.0 - 1) < 2e-3]
-    check(first and first[0]['n'] >= 3 and (first[0]['tick'] - first[0]['tfirst']) >= 500,
+    check(first and first[0]['n'] >= 3 and (first[0]['tick'] - first[0]['tfirst']) >= 250,
           'm05 step: first 1.2 kohm window %r' % ({k: first[0][k] for k in ('n', 'tick', 'tfirst')} if first else None))
     rig.watch.check(what='m05 step')
     # 1.000 -> 1.005 kohm
     sw = {}
-    rig = own_rig(TDut(lambda f, t: 1005.0 if t >= sw.get('t', 9e9) else 1000.0, noise_lsb=0.5))
+    rig = own_rig(TDut(lambda f, t: 1005.0 if t >= sw.get('t', 9e9) else 1000.0, noise_lsb=0.5), speed=2)
     rig.run(1.5)
-    sw['t'] = rig.probe.pubs[-1]['t'] + 0.25
+    sw['t'] = rig.probe.pubs[-1]['t'] + 0.125
     rig.run(3.0)
     zs = [u32f(p['Z']) for p in rig.probe.normal(1.0)]
     between = [z for z in zs if 1000.0 * 1.001 < z < 1005.0 * 0.999]
@@ -869,8 +877,8 @@ def m05_outliers_and_part_change():
     rig.run(4.0)
     ts = [p['t'] for p in rig.probe.pubs if p['t'] > 1.5]
     gaps = [b - a for a, b in zip(ts, ts[1:])]
-    lim = 0.5 + 0.011 + 2 * rig.probe.acq_interval()  # as p01: timed from the previous close
-    check(len(gaps) >= 3 and all(0.489 <= g <= lim for g in gaps), 'm05 100 Hz open: window gaps %r (limit %.3f)' % (gaps, lim))
+    lim = 0.25 + 0.011 + 2 * rig.probe.acq_interval()  # as p01: timed from the previous close (speed 1 AVG: 0.25 s)
+    check(len(gaps) >= 3 and all(0.239 <= g <= lim for g in gaps), 'm05 100 Hz open: window gaps %r (limit %.3f)' % (gaps, lim))
     check(all(p['cls'] == 0 for p in rig.probe.pubs if p['t'] > 1.5), 'm05 100 Hz open: not noise-limited')
     NOTES.append('m05 100 Hz open: %d windows, gaps %.3f..%.3f s, N %r' % (len(ts), min(gaps), max(gaps),
                  [p['n'] for p in rig.probe.pubs[-3:]]))
@@ -1530,8 +1538,8 @@ def m14_handshake():
     rig.run(0.1)
     force_between(rig, 'm14 (e) (c) at the wrap')
     n1 = len(rig.probe.acqs)
-    rig.run(0.5)
-    check(len(rig.probe.acqs) > n1 + 5 and rig.probe.normal(rig.m.now() - 0.6), 'm14 (e): measurement stopped after the wrap')
+    rig.run(1.2)                                  # Func C starts on ELCO (120 Hz, bias 0.5 V): first window ~0.8 s
+    check(len(rig.probe.acqs) > n1 + 5 and rig.probe.normal(rig.m.now() - 1.3), 'm14 (e): measurement stopped after the wrap')
     rig.watch.check(what='m14 (c) (e)')
     # (e) with (a): 10 kHz across the wrap
     rig = own_rig(DutSource('R', 1000.0), freq=10000)
@@ -1724,7 +1732,10 @@ def hunting(func):
     blk = block_with(**{'0x%08x' % T.V_FUNC: func, '0x%08x' % V_FREQ: 1000, '0x%08x' % V_SPEED: 0})
     src = HuntNoise()
     frac = hunt_input(src, 'm18 Func %d' % func)
-    rig = own_rig(src, block=blk)
+    rig = own_rig(src, block=blk, keep_auto=True)
+    if func == 3:                                 # L AUTO measures at 10 kHz (view.s), where this input does
+        rig.run(1.0)                              # not hold the hunting (upstream neither): FREQ 1 kHz by hand
+        rig.wr(V_FREQ, 1000)
     log_codes(rig)
     check(rig.rd(T.V_FUNC) == func, 'm18 Func %d: Func word %d after the start' % (func, rig.rd(T.V_FUNC)))
     rig.run(M18_END - rig.m.now())
@@ -2206,7 +2217,7 @@ def m22b_class_cuts_no_reading():
 def p01_profile():
     """Main-loop pass time (mean over 2 s, hook at 0x080281C8) per frequency (100 Hz, 1 kHz, 100 kHz) in our
     build and in the vendor build (both in the emulator); windows per second at speed 0 / 1 / 2 (1 kHz):
-    1 / 2 / 4, the gap between two windows within T_win - 11 ms .. T_win + 11 ms + 2 acquisition
+    1 / 4 / 4 (speed 1 = AVG), the gap between two windows within T_win - 11 ms .. T_win + 11 ms + 2 acquisition
     intervals (a window that follows a close is timed from it, meas_add; the tick word moves in steps
     of 10 ms; the closing acquisition comes at most one interval after T_win); the accepted count per
     window reported with the vendor's 0x200011F0."""
@@ -2229,7 +2240,7 @@ def p01_profile():
                 rig.watch.check(what='p01 %d Hz' % f)
         out.append('%d Hz %s / %s' % (f, row[0], row[1]))
     NOTES.append('p01 main-loop pass, own / V1.1: ' + ', '.join(out))
-    for speed, twin in ((0, 1.0), (1, 0.5), (2, 0.25)):
+    for speed, twin in ((0, 1.0), (1, 0.25), (2, 0.25)):     # speed 1 AVG closes like FAST
         rig = own_rig(DutSource('R', 1000.0), speed=speed)
         rig.run(4.0)
         ts = [p['t'] for p in rig.probe.normal(1.0)]

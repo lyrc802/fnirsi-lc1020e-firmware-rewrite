@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """test_own_comp.py - stage 4 of our build's measurement core (firmware/own/meas.s meas_comp, meas_cz,
 meas_bias_wait; S4.1 with S4.2 option (K), S4.4; the cases m40..m45 and the
 cases revision 7 adds), in the emulator.
@@ -302,17 +303,14 @@ class MidDut(TDut):
 
 @case
 def m46_bias_transient():
-    """S4.4: after a bias change (0x2000113C 0 -> 0.5 written at t_b) the DC midpoints decay by 150 e^(-(t -
-    t_b) / tau) counts (150 keeps a 3600 p-p signal off the rails). tau = 1 s: no publish until the
-    midpoints at two consecutive window closes differ by
-    at most 4 counts on both channels, then publishing resumes. A midpoint that never becomes steady (a
-    sawtooth of 40 counts per s, period 1.37 s, 0..54.8 counts): the first publish comes at the 30-s bound
-    (within one window); the case checks first that its midpoints at every pair of consecutive closes up to
-    that publish differ by more than 4 counts on at least one channel (never steady by the firmware's own
-    rule). Before the change publishes come at the window rate.
-    The second source was an exponential with tau = 1000 s, which moves 150 / 1000 = 0.15 counts per s,
-    well below 4 counts between two closes: steady at once (2026-11-22: first publish 1.044 s after the
-    change); the sawtooth moves 20 counts per 0.5 s and jumps back at its period."""
+    """S4.4 on screen 1 (owner 2026-12-02: readings during the wait; it was: none until steady): after a
+    bias change (0x2000113C 0 -> 0.5 written at t_b) the DC midpoints decay by 150 e^(-(t - t_b) / tau)
+    counts (150 keeps a 3600 p-p signal off the rails). tau = 1 s: publishes go on at the window rate
+    (the first within 1 s of the change), while the wait (MF_BIASP != 0) ends at the first close whose
+    midpoints differ by at most 4 counts on both channels from those of the close before, and at no
+    earlier close. A midpoint that never becomes steady (a sawtooth of 40 counts per s, period 1.37 s,
+    0..54.8 counts): the wait ends at the 30-s bound, publishes going on meanwhile. Before the change
+    publishes come at the window rate. (The withholding of screens 2 / 3 is unchanged: not tested here.)"""
     for tau, what in ((1.0, 'tau 1 s'), (1000.0, 'never steady')):
         tb = {'t': None}
 
@@ -336,32 +334,24 @@ def m46_bias_transient():
         rig.run(40.0 if tau > 10 else 12.0)
         t_b = tb['t']
         after = [p for p in rig.probe.pubs if p['t'] > t_b]
-        check(after, '%s: no publish after the change' % what)
-        t_first = after[0]['t']
+        check(after and after[0]['t'] - t_b < 1.0, '%s: the first publish not within 1 s of the change' % what)
         cl = [c for c in closes if c[0] > t_b]
-        first_close = [i for i, c in enumerate(cl) if c[0] <= t_first]
-        check(first_close, '%s: no window close before the first publish' % what)
-        i = first_close[-1]
+        ends = [j for j in range(len(cl) - 1) if cl[j][3] != 0 and cl[j + 1][3] == 0]
+        check(ends, '%s: the wait did not end' % what)
+        j = ends[0]
+        t_end = cl[j][0]
+        during = [p for p in after if p['t'] <= t_end]
+        check(len(during) >= (t_end - t_b) / 0.5, '%s: %d publishes in the %.1f s of the wait' % (what, len(during), t_end - t_b))
         if tau < 10:
-            check(i >= 1 and abs(cl[i][1] - cl[i - 1][1]) <= 4 and abs(cl[i][2] - cl[i - 1][2]) <= 4,
-                  '%s: the first publish at a close that is not steady %r' % (what, cl[max(0, i - 1):i + 1]))
-            for j in range(1, i):
-                check(abs(cl[j][1] - cl[j - 1][1]) > 4 or abs(cl[j][2] - cl[j - 1][2]) > 4,
-                      '%s: a steady close at %.3f was not published' % (what, cl[j][0]))
-            check(t_first - t_b > 2.0, '%s: published %.3f s after the change' % (what, t_first - t_b))
+            check(j >= 1 and abs(cl[j][1] - cl[j - 1][1]) <= 4 and abs(cl[j][2] - cl[j - 1][2]) <= 4,
+                  '%s: the wait ended at a close that is not steady %r' % (what, cl[max(0, j - 1):j + 1]))
+            for k in range(1, j):
+                check(abs(cl[k][1] - cl[k - 1][1]) > 4 or abs(cl[k][2] - cl[k - 1][2]) > 4,
+                      '%s: a steady close at %.3f did not end the wait' % (what, cl[k][0]))
         else:
-            # the input's property, by the firmware's criterion (meas_bias_wait: steady when both midpoints
-            # at a close differ from those at the close before by at most BIAS_LIM = 4 counts): every
-            # close up to the first publish is inside the wait (MF_BIASP != 0 at its entry), and every
-            # consecutive pair of them differs by more than 4 counts on at least one channel
-            check(i >= 1 and all(c[3] != 0 for c in cl[:i + 1]),
-                  '%s: closes outside the wait before the first publish %r' % (what, cl[:i + 1]))
-            for j in range(1, i + 1):
-                check(abs(cl[j][1] - cl[j - 1][1]) > 4 or abs(cl[j][2] - cl[j - 1][2]) > 4,
-                      '%s: the source was steady between the closes at %.3f and %.3f s: %r'
-                      % (what, cl[j - 1][0], cl[j][0], cl[j - 1:j + 1]))
-            check(30.0 <= t_first - t_b <= 32.0, '%s: the first publish %.3f s after the change' % (what, t_first - t_b))
-        NOTES.append('m46 %s: first publish %.2f s after the change, %d closes waited' % (what, t_first - t_b, i))
+            check(30.0 <= t_end - t_b <= 32.0, '%s: the wait ended %.3f s after the change' % (what, t_end - t_b))
+        NOTES.append('m46 %s: first publish %.2f s after the change, wait ended %.2f s, %d publishes in it'
+                     % (what, after[0]['t'] - t_b, t_end - t_b, len(during)))
         rig.watch.check(what='m46 %s' % what)
     return True
 

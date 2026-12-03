@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ ui_42.s - user-interface code: screen builders fn_0800d50c, fn_0800d6e4, fn_0800d850 and the units that follow in the address range 0x0800d50c..0x0800e224
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 	.syntax unified
@@ -30,7 +31,11 @@
 	.type fn_0800d50c, %function
 fn_0800d50c:
 	push	{r4, r5, r6, lr}
+.ifdef OWN
+	bl	own_ck_pre		@ the checker: the bar with the title TYPE (own/view.s)
+.else
 	bl	fn_0800ca2c
+.endif
 	ldr	r0, .L0800d6a8		@ 0x2000057c
 	movs	r1, #2
 	ldr	r4, .L0800d6ac		@ 0x200001d4
@@ -181,7 +186,11 @@ fn_0800d50c:
 	ldr	r0, [r4, #0x3c]
 	bl	fn_080228d0
 	pop.w	{r4, r5, r6, lr}
+.ifdef OWN
+	b.w	own_ck_build		@ the checker: CNT box, TOL text (own/view.s)
+.else
 	b.w	fn_0800f854
+.endif
 .L0800d698:
 	str.w	r1, [r0, #0xbfc]	@ word 0x20001178 = r1
 	strb.w	r1, [r0, #0xc68]	@ byte 0x200011e4 = r1
@@ -271,10 +280,17 @@ fn_0800d6e4:
 	strb	r0, [r4]		@ byte 0x2000000c = 0
 	add.w	r5, r5, #0xbd0		@ r5 = 0x2000114c
 	bl	fn_08023678
+.ifdef OWN
+	movs	r2, #0x24		@ redraw: navy background #0A1424 (notes/redraw.md)
+	str	r0, [r4, #8]		@ word 0x20000014 = P
+	movs	r1, #0x14
+	movs	r0, #0x0a
+.else
 	movs	r2, #0
 	str	r0, [r4, #8]		@ word 0x20000014 = P
 	mov	r1, r2
 	mov	r0, r2
+.endif
 	bl	rgb_to_565_0801d792
 	str	r0, [sp]
 	ldrh.w	r1, [sp]
@@ -437,18 +453,30 @@ fn_0800d850:
 	.inst.n	0x1c64		@ adds r4, r4, #1
 	cmp	r4, #2
 	blt.n	.L0800d868
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 	bl	rgb_to_565_0801d7f2
 	mov	r1, r0
 	ldr.w	r0, [r5, #0xbe0]
 	movs	r2, #0
 	ldr.w	r0, [r6, r0, lsl #2]
 	bl	fn_0802659c
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 	bl	rgb_to_565_0801d7f2
 	mov	r1, r0
 	ldr.w	r0, [r5, #0xbe0]
@@ -742,7 +770,11 @@ fn_0800da6c:
 	adr	r1, .L0800db10		@ "%dKHz"
 	ldr	r0, [r4]
 .L0800daae:
+.ifdef OWN
+	bl	own_freq_label		@ 0x0800DAAE: a custom frequency as made (own/view.s)
+.else
 	bl	fn_080228d0
+.endif
 	ldr	r6, .L0800dafc
 	ldr.w	r0, [r6, #0xbbc]	@ float 0x20001138
 	bl	float_to_double
@@ -758,9 +790,16 @@ fn_0800da6c:
 	vmov	r2, r3, d0
 	ldr	r0, [r4, #8]
 	bl	fn_080228d0
+.ifdef OWN
+	bl	own_range_ptr		@ 0x0800DAE0: r1 = the RANGE text, a C / L band or the
+	nop.n				@ vendor's name (own/rlbl.s); same size
+	nop.n
+	nop.n
+.else
 	ldr	r1, .L0800db20		@ table 0x20000244
 	ldr.w	r0, [r5, #0xbd0]	@ word 0x2000114c
 	ldr.w	r1, [r1, r0, lsl #2]
+.endif
 	ldr	r0, [r4, #0xc]
 	pop.w	{r4, r5, r6, lr}
 	b.w	fn_080228d0
@@ -769,7 +808,11 @@ fn_0800da6c:
 .L0800dafc:
 	.word	0x2000057c
 .L0800db00:
+.ifdef OWN
+	.word	own_sel_img		@ the selected field flat blue (own/colors.s)
+.else
 	.word	d_0803a114
+.endif
 .L0800db04:
 	.word	d_08038ea8
 .L0800db08:

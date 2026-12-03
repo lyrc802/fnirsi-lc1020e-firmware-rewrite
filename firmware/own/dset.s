@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ dset.s - the direct changes of SCREEN, LCR_SET, HOLD, SETTINGS_SET and COMPARE_SET: the value
 @ requested by the host is set at once, with the follow-up work of the meter's key handler for
 @ the press that lands on that value, without key presses, beeps or intermediate values.
@@ -353,6 +354,7 @@ ds_apply:
 @   byte 0x200011E4 = 1, Func = 1, the text of entry 1, fn_08021c14 with 0x0803DA44 /
 @   0x0803D2FC (app_01.s 565-600); last fn_0800f854 (tail call). Stack: 16 bytes.
 @ ----------------------------------------------------------------------------
+	.global	ds_func			@ also own/view.s (the finder: Func AUTO -> R / C / L)
 	.thumb_func
 	.type	ds_func, %function
 ds_func:
@@ -427,6 +429,7 @@ func_text:
 @   (cmp.s own_sec_pick: own_auto_class keeps the value, as for the key), then MF_SECPICK 0
 @   (tail call). Stack: 8 bytes.
 	.thumb_func
+	.global	ds_secondary		@ also own/view.s (the mode cycle)
 	.type	ds_secondary, %function
 ds_secondary:
 	push	{r4, lr}		@ keep the return address (r4 for the alignment)
@@ -521,6 +524,7 @@ ds_speed:
 
 @ ds_circuit - circuit mode 0x20001154 = r0, fn_08021c14([0x200001E4], picture of r0) (tail
 @   call; app_01.s 736-770 without the busy halfword and the beep: nothing else).
+	.global	ds_circuit		@ also own/view.s (a part type's circuit mode)
 	.thumb_func
 	.type	ds_circuit, %function
 ds_circuit:
@@ -576,6 +580,7 @@ ds_hold:
 @   The builders are tail calls (stack 8 bytes before them). No beep, no busy halfword.
 @ ----------------------------------------------------------------------------
 	.thumb_func
+	.global	ds_screen		@ also own/view.s (the compare screen from the settings)
 	.type	ds_screen, %function
 ds_screen:
 	push	{r4, lr}		@ keep r4, the return address

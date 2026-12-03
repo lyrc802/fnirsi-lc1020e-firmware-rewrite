@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """test_own_lang.py - English only in our application build, in the emulator.
 
 Usage (from the repository root, after `make -C starter`, `make -C bootloader slot` and
@@ -55,11 +56,11 @@ ROWS, LABELS, VALUES = 0x200058F0, 0x20005904, 0x20005918                   # fn
 PIC_SEL, PIC_ROW, PIC_ARROW, PIC_BAR = 'd_0804bbf8', 'd_0804a5bc', 'd_0804bd24', 'd_0804bda4'
 F1, F2 = 'd_0802ce5c', 'd_0802f0d8'
 F1_BITMAPS, F2_BITMAPS = 'd_0802afd8', 'd_0802ce78'
-F1_ENTRIES = 'd_0802c2a4'               # glyph entries of F1; 0..75 (0x260 bytes) kept
+F1_ENTRIES = 'own_f1_glyphs'            # glyph entries of F1 (our font since the redraw, own/fonts.s)
 # per-language pointer tables {row 0 address: words per row} and the 18 freed ranges (check_pack.py)
 TABLES, FREED = P.TABLES, P.FREED
 ENTRY_BRANCH = 0x0800F294              # b.w own_menu (4 bytes; the target follows from the symbol)
-VISIBLE = [0, 2, 3, 4, 5, 6]
+VISIBLE = [0, 2, 3, 4, 5, 6, 7]          # 7: Keys (own/keys.s, redraw)
 
 
 def case(fn):
@@ -173,12 +174,12 @@ def check_redraw(rig, calls, what):
     check(item in VISIBLE, '%s: menu item %d' % (what, item))
     rows = [rig.rd(ROWS + 4 * i) for i in range(5)]
     labels = [rig.rd(LABELS + 4 * i) for i in range(5)]
-    page = [6] if item == 6 else [0, 2, 3, 4, 5]
+    page = [6, 7] if item >= 6 else [0, 2, 3, 4, 5]
     lab = [(c[0], text_at(rig, c[1])) for c in calls.in_menu('fn_080228d0') if c[0] in labels]
     want = [(labels[r], text_at(rig, rig.rd(0x20000078 + 4 * n))) for r, n in enumerate(page)]
     check(lab == want, '%s: labels %r, expected %r' % (what, lab, want))
     names = [t for _, t in lab]
-    expect_names = [b'Sorting', b'Brightness', b'Volume', b'Off Time', b'Calibration'] if item != 6 else [b'System']
+    expect_names = [b'Sorting', b'Brightness', b'Volume', b'Off Time', b'Calibration'] if item < 6 else [b'System', b'Keys']
     check(names == expect_names, '%s: label texts %r' % (what, names))
     shown = [c[0] for c in calls.in_menu('fn_08023558')]
     check(shown == rows[:len(page)], '%s: rows shown %r, expected the first %d' % (what, shown, len(page)))
@@ -187,8 +188,8 @@ def check_redraw(rig, calls, what):
     want_pics = [(rows[r], pic_sel if n == item else pic_row) for r, n in enumerate(page)]
     check(pics == want_pics, '%s: row pictures %r' % (what, [(hex(a), hex(b)) for a, b in pics]))
     other = [c[1] for c in calls.in_menu('fn_08021c14') if c[0] not in rows]
-    if item == 6:
-        check(other == [pic_arrow], '%s: value pictures %r' % (what, [hex(x) for x in other]))
+    if item >= 6:
+        check(other == [pic_arrow, pic_arrow], '%s: value pictures %r' % (what, [hex(x) for x in other]))
         check(not [c for c in calls.in_menu('fn_080228d0') if c[0] not in labels], '%s: off time text on page 2' % what)
     else:
         bars = rig.rd(V_BRIGHT) // 10 + rig.rd(V_VOLUME) // 10
@@ -325,13 +326,13 @@ def l04_menu_six_items():
     enter_settings(rig)
     check(rig.rd(V_MENU) == 0, 'settings entered on item %d' % rig.rd(V_MENU))
     seq = []
-    for key, want in [(KEY_ADD, n) for n in (2, 3, 4, 5, 6, 6)] + [(KEY_UP, n) for n in (5, 4, 3, 2, 0, 0)]:
+    for key, want in [(KEY_ADD, n) for n in (2, 3, 4, 5, 6, 7, 7)] + [(KEY_UP, n) for n in (6, 5, 4, 3, 2, 0, 0)]:
         calls.clear()
         tap(rig,key)
         seq.append(rig.rd(V_MENU))
         check(len(calls.log['own_menu']) >= 1, 'key 0x%X: own_menu not run' % key)
         check_redraw(rig, calls, 'key 0x%X to item %d' % (key, want))
-    want_seq = [2, 3, 4, 5, 6, 6, 5, 4, 3, 2, 0, 0]
+    want_seq = [2, 3, 4, 5, 6, 7, 7, 6, 5, 4, 3, 2, 0, 0]   # 7: Keys (redraw)
     check(seq == want_seq, 'menu items %r, expected %r' % (seq, want_seq))
     # values: items 2 / 3 / 4, key 4 (fn_0800f5e8), shown at the next redraw
     for steps, addr, delta in ((1, V_BRIGHT, 10), (2, V_VOLUME, 10), (3, V_OFFTIME, 1)):
@@ -379,7 +380,7 @@ def l05_settings_set_ids_and_jobs():
         check(st == S_UNKNOWN and not d, 'SETUP_LANGUAGE %r: status %d data %r' % (p, st, d))
     check(rig.ask_ok('SET_TABLES', size=1)[0] == 6, 'settings count')
     names = [b'Brightness', b'Volume', b'Off Time', b'Warn', b'Volume', b'LED']
-    choices = {2: [b'NO', b'5min', b'15min', b'30min'], 3: [b'NG', b'OK']}
+    choices = {2: [b'NO', b'5min', b'15min', b'30min'], 3: [b'BAD', b'OK', b'BOTH']}
     addrs = [V_BRIGHT, V_VOLUME, V_OFFTIME, 0x2000116C, 0x20001170, 0x20001174]
     for i in range(6):
         d = rig.ask_ok('SET_TABLES', bytes([i]))
@@ -430,12 +431,13 @@ def l06_factory_suffix_and_omega():
     enter_settings(rig)
     tap(rig,KEY_OK)
     fact = [(text_at(rig, c[2]), text_at(rig, c[3])) for c in calls.log['fn_080228d0'] if text_at(rig, c[1]) == b'%s%s']
-    check((b'SETTING', b'(FACT)') in fact and (b'Sorting', b'(FACT)') in fact, 'titles %r' % fact)
+    check((b'SETTINGS', b'(FACT)') in fact and (b'Sorting', b'(FACT)') in fact, 'titles %r' % fact)
     fn_bitmap = rig.s['fn_08020894']
     f1, f2 = rig.s[F1], rig.s[F2]
     got = [rig.m.call(fn_bitmap, f1, 0x3A9), rig.m.call(fn_bitmap, f2, 0x3A9),
            rig.m.call(fn_bitmap, f1, 0x6D4B), rig.m.call(fn_bitmap, f2, 0x4E2D)]
-    check(got == [rig.s[F1_BITMAPS] + 0x707, rig.s[F2_BITMAPS] + 0x9A6, 0, 0],
+    b1, b2 = rig.s['own_f1_bitmaps'], rig.s['own_f2_bitmaps']   # our fonts (redraw): Ω there, no CJK
+    check(b1 < got[0] < rig.s['own_f2_range'] and b2 < got[1] < rig.s['own_f3_range'] and got[2:] == [0, 0],
           'bitmaps of U+03A9 (F1, F2), U+6D4B (F1), U+4E2D (F2): %r' % [hex(x) if x is not None else None for x in got])
     return True
 

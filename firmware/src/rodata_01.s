@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ rodata_01.s - read-only data part 1 of 4: number and lookup tables, USB descriptors, font and descriptor data blocks (0x0802ae94..0x080371f3)
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 @ Every pointer word of the data is a label (.word d_<address>), so the linker sets it. The
@@ -104,6 +105,10 @@ d_0802af4e:
 @ kerning class maps and pair values, kerning record, font record, font object.
 @ ----------------------------------------------------------------------------
 
+@ Our build: the vendor's F1 tables (glyph bitmaps, glyph entries, code lists, ranges, kerning;
+@ 0x0802afd8..0x0802ce43, 7788 bytes) are freed: our fonts replace them (own/fonts.s, the font
+@ record's +0..+0x13 point there); 7788 mod 4 = 0 bytes left (owner 2026-12-02).
+.ifndef OWN
 @ 0x0802afd8: glyph bitmap block of the font whose descriptor is at 0x0802ce44 (record +0).
 	.global d_0802afd8
 d_0802afd8:
@@ -201,14 +206,25 @@ d_0802ce34:
 	.word d_0802c78c		@ +4 left class map
 	.word d_0802c80a		@ +8 right class map
 	.word 0x0000212c		@ +0xc left count 0x2c, +0xd right count 0x21
+.endif
+
 @ 0x0802ce44: font record of the font object 0x0802ce5c (object +0x10).
 	.global d_0802ce44
 d_0802ce44:
+.ifdef OWN
+@ redraw: our font (lc1020e/tools/redraw/gen_fonts.py) F1
+	.word own_f1_bitmaps		@ +0 glyph bitmaps
+	.word own_f1_glyphs		@ +4 glyph entries
+	.word own_f1_range		@ +8 one sparse range
+	.word 0			@ +0xc no kerning
+	.byte 0x10, 0x00, 0x01, 0x24	@ +0x10 kern scale, +0x12 1 range, 2 bpp
+.else
 	.word d_0802afd8		@ +0 glyph bitmaps
 	.word d_0802c2a4		@ +4 glyph entries
 	.word d_0802c700		@ +8 range table
 	.word d_0802ce34		@ +0xc kerning record
 	.byte 0x10, 0x00, 0x07, 0x24	@ +0x10 kern scale 0x10, +0x12 0x2407 (7 ranges, bits 9..15)
+.endif
 	.word 0x20000444		@ +0x14 8-byte glyph cache in RAM (a RAM address, a number)
 
 @ 0x0802ce5c: font object F1 (two function pointers followed by its fields).
@@ -226,6 +242,10 @@ d_0802ce5c:
 @ Font 0x0802f0d8 (F2), the same layout.
 @ ----------------------------------------------------------------------------
 
+@ Our build: the vendor's F2 tables (glyph bitmaps, glyph entries, code lists, ranges, kerning;
+@ 0x0802ce78..0x0802f0bf, 8776 bytes) are freed: our fonts replace them (own/fonts.s, the font
+@ record's +0..+0x13 point there); 8776 mod 4 = 0 bytes left (owner 2026-12-02).
+.ifndef OWN
 @ 0x0802ce78: glyph bitmap block of the font at 0x0802f0d8 (record +0).
 	.global d_0802ce78
 d_0802ce78:
@@ -330,14 +350,25 @@ d_0802f0b0:
 	.word d_0802ebd8		@ +4 left class map
 	.word d_0802ec48		@ +8 right class map
 	.word 0x00001a27		@ +0xc left count 0x27, +0xd right count 0x1a
+.endif
+
 @ 0x0802f0c0: font record of the font object 0x0802f0d8 (object +0x10).
 	.global d_0802f0c0
 d_0802f0c0:
+.ifdef OWN
+@ redraw: our font (lc1020e/tools/redraw/gen_fonts.py) F2
+	.word own_f2_bitmaps		@ +0 glyph bitmaps
+	.word own_f2_glyphs		@ +4 glyph entries
+	.word own_f2_range		@ +8 one sparse range
+	.word 0			@ +0xc no kerning
+	.byte 0x10, 0x00, 0x01, 0x24	@ +0x10 kern scale, +0x12 1 range, 2 bpp
+.else
 	.word d_0802ce78		@ +0 glyph bitmaps
 	.word d_0802e790		@ +4 glyph entries
 	.word d_0802eb74		@ +8 range table
 	.word d_0802f0b0		@ +0xc kerning record
 	.byte 0x10, 0x00, 0x05, 0x24	@ +0x10 kern scale 0x10, +0x12 0x2405 (5 ranges, bits 9..15)
+.endif
 	.word 0x2000044c		@ +0x14 8-byte glyph cache in RAM (a RAM address, a number)
 
 @ 0x0802f0d8: font object F2 (two function pointers followed by its fields).
@@ -356,6 +387,10 @@ d_0802f0d8:
 @ the font record and the object.
 @ ----------------------------------------------------------------------------
 
+@ Our build: the vendor's F3 tables (glyph bitmaps, glyph entries, code lists, ranges;
+@ 0x0802f0f4..0x0802f5cf, 1244 bytes) are freed: our fonts replace them (own/fonts.s, the font
+@ record's +0..+0x13 point there); 1244 mod 4 = 0 bytes left (owner 2026-12-02).
+.ifndef OWN
 @ 0x0802f0f4: glyph bitmap block of the font at 0x0802f5e8 (record +0), read as [dsc+0] +
 @ bitmap_index by fn_08020894.
 	.global d_0802f0f4
@@ -382,14 +417,25 @@ d_0802f5bc:
 	.word d_0802f5b0		@ +0xc glyph id offset list
 	.short 0x000c, 0x0000		@ +0x10 list count, +0x12 type 0
 
+.endif
+
 @ 0x0802f5d0: font record of the font object 0x0802f5e8 (object +0x10).
 	.global d_0802f5d0
 d_0802f5d0:
+.ifdef OWN
+@ redraw: our font (lc1020e/tools/redraw/gen_fonts.py) F3
+	.word own_f3_bitmaps		@ +0 glyph bitmaps
+	.word own_f3_glyphs		@ +4 glyph entries
+	.word own_f3_range		@ +8 one sparse range
+	.word 0			@ +0xc no kerning
+	.byte 0x00, 0x00, 0x01, 0x04	@ +0x10 kern scale, +0x12 1 range, 2 bpp
+.else
 	.word d_0802f0f4		@ +0 glyph bitmaps
 	.word d_0802f550		@ +4 glyph entries
 	.word d_0802f5bc		@ +8 range table
 	.word 0x00000000		@ +0xc no kerning record
 	.byte 0x00, 0x00, 0x01, 0x04	@ +0x10 kern scale 0, +0x12 0x0401 (1 range, bits 9..15)
+.endif
 	.word 0x20000454		@ +0x14 8-byte glyph cache in RAM (a RAM address, a number)
 
 @ 0x0802f5e8: font object F3: two function pointers (fn_08020968, fn_08020894) and its
@@ -406,7 +452,12 @@ d_0802f5e8:
 	.incbin "assets/vendor/0802f5f0.bin", 12, 8	@ +0x14 next font (0), +0x18 (0)
 	.global d_0802f604
 d_0802f604:				@ data of the image 0x0802ff28
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0802ff28
+	.incbin "assets/own/pic/0802ff28.bin", 0, 2340
+.else
 	.incbin "assets/vendor/0802f5f0.bin", 0x14
+.endif
 
 @ ----------------------------------------------------------------------------
 @ Images. Each image is its data (palette and pixel bytes) followed by 0..3 padding bytes
@@ -427,7 +478,12 @@ d_0802ff28:
 	.word d_0802f604		@ data
 	.global d_0802ff34
 d_0802ff34:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08030858
+	.incbin "assets/own/pic/08030858.bin"
+.else
 	.incbin "assets/vendor/0802ff28.bin", 12
+.endif
 
 @ 0x08030858: data block of 2352 bytes: 12-byte descriptor (words 0x05e0700a, 2340,
 @ 0x0802ff34) followed by 2340 bytes. fn_0800d14c stores the address as the table entry
@@ -439,7 +495,12 @@ d_08030858:
 	.word d_0802ff34		@ data
 	.global d_08030864
 d_08030864:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08031188
+	.incbin "assets/own/pic/08031188.bin"
+.else
 	.incbin "assets/vendor/08030858.bin", 12
+.endif
 
 @ 0x08031188: data block of 2352 bytes: 12-byte descriptor (words 0x05e0700a, 2340,
 @ 0x08030864) followed by 2340 bytes. fn_0800d14c stores the address as the table entry
@@ -451,7 +512,12 @@ d_08031188:
 	.word d_08030864		@ data
 	.global d_08031194
 d_08031194:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08031ab8
+	.incbin "assets/own/pic/08031ab8.bin"
+.else
 	.incbin "assets/vendor/08031188.bin", 12
+.endif
 
 @ 0x08031ab8: data block of 2352 bytes: 12-byte descriptor (words 0x05e0700a, 2340,
 @ 0x08031194) followed by 2340 bytes. fn_0800d14c stores the address as the table entry
@@ -463,7 +529,12 @@ d_08031ab8:
 	.word d_08031194		@ data
 	.global d_08031ac4
 d_08031ac4:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080323e8
+	.incbin "assets/own/pic/080323e8.bin"
+.else
 	.incbin "assets/vendor/08031ab8.bin", 12
+.endif
 
 @ 0x080323e8: data block of 2352 bytes: 12-byte descriptor (words 0x05e0700a, 2340,
 @ 0x08031ac4) followed by 2340 bytes. fn_0800d14c stores the address as the table entry
@@ -475,7 +546,12 @@ d_080323e8:
 	.word d_08031ac4		@ data
 	.global d_080323f4
 d_080323f4:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08032d18
+	.incbin "assets/own/pic/08032d18.bin"
+.else
 	.incbin "assets/vendor/080323e8.bin", 12
+.endif
 
 @ 0x08032d18: data block of 2352 bytes: 12-byte descriptor (words 0x05e0700a, 2340,
 @ 0x080323f4) followed by 2340 bytes. fn_0800d14c stores the address as the table entry
@@ -487,7 +563,12 @@ d_08032d18:
 	.word d_080323f4		@ data
 	.global d_08032d24
 d_08032d24:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08033648
+	.incbin "assets/own/pic/08033648.bin"
+.else
 	.incbin "assets/vendor/08032d18.bin", 12
+.endif
 
 @ 0x08033648: data block of 2352 bytes: 12-byte descriptor (words 0x05e0700a, 2340,
 @ 0x08032d24) followed by 2340 bytes. fn_0800d14c stores the address as the table entry
@@ -499,7 +580,12 @@ d_08033648:
 	.word d_08032d24		@ data
 	.global d_08033654
 d_08033654:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08033f78
+	.incbin "assets/own/pic/08033f78.bin"
+.else
 	.incbin "assets/vendor/08033648.bin", 12
+.endif
 
 @ 0x08033f78: data block of 2352 bytes: 12-byte descriptor (words 0x05e0700a, 2340,
 @ 0x08033654) followed by 2340 bytes. fn_0800d14c stores the address as the table entry
@@ -511,7 +597,12 @@ d_08033f78:
 	.word d_08033654		@ data
 	.global d_08033f84
 d_08033f84:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080348a8
+	.incbin "assets/own/pic/080348a8.bin"
+.else
 	.incbin "assets/vendor/08033f78.bin", 12
+.endif
 
 @ 0x080348a8: data block of 2352 bytes: 12-byte descriptor (words 0x05e0700a, 2340,
 @ 0x08033f84) followed by 2340 bytes. fn_0800d14c stores the address as the table entry
@@ -523,7 +614,12 @@ d_080348a8:
 	.word d_08033f84		@ data
 	.global d_080348b4
 d_080348b4:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080351d8
+	.incbin "assets/own/pic/080351d8.bin"
+.else
 	.incbin "assets/vendor/080348a8.bin", 12
+.endif
 
 @ 0x080351d8: data block of 220 bytes: 12-byte descriptor (words 0x05e0700a, 2340,
 @ 0x080348b4) followed by 208 bytes. fn_0800d14c stores the address as the table entry
@@ -535,7 +631,13 @@ d_080351d8:
 	.word d_080348b4		@ data
 	.global d_080351e4
 d_080351e4:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080352b4
+	.incbin "assets/own/pic/080352b4.bin"
+	.incbin "assets/vendor/080351d8.bin", 217, 3
+.else
 	.incbin "assets/vendor/080351d8.bin", 12
+.endif
 
 @ 0x080352b4: data block of 1116 bytes: 12-byte descriptor (words 0x05e01809, 205,
 @ 0x080351e4) followed by 1104 bytes. fn_0800d14c stores the address as the table entry
@@ -547,7 +649,13 @@ d_080352b4:
 	.word d_080351e4		@ data
 	.global d_080352c0
 d_080352c0:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08035710
+	.incbin "assets/own/pic/08035710.bin"
+	.incbin "assets/vendor/080352b4.bin", 1114, 2
+.else
 	.incbin "assets/vendor/080352b4.bin", 12
+.endif
 
 @ 0x08035710: data block of 2352 bytes: 12-byte descriptor (words 0x00c0340a, 1102,
 @ 0x080352c0) followed by 2340 bytes. fn_0800d14c stores the address as the table entry
@@ -559,7 +667,12 @@ d_08035710:
 	.word d_080352c0		@ data
 	.global d_0803571c
 d_0803571c:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08036040
+	.incbin "assets/own/pic/08036040.bin"
+.else
 	.incbin "assets/vendor/08035710.bin", 12
+.endif
 
 @ 0x08036040: data block of 2352 bytes: 12-byte descriptor (words 0x05e0700a, 2340,
 @ 0x0803571c) followed by 2340 bytes. fn_0800d14c stores the address as the table entry
@@ -571,7 +684,12 @@ d_08036040:
 	.word d_0803571c		@ data
 	.global d_0803604c
 d_0803604c:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08036970
+	.incbin "assets/own/pic/08036970.bin"
+.else
 	.incbin "assets/vendor/08036040.bin", 12
+.endif
 
 @ 0x08036970: data block of 436 bytes: 12-byte descriptor (words 0x05e0700a, 2340,
 @ 0x0803604c) followed by 424 bytes. fn_0800d14c stores the address as the table entry
@@ -583,7 +701,13 @@ d_08036970:
 	.word d_0803604c		@ data
 	.global d_0803697c
 d_0803697c:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08036b24
+	.incbin "assets/own/pic/08036b24.bin"
+	.incbin "assets/vendor/08036970.bin", 433, 3
+.else
 	.incbin "assets/vendor/08036970.bin", 12
+.endif
 
 @ 0x08036b24: data block of 436 bytes: 12-byte descriptor (words 0x02a08409, 421,
 @ 0x0803697c) followed by 424 bytes. Loaded by fn_0800d294 and fn_0800d3d8 and passed as
@@ -595,7 +719,13 @@ d_08036b24:
 	.word d_0803697c		@ data
 	.global d_08036b30
 d_08036b30:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08036cd8
+	.incbin "assets/own/pic/08036cd8.bin"
+	.incbin "assets/vendor/08036b24.bin", 433, 3
+.else
 	.incbin "assets/vendor/08036b24.bin", 12
+.endif
 
 @ 0x08036cd8: data block of 436 bytes: 12-byte descriptor (words 0x02a08409, 421,
 @ 0x08036b30) followed by 424 bytes. Loaded by fn_0800d294 and fn_0800d3d8 and passed as
@@ -607,7 +737,13 @@ d_08036cd8:
 	.word d_08036b30		@ data
 	.global d_08036ce4
 d_08036ce4:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08036e8c
+	.incbin "assets/own/pic/08036e8c.bin"
+	.incbin "assets/vendor/08036cd8.bin", 433, 3
+.else
 	.incbin "assets/vendor/08036cd8.bin", 12
+.endif
 
 @ 0x08036e8c: data block of 436 bytes: 12-byte descriptor (words 0x02a08409, 421,
 @ 0x08036ce4) followed by 424 bytes. Loaded by fn_0800d294 and fn_0800d3d8 and passed as
@@ -619,7 +755,13 @@ d_08036e8c:
 	.word d_08036ce4		@ data
 	.global d_08036e98
 d_08036e98:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08037040
+	.incbin "assets/own/pic/08037040.bin"
+	.incbin "assets/vendor/08036e8c.bin", 433, 3
+.else
 	.incbin "assets/vendor/08036e8c.bin", 12
+.endif
 
 @ 0x08037040: data block of 436 bytes: 12-byte descriptor (words 0x02a08409, 421,
 @ 0x08036e98) followed by 424 bytes (ends the part at 0x080371f3). Loaded by fn_0800d294
@@ -631,4 +773,10 @@ d_08037040:
 	.word d_08036e98		@ data
 	.global d_0803704c
 d_0803704c:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080371f4
+	.incbin "assets/own/pic/080371f4.bin"
+	.incbin "assets/vendor/08037040.bin", 433, 3
+.else
 	.incbin "assets/vendor/08037040.bin", 12
+.endif

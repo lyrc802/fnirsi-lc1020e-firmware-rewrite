@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ meas.s - the measurement core of our build (stage 1, S1.1 to S1.8).
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
 @
@@ -49,7 +50,7 @@
 @ (meas_bias_wait). S4.7 needs no code: ADC1 IN3 / ADC2 IN4 are fast channels (user manual
 @ figure 9-3), so the 1.5-cycle sample time stays.
 @ The words of OWN_FUNC this file writes: MF_SP, MF_HOLDP, MF_HL, MF_PSEQ, MF_BIASP, MF_BMID,
-@ MF_BT0, MF_RHV, MF_RHI, MF_RHT, MF_RHN, and MF_AUTO = 0 at a setting change (own.inc).
+@ MF_BT0, MF_RHV, MF_RHI, MF_RHT, MF_RHN, MF_FPF / MF_FPP / MF_FPNK (own_fplan), and MF_AUTO = 0 at a setting change (own.inc).
 @
 @ Vendor RAM words written here (each also written by fn_0800a068 in V1.1, same meaning unless
 @ stated otherwise): 0x20005090 / 94 (|Zm| / theta of the last
@@ -174,9 +175,12 @@
 	.equ	PP_LO,		1500		@ ranging band of fn_0800b20c / fn_0800b000 (p-p counts)
 	.equ	PP_HI,		3600		@   (3600 for I: the .ifdef OWN at 0x0800B072)
 	.equ	A3_HI,		250		@ ADC3 p-p above it: fn_0800b000 steps c8 down (auto, c8 > 0)
-	.equ	RH_LIM,		1500		@ S1.6 revision 8: a gain step up (x 2) only when the p-p
+	.equ	HR_M,		64		@ meas_hroom: codes kept from each rail after a x 2 step
+	.equ	RH_LIM,		1750		@ S1.6 revision 8: a gain step up (x 2) only when the p-p
 						@   maximum of the history is at most this: the p-p after the
-						@   step is then at most 3000, 600 below PP_HI
+						@   step is then at most 3500, 100 below PP_HI (owner 2026-12-02,
+						@   was 1500: the higher gain whenever both fit; a p-p from PP_LO
+						@   up to RH_LIM that may step is passed on as PP_LO - 1)
 	.equ	RH_T,		110		@ a history bucket closes after at least 110 tick ms (more
 						@   than 100 ms real: the tick moves in steps of 10, S1.4)
 	.equ	RH_N,		8		@   and at least 8 settled acquisitions
@@ -203,7 +207,11 @@
 	.equ	VB_MIN1,	0xC50		@ halfword 0x200011CC ADC1 minimum
 	.equ	VB_MAX2,	0xC56		@ halfword 0x200011D2 ADC2 maximum (fn_08007f38)
 	.equ	VB_MIN2,	0xC58		@ halfword 0x200011D4 ADC2 minimum
+	.equ	VB_MAXV,	0xC4E		@ halfwords 0x200011CA / CC ADC1 maximum, minimum (fn_08007fd4)
+	.equ	VB_MINV,	0xC50
 	.equ	VB_MIDV,	0xC54		@ halfword 0x200011D0 ADC1 (min + max) / 2 (fn_08007fd4)
+	.equ	VB_MAXI,	0xC56		@ halfwords 0x200011D2 / D4 ADC2 maximum, minimum (fn_08007f38)
+	.equ	VB_MINI,	0xC58
 	.equ	VB_MIDI,	0xC5C		@ halfword 0x200011D8 ADC2 (min + max) / 2 (fn_08007f38)
 	.equ	VB_PP3,		0xC62		@ halfword 0x200011DE ADC3 p-p (fn_08007f84, measure_32.s)
 	.equ	VB_SERPAR,	0xC70		@ 0x200011EC 0 series, 1 parallel values in use
@@ -608,7 +616,8 @@ meas_reset:
 @ meas_arm - step 4 of S1.4: the transfer-complete flags of DMA1 ch1 / ch8 (INTCLR 0x40020004)
 @   and DMA2 ch5 (0x40020404) cleared, t_arm = tick, then with interrupts masked G_exp = G + 1
 @   and the request byte 0x200011C4 = 1 (so the generation the next re-arm produces is exactly
-@   the one expected; PRIMASK restored afterwards). Changes r0..r2.
+@   the one expected), served at once by a call of the DMA2 ch3 handler fn_080085d0 (still
+@   masked; its V / I start pair is own_dma_enable's); PRIMASK restored afterwards. Changes r0..r2.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	meas_arm, %function
@@ -627,8 +636,11 @@ meas_arm:
 	adds	r0, r0, #1
 	str	r0, [r4, #MO_GEXP]	@ G_exp = G + 1
 	movs	r0, #1
-	strb	r0, [r5, #VB_C4]	@ request: the DMA interrupt re-arms at the next DAC period
-	msr	PRIMASK, r2
+	strb	r0, [r5, #VB_C4]	@ request (as the vendor's restart path also sets it)
+	push	{r2, r3, r12, lr}
+	bl	fn_080085d0		@ served now, not at the next DAC period end (owner 2026-12-02:
+	pop	{r2, r3, r12, lr}	@ about 2x the acquisitions at 100 / 120 Hz); the start phase
+	msr	PRIMASK, r2		@ cancels (meas_add rotates by the reference channel)
 	bx	lr
 
 	.ltorg
@@ -641,8 +653,8 @@ meas_arm:
 @   rule; the out-of-band run of MO_FL bits 3 / 4 ends; the p-p history not known, meas_rhclear).
 @   Else first the step-up rule (S1.6 revision 8): the p-p values into the history (meas_rhist);
 @   V below 1500 with c5 < 7, or I below 1500 with c6 < 7, while that channel's history maximum
-@   (the larger bucket) exceeds RH_LIM 1500, is passed on as 1500 (in band: the code is held, a
-@   x 2 step would land above 3000); I below 1500 at c6 7 under a forced range likewise (the
+@   (the larger bucket) exceeds RH_LIM 1750, is passed on as 1500 (in band: the code is held, a
+@   x 2 step would land above 3500; from 1500 up to RH_LIM, may step: passed on as 1499); I below 1500 at c6 7 under a forced range likewise (the
 @   vendor step there sets c6 0 with c8 kept, a gain / 128). At c6 7 in auto range the wrap to c6
 @   0 with c8 + 1 (K x 10 / 128) and the in-band range step (c6 >= 4) stay as they are. Then
 @   (S1.6) the band rule: out of band
@@ -708,16 +720,18 @@ meas_acq:
 	b	.Lac_ranged
 .Lac_auto:
 	@ S1.6 revision 8, the step-up rule: this acquisition into the p-p history, then a channel
-	@ below PP_LO whose code would step up by x 2 holds its code (its p-p passed on as PP_LO,
-	@ in band) while the history maximum exceeds RH_LIM
+	@ below RH_LIM whose code can step up by x 2: when the history maximum exceeds RH_LIM or
+	@ the look-ahead finds a clip, held (a p-p below PP_LO passed on as PP_LO, in band); else
+	@ stepped (a p-p of PP_LO or more passed on as PP_LO - 1: the higher of two gains that
+	@ both fit, owner 2026-12-02, so a part lands on the same gain at every contact)
 	mov	r0, r7
 	mov	r1, r8
 	bl	meas_rhist
 	ldr	r3, =OWN_FUNC
 	movw	r2, #PP_LO
 	movw	r12, #RH_LIM
-	cmp	r7, r2
-	bhs	.Lac_hi			@ V not below the band: no step up
+	cmp	r7, r12
+	bhs	.Lac_hi			@ V at RH_LIM or above: x 2 would not fit
 	ldrb	r0, [r5, #VB_C5]
 	cmp	r0, #7
 	bhs	.Lac_hi			@ c5 7: fn_0800b20c has no step up
@@ -728,11 +742,22 @@ meas_acq:
 	it	lo
 	movlo	r0, r1			@ r0 = the history maximum of V
 	cmp	r0, r12
-	it	hi
-	movhi	r7, r2			@ held: V in band for the ranging
+	bhi	.Lac_vhold		@ the history maximum above RH_LIM: held
+	ldrh	r0, [r5, #VB_MAXV]	@ the look-ahead (owner 2026-12-02): x 2 about the ADC middle
+	ldrh	r1, [r5, #VB_MINV]	@ would clip (a DC offset after a bias change, amplified with
+	bl	meas_hroom		@ the signal): held
+	bne	.Lac_vhold
+	cmp	r7, r2
+	it	hs
+	subhs	r7, r2, #1		@ in band but x 2 fits: stepped up
+	b	.Lac_hi
+.Lac_vhold:
+	cmp	r7, r2
+	it	lo
+	movlo	r7, r2			@ held: V in band for the ranging
 .Lac_hi:
-	cmp	r8, r2
-	bhs	.Lac_rule		@ I not below the band
+	cmp	r8, r12
+	bhs	.Lac_rule		@ I at RH_LIM or above
 	ldrb	r0, [r5, #VB_C6]
 	cmp	r0, #7
 	bhs	.Lac_i7
@@ -743,8 +768,19 @@ meas_acq:
 	it	lo
 	movlo	r0, r1			@ r0 = the history maximum of I
 	cmp	r0, r12
-	it	hi
-	movhi	r8, r2			@ held: I in band for the ranging
+	bhi	.Lac_ihold
+	ldrh	r0, [r5, #VB_MAXI]	@ the look-ahead, as V
+	ldrh	r1, [r5, #VB_MINI]
+	bl	meas_hroom
+	bne	.Lac_ihold
+	cmp	r8, r2
+	it	hs
+	subhs	r8, r2, #1		@ in band but x 2 fits: stepped up
+	b	.Lac_rule
+.Lac_ihold:
+	cmp	r8, r2
+	it	lo
+	movlo	r8, r2			@ held: I in band for the ranging
 	b	.Lac_rule
 .Lac_i7:
 	ldr	r0, [r5, #VB_RANGE]
@@ -872,6 +908,33 @@ meas_acq:
 	bl	meas_win
 .Lac_ret:
 	pop	{r7, r8, r9, r10, r11, pc}
+
+@ ----------------------------------------------------------------------------
+@ meas_hroom - the gain look-ahead of the step-up rule (owner 2026-12-02): r0 = maximum, r1 =
+@   minimum of a channel's codes; eq when a gain step x 2 keeps them inside HR_M of the rails
+@   about the ADC middle (2 x - 2048 above HR_M and below 4096 - HR_M), ne when it would clip. A signal centred on the middle with p-p below PP_LO always passes, so
+@   ranging without a DC offset is as before; the meter 2026-12-02: after a bias change the V
+@   midpoint ran from 0 to 2048 over ~6 s (tau ~1 s) and the gain went 2 <-> 3 <-> 4 for 2 s, each
+@   step down by a clip at the bottom rail. Changes r0, r1, flags.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	meas_hroom, %function
+meas_hroom:
+	lsls	r0, r0, #1
+	sub	r0, r0, #2048
+	cmp	r0, #(4096 - HR_M)	@ (an encodable constant)
+	bge	.Lhr_clip
+	lsls	r1, r1, #1
+	sub	r1, r1, #2048
+	cmp	r1, #HR_M
+	ble	.Lhr_clip
+	movs	r0, #0
+	cmp	r0, #0			@ eq: room
+	bx	lr
+.Lhr_clip:
+	movs	r0, #1
+	cmp	r0, #0			@ ne: it would clip
+	bx	lr
 
 @ ----------------------------------------------------------------------------
 @ meas_lockset - OCAL_LOCK: r0 = the lock word (c5 | c6 << 8 | c8 << 16 |
@@ -1151,8 +1214,9 @@ meas_ocal_acq:
 	pop	{r6, pc}
 
 @ ----------------------------------------------------------------------------
-@ meas_dft - S1.2 for both buffers: the bin k (1 below 10 kHz, 4 below 100 kHz, else 16, the
-@   thresholds of fn_08007e7c) of V (0x20005A38) and I (0x20005B38) into MO_X (Vr, Vi, Ir, Ii),
+@ meas_dft - S1.2 for both buffers: the bin k of own_fplan (1, 4, 16 for the FREQ key's 1 kHz,
+@   10 kHz, 100 kHz as fn_08007e7c; 1 .. 32 for a custom frequency) of V (0x20005A38) and I
+@   (0x20005B38) into MO_X (Vr, Vi, Ir, Ii),
 @   their noise powers into MO_SIG and their code sums into MO_S1. Changes r0..r3, r12,
 @   s0..s13.
 @ ----------------------------------------------------------------------------
@@ -1161,16 +1225,8 @@ meas_ocal_acq:
 meas_dft:
 	push	{r7, lr}
 	ldr	r0, [r5, #VB_FREQ]
-	movs	r7, #1
-	movw	r1, #10000
-	cmp	r0, r1
-	blt	.Ldf_k
-	movs	r7, #4
-	ldr	r1, =100000
-	cmp	r0, r1
-	blt	.Ldf_k
-	movs	r7, #16
-.Ldf_k:
+	bl	own_fplan
+	mov	r7, r1			@ r7 = the bin k of the frequency plan
 	ldr	r0, =MS_BUF_V
 	mov	r1, r7
 	bl	meas_bin
@@ -1438,6 +1494,7 @@ meas_win:
 	str	r10, [r4, #MO_CLS]	@ held 3 times: a part change, the other class
 	bl	meas_reset
 	bl	meas_cut		@ a window cut before its close (S1.8)
+	bl	meas_avghold
 	b	.Lwn_ret
 .Lwn_same:
 	movs	r0, #0
@@ -1672,6 +1729,9 @@ meas_outlier:
 	vcmpe.f32	s0, s16
 	vmrs	APSR_nzcv, fpscr
 	bls	.Lou_in
+	bl	meas_xflip		@ r0 = 1: only a near-zero X moved (owner 2026-12-02)
+	cmp	r0, #0
+	bne	.Lou_in
 	bl	meas_rej_inc		@ an outlier: not in the sums
 	ldr	r6, [r4, #MO_ST]
 	add	r1, r4, #MO_BUF
@@ -1705,6 +1765,7 @@ meas_outlier:
 	add	sp, sp, #8
 	bl	meas_reset		@ a part change: the three start the new window
 	bl	meas_cut		@ a window cut before its close (S1.8)
+	bl	meas_avghold
 	movs	r0, #3
 	str	r0, [r4, #MO_ST]
 	bl	meas_start
@@ -1731,13 +1792,51 @@ meas_outlier:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
+@ meas_xflip - the outlier test for a near-zero reactance (owner 2026-12-02: AVG, which keeps one
+@   window running, restarted on an electrolytic at 100 kHz, whose X of a few mohm beside its ESR
+@   flips sign with the noise and leaves the 1 % limit L of |mu|): r7 = the acquisition's slot,
+@   s16 = L^2. r0 = 1 (not an outlier: added) when |Im mu| <= |Re mu| / 8, |Im Zm| <= |Re mu| / 4
+@   and (Re Zm - Re mu)^2 <= L^2: the resistance unchanged, only a reactance small beside it moved;
+@   a part change moves Re or brings a large X and stays an outlier. Else r0 = 0. Changes r0,
+@   s0..s5.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	meas_xflip, %function
+meas_xflip:
+	vldr	s0, [r4, #MO_MU]	@ Re mu
+	vldr	s1, [r4, #MO_MU + 4]	@ Im mu
+	vldr	s2, [r7, #16]		@ Re Zm
+	vldr	s3, [r7, #20]		@ Im Zm
+	vabs.f32	s4, s0
+	vmov.f32	s5, #0.125
+	vmul.f32	s4, s4, s5	@ s4 = |Re mu| / 8
+	vabs.f32	s1, s1
+	movs	r0, #0
+	vcmpe.f32	s1, s4
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Lxf_ret		@ (also NaN: unordered)
+	vabs.f32	s3, s3
+	vadd.f32	s4, s4, s4	@ |Re mu| / 4
+	vcmpe.f32	s3, s4
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Lxf_ret
+	vsub.f32	s2, s2, s0
+	vmul.f32	s2, s2, s2
+	vcmpe.f32	s2, s16
+	vmrs	APSR_nzcv, fpscr
+	it	ls
+	movls	r0, #1
+.Lxf_ret:
+	bx	lr
+
+@ ----------------------------------------------------------------------------
 @ meas_add - adds the slot r0 to the window (S1.3): u = conj(X_ref) / |X_ref| of the reference
 @   channel (1 when |X_ref| = 0), V' = V u and I' = I u into the four Kahan sums; in the resolved
 @   class Zm into the running mean and spread (Welford, complex distance); N + 1 (also to
 @   0x200011F4); the window's start tick: the tick of its first addition, or, for a window that
 @   follows a close directly (MO_FL anchor bit), the tick of that close (so the publish's display
 @   update, about 0.12 s of main-loop time in the emulator, does not lengthen the period); at
-@   N >= 3 and T_win (1000 / 500 / 250 ms for speed 0 / 1 / other, the manual's 1 / 2 / 4
+@   N >= 3 and T_win (1000 ms for speed 0, else 250 ms: FAST and AVG, the manual's 1 / 4
 @   readings per second) since the start tick: meas_publish.
 @   Returns r0 = 1 when the window closed (published and reset), else 0.
 @   Changes r1..r3, r12, s0..s31.
@@ -1845,10 +1944,7 @@ meas_add:
 	ldr	r2, [r5, #VB_SPEED]
 	movw	r3, #1000
 	cbz	r2, .Lad_win
-	movw	r3, #500
-	cmp	r2, #1
-	beq	.Lad_win
-	movs	r3, #250
+	movs	r3, #250		@ FAST, and AVG (speed 1, was MEDIUM 500 ms)
 .Lad_win:
 	cmp	r1, r3
 	blo	.Lad_open
@@ -1858,6 +1954,55 @@ meas_add:
 .Lad_open:
 	movs	r0, #0
 	pop	{r6, pc}
+
+@ ----------------------------------------------------------------------------
+@ meas_cal - for meas_publish (r5 = V_BLOCK; s16..s18 = Re, Im, |Zbar|; s19..s21 = theta, cos,
+@   sin of Zbar): the compensation by the calibration entry of frequency r0 and the level
+@   (fn_080090a4) -> s19..s22 = theta, cos, sin, |Z|c and r0 = 0, or r0 = 2 for the overload set.
+@   Screens 1 and 2: meas_comp (S4.1 / S4.2); where it cannot be used and on screen 3 the
+@   magnitude chain (see meas_publish). Changes r0..r3, r6, r12, s0..s15, s22..s31.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	meas_cal, %function
+meas_cal:
+	push	{r7, lr}
+	ldr	r1, [r5, #VB_LEVEL]
+	vmov	s0, r1
+	bl	fn_080090a4		@ r0 = table entry of this frequency and level
+	mov	r7, r0
+	ldr	r0, [r5, #VB_SCREEN]
+	cmp	r0, #3
+	beq	.Lmc_s1			@ screen 3: never compensated (S4.1): the store format of V1.1
+	bl	meas_comp		@ S4.1 / S4.2 (K): r0 = 1 done, 2 overload, 0 stage 1
+	cmp	r0, #1
+	beq	.Lmc_ok			@ s19..s22 from the compensated Zdut
+	cmp	r0, #2
+	beq	.Lmc_ret		@ the guard of S4.1 or a non-finite Zdut: the overload set
+.Lmc_s1:
+	vmov.f32	s22, s18	@ s22 = |Z|c
+	ldr	r0, [r5, #VB_SCREEN]
+	cmp	r0, #3
+	bne	.Lmc_short
+	ldr	r6, =V_RES
+	ldr	r1, [r6, #VR_CALT]
+	cbz	r1, .Lmc_ok		@ screen 3, type 0: the raw value for the store
+.Lmc_short:
+	vldr	s0, [r7]
+	vsub.f32	s22, s22, s0	@ minus the short entry
+	cmp	r0, #3
+	beq	.Lmc_ok			@ screen 3: no interpolation
+	bl	ocal_gain_on		@ the gain applied: no decade interpolation (2.1)
+	cbnz	r0, .Lmc_polar
+	vmov.f32	s0, s22
+	mov	r0, r7
+	bl	meas_interp
+	vmov.f32	s22, s0
+.Lmc_polar:
+	bl	meas_polar		@ screens 1 and 2: |Z|c >= 0 (revision 10 item 5)
+.Lmc_ok:
+	movs	r0, #0
+.Lmc_ret:
+	pop	{r7, pc}
 
 @ ----------------------------------------------------------------------------
 @ meas_publish - the window closes (S1.3 "Publish", S1.7, S1.8). MO_SEQ + 1. Under hold
@@ -1876,10 +2021,15 @@ meas_add:
 @   >= 0, theta +-180; revision 10 item 5; screen 3 keeps the signed store quantity of V1.1).
 @   Then |Z|c to 0x200050C4, theta to 0x200050CC, Rs = |Z|c cos, Xs = |Z|c sin,
 @   Rp = |Z|c / cos, Xp = |Z|c / sin (signed infinity for a zero divisor), Cs / Cp = -1e9 /
-@   (w Xs / Xp), Ls / Lp = Xs / Xp 1e6 / w (w = 2 pi f), Q = 0 for Xs = 0, +Inf for Rs = 0, else
+@   (w Xs / Xp), Ls / Lp = Xs / Xp 1e6 / w (w = 2 pi f, f the frequency made: own_fact), Q = 0 for Xs = 0, +Inf for Rs = 0, else
 @   |Xs / Rs|; D = 0 for Rs = 0, +Inf for Xs = 0, else |Rs / Xs|; series / parallel: circuit 1
-@   series, 2 parallel, 0 by meas_serpar (S2.6, with hysteresis); the calibration entry of 60 Hz
-@   is the 100 Hz entry of the level (S2.12); then meas_tail. Always ends with meas_reset, then
+@   series, 2 parallel, 0 by meas_serpar (S2.6, with hysteresis). The compensation is meas_cal
+@   with the calibration entry of the frequency and level (60 Hz: the 100 Hz entry, S2.12); for a
+@   custom frequency meas_cal of the two nearest entries (own_fcal) and the complex Z of the two
+@   blended, Z = ZA + w (ZB - ZA), giving |Z|c, theta, cos, sin (owner 2026-12-01; either one at
+@   the overload set: the overload set). Then meas_tail. Ends with meas_reset (not after a normal publish at
+@   speed AVG: the sums, counts and mean run on, so the next publish averages all since the
+@   window's last reset: part change, setting change, range step, no-reading, overload, hold), then
 @   MO_TFIRST = the tick now and the anchor bit set (the next window is timed from this close)
 @   and MO_FL bits 5..7 (the hunting test) cleared. Changes r0..r3, r12, s0..s31.
 @ ----------------------------------------------------------------------------
@@ -1895,8 +2045,11 @@ meas_publish:
 	cmp	r0, #0
 	bne	.Lpb_reset		@ hold: the display keeps its values
 	bl	meas_bias_wait		@ S4.4: r0 = 1 while the DC midpoints still move
-	cmp	r0, #0
-	bne	.Lpb_reset		@ the window is not published
+	cbz	r0, .Lpb_go
+	ldr	r0, [r5, #VB_SCREEN]	@ screen 1 (owner 2026-12-02): published all the same, the drift
+	cmp	r0, #1			@ hardly touches the test-frequency bins (meter: the first window
+	bne	.Lpb_reset		@ 0.17 % from the settled one); screens 2 / 3 (judgements, the
+.Lpb_go:				@ calibration store) wait as before
 	vldr	s0, [r4, #MO_SUM]	@ V'r
 	vldr	s1, [r4, #MO_SUM + 4]	@ V'i
 	vldr	s2, [r4, #MO_SUM + 8]	@ I'r
@@ -1964,46 +2117,69 @@ meas_publish:
 	vmov.f32	s19, s0		@ s19 = theta, degrees
 .Lpb_comp:
 	ldr	r0, [r5, #VB_FREQ]
-	cmp	r0, #60
-	it	eq
-	moveq	r0, #100		@ S2.12: 60 Hz takes the 100 Hz entry of its level
-	ldr	r1, [r5, #VB_LEVEL]
-	vmov	s0, r1
-	bl	fn_080090a4		@ r0 = table entry of this frequency and level
-	mov	r7, r0
-	ldr	r0, [r5, #VB_SCREEN]
-	cmp	r0, #3
-	beq	.Lpb_s1			@ screen 3: never compensated (S4.1): the store format of V1.1
-	bl	meas_comp		@ S4.1 / S4.2 (K): r0 = 1 done, 2 overload, 0 stage 1
-	cmp	r0, #1
-	bne	.Lpb_c2
-	ldr	r6, =V_RES
-	b	.Lpb_out		@ s19..s22 from the compensated Zdut
-.Lpb_c2:
+	bl	own_fcal		@ r0 / r1 = the entries A / B, s0 = the weight of B
+	vcmp.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	bne	.Lpb_blend
+	bl	meas_cal		@ one entry (the six of the FREQ key)
 	cmp	r0, #2
-	beq	.Lpb_ovl		@ the guard of S4.1 or a non-finite Zdut: the overload set
-.Lpb_s1:
-	vmov.f32	s22, s18	@ s22 = |Z|c
+	beq	.Lpb_ovl
 	ldr	r6, =V_RES
-	ldr	r0, [r5, #VB_SCREEN]
-	cmp	r0, #3
-	bne	.Lpb_short
-	ldr	r1, [r6, #VR_CALT]
-	cbz	r1, .Lpb_out		@ screen 3, type 0: the raw value for the store
-.Lpb_short:
-	vldr	s0, [r7]
-	vsub.f32	s22, s22, s0	@ minus the short entry
-	cmp	r0, #3
-	beq	.Lpb_out		@ screen 3: no interpolation
-	bl	ocal_gain_on		@ the gain applied: no decade interpolation (2.1)
-	cmp	r0, #0
-	bne	.Lpb_polar
-	vmov.f32	s0, s22
-	mov	r0, r7
-	bl	meas_interp
-	vmov.f32	s22, s0
-.Lpb_polar:
-	bl	meas_polar		@ screens 1 and 2: |Z|c >= 0 (revision 10 item 5)
+	b	.Lpb_out
+.Lpb_blend:
+	sub	sp, sp, #32		@ w, B, theta / cos / sin of Zbar, Re / Im of A's Z
+	vstr	s0, [sp]
+	str	r1, [sp, #4]
+	vstr	s19, [sp, #8]
+	vstr	s20, [sp, #12]
+	vstr	s21, [sp, #16]
+	bl	meas_cal		@ entry A
+	cmp	r0, #2
+	beq	.Lpb_bovl
+	vmul.f32	s0, s22, s20
+	vstr	s0, [sp, #20]
+	vmul.f32	s0, s22, s21
+	vstr	s0, [sp, #24]
+	vldr	s19, [sp, #8]
+	vldr	s20, [sp, #12]
+	vldr	s21, [sp, #16]
+	ldr	r0, [sp, #4]
+	bl	meas_cal		@ entry B
+	cmp	r0, #2
+	beq	.Lpb_bovl
+	vmul.f32	s0, s22, s20	@ Re B
+	vmul.f32	s1, s22, s21	@ Im B
+	vldr	s2, [sp]
+	vldr	s23, [sp, #20]
+	vldr	s24, [sp, #24]
+	add	sp, sp, #32
+	vsub.f32	s0, s0, s23
+	vmla.f32	s23, s0, s2	@ s23 = Re = Re A + w (Re B - Re A)
+	vsub.f32	s1, s1, s24
+	vmla.f32	s24, s1, s2	@ s24 = Im
+	vmul.f32	s22, s23, s23
+	vmla.f32	s22, s24, s24
+	vsqrt.f32	s22, s22	@ |Z|c
+	ldr	r6, =V_RES
+	vcmp.f32	s22, #0
+	vmrs	APSR_nzcv, fpscr
+	bne	.Lpb_bang
+	movs	r0, #0
+	vmov	s19, r0			@ theta 0, cos 1, sin 0
+	vmov.f32	s20, #1.0
+	vmov	s21, r0
+	b	.Lpb_out
+.Lpb_bang:
+	vdiv.f32	s20, s23, s22
+	vdiv.f32	s21, s24, s22
+	vmov.f32	s0, s24
+	vmov.f32	s1, s23
+	bl	meas_deg
+	vmov.f32	s19, s0
+	b	.Lpb_out
+.Lpb_bovl:
+	add	sp, sp, #32
+	b	.Lpb_ovl
 .Lpb_out:
 	vstr	s22, [r6, #VR_Z]
 	vstr	s19, [r6, #VR_TH]
@@ -2023,8 +2199,7 @@ meas_publish:
 	vstr	s26, [r6, #VR_XP]
 	ldr	r8, =meas_k
 	ldr	r0, [r5, #VB_FREQ]
-	vmov	s0, r0
-	vcvt.f32.s32	s0, s0
+	bl	own_fact		@ s0 = the frequency made (the word for the six)
 	vldr	s1, [r8, #K_W]
 	vmul.f32	s27, s0, s1	@ w = 2 pi f
 	vldr	s2, [r8, #K_M1E9]
@@ -2094,11 +2269,24 @@ meas_publish:
 .Lpb_x:
 	vstr	s24, [r6, #VR_X]	@ X = Xs in both modes, as V1.1
 	bl	meas_tail
+	ldr	r0, [r5, #VB_SPEED]
+	cmp	r0, #SPEED_AVG		@ AVG (owner 2026-12-02): the window's sums run on, so each
+	bne	.Lpb_reset		@ publish is the average of everything since its last reset,
+	ldr	r0, =OWN_FUNC		@ but not during the S4.4 wait (its windows apart: the average
+	ldr	r0, [r0, #MF_BIASP]	@ starts when the DC midpoints are steady),
+	cmp	r0, #0
+	bne	.Lpb_reset
+	ldr	r0, =OWN_FUNC		@ nor of a window begun within 250 ms of a part change
+	ldr	r0, [r0, #MF_AVGT]	@ (contact wobble: meas_avghold)
+	ldr	r1, [r4, #MO_TFIRST]
+	subs	r1, r1, r0
+	bpl	.Lpb_keep
 	b	.Lpb_reset
 .Lpb_ovl:
 	bl	meas_pub_set		@ not finite: the overload set
 .Lpb_reset:
 	bl	meas_reset
+.Lpb_keep:
 	ldr	r0, =MS_TICK
 	ldr	r0, [r0]
 	str	r0, [r4, #MO_TFIRST]	@ the next window is timed from this close
@@ -2107,6 +2295,26 @@ meas_publish:
 	orr	r0, r0, #FL_ANCHOR
 	str	r0, [r4, #MO_FL]
 	pop	{r6, r7, r8, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ meas_avghold - a part change: AVG starts its running average only with a window begun 250 ms
+@   from now (MF_AVGT; owner 2026-12-02: the probes still wobble right after contact); MF_PCHG + 1
+@   (view.s: MEASURING and the settle beep again for the new part). Changes r0, r1.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	meas_avghold, %function
+meas_avghold:
+	ldr	r0, =MS_TICK
+	ldr	r0, [r0]
+	adds	r0, r0, #250
+	ldr	r1, =OWN_FUNC
+	str	r0, [r1, #MF_AVGT]
+	ldr	r0, [r1, #MF_PCHG]
+	adds	r0, r0, #1
+	str	r0, [r1, #MF_PCHG]
+	bx	lr
 
 	.ltorg
 
@@ -2288,7 +2496,7 @@ meas_tail:
 	vstr	s0, [r6, #VR_CMPV]	@ 0x200050DC
 .Ltl_auto:
 	bl	own_cmp_judge		@ S2.8 on screen 2 (cmp.s)
-	bl	fn_0800f854
+	bl	own_ah_tail		@ fn_0800f854, frozen in the ELCO health 120 Hz step (view.s)
 	movs	r0, #0
 	str	r0, [r5, #VB_NR]	@ 0x20001208 = 0
 	movs	r0, #1
@@ -2544,14 +2752,339 @@ meas_rej_inc:
 	.ltorg
 
 @ ============================================================================
+@ own_fplan - r0 = frequency word (Hz) -> r0 = n, the DAC table entries of one period, r1 = k,
+@   the signal periods in the 128 samples and their DFT bin, r3 = P = n d, d the TIM6 count of one
+@   DAC entry: the DAC makes 72 MHz / P exactly, and TIM1 counts k P / 64 (whole) a sample, so the
+@   128 samples hold exactly k periods (S1.1). The six frequencies of the FREQ key keep the
+@   vendor's n and k (fplan_tab, S1.1, S2.12). Any other word (the custom frequency, view.s
+@   vw_fed*, 20 Hz .. 200 kHz; clamped to that) gets a computed plan (fp_calc), kept in
+@   MF_FPF / MF_FPP / MF_FPNK so it is worked out once per frequency. Changes r0..r3, r12.
+@ ============================================================================
+	.global	own_fplan
+	.thumb_func
+	.type	own_fplan, %function
+own_fplan:
+	ldr	r3, =fplan_tab
+.Lfp_next:
+	ldr	r12, [r3]
+	cmp	r12, #0
+	beq	.Lfp_calc		@ the end of the table
+	cmp	r12, r0
+	beq	.Lfp_hit
+	adds	r3, r3, #8
+	b	.Lfp_next
+.Lfp_hit:
+	ldr	r2, =72000000
+	udiv	r2, r2, r0		@ P = 72 MHz / f (whole for the six)
+	ldrh	r0, [r3, #4]		@ n
+	ldrb	r1, [r3, #6]		@ k
+	mov	r3, r2
+	bx	lr
+.Lfp_calc:
+	ldr	r2, =OWN_FUNC
+	cbz	r0, .Lfp_new		@ (0 marks an empty cache)
+	ldr	r12, [r2, #MF_FPF]
+	cmp	r12, r0
+	bne	.Lfp_new
+	ldrh	r0, [r2, #MF_FPNK]
+	ldrh	r1, [r2, #MF_FPNK + 2]
+	ldr	r3, [r2, #MF_FPP]
+	bx	lr
+.Lfp_new:
+	push	{r4, lr}
+	mov	r4, r0
+	bl	fp_calc
+	ldr	r2, =OWN_FUNC
+	str	r4, [r2, #MF_FPF]
+	str	r3, [r2, #MF_FPP]
+	strh	r0, [r2, #MF_FPNK]
+	strh	r1, [r2, #MF_FPNK + 2]
+	pop	{r4, pc}
+
+@ ----------------------------------------------------------------------------
+@ fp_calc - the plan of any frequency: r0 = f (clamped to 20 .. 200000) -> r0 = n, r1 = k, r3 = P.
+@   k = the power of two at or above both f / 6250 (sampling 128 f / k at most 800 kS/s, the
+@   vendor's 100 kHz rate) and f / 4500 (at most 16; a finer grid of P, below), rounded up: 1 below
+@   4.5 kHz, 4 at 10 kHz, 16 at 50 / 100 kHz, 32 from 128 kHz, the vendor's and the old sweep's.
+@   P must be a multiple of q = 64 / k (TIM1 count k P / 64 whole); of those the nearest to
+@   72 MHz / f (either side, the nearer first) that has n in 16 .. 180 dividing it with
+@   d = P / n in 20 .. 65536 (DAC at most 3.6 MS/s, TIM6 16 bits), n the largest such (the
+@   smoothest sine). 20 Hz: P 3600000, n 180, k 1; 1325 Hz: P 54336 = 96 x 566, 1325.09 Hz;
+@   200 kHz: P 360, n 18, k 32. No plan within 200 tries (never seen): the 1 kHz plan.
+@   Changes r2, r12.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fp_calc, %function
+fp_calc:
+	push	{r4, r5, r6, r7, r8, r9, r10, lr}
+	cmp	r0, #20
+	it	lo
+	movlo	r0, #20
+	ldr	r1, =200000
+	cmp	r0, r1
+	it	hi
+	movhi	r0, r1
+	ldr	r4, =72000000
+	add	r4, r4, r0, lsr #1
+	udiv	r4, r4, r0		@ r4 = P0 = 72 MHz / f, rounded
+	movw	r1, #6249
+	add	r2, r0, r1
+	movw	r1, #6250
+	udiv	r2, r2, r1		@ f / 6250 rounded up
+	movw	r1, #4499
+	add	r3, r0, r1
+	movw	r1, #4500
+	udiv	r3, r3, r1		@ f / 4500 rounded up
+	cmp	r3, #16
+	it	hi
+	movhi	r3, #16
+	cmp	r2, r3
+	it	lo
+	movlo	r2, r3
+	movs	r5, #1			@ r5 = k
+.Lfc_k:
+	cmp	r5, r2
+	bhs	.Lfc_q
+	lsls	r5, r5, #1
+	b	.Lfc_k
+.Lfc_q:
+	movs	r6, #64
+	udiv	r6, r6, r5		@ r6 = q
+	udiv	r7, r4, r6
+	mul	r7, r7, r6		@ r7 = Pa, the multiple of q at or below P0
+	add	r8, r7, r6		@ r8 = Pb, the one above
+	movs	r9, #200
+.Lfc_try:
+	sub	r0, r4, r7
+	sub	r1, r8, r4
+	cmp	r0, r1
+	bhi	.Lfc_b			@ Pb nearer
+	mov	r3, r7
+	bl	fp_n
+	cbnz	r0, .Lfc_ok
+	sub	r7, r7, r6
+	b	.Lfc_cnt
+.Lfc_b:
+	mov	r3, r8
+	bl	fp_n
+	cbnz	r0, .Lfc_ok
+	add	r8, r8, r6
+.Lfc_cnt:
+	subs	r9, r9, #1
+	bne	.Lfc_try
+	movs	r0, #180		@ (never seen) the 1 kHz plan
+	movs	r5, #1
+	ldr	r3, =72000
+.Lfc_ok:
+	mov	r1, r5
+	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
+
+@ fp_n - r3 = P -> r0 = the largest n in 16 .. 180 dividing P with d = P / n in 20 .. 65536,
+@   0 when there is none. Changes r1, r2.
+	.thumb_func
+	.type	fp_n, %function
+fp_n:
+	cmp	r3, #320
+	blo	.Lfn_none		@ (also a Pa gone below 0)
+	movs	r1, #20
+	udiv	r0, r3, r1
+	cmp	r0, #180
+	it	hi
+	movhi	r0, #180
+.Lfn_loop:
+	cmp	r0, #16
+	blo	.Lfn_none
+	udiv	r1, r3, r0		@ d
+	mls	r2, r1, r0, r3
+	cbnz	r2, .Lfn_down
+	cmp	r1, #65536
+	bls	.Lfn_out
+	b	.Lfn_none		@ d only grows for smaller n
+.Lfn_down:
+	subs	r0, r0, #1
+	b	.Lfn_loop
+.Lfn_none:
+	movs	r0, #0
+.Lfn_out:
+	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ own_fact - r0 = frequency word -> s0 = the frequency the DAC makes, 72 MHz / P (own_fplan;
+@   exactly the word for the six of the FREQ key). Changes r0..r3, r12, s0, s1.
+@ ----------------------------------------------------------------------------
+	.global	own_fact
+	.thumb_func
+	.type	own_fact, %function
+own_fact:
+	push	{r4, lr}
+	bl	own_fplan
+	vmov	s0, r3
+	vcvt.f32.u32	s0, s0
+	vldr	s1, .Lfa_72m
+	vdiv.f32	s0, s1, s0
+	pop	{r4, pc}
+	.p2align 2
+.Lfa_72m:
+	.float	72000000.0
+
+@ ----------------------------------------------------------------------------
+@ own_fcal - r0 = frequency word -> r0 / r1 = the calibrated frequencies A <= B (of fn_080090a4)
+@   whose entries are blended, s0 = w, the weight of B (0: A alone). The six of the FREQ key: their
+@   own entry (60 Hz the 100 Hz one, S2.12), w = 0. Any other: the frequency made (own_fact)
+@   between two of fplan_cal, w = log2 (f / A) / log2 (B / A) (owner 2026-12-01: blend the two
+@   nearest by log frequency); below 100 Hz the 100 Hz entry, above 100 kHz the 100 kHz entry.
+@   Changes r0..r3, r12, s0..s3.
+@ ----------------------------------------------------------------------------
+	.global	own_fcal
+	.thumb_func
+	.type	own_fcal, %function
+own_fcal:
+	push	{r4, r5, r6, lr}
+	ldr	r3, =fplan_tab
+.Lfk_next:
+	ldr	r12, [r3]
+	cmp	r12, #0
+	beq	.Lfk_calc
+	cmp	r12, r0
+	beq	.Lfk_hit
+	adds	r3, r3, #8
+	b	.Lfk_next
+.Lfk_hit:
+	ldrb	r2, [r3, #7]
+	ldr	r3, =fplan_cal
+	ldr	r0, [r3, r2, lsl #2]
+	b	.Lfk_one
+.Lfk_calc:
+	bl	own_fact
+	vmov.f32	s3, s0		@ s3 = f made
+	ldr	r4, =fplan_cal
+	movs	r5, #0			@ r5 = index of A
+	ldr	r0, [r4]
+	vmov	s1, r0
+	vcvt.f32.u32	s1, s1
+	vcmpe.f32	s3, s1
+	vmrs	APSR_nzcv, fpscr
+	bls	.Lfk_one		@ at or below 100 Hz: the 100 Hz entry
+.Lfk_up:
+	adds	r6, r5, #1
+	cmp	r6, #5
+	bhs	.Lfk_top
+	ldr	r1, [r4, r6, lsl #2]	@ B
+	vmov	s1, r1
+	vcvt.f32.u32	s1, s1
+	vcmpe.f32	s3, s1
+	vmrs	APSR_nzcv, fpscr
+	blo	.Lfk_pair
+	mov	r5, r6
+	b	.Lfk_up
+.Lfk_top:
+	ldr	r0, [r4, r5, lsl #2]	@ above 100 kHz: the 100 kHz entry
+	b	.Lfk_one
+.Lfk_pair:
+	ldr	r0, [r4, r5, lsl #2]	@ A
+	vmov	s2, r0
+	vcvt.f32.u32	s2, s2
+	vdiv.f32	s0, s1, s2	@ B / A
+	push	{r0, r1}
+	vpush	{s2, s3}
+	bl	meas_log2
+	vpop	{s2, s3}
+	vmov	r4, s0			@ log2 (B / A)
+	vdiv.f32	s0, s3, s2	@ f / A
+	bl	meas_log2
+	vmov	s1, r4
+	vdiv.f32	s0, s0, s1	@ w
+	vmov.f32	s1, #1.0
+	vcmpe.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	it	gt
+	vmovgt.f32	s0, s1
+	vcmpe.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	it	lt
+	vsublt.f32	s0, s0, s0	@ w = 0 (log2 is approximate near A)
+	pop	{r0, r1}
+	pop	{r4, r5, r6, pc}
+.Lfk_one:
+	mov	r1, r0
+	movs	r2, #0
+	vmov	s0, r2			@ w = 0
+	pop	{r4, r5, r6, pc}
+
+@ meas_log2 - s0 = x > 0: s0 = log2 x (exponent + m (1.3466 - 0.3466 m), m the mantissa - 1;
+@   within 0.005). Changes r0, r1, s0, s1, s2.
+	.thumb_func
+	.type	meas_log2, %function
+meas_log2:
+	vmov	r0, s0
+	ubfx	r1, r0, #23, #8
+	subs	r1, r1, #127
+	bfc	r0, #23, #9
+	orr	r0, r0, #0x3F800000
+	vmov	s0, r0
+	vmov.f32	s1, #1.0
+	vsub.f32	s0, s0, s1	@ m
+	vldr	s1, .Llg_a		@ 0.3466
+	vldr	s2, .Llg_b		@ 1.3466
+	vmls.f32	s2, s0, s1
+	vmul.f32	s0, s0, s2
+	vmov	s1, r1
+	vcvt.f32.s32	s1, s1
+	vadd.f32	s0, s0, s1
+	bx	lr
+	.p2align 2
+.Llg_a:	.float	0.3466
+.Llg_b:	.float	1.3466
+
+@ ----------------------------------------------------------------------------
+@ own_open_lim - fn_0800a030 (measure_33.s) from 0x0800A036 on (.ifdef OWN), r1 = the frequency
+@   word: r0 = the open limit, 110000000 up to 1 kHz, else 110000000 / f * 1000: the vendor's
+@   11000000 at 10 kHz and 1100000 at 100 kHz exactly, in between ~1 / f for a custom
+@   frequency. Changes r0, r1.
+@ ----------------------------------------------------------------------------
+	.global	own_open_lim
+	.thumb_func
+	.type	own_open_lim, %function
+own_open_lim:
+	ldr	r0, =110000000
+	cmp	r1, #1000
+	bls	.Lol_out
+	cmp	r1, #0
+	beq	.Lol_out
+	udiv	r0, r0, r1
+	mov	r1, #1000
+	mul	r0, r0, r1
+.Lol_out:
+	bx	lr
+	.ltorg
+
+	.section .rodata.own.fplan,"a",%progbits
+	.p2align 2
+fplan_cal:
+	.word	100, 120, 1000, 10000, 100000
+	.macro	fp f, n, k, c
+	.word	\f
+	.short	\n
+	.byte	\k, \c
+	.endm
+fplan_tab:
+	fp	60, 150, 1, 0
+	fp	100, 180, 1, 0
+	fp	120, 150, 1, 1
+	fp	1000, 180, 1, 2
+	fp	10000, 180, 4, 3
+	fp	100000, 36, 16, 4
+	.word	0
+	.section .text.own.meas,"ax",%progbits
+
+@ ============================================================================
 @ own_tim1_setup - S1.1: fn_08007e7c (measure_32.s) written again with one change, called by
 @   fn_08007bdc at 0x08007C00 (.ifdef OWN). r0 = frequency (word 0x20001144); no result.
-@   The scaled value r4 = 128 f (f < 10000), 32 f (f < 100000) or 8 f, as the vendor; TIM1
-@   0x40012C00 through fn_0800c33c, init_eleven_field_record and fn_0800c590 with the period
-@   halfword (+4) = 144000000 / r4 - 1 (the vendor has no - 1: the timer period is AR + 1 ticks,
-@   so the vendor's 128 samples spanned 1.00089 periods at 1 kHz; here exactly 1, 4 or 16, as
-@   144e6 / (k f) is an integer for all five frequencies: 11250, 9375, 1125, 450, 180, and for
-@   60 Hz of S2.12: 18750, AR 18749), then the
+@   k and P of own_fplan; TIM1 0x40012C00 through fn_0800c33c, init_eleven_field_record and
+@   fn_0800c590 with the period halfword (+4) = k P / 64 - 1 (= 144 MHz / (128 f / k) - 1 for
+@   the six: 11250, 9375, 1125, 450, 180, 60 Hz 18750; the vendor has no - 1: the timer period
+@   is AR + 1 ticks, so the vendor's 128 samples spanned 1.00089 periods at 1 kHz; here exactly
+@   k periods of the frequency the DAC makes, also for a custom one), then the
 @   channel block (0x70, 1, 1, 0) through fn_0800c504, as the vendor.
 @ ============================================================================
 	.global	own_tim1_setup
@@ -2559,31 +3092,17 @@ meas_rej_inc:
 	.type	own_tim1_setup, %function
 own_tim1_setup:
 	push	{r4, r5, r6, lr}
-	movw	r1, #10000
-	lsls	r4, r0, #7		@ r4 = f * 128
 	sub	sp, sp, #0x20
-	cmp	r0, r1
-	blt	.Lt1_div
-	ldr	r2, =100000
-	sbfx	r1, r0, #24, #1		@ sign of r4 (rounding toward zero, as the vendor)
-	cmp	r0, r2
-	bge	.Lt1_16
-	add	r0, r4, r1, lsr #30
-	asrs	r4, r0, #2		@ f * 32
-	b	.Lt1_div
-.Lt1_16:
-	add	r0, r4, r1, lsr #28
-	asrs	r4, r0, #4		@ f * 8
-.Lt1_div:
+	bl	own_fplan
+	mul	r4, r1, r3
+	lsrs	r4, r4, #6		@ r4 = k P / 64: the TIM1 count of a sample, k periods in 128
 	ldr	r6, =0x40012C00		@ TIM1
 	mov	r0, r6
 	bl	fn_0800c33c
 	mov	r0, sp
 	bl	init_eleven_field_record
-	ldr	r0, =144000000
 	movs	r5, #0
-	udiv	r0, r0, r4
-	subs	r0, r0, #1		@ AR = 144 MHz / (k f) - 1: a period of exactly k f
+	subs	r0, r4, #1		@ AR = k P / 64 - 1
 	strh	r5, [sp, #6]
 	strh	r5, [sp, #2]
 	strh	r0, [sp, #4]
@@ -2609,15 +3128,16 @@ own_tim1_setup:
 @ own_dac_setup - S1.1: fn_08008814 (measure_32.s) written again with one change, called by
 @   fn_08009f10 (0x08009F20) and fn_080087d4 (0x08008808) instead of it (.ifdef OWN).
 @   r0 = frequency, s0 = amplitude (the level float); no result.
-@   n = 180 entries and divisor 2.34 below 100 kHz, n = 36 and 2.1 from 100 kHz, as the vendor,
-@   except n = 150 at 120 Hz: TIM6 then counts 72e6 / 120 / 150 = 4000 exactly (AR 3999), where
-@   the vendor's 72e6 / 120 / 180 = 3333 (truncated) gave 120.012 Hz; and n = 150 at 60 Hz
-@   (S2.12): 72e6 / 60 / 150 = 8000 (AR 7999), exactly 60.0000 Hz. The table 0x20005120
+@   n and P of own_fplan; divisor 2.34 below 100 kHz, 2.1 from 100 kHz, as the vendor. The six of
+@   the FREQ key keep the vendor's n (180, 36 at 100 kHz) except n = 150 at 120 Hz: TIM6 then
+@   counts 72e6 / 120 / 150 = 4000 exactly (AR 3999), where the vendor's 72e6 / 120 / 180 = 3333
+@   (truncated) gave 120.012 Hz; and n = 150 at 60 Hz (S2.12): AR 7999, exactly 60.0000 Hz. A
+@   custom frequency makes 72 MHz / P exactly (TIM6 AR = P / n - 1). The table 0x20005120
 @   (room for 180 halfwords) holds one period, so the DMA2 ch3 interrupt still comes once per
 @   period. Table entry i = (short)(sin(2 pi i / n) * 2047.5 * amplitude / divisor + bias float
 @   0x2000113C * 620.0 + 2047.5); DMA2 ch3 0x40020430 (0x40007408 DAC_DR12CH1, the table, 0x10,
 @   n, 0, 0x80, 0x100, 0x400, 0x20, 0x2000, 0), set_or_clear_bits(block, 2, 1), enabled;
-@   fn_0800ad68(0x3A, 0, 0, 1); TIM6 0x40001000 with period 72000000 / f / n - 1, fn_0800c6dc(
+@   fn_0800ad68(0x3A, 0, 0, 1); TIM6 0x40001000 with period P / n - 1, fn_0800c6dc(
 @   TIM6, 0x20), set_or_clear_bit_0_0800c404(TIM6, 1): the vendor's sequence.
 @ ============================================================================
 	.global	own_dac_setup
@@ -2625,25 +3145,18 @@ own_tim1_setup:
 	.type	own_dac_setup, %function
 own_dac_setup:
 	push	{r4, r5, r6, r7, r8, lr}
-	ldr	r1, .Lds_100k
-	mov	r8, r0			@ r8 = frequency
 	vpush	{d8, d9}
 	sub	sp, sp, #0x40
+	vldr	s1, .Lds_234		@ 2.34 below 100 kHz
+	movw	r1, #0x86A0
+	movt	r1, #1			@ 100000
 	cmp	r0, r1
-	bhs	.Lds_hi
-	movs	r4, #180		@ n = 180
-	vldr	s1, .Lds_234		@ 2.34
-	cmp	r0, #120
-	beq	.Lds_150
-	cmp	r0, #60
-	bne	.Lds_n
-.Lds_150:
-	movs	r4, #150		@ 120 Hz and 60 Hz (S2.12): n = 150
-	b	.Lds_n
-.Lds_hi:
-	movs	r4, #36			@ n = 36
-	vldr	s1, .Lds_21		@ 2.1
+	blo	.Lds_n
+	vldr	s1, .Lds_21		@ 2.1 from 100 kHz (as the vendor)
 .Lds_n:
+	bl	own_fplan		@ (s0, the amplitude, and s1 kept)
+	mov	r4, r0			@ r4 = n of the frequency plan
+	mov	r8, r3			@ r8 = P
 	movs	r5, #0			@ r5 = i
 	vdiv.f32	s16, s0, s1	@ s16 = amplitude / divisor
 	vldr	s18, .Lds_2pi
@@ -2709,12 +3222,10 @@ own_dac_setup:
 	bl	fn_0800ad68
 	add	r0, sp, #0x2c
 	bl	init_eleven_field_record
-	ldr	r1, .Lds_72m		@ 72000000
 	strh	r5, [sp, #0x2c]
-	udiv	r0, r1, r8
-	udiv	r0, r0, r4
+	udiv	r0, r8, r4
 	subs	r0, r0, #1
-	strh	r0, [sp, #0x30]		@ TIM6 period: 72e6 / f / n - 1
+	strh	r0, [sp, #0x30]		@ TIM6 period: d - 1 = P / n - 1
 	ldr	r4, .Lds_tim6		@ 0x40001000
 	strh	r5, [sp, #0x32]
 	strh	r5, [sp, #0x2e]
@@ -2731,8 +3242,6 @@ own_dac_setup:
 	vpop	{d8, d9}
 	pop	{r4, r5, r6, r7, r8, pc}
 	.p2align 2
-.Lds_100k:
-	.word	100000
 .Lds_234:
 	.word	0x4015C28F		@ 2.34
 .Lds_21:
@@ -2751,8 +3260,6 @@ own_dac_setup:
 	.word	0x40020430
 .Lds_dac:
 	.word	0x40007408
-.Lds_72m:
-	.word	72000000
 .Lds_tim6:
 	.word	0x40001000
 
@@ -2761,41 +3268,70 @@ own_dac_setup:
 @   (src/ui_42.s, .ifdef OWN) with r0 = step, r2 = 0x2000057C and {r4, r5, r6, r7} pushed by
 @   fn_0800d940 (ui_42.s 542-545). The word 0x20001144 steps through freq_cycle, both directions
 @   wrapping as the vendor's (up 60 -> 100 -> 120 -> 1000 -> 10000 -> 100000 -> 60; down the
-@   reverse, 100000 -> 10000 -> 1000 -> 120 -> 100 -> 60 -> 100000); step 0 or a word not in the
-@   cycle: no change. Then the vendor's exit .L0800da38: pop {r4, r5, r6, r7}, b.w fn_08009f10
+@   reverse, 100000 -> 10000 -> 1000 -> 120 -> 100 -> 60 -> 100000), with the custom frequency
+@   set last (MF_CUST, view.s vw_fed*; one, until power-off; owner 2026-12-01) sorted in: the
+@   next above (up) / below (down) the frequency now, around; step 0: no change. Then the vendor's exit .L0800da38: pop {r4, r5, r6, r7}, b.w fn_08009f10
 @   (the measurement restarts at the new frequency).
 @ ============================================================================
 	.global	own_freq_step
 	.thumb_func
 	.type	own_freq_step, %function
 own_freq_step:
-	ldr	r1, [r2, #VB_FREQ]
-	ldr	r3, =freq_cycle
-	movs	r4, #0			@ r4 = index (r4..r7 are fn_0800d940's, restored below)
-.Lfs_find:
-	ldr	r5, [r3, r4, lsl #2]
-	cmp	r5, r1
-	beq	.Lfs_found
-	adds	r4, r4, #1
-	cmp	r4, #6
-	blo	.Lfs_find
-	b	.Lfs_out		@ unknown word: left as it is
-.Lfs_found:
+	ldr	r1, [r2, #VB_FREQ]	@ r1 = the frequency now
 	cmp	r0, #0
 	beq	.Lfs_out		@ step 0
-	blt	.Lfs_down
-	adds	r4, r4, #1
-	cmp	r4, #6
+	ldr	r3, =OWN_FUNC
+	ldr	r6, [r3, #MF_CUST]	@ r6 = the custom frequency (0 none)
+	ldr	r3, =freq_cycle
+	movs	r4, #0			@ down: r4 = the largest below, r5 = the largest
+	movs	r5, #0
+	cmp	r0, #0
+	bgt	.Lfs_upi
+	b	.Lfs_go
+.Lfs_upi:
+	mov	r4, #-1			@ up: r4 = the smallest above, r5 = the smallest
+	mov	r5, #-1
+.Lfs_go:
+	movs	r7, #0
+.Lfs_c:
+	cmp	r7, #6
+	ite	lo
+	ldrlo	r12, [r3, r7, lsl #2]
+	movhs	r12, r6
+	cmp	r12, #0
+	beq	.Lfs_n
+	cmp	r0, #0
+	blt	.Lfs_d
+	cmp	r12, r5
+	it	lo
+	movlo	r5, r12
+	cmp	r12, r1
+	bls	.Lfs_n
+	cmp	r12, r4
+	it	lo
+	movlo	r4, r12
+	b	.Lfs_n
+.Lfs_d:
+	cmp	r12, r5
+	it	hi
+	movhi	r5, r12
+	cmp	r12, r1
+	bhs	.Lfs_n
+	cmp	r12, r4
+	it	hi
+	movhi	r4, r12
+.Lfs_n:
+	adds	r7, r7, #1
+	cmp	r7, #7
+	blo	.Lfs_c
+	cmp	r0, #0
+	ite	gt
+	addgt	r12, r4, #1		@ up: none above (r4 still all ones) -> 0
+	movle	r12, r4			@ down: none below -> 0
+	cmp	r12, #0
 	it	eq
-	moveq	r4, #0			@ 100000 -> 60
-	b	.Lfs_store
-.Lfs_down:
-	subs	r4, r4, #1
-	it	mi
-	movmi	r4, #5			@ 60 -> 100000
-.Lfs_store:
-	ldr	r1, [r3, r4, lsl #2]
-	str	r1, [r2, #VB_FREQ]
+	moveq	r4, r5			@ none past it: around
+	str	r4, [r2, #VB_FREQ]
 .Lfs_out:
 	pop	{r4, r5, r6, r7}
 	b.w	fn_08009f10

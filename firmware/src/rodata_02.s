@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ rodata_02.s - read-only data part 2 of 4: image descriptors and image data, 0x080371f4..0x0804bbf7
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 @ The part holds 84484 bytes. Most of it is image data: 12-byte image descriptors (header word,
@@ -10,6 +11,9 @@
 @ next image, so the descriptor words are typed (the data pointer as the label of the data)
 @ and the block follows from offset 12. The addresses in labels and comments are those of
 @ V1.1; in our build (make own) the part sits lower (link_own.ld).
+.ifdef OWN
+	.include "own/pal.inc"
+.endif
 	.syntax unified
 	.arch armv7e-m
 	.fpu fpv4-sp-d16
@@ -25,7 +29,13 @@ d_080371f4:
 	.word d_0803704c		@ data
 	.global d_08037200
 d_08037200:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080373a8
+	.incbin "assets/own/pic/080373a8.bin"
+	.incbin "assets/vendor/080371f4.bin", 433, 3
+.else
 	.incbin "assets/vendor/080371f4.bin", 12
+.endif
 
 @ 0x080373a8: 452 bytes, image descriptor (width 33, height 21, 4-bit palette image) + pixel bytes + 1 padding byte
 	.global d_080373a8
@@ -35,7 +45,13 @@ d_080373a8:
 	.word d_08037200		@ data
 	.global d_080373b4
 d_080373b4:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803756c
+	.incbin "assets/own/pic/0803756c.bin"
+	.incbin "assets/vendor/080373a8.bin", 451, 1
+.else
 	.incbin "assets/vendor/080373a8.bin", 12
+.endif
 
 @ 0x0803756c: 436 bytes, image descriptor (width 29, height 25, 4-bit palette image) + pixel bytes + 3 padding bytes
 	.global d_0803756c
@@ -45,7 +61,13 @@ d_0803756c:
 	.word d_080373b4		@ data
 	.global d_08037578
 d_08037578:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08037720
+	.incbin "assets/own/pic/08037720.bin"
+	.incbin "assets/vendor/0803756c.bin", 433, 3
+.else
 	.incbin "assets/vendor/0803756c.bin", 12
+.endif
 
 @ 0x08037720: 436 bytes, image descriptor (width 33, height 21, 4-bit palette image) + pixel bytes + 3 padding bytes
 	.global d_08037720
@@ -55,7 +77,13 @@ d_08037720:
 	.word d_08037578		@ data
 	.global d_0803772c
 d_0803772c:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080378d4
+	.incbin "assets/own/pic/080378d4.bin"
+	.incbin "assets/vendor/08037720.bin", 433, 3
+.else
 	.incbin "assets/vendor/08037720.bin", 12
+.endif
 
 @ 0x080378d4: 436 bytes, image descriptor (width 33, height 21, 4-bit palette image) + pixel bytes + 3 padding bytes
 	.global d_080378d4
@@ -65,7 +93,13 @@ d_080378d4:
 	.word d_0803772c		@ data
 	.global d_080378e0
 d_080378e0:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08037a88
+	.incbin "assets/own/pic/08037a88.bin"
+	.incbin "assets/vendor/080378d4.bin", 433, 3
+.else
 	.incbin "assets/vendor/080378d4.bin", 12
+.endif
 
 @ 0x08037a88: 436 bytes, image descriptor (width 33, height 21, 4-bit palette image) + pixel bytes + 3 padding bytes
 	.global d_08037a88
@@ -75,7 +109,13 @@ d_08037a88:
 	.word d_080378e0		@ data
 	.global d_08037a94
 d_08037a94:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08037c3c
+	.incbin "assets/own/pic/08037c3c.bin"
+	.incbin "assets/vendor/08037a88.bin", 433, 3
+.else
 	.incbin "assets/vendor/08037a88.bin", 12
+.endif
 
 @ 0x08037c3c: 4716 bytes, image descriptor + image data
 	.global d_08037c3c
@@ -85,7 +125,12 @@ d_08037c3c:
 	.word d_08037a94		@ data
 	.global d_08037c48
 d_08037c48:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08038ea8
+	.incbin "assets/own/pic/08038ea8.bin"
+.else
 	.incbin "assets/vendor/08037c3c.bin", 12
+.endif
 
 @ 0x08038ea8: 4716 bytes, image descriptor + image data
 	.global d_08038ea8
@@ -95,7 +140,12 @@ d_08038ea8:
 	.word d_08037c48		@ data
 	.global d_08038eb4
 d_08038eb4:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803a114
+	.incbin "assets/own/pic/0803a114.bin"
+.else
 	.incbin "assets/vendor/08038ea8.bin", 12
+.endif
 
 @ 0x0803a114: 4168 bytes, image descriptor + image data
 	.global d_0803a114
@@ -105,7 +155,12 @@ d_0803a114:
 	.word d_08038eb4		@ data
 	.global d_0803a120
 d_0803a120:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803b15c
+	.incbin "assets/own/pic/0803b15c.bin"
+.else
 	.incbin "assets/vendor/0803a114.bin", 12
+.endif
 
 @ 0x0803b15c: 4168 bytes, image descriptor + image data
 	.global d_0803b15c
@@ -115,7 +170,12 @@ d_0803b15c:
 	.word d_0803a120		@ data
 	.global d_0803b168
 d_0803b168:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803c1a4
+	.incbin "assets/own/pic/0803c1a4.bin"
+.else
 	.incbin "assets/vendor/0803b15c.bin", 12
+.endif
 
 @ 0x0803c1a4: 608 bytes, image descriptor + image data
 	.global d_0803c1a4
@@ -125,7 +185,13 @@ d_0803c1a4:
 	.word d_0803b168		@ data
 	.global d_0803c1b0
 d_0803c1b0:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803c404
+	.incbin "assets/own/pic/0803c404.bin"
+	.incbin "assets/vendor/0803c1a4.bin", 605, 3
+.else
 	.incbin "assets/vendor/0803c1a4.bin", 12
+.endif
 
 @ 0x0803c404: 652 bytes, image descriptor + image data
 	.global d_0803c404
@@ -174,7 +240,13 @@ d_0803cba8:
 @ 0x0803cbb4: the data of the picture d_0803cdc4 (rest of the block 0803cba8.bin).
 	.global d_0803cbb4
 d_0803cbb4:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803cdc4
+	.incbin "assets/own/pic/0803cdc4.bin"
+	.incbin "assets/vendor/0803cba8.bin", 538, 2
+.else
 	.incbin "assets/vendor/0803cba8.bin", 12
+.endif
 
 @ 0x0803cdc4: 560 bytes, image descriptor + image data
 	.global d_0803cdc4
@@ -184,7 +256,12 @@ d_0803cdc4:
 	.word d_0803cbb4		@ data
 	.global d_0803cdd0
 d_0803cdd0:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803cff4
+	.incbin "assets/own/pic/0803cff4.bin"
+.else
 	.incbin "assets/vendor/0803cdc4.bin", 12
+.endif
 
 @ 0x0803cff4: 560 bytes, image descriptor + image data
 	.global d_0803cff4
@@ -194,7 +271,12 @@ d_0803cff4:
 	.word d_0803cdd0		@ data
 	.global d_0803d000
 d_0803d000:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803d224
+	.incbin "assets/own/pic/0803d224.bin"
+.else
 	.incbin "assets/vendor/0803cff4.bin", 12
+.endif
 
 @ 0x0803d224: 216 bytes, image descriptor + image data
 	.global d_0803d224
@@ -204,7 +286,12 @@ d_0803d224:
 	.word d_0803d000		@ data
 	.global d_0803d230
 d_0803d230:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803d2fc
+	.incbin "assets/own/pic/0803d2fc.bin"
+.else
 	.incbin "assets/vendor/0803d224.bin", 12
+.endif
 
 @ 0x0803d2fc: 216 bytes, image descriptor + image data
 	.global d_0803d2fc
@@ -214,7 +301,12 @@ d_0803d2fc:
 	.word d_0803d230		@ data
 	.global d_0803d308
 d_0803d308:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803d3d4
+	.incbin "assets/own/pic/0803d3d4.bin"
+.else
 	.incbin "assets/vendor/0803d2fc.bin", 12
+.endif
 
 @ 0x0803d3d4: 216 bytes, image descriptor + image data
 	.global d_0803d3d4
@@ -224,7 +316,12 @@ d_0803d3d4:
 	.word d_0803d308		@ data
 	.global d_0803d3e0
 d_0803d3e0:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803d4ac
+	.incbin "assets/own/pic/0803d4ac.bin"
+.else
 	.incbin "assets/vendor/0803d3d4.bin", 12
+.endif
 
 @ 0x0803d4ac: 216 bytes, image descriptor + image data
 	.global d_0803d4ac
@@ -234,7 +331,12 @@ d_0803d4ac:
 	.word d_0803d3e0		@ data
 	.global d_0803d4b8
 d_0803d4b8:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803d584
+	.incbin "assets/own/pic/0803d584.bin"
+.else
 	.incbin "assets/vendor/0803d4ac.bin", 12
+.endif
 
 @ 0x0803d584: 216 bytes, image descriptor + image data
 	.global d_0803d584
@@ -244,7 +346,12 @@ d_0803d584:
 	.word d_0803d4b8		@ data
 	.global d_0803d590
 d_0803d590:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803d65c
+	.incbin "assets/own/pic/0803d65c.bin"
+.else
 	.incbin "assets/vendor/0803d584.bin", 12
+.endif
 
 @ 0x0803d65c: 216 bytes, image descriptor + image data
 	.global d_0803d65c
@@ -254,7 +361,12 @@ d_0803d65c:
 	.word d_0803d590		@ data
 	.global d_0803d668
 d_0803d668:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803d734
+	.incbin "assets/own/pic/0803d734.bin"
+.else
 	.incbin "assets/vendor/0803d65c.bin", 12
+.endif
 
 @ 0x0803d734: 216 bytes, image descriptor + image data
 	.global d_0803d734
@@ -264,7 +376,12 @@ d_0803d734:
 	.word d_0803d668		@ data
 	.global d_0803d740
 d_0803d740:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803d80c
+	.incbin "assets/own/pic/0803d80c.bin"
+.else
 	.incbin "assets/vendor/0803d734.bin", 12
+.endif
 
 @ 0x0803d80c: 216 bytes, image descriptor + image data
 	.global d_0803d80c
@@ -274,7 +391,12 @@ d_0803d80c:
 	.word d_0803d740		@ data
 	.global d_0803d818
 d_0803d818:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803d8e4
+	.incbin "assets/own/pic/0803d8e4.bin"
+.else
 	.incbin "assets/vendor/0803d80c.bin", 12
+.endif
 
 @ 0x0803d8e4: 352 bytes, image descriptor + image data
 	.global d_0803d8e4
@@ -284,7 +406,12 @@ d_0803d8e4:
 	.word d_0803d818		@ data
 	.global d_0803d8f0
 d_0803d8f0:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803da44
+	.incbin "assets/own/pic/0803da44.bin"
+.else
 	.incbin "assets/vendor/0803d8e4.bin", 12
+.endif
 
 @ 0x0803da44: 352 bytes, image descriptor + image data
 	.global d_0803da44
@@ -294,7 +421,12 @@ d_0803da44:
 	.word d_0803d8f0		@ data
 	.global d_0803da50
 d_0803da50:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803dba4
+	.incbin "assets/own/pic/0803dba4.bin"
+.else
 	.incbin "assets/vendor/0803da44.bin", 12
+.endif
 
 @ 0x0803dba4: 352 bytes, image descriptor + image data
 	.global d_0803dba4
@@ -304,7 +436,12 @@ d_0803dba4:
 	.word d_0803da50		@ data
 	.global d_0803dbb0
 d_0803dbb0:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803dd04
+	.incbin "assets/own/pic/0803dd04.bin"
+.else
 	.incbin "assets/vendor/0803dba4.bin", 12
+.endif
 
 @ 0x0803dd04: 352 bytes, image descriptor + image data
 	.global d_0803dd04
@@ -314,7 +451,12 @@ d_0803dd04:
 	.word d_0803dbb0		@ data
 	.global d_0803dd10
 d_0803dd10:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803de64
+	.incbin "assets/own/pic/0803de64.bin"
+.else
 	.incbin "assets/vendor/0803dd04.bin", 12
+.endif
 
 @ 0x0803de64: 352 bytes, image descriptor + image data
 	.global d_0803de64
@@ -324,7 +466,12 @@ d_0803de64:
 	.word d_0803dd10		@ data
 	.global d_0803de70
 d_0803de70:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803dfc4
+	.incbin "assets/own/pic/0803dfc4.bin"
+.else
 	.incbin "assets/vendor/0803de64.bin", 12
+.endif
 
 @ 0x0803dfc4: 652 bytes, image descriptor + image data
 	.global d_0803dfc4
@@ -334,7 +481,12 @@ d_0803dfc4:
 	.word d_0803de70		@ data
 	.global d_0803dfd0
 d_0803dfd0:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803e250
+	.incbin "assets/own/pic/0803e250.bin"
+.else
 	.incbin "assets/vendor/0803dfc4.bin", 12
+.endif
 
 @ 0x0803e250: 7600 bytes, image descriptor + image data (up to 0x08040000)
 	.global d_0803e250
@@ -344,32 +496,102 @@ d_0803e250:
 	.word d_0803dfd0		@ data
 	.global d_0803e25c
 d_0803e25c:				@ data of the image 0x0804095c (9984 bytes, to 0x0804095b)
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 0, 7588
+.else
 	.incbin "assets/vendor/0803e250.bin", 12
+.endif
 
 @ 0x08040000: 1757 bytes, image data (continuation of the block above)
 	.global d_08040000
 d_08040000:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 7588, 1757
+.else
 	.incbin "assets/vendor/08040000.bin"
+.endif
 
 @ 0x080406dd: 31 bytes, image data: 26 bytes 0x44, then 0x40 and 4 zero bytes
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 9345, 8
+.else
 	.byte 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 9353, 8
+.else
 	.byte 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 9361, 8
+.else
 	.byte 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 9369, 7
+.else
 	.byte 0x44, 0x44, 0x40, 0x00, 0x00, 0x00, 0x00
+.endif
 
 @ 0x080406fc: 48 bytes, all zero (image data)
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 9376, 16
+.else
 	.word 0x00000000, 0x00000000, 0x00000000, 0x00000000
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 9392, 16
+.else
 	.word 0x00000000, 0x00000000, 0x00000000, 0x00000000
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 9408, 16
+.else
 	.word 0x00000000, 0x00000000, 0x00000000, 0x00000000
+.endif
 
 @ 0x0804072c: 28 bytes, image data: 26 bytes 0x44, then 0x40 and 0x00
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 9424, 8
+.else
 	.byte 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 9432, 8
+.else
 	.byte 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 9440, 8
+.else
 	.byte 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 9448, 4
+.else
 	.byte 0x44, 0x44, 0x40, 0x00
+.endif
 
 @ 0x08040748: 532 bytes, image data (end of the image data block that ends at 0x0804095c)
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804095c
+	.incbin "assets/own/pic/0804095c.bin", 9452, 532
+.else
 	.incbin "assets/vendor/08040748.bin"
+.endif
 
 @ 0x0804095c: 12-byte image descriptor (cf 9, 320 x 62), typed; the block 0804095e.bin holds
 @ its last 10 bytes and then the data of the image 0x08040a28.
@@ -380,7 +602,12 @@ d_0804095c:
 	.word d_0803e25c		@ data
 	.global d_08040968
 d_08040968:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08040a28
+	.incbin "assets/own/pic/08040a28.bin"
+.else
 	.incbin "assets/vendor/0804095e.bin", 10
+.endif
 
 @ 0x08040a28: 12-byte image descriptor (cf 9, 16 x 16), typed; the block 08040a2b.bin holds
 @ its last 9 bytes and then the data of the image 0x08040c9c.
@@ -391,7 +618,12 @@ d_08040a28:
 	.word d_08040968		@ data
 	.global d_08040a34
 d_08040a34:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08040c9c
+	.incbin "assets/own/pic/08040c9c.bin"
+.else
 	.incbin "assets/vendor/08040a2b.bin", 9
+.endif
 
 @ 0x08040c9c: 628 bytes, image descriptor + image data
 	.global d_08040c9c
@@ -401,7 +633,12 @@ d_08040c9c:
 	.word d_08040a34		@ data
 	.global d_08040ca8
 d_08040ca8:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08040f10
+	.incbin "assets/own/pic/08040f10.bin"
+.else
 	.incbin "assets/vendor/08040c9c.bin", 12
+.endif
 
 @ 0x08040f10: 628 bytes, image descriptor + image data
 	.global d_08040f10
@@ -411,7 +648,12 @@ d_08040f10:
 	.word d_08040ca8		@ data
 	.global d_08040f1c
 d_08040f1c:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08041184
+	.incbin "assets/own/pic/08041184.bin"
+.else
 	.incbin "assets/vendor/08040f10.bin", 12
+.endif
 
 @ 0x08041184: 12236 bytes, image descriptor + image data
 	.global d_08041184
@@ -421,7 +663,12 @@ d_08041184:
 	.word d_08040f1c		@ data
 	.global d_08041190
 d_08041190:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08044150
+	.incbin "assets/own/pic/08044150.bin"
+.else
 	.incbin "assets/vendor/08041184.bin", 12
+.endif
 
 @ 0x08044150: 12-byte image descriptor (cf 10, 320 x 35), typed; the block 08044152.bin holds
 @ its last 10 bytes and then the data of the image 0x080442e4.
@@ -432,7 +679,13 @@ d_08044150:
 	.word d_08041190		@ data
 	.global d_0804415c
 d_0804415c:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080442e4
+	.incbin "assets/own/pic/080442e4.bin"
+	.incbin "assets/vendor/08044152.bin", 399, 3
+.else
 	.incbin "assets/vendor/08044152.bin", 10
+.endif
 
 @ 0x080442e4: 348 bytes, image descriptor + image data
 	.global d_080442e4
@@ -442,7 +695,12 @@ d_080442e4:
 	.word d_0804415c		@ data
 	.global d_080442f0
 d_080442f0:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08044440
+	.incbin "assets/own/pic/08044440.bin"
+.else
 	.incbin "assets/vendor/080442e4.bin", 12
+.endif
 
 @ 0x08044440: 348 bytes, image descriptor + image data
 	.global d_08044440
@@ -452,7 +710,12 @@ d_08044440:
 	.word d_080442f0		@ data
 	.global d_0804444c
 d_0804444c:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804459c
+	.incbin "assets/own/pic/0804459c.bin"
+.else
 	.incbin "assets/vendor/08044440.bin", 12
+.endif
 
 @ 0x0804459c: 332 bytes, image descriptor + image data
 	.global d_0804459c
@@ -462,7 +725,12 @@ d_0804459c:
 	.word d_0804444c		@ data
 	.global d_080445a8
 d_080445a8:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080446e8
+	.incbin "assets/own/pic/080446e8.bin"
+.else
 	.incbin "assets/vendor/0804459c.bin", 12
+.endif
 
 @ 0x080446e8: 12-byte image descriptor (cf 9, 31 x 16), typed; the block 080446eb.bin holds
 @ its last 9 bytes and then the first data bytes of the image 0x08044844.
@@ -473,22 +741,62 @@ d_080446e8:
 	.word d_080445a8		@ data
 	.global d_080446f4
 d_080446f4:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08044844
+	.incbin "assets/own/pic/08044844.bin", 0, 65
+.else
 	.incbin "assets/vendor/080446eb.bin", 9
+.endif
 
 @ 0x08044735: 15 bytes, image data: twelve 0x66, 0x62, two zero bytes
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08044844
+	.incbin "assets/own/pic/08044844.bin", 65, 8
+.else
 	.byte 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08044844
+	.incbin "assets/own/pic/08044844.bin", 73, 7
+.else
 	.byte 0x66, 0x66, 0x66, 0x66, 0x62, 0x00, 0x00
+.endif
 
 @ 0x08044744: 16 bytes, image data
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08044844
+	.incbin "assets/own/pic/08044844.bin", 80, 8
+.else
 	.byte 0x53, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08044844
+	.incbin "assets/own/pic/08044844.bin", 88, 8
+.else
 	.byte 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x50, 0x00
+.endif
 
 @ 0x08044754: 16 bytes, image data
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08044844
+	.incbin "assets/own/pic/08044844.bin", 96, 8
+.else
 	.byte 0x53, 0x36, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08044844
+	.incbin "assets/own/pic/08044844.bin", 104, 8
+.else
 	.byte 0x66, 0x66, 0x66, 0x66, 0x66, 0x33, 0x70, 0x00
+.endif
 
 @ 0x08044764: 224 bytes, image data (end of the image data block that ends at 0x08044844)
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08044844
+	.incbin "assets/own/pic/08044844.bin", 112, 224
+.else
 	.incbin "assets/vendor/08044764.bin"
+.endif
 
 @ 0x08044844: 332 bytes, image descriptor + image data
 	.global d_08044844
@@ -498,7 +806,12 @@ d_08044844:
 	.word d_080446f4		@ data
 	.global d_08044850
 d_08044850:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08044990
+	.incbin "assets/own/pic/08044990.bin"
+.else
 	.incbin "assets/vendor/08044844.bin", 12
+.endif
 
 @ 0x08044990: 12-byte image descriptor (cf 9, 31 x 16; size 320, data 0x08044850)
 	.global d_08044990
@@ -534,13 +847,28 @@ d_08048f3c:
 	.incbin "assets/vendor/08048f3c.bin", 0, 0x50
 	.global d_08048f8c
 d_08048f8c:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804a5bc
+	.incbin "assets/own/pic/0804a5bc.bin", 0, 533
+.else
 	.incbin "assets/vendor/08048f3c.bin", 0x50
+.endif
 
 @ 0x080491a1: 67 bytes, image data
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804a5bc
+	.incbin "assets/own/pic/0804a5bc.bin", 533, 67
+.else
 	.incbin "assets/vendor/080491a1.bin"
+.endif
 
 @ 0x080491e4: 5080 bytes, image data
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804a5bc
+	.incbin "assets/own/pic/0804a5bc.bin", 600, 5080
+.else
 	.incbin "assets/vendor/080491e4.bin"
+.endif
 
 @ 0x0804a5bc: 5692 bytes, image descriptor + image data (last byte of the part is 0x0804bbf7)
 	.global d_0804a5bc
@@ -550,4 +878,9 @@ d_0804a5bc:
 	.word d_08048f8c		@ data
 	.global d_0804a5c8
 d_0804a5c8:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bbf8
+	.incbin "assets/own/pic/0804bbf8.bin"
+.else
 	.incbin "assets/vendor/0804a5bc.bin", 12
+.endif

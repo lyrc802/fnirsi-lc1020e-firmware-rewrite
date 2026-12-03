@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ rodata_03.s - read-only data 0x0804bbf8..0x0805113b: image records, class records, FFT and sine tables, double-precision math tables, strings
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 @ Every pointer word is a label. The addresses in labels and comments are those of V1.1; in our
@@ -29,7 +30,12 @@ d_0804bbf8:
 	.word d_0804a5c8		@ data
 	.global d_0804bc04
 d_0804bc04:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bd24
+	.incbin "assets/own/pic/0804bd24.bin"
+.else
 	.incbin "assets/vendor/0804bbf8.bin", 12
+.endif
 
 @ 92 bytes: descriptor 0x0804bd24 (header 0x01C07C09, size 288, data pointer
 @ 0x0804bc04) followed by 80 bytes of data of the record at 0x0804bda4.
@@ -40,19 +46,59 @@ d_0804bd24:
 	.word d_0804bc04		@ data
 	.global d_0804bd30
 d_0804bd30:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
+	.incbin "assets/own/pic/0804bda4.bin", 0, 80
+.else
 	.incbin "assets/vendor/0804bd24.bin", 12
+.endif
 
 @ Five words 0x20000000 (no reference proves an address; written as numbers)
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
+	.incbin "assets/own/pic/0804bda4.bin", 80, 4
+.else
 	.word 0x20000000
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
+	.incbin "assets/own/pic/0804bda4.bin", 84, 4
+.else
 	.word 0x20000000
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
+	.incbin "assets/own/pic/0804bda4.bin", 88, 4
+.else
 	.word 0x20000000
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
+	.incbin "assets/own/pic/0804bda4.bin", 92, 4
+.else
 	.word 0x20000000
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
+	.incbin "assets/own/pic/0804bda4.bin", 96, 4
+.else
 	.word 0x20000000
+.endif
 
 @ 16 bytes of image data (inside the data of the record at 0x0804bda4), reached
 @ only through the data pointer stored in that record
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
+	.incbin "assets/own/pic/0804bda4.bin", 100, 8
+.else
 	.byte 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x10
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
+	.incbin "assets/own/pic/0804bda4.bin", 108, 8
+.else
 	.byte 0x00, 0x00, 0x00, 0x10, 0x44, 0x44, 0x44, 0x50
+.endif
 
 @ 3356 bytes: descriptor 0x0804bda4 (header 0x01A01C09, size 116, data pointer
 @ 0x0804bd30) followed by the 3344 data bytes of the record at 0x0804cac0.
@@ -63,7 +109,12 @@ d_0804bda4:
 	.word d_0804bd30		@ data
 	.global d_0804bdb0
 d_0804bdb0:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804cac0
+	.incbin "assets/own/pic/0804cac0.bin"
+.else
 	.incbin "assets/vendor/0804bda4.bin", 12
+.endif
 
 @ 180 bytes: descriptor 0x0804cac0 (header 0x0281D00A, size 3344, data pointer
 @ 0x0804bdb0) followed by the 168 data bytes of the record at 0x0804cb74.
@@ -75,7 +126,12 @@ d_0804cac0:
 	.word d_0804bdb0		@ data
 	.global d_0804cacc
 d_0804cacc:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804cb74
+	.incbin "assets/own/pic/0804cb74.bin"
+.else
 	.incbin "assets/vendor/0804cac0.bin", 12
+.endif
 
 @ 204 bytes: descriptor 0x0804cb74 (header 0x01A04009, size 168, data pointer
 @ 0x0804cacc) followed by the 192 data bytes of the record at 0x0804cc40.
@@ -86,7 +142,12 @@ d_0804cb74:
 	.word d_0804cacc		@ data
 	.global d_0804cb80
 d_0804cb80:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804cc40
+	.incbin "assets/own/pic/0804cc40.bin"
+.else
 	.incbin "assets/vendor/0804cb74.bin", 12
+.endif
 
 @ Descriptor at 0x0804cc40 (header 0x02004009, size 192, data pointer
 @ 0x0804cb80), typed; the block 0804cc43.bin holds its last 9 bytes and then
@@ -98,7 +159,12 @@ d_0804cc40:
 	.word d_0804cb80		@ data
 	.global d_0804cc4c
 d_0804cc4c:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804d990
+	.incbin "assets/own/pic/0804d990.bin"
+.else
 	.incbin "assets/vendor/0804cc43.bin", 9
+.endif
 
 @ 204 bytes: descriptor 0x0804d990 (header 0x08818809, size 3396, data pointer
 @ 0x0804cc4c) followed by the 190 data bytes of the record at 0x0804da5c.
@@ -109,7 +175,13 @@ d_0804d990:
 	.word d_0804cc4c		@ data
 	.global d_0804d99c
 d_0804d99c:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804da5c
+	.incbin "assets/own/pic/0804da5c.bin"
+	.incbin "assets/vendor/0804d990.bin", 202, 2
+.else
 	.incbin "assets/vendor/0804d990.bin", 12
+.endif
 
 @ 7668 bytes: descriptor 0x0804da5c (header 0x02403409, size 190, data pointer
 @ 0x0804d99c) followed by the 7656 data bytes of the record at 0x0804f850.
@@ -120,7 +192,12 @@ d_0804da5c:
 	.word d_0804d99c		@ data
 	.global d_0804da68
 d_0804da68:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804f850
+	.incbin "assets/own/pic/0804f850.bin"
+.else
 	.incbin "assets/vendor/0804da5c.bin", 12
+.endif
 
 @ 584 bytes: descriptor 0x0804f850 (header 0x0D024809, size 7656, data pointer
 @ 0x0804da68) followed by the 570 data bytes of the record at 0x0804fa98.
@@ -131,7 +208,13 @@ d_0804f850:
 	.word d_0804da68		@ data
 	.global d_0804f85c
 d_0804f85c:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fa98
+	.incbin "assets/own/pic/0804fa98.bin"
+	.incbin "assets/vendor/0804f850.bin", 582, 2
+.else
 	.incbin "assets/vendor/0804f850.bin", 12
+.endif
 
 @ 80 bytes: descriptor 0x0804fa98 (header 0x02E0B009, size 570, data pointer
 @ 0x0804f85c) followed by 68 bytes of data of the record at 0x0804fce0.
@@ -142,21 +225,57 @@ d_0804fa98:
 	.word d_0804f85c		@ data
 	.global d_0804faa4
 d_0804faa4:
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
+	.incbin "assets/own/pic/0804fce0.bin", 0, 68
+.else
 	.incbin "assets/vendor/0804fa98.bin", 12
+.endif
 
 @ 16 bytes of image data: "Fgwwwwwwwwwwvd " and a NUL
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
+	.incbin "assets/own/pic/0804fce0.bin", 68, 15
+.else
 	.ascii "Fgwwwwwwwwwwvd "
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
+	.incbin "assets/own/pic/0804fce0.bin", 83, 1
+.else
 	.byte 0x00
+.endif
 
 @ 468 bytes of image data (inside the data of the record at 0x0804fce0)
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
+	.incbin "assets/own/pic/0804fce0.bin", 84, 468
+.else
 	.incbin "assets/vendor/0804faf8.bin"
+.endif
 
 @ 16 bytes of image data: "Fwwwwwwwwwwwvd " and a NUL
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
+	.incbin "assets/own/pic/0804fce0.bin", 552, 15
+.else
 	.ascii "Fwwwwwwwwwwwvd "
+.endif
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
+	.incbin "assets/own/pic/0804fce0.bin", 567, 1
+.else
 	.byte 0x00
+.endif
 
 @ Last 2 data bytes of the record at 0x0804fce0 plus 2 padding bytes
+.ifdef OWN
+@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
+	.incbin "assets/own/pic/0804fce0.bin", 568, 2
+	.byte 0x00, 0x00
+.else
 	.word 0x00000000
+.endif
 
 @ 12 bytes: descriptor 0x0804fce0 (header 0x02E0B009, size 570, data pointer
 @ 0x0804faa4). Loaded in the function at 0x0800e6c8.
@@ -491,7 +610,12 @@ d_080510c0:
 @ String "Version:V1.1" and NUL
 	.global d_080510d0
 d_080510d0:
+.ifdef OWN
+@ lyrc802's version (also on the splash: tools/redraw/gen_splash.py); same length as V1.1's
+	.asciz "Version:1.00"
+.else
 	.asciz "Version:V1.1"
+.endif
 
 @ 3 zero bytes padding to the next 4-byte boundary
 	.byte 0x00, 0x00, 0x00

@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ own.inc - shared constants of our own modules (firmware/own/*.s), included by every one of them.
 @ Part of the FNIRSI LC1020E firmware rewrite (assembly).
 @
@@ -39,6 +40,7 @@
         .equ    V_FUNC,         0x20001148      @ Func: 0 AUTO, 1 R, 2 C, 3 L, 4 Z
         .equ    V_RANGE,        0x2000114C      @ 0 AUTO, 1 100 ohm, 2 1 k, 3 10 k, 4 100 k
         .equ    V_SPEED,        0x20001150      @ 0..2
+        .equ    SPEED_AVG,      1               @ speed 1 = AVG in our build (vendor MEDIUM): meas.s
         .equ    V_CIRCUIT,      0x20001154      @ 0 auto, 1 series, 2 parallel
         .equ    V_BRIGHT,       0x20001158      @ backlight percent, 10..100 step 10
         .equ    V_LANGUAGE,     0x2000115C      @ 0 Chinese, 1 English
@@ -48,9 +50,12 @@
         .equ    V_SCREEN,       0x20001168      @ screen state: 0 language chooser, 1 measure,
                                                 @ 2 compare, 3 settings
         .equ    V_WARN_TYPE,    0x2000116C
+        .equ    WT_BOTH,        2               @ WarnType BOTH (ours): alarm on IN and on the others
         .equ    V_WARN_SOUND,   0x20001170
         .equ    V_WARN_LED,     0x20001174
         .equ    V_CMP_TYPE,     0x20001178      @ compare quantity: 1 R, 2 C, 3 L
+        .equ    V_SBEEP,        0x20001180      @ ours: 1 = Settle beep ON (any other value OFF); a
+                                                @ block word no V1.1 code reads, saved with the block
         .equ    V_NOMINAL,      0x20001184      @ float, default 1000
         .equ    V_TOLERANCE,    0x20001188      @ float percent, default 5, at most 99.9
         .equ    V_PREV_SCREEN,  0x200011BC      @ screen before the settings screen
@@ -573,7 +578,16 @@
         .equ    O_CTL,          0x3120          @ ctl.s state, 0x1DE0 bytes (frame and answer
                                                 @ buffers, event queue, the previous copy of the
                                                 @ settings block for SETTING_CHANGED)
-        .equ    CTL_SIZE,       0x1DE0          @ O_OCAL - O_CTL (CT_END 0x16B4, ctl.inc check)
+        .equ    CTL_SIZE,       0x16E0          @ O_PICK - O_CTL (CT_END 0x16B4, ctl.inc check)
+        .equ    O_PICK,         0x4800          @ pick.s state (row pick, dedicated screens, health
+                                                @ check, auto-hold), 0x210 bytes: from the unused
+                                                @ end of O_CTL and the gap below O_OCAL
+        .equ    PICK_SIZE,      0x210
+        .equ    O_KEYS,         0x4A10          @ keys.s state (the Keys help pages), 0x10 bytes:
+                                                @ from the unused gap below O_OCAL
+        .equ    KEYS_SIZE,      0x10
+        .equ    O_HTXT,         0x4A20          @ view.s: text of a health result page, 0x100
+        .equ    HTXT_SIZE,      0x100           @ bytes (from the unused gap below O_OCAL)
         .equ    O_OCAL,         0x4F00          @ ocal.s state, 0xCE0 bytes (revision 3:
                                                 @ state 0xA0 = 0x80 + the level-monitor snapshot,
                                                 @ raw record 0x40, trace 0x200, staging 0xA00):
@@ -603,6 +617,9 @@
         .equ    OWN_CTL,        OWN_RAM + O_CTL
         .equ    OWN_MEAS,       OWN_RAM + O_MEAS
         .equ    OWN_FUNC,       OWN_RAM + O_FUNC
+        .equ    OWN_PICK,       OWN_RAM + O_PICK
+        .equ    OWN_KEYS,       OWN_RAM + O_KEYS
+        .equ    OWN_HTXT,       OWN_RAM + O_HTXT
         .equ    OWN_CAL,        OWN_RAM + O_CAL
         .equ    OWN_OCAL,       OWN_RAM + O_OCAL
 @ Area checks (revision 17, 17.6): every area ends at or below the start of the next, in the
@@ -643,8 +660,14 @@
         .if     O_OCAL + OCAL_SIZE > O_CAL
         .error  "own.inc: O_OCAL overlaps O_CAL"
         .endif
-        .if     O_CTL + CTL_SIZE > O_OCAL
-        .error  "own.inc: O_CTL overlaps O_OCAL"
+        .if     O_CTL + CTL_SIZE > O_PICK
+        .error  "own.inc: O_CTL overlaps O_PICK"
+        .endif
+        .if     O_KEYS + KEYS_SIZE > O_HTXT || O_HTXT + HTXT_SIZE > O_OCAL
+        .error  "own.inc: O_HTXT overlaps O_KEYS or O_OCAL"
+        .endif
+        .if     O_PICK + PICK_SIZE > O_OCAL
+        .error  "own.inc: O_PICK overlaps O_OCAL"
         .endif
         .if     O_CAL + CAL_SIZE > O_FUNC
         .error  "own.inc: O_CAL overlaps O_FUNC"
@@ -711,7 +734,32 @@
                                                 @ ds_secondary 1 / 0; revision 17): 1 while
                                                 @ the secondary key or LCR_SET secondary is handled
                                                 @ (own_auto_class keeps that secondary), else 0
-        .equ    MF_END,         0xA0
+        .equ    MF_RLBL,        0xA0            @ rlbl.s: the RANGE field text drawn last (0: none)
+        .equ    MF_HYS0,        0xA4            @ fmt.s own_dfmt_*: display row 0 (main) hysteresis:
+                                                @ +0 quantity id (0 none), +4 value shown (float),
+                                                @ +8 N of its text (0: no hold)
+        .equ    MF_HYS1,        0xB0            @ fmt.s: the same for display row 1 (secondary)
+        .equ    HYS_ID,         0x00
+        .equ    HYS_VAL,        0x04
+        .equ    HYS_N,          0x08
+        .equ    MF_DISP,        0xBC            @ fmt.s: 1 while dfmt_hys formats a display row (the
+                                                @ display digit rules: 4 digits, D / Q / theta decimals)
+        .equ    MF_RMAXC,       0xC0            @ fmt.s: fmt_reduce's count limit for this call
+        .equ    MF_RMAXD,       0xC4            @ fmt.s: fmt_reduce's decimal limit for this call
+        .equ    MF_LEDT,        0xC8            @ cmp.s own_led: tick when the LED goes idle (| 1), 0 none
+        .equ    MF_FPF,         0xCC            @ meas.s own_fplan: the frequency word of the computed
+                                                @ plan below (0: none; own_start clears it)
+        .equ    MF_FPP,         0xD0            @ its P = n d (72 MHz / P = the frequency made)
+        .equ    MF_FPNK,        0xD4            @ its n (halfword 0xD4) and k (halfword 0xD6)
+        .equ    MF_CUST,        0xD8            @ view.s / meas.s: the custom frequency set last (0 none):
+                                                @ in the FREQ cycle until power-off
+        .equ    MF_AVGT,        0xDC            @ meas.s: AVG keeps the sums only of a window started at or after
+                                                @   this tick (a part change + 250 ms: meas_avghold)
+        .equ    MF_PCHG,        0xE0            @ meas.s: count of part changes (meas_avghold); view.s
+                                                @   vw_busy measures again when it moves
+        .equ    MF_DASH,        0xE4            @ fmt.s row_ol_word: 1 while the main row (row 0) shows a
+                                                @   word (---- / SHORT, no number), else 0; view.s: no part
+        .equ    MF_END,         0xE8
         .if     MF_END > FUNC_SIZE
         .error  "own.inc: the OWN_FUNC words do not fit O_FUNC"
         .endif

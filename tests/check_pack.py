@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """check_pack.py - static check of the packed data of our application build.
 
 Usage (from the repository root, after `make -C firmware vendor-data IMAGE=...` and
@@ -64,17 +65,21 @@ V11_END = 0x08051758            # V1.1 image end
 TABLE = 0x08051510              # region table d_08051510
 RAM_IMAGE_SIZE = 0x57C
 RAM_IMAGE_SHA256 = '1fda84d6edcc3e8f6535c6351bf73e576655cb3405b312ba23fd2e815185217d'
-FIRST_FREED = 0x0802B703
+FIRST_FREED = 0x0802AFD8
 
-# the 18 freed ranges (first, last), 10538 bytes
-FREED = [(0x0802B703, 0x0802C2A3), (0x0802C504, 0x0802C693), (0x0802C69C, 0x0802C6FF), (0x0802C7D8, 0x0802C809),
-         (0x0802C856, 0x0802C887), (0x0802D84F, 0x0802E78F), (0x0802E9B8, 0x0802EB0F), (0x0802EB1C, 0x0802EB71),
-         (0x0802EC1D, 0x0802EC47), (0x0802EC8D, 0x0802ECB7), (0x0803C410, 0x0803CBB3),
+# the 11 freed ranges (first, last), 20348 bytes (the CJK tails, then the vendor fonts whole: redraw)
+FREED = [(0x0802AFD8, 0x0802CE43), (0x0802CE78, 0x0802F0BF), (0x0802F0F4, 0x0802F5CF), (0x0803C410, 0x0803CBB3),
          (0x080510E0, 0x080510EB), (0x08051100, 0x0805110F), (0x08051268, 0x080512D7), (0x080512E8, 0x08051413),
          (0x0805144C, 0x080514BB), (0x080514DC, 0x080514EB), (0x08051500, 0x0805150F)]
 
 # the per-language pointer tables of the initial RAM image {row 0 address: words per row}
 # (row 1 follows row 0)
+# RAM image words our build points at its own data (redraw texts, own/redraw.s): address -> symbol
+RAM_OWN = {0x2000002C: 'own_s_settings', 0x20000030: 'own_s_settings',
+           0x20000070: 'own_s_keys', 0x20000094: 'own_s_keys',
+           0x20000074: 'own_s_sbeep', 0x20000098: 'own_s_sbeep',
+           0x20000044: 'own_s_reset', 0x20000048: 'own_s_reset', 0x20000168: 'own_s_cancel', 0x20000170: 'own_s_cancel',
+           0x20000228: 'own_s_level', 0x2000022C: 'own_s_offset', 0x20000238: 'own_s_level', 0x2000023C: 'own_s_offset'}
 TABLES = {0x20000024: 1, 0x2000002C: 1, 0x20000034: 1, 0x2000003C: 1, 0x20000044: 1, 0x20000054: 9,
           0x2000009C: 12, 0x200000FC: 4, 0x2000011C: 5, 0x20000144: 2, 0x20000154: 2, 0x20000164: 2,
           0x20000174: 4, 0x20000194: 2, 0x20000224: 4, 0x20000258: 6, 0x200002A8: 1}
@@ -82,6 +87,124 @@ TABLES = {0x20000024: 1, 0x2000002C: 1, 0x20000034: 1, 0x2000003C: 1, 0x20000044
 # .ifdef OWN sites outside the data pointers (V1.1 address, length, what): bytes that differ from
 # V1.1 by design. Each is a same-size change at a fixed code address or a patched data field.
 PATCHES = [
+    # redraw code colors (notes/redraw.md): the screen backgrounds navy #0A1424
+    (0x0800CA6C, 8, 'screen 1/2 background rgb(0x0a,0x14,0x24): movs r2/r1/r0 (redraw)'),
+    (0x0800D72A, 8, 'settings background rgb(0x0a,0x14,0x24): movs r2/r1/r0 (redraw)'),
+    (0x0800C9C2, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800C9DE, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800D89A, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800D8B4, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800E4D4, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800E7AC, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800E7F4, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800E9A6, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800E9FE, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800EB48, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800EB5C, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800EB70, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800F1BE, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800F1DA, 6, 'vendor yellow -> accent blue #5CB8FF: movs r2/r1/r0 (redraw)'),
+    (0x0800E842, 6, 'reset dialog: card colours, 72 px buttons, CANCEL left / YES right (redraw)'),
+    (0x0800E86A, 6, 'reset dialog: card colours, 72 px buttons, CANCEL left / YES right (redraw)'),
+    (0x0800E8EA, 2, 'reset dialog: card colours, 72 px buttons, CANCEL left / YES right (redraw)'),
+    (0x0800E8F4, 2, 'reset dialog: card colours, 72 px buttons, CANCEL left / YES right (redraw)'),
+    (0x0800E908, 2, 'reset dialog: card colours, 72 px buttons, CANCEL left / YES right (redraw)'),
+    (0x0800E914, 2, 'reset dialog: card colours, 72 px buttons, CANCEL left / YES right (redraw)'),
+    (0x0800E91A, 4, 'reset dialog: card colours, 72 px buttons, CANCEL left / YES right (redraw)'),
+    (0x0800E922, 2, 'reset dialog: card colours, 72 px buttons, CANCEL left / YES right (redraw)'),
+    (0x0800E932, 6, 'reset dialog: card colours, 72 px buttons, CANCEL left / YES right (redraw)'),
+    (0x0800E784, 6, 'System page Restore button card #12223A: movs r2/r1/r0 (redraw)'),
+    (0x08009440, 4, 'screen 3 keys: bl own_keys_key, the Keys help pages (redraw)'),
+    (0x0800948A, 4, 'screen 3 keys: bl own_keys_key, the Keys help pages (redraw)'),
+    (0x0800CCDA, 2, 'part letter centred in its box (movs r3, #0) (redraw)'),
+    (0x0800CCE6, 2, 'part letter centred in its box (movs r3, #0) (redraw)'),
+    (0x0800ED04, 4, 'sorting dialog: no OFF / ON beside the switch (adr.w r1, empty string) (redraw)'),
+    (0x0800ED16, 4, 'sorting dialog: no OFF / ON beside the switch (adr.w r1, empty string) (redraw)'),
+    (0x0800ED26, 4, 'sorting dialog: no OFF / ON beside the switch (adr.w r1, empty string) (redraw)'),
+    (0x0800ED38, 4, 'sorting dialog: no OFF / ON beside the switch (adr.w r1, empty string) (redraw)'),
+    (0x0800E97E, 8, 'sorting dialog (mode 0): bl own_sort_show + b.w epilogue, three rows (redraw)'),
+    (0x0800D50E, 4, 'compare build: bl own_ck_pre (the bar with TYPE; checker, view.s)'),
+    (0x0800D694, 4, 'compare build tail: b.w own_ck_build (CNT box, TOL; checker, view.s)'),
+    (0x0800F25A, 4, 'reset dialog: bl own_rb_yes (YES label kept; redraw, keys.s)'),
+    (0x0800F26E, 4, 'reset dialog: b.w own_rb_style (selected solid, other outline; redraw, keys.s)'),
+    # redraw fonts (generated by lc1020e/tools/redraw/patch_fonts.py)
+    (0x0802CE44, 20, 'font F1 record +0..+0x13: our tables (redraw, own/fonts.s)'),
+    (0x0802F0C0, 20, 'font F2 record +0..+0x13: our tables (redraw, own/fonts.s)'),
+    (0x0802F5D0, 20, 'font F3 record +0..+0x13: our tables (redraw, own/fonts.s)'),
+    # redraw fonts end
+    # redraw pictures (generated by lc1020e/tools/redraw/patch_src.py)
+    (0x0802F604, 2340, 'picture data of d_0802ff28 (redraw, assets/own/pic/0802ff28.bin)'),
+    (0x0802FF34, 2340, 'picture data of d_08030858 (redraw, assets/own/pic/08030858.bin)'),
+    (0x08030864, 2340, 'picture data of d_08031188 (redraw, assets/own/pic/08031188.bin)'),
+    (0x08031194, 2340, 'picture data of d_08031ab8 (redraw, assets/own/pic/08031ab8.bin)'),
+    (0x08031AC4, 2340, 'picture data of d_080323e8 (redraw, assets/own/pic/080323e8.bin)'),
+    (0x080323F4, 2340, 'picture data of d_08032d18 (redraw, assets/own/pic/08032d18.bin)'),
+    (0x08032D24, 2340, 'picture data of d_08033648 (redraw, assets/own/pic/08033648.bin)'),
+    (0x08033654, 2340, 'picture data of d_08033f78 (redraw, assets/own/pic/08033f78.bin)'),
+    (0x08033F84, 2340, 'picture data of d_080348a8 (redraw, assets/own/pic/080348a8.bin)'),
+    (0x080348B4, 2340, 'picture data of d_080351d8 (redraw, assets/own/pic/080351d8.bin)'),
+    (0x080351E4, 205, 'picture data of d_080352b4 (redraw, assets/own/pic/080352b4.bin)'),
+    (0x080352C0, 1102, 'picture data of d_08035710 (redraw, assets/own/pic/08035710.bin)'),
+    (0x0803571C, 2340, 'picture data of d_08036040 (redraw, assets/own/pic/08036040.bin)'),
+    (0x0803604C, 2340, 'picture data of d_08036970 (redraw, assets/own/pic/08036970.bin)'),
+    (0x0803697C, 421, 'picture data of d_08036b24 (redraw, assets/own/pic/08036b24.bin)'),
+    (0x08036B30, 421, 'picture data of d_08036cd8 (redraw, assets/own/pic/08036cd8.bin)'),
+    (0x08036CE4, 421, 'picture data of d_08036e8c (redraw, assets/own/pic/08036e8c.bin)'),
+    (0x08036E98, 421, 'picture data of d_08037040 (redraw, assets/own/pic/08037040.bin)'),
+    (0x0803704C, 421, 'picture data of d_080371f4 (redraw, assets/own/pic/080371f4.bin)'),
+    (0x08037200, 421, 'picture data of d_080373a8 (redraw, assets/own/pic/080373a8.bin)'),
+    (0x080373B4, 439, 'picture data of d_0803756c (redraw, assets/own/pic/0803756c.bin)'),
+    (0x08037578, 421, 'picture data of d_08037720 (redraw, assets/own/pic/08037720.bin)'),
+    (0x0803772C, 421, 'picture data of d_080378d4 (redraw, assets/own/pic/080378d4.bin)'),
+    (0x080378E0, 421, 'picture data of d_08037a88 (redraw, assets/own/pic/08037a88.bin)'),
+    (0x08037A94, 421, 'picture data of d_08037c3c (redraw, assets/own/pic/08037c3c.bin)'),
+    (0x08037C48, 4704, 'picture data of d_08038ea8 (redraw, assets/own/pic/08038ea8.bin)'),
+    (0x08038EB4, 4704, 'picture data of d_0803a114 (redraw, assets/own/pic/0803a114.bin)'),
+    (0x0803A120, 4156, 'picture data of d_0803b15c (redraw, assets/own/pic/0803b15c.bin)'),
+    (0x0803B168, 4156, 'picture data of d_0803c1a4 (redraw, assets/own/pic/0803c1a4.bin)'),
+    (0x0803C1B0, 593, 'picture data of d_0803c404 (redraw, assets/own/pic/0803c404.bin)'),
+    (0x0803CBB4, 526, 'picture data of d_0803cdc4 (redraw, assets/own/pic/0803cdc4.bin)'),
+    (0x0803CDD0, 548, 'picture data of d_0803cff4 (redraw, assets/own/pic/0803cff4.bin)'),
+    (0x0803D000, 548, 'picture data of d_0803d224 (redraw, assets/own/pic/0803d224.bin)'),
+    (0x0803D230, 204, 'picture data of d_0803d2fc (redraw, assets/own/pic/0803d2fc.bin)'),
+    (0x0803D308, 204, 'picture data of d_0803d3d4 (redraw, assets/own/pic/0803d3d4.bin)'),
+    (0x0803D3E0, 204, 'picture data of d_0803d4ac (redraw, assets/own/pic/0803d4ac.bin)'),
+    (0x0803D4B8, 204, 'picture data of d_0803d584 (redraw, assets/own/pic/0803d584.bin)'),
+    (0x0803D590, 204, 'picture data of d_0803d65c (redraw, assets/own/pic/0803d65c.bin)'),
+    (0x0803D668, 204, 'picture data of d_0803d734 (redraw, assets/own/pic/0803d734.bin)'),
+    (0x0803D740, 204, 'picture data of d_0803d80c (redraw, assets/own/pic/0803d80c.bin)'),
+    (0x0803D818, 204, 'picture data of d_0803d8e4 (redraw, assets/own/pic/0803d8e4.bin)'),
+    (0x0803D8F0, 340, 'picture data of d_0803da44 (redraw, assets/own/pic/0803da44.bin)'),
+    (0x0803DA50, 340, 'picture data of d_0803dba4 (redraw, assets/own/pic/0803dba4.bin)'),
+    (0x0803DBB0, 340, 'picture data of d_0803dd04 (redraw, assets/own/pic/0803dd04.bin)'),
+    (0x0803DD10, 340, 'picture data of d_0803de64 (redraw, assets/own/pic/0803de64.bin)'),
+    (0x0803DE70, 340, 'picture data of d_0803dfc4 (redraw, assets/own/pic/0803dfc4.bin)'),
+    (0x0803DFD0, 640, 'picture data of d_0803e250 (redraw, assets/own/pic/0803e250.bin)'),
+    (0x0803E25C, 9984, 'picture data of d_0804095c (redraw, assets/own/pic/0804095c.bin)'),
+    (0x08040968, 192, 'picture data of d_08040a28 (redraw, assets/own/pic/08040a28.bin)'),
+    (0x08040A34, 616, 'picture data of d_08040c9c (redraw, assets/own/pic/08040c9c.bin)'),
+    (0x08040CA8, 616, 'picture data of d_08040f10 (redraw, assets/own/pic/08040f10.bin)'),
+    (0x08040F1C, 616, 'picture data of d_08041184 (redraw, assets/own/pic/08041184.bin)'),
+    (0x08041190, 12224, 'picture data of d_08044150 (redraw, assets/own/pic/08044150.bin)'),
+    (0x0804415C, 389, 'picture data of d_080442e4 (redraw, assets/own/pic/080442e4.bin)'),
+    (0x080442F0, 336, 'picture data of d_08044440 (redraw, assets/own/pic/08044440.bin)'),
+    (0x0804444C, 336, 'picture data of d_0804459c (redraw, assets/own/pic/0804459c.bin)'),
+    (0x080445A8, 320, 'picture data of d_080446e8 (redraw, assets/own/pic/080446e8.bin)'),
+    (0x080446F4, 336, 'picture data of d_08044844 (redraw, assets/own/pic/08044844.bin)'),
+    (0x08044850, 320, 'picture data of d_08044990 (redraw, assets/own/pic/08044990.bin)'),
+    (0x08048F8C, 5680, 'picture data of d_0804a5bc (redraw, assets/own/pic/0804a5bc.bin)'),
+    (0x0804A5C8, 5680, 'picture data of d_0804bbf8 (redraw, assets/own/pic/0804bbf8.bin)'),
+    (0x0804BC04, 288, 'picture data of d_0804bd24 (redraw, assets/own/pic/0804bd24.bin)'),
+    (0x0804BD30, 116, 'picture data of d_0804bda4 (redraw, assets/own/pic/0804bda4.bin)'),
+    (0x0804BDB0, 3344, 'picture data of d_0804cac0 (redraw, assets/own/pic/0804cac0.bin)'),
+    (0x0804CACC, 168, 'picture data of d_0804cb74 (redraw, assets/own/pic/0804cb74.bin)'),
+    (0x0804CB80, 192, 'picture data of d_0804cc40 (redraw, assets/own/pic/0804cc40.bin)'),
+    (0x0804CC4C, 3396, 'picture data of d_0804d990 (redraw, assets/own/pic/0804d990.bin)'),
+    (0x0804D99C, 190, 'picture data of d_0804da5c (redraw, assets/own/pic/0804da5c.bin)'),
+    (0x0804DA68, 7656, 'picture data of d_0804f850 (redraw, assets/own/pic/0804f850.bin)'),
+    (0x0804F85C, 570, 'picture data of d_0804fa98 (redraw, assets/own/pic/0804fa98.bin)'),
+    (0x0804FAA4, 570, 'picture data of d_0804fce0 (redraw, assets/own/pic/0804fce0.bin)'),
+    # redraw pictures end
     # the hook sites of the earlier stages (vectors.s, periph_34.s, app_01.s, app_02.s, measure_33.s,
     # ui_42.s, gui_21.s, gui_24.s, gui_25.s, system_40.s)
     (0x08006090, 4, 'hook'), (0x080060E8, 4, 'hook'), (0x08008210, 4, 'hook'), (0x080085F0, 4, 'hook'),
@@ -116,15 +239,30 @@ PATCHES = [
     (0x0800D406, 4, 'addw r3, r0, #0x348 for vldr s0, [r0, #0x348] (|Z|)'),
     (0x0800D432, 4, 'addw r3, r0, #0x33c for vldr s0, [r0, #0x33c] (R)'),
     (0x0800F874, 0x78, 'bl own_auto_class, b.n, nop.n, the kept .L0800f8d6 b.n (AUTO block)'),
+    (0x0800DAE4, 10, 'bl own_range_ptr, 3 nop.n for the range name lookup (rlbl.s)'),
+    (0x0800DB00, 4, 'own_sel_img for d_0803a114: the selected setting field flat blue (colors.s)'),
+    # row colours (own/pal.inc, own/colors.s): the palettes of the eight letter images, and the
+    # second row's R image pointer (a blue copy)
+    (0x0803D230, 64, 'palette of R 0x0803d2fc, row 1 green'), (0x0803D308, 64, 'palette of C 0x0803d3d4, row 1'),
+    (0x0803D4B8, 64, 'palette of L 0x0803d584, row 1'), (0x0803D818, 64, 'palette of Z 0x0803d8e4, row 1'),
+    (0x0803D740, 64, 'palette of X 0x0803d80c, row 2 blue'), (0x0803D3E0, 64, 'palette of D 0x0803d4ac, row 2'),
+    (0x0803D668, 64, 'palette of Q 0x0803d734, row 2'), (0x0803D590, 64, 'palette of theta 0x0803d65c, row 2'),
+    (0x0800D3B0, 4, 'literal own_r2_img for d_0803d2fc (fn_0800d294 case 0, R of row 2)'),
     (0x0800F8FC, 0x108, 'bl own_cmp_show, b.n, nop.n, the kept .L0800f94a b.n (compare block)'),
-    (0x0800D97A, 4, 'b.w own_freq_step for ldr r1 / movs r5'), (0x0800A03A, 2, 'bls.n for beq.n .L0800a050'),
+    (0x0800D97A, 4, 'b.w own_freq_step for ldr r1 / movs r5'),
+    (0x0800A036, 4, 'b.w own_open_lim for ldr r0 / cmp r1, #0x64 (custom frequency)'),
+    (0x0800DAAE, 4, 'bl own_freq_label for bl fn_080228d0 (custom frequency)'),
+    (0x08040F1C, 616, 'picture data of the speed-1 icon d_08041184: AVG for MEDIUM (assets/own/speed_avg.bin)'),
+    (0x0800ECDA, 18, 'bl own_warn_text, 7 nop.n for the WarnType name lookup (BOTH)'),
+    (0x0800F684, 4, 'bl own_warn_up for str.w r3, [r4, #0xbf0] (WarnType up to BOTH)'),
+    (0x0800F6B6, 4, 'bl own_warn_down for str.w r5, [r4, #0xbf0] (WarnType down)'),
+    (0x080510D0, 13, 'System page text Version:1.00 for Version:V1.1 (lyrc802 version)'),
     (0x080281E2, 4, 'nop.w for bl fn_0800a7ec'),
     # stage 3 (revision 7): the vendor sweep's running test (own/cal.s runs it)
     (0x0800BDBA, 4, 'movs.n r0, #0 / nop.n for ldr.w r0, [r1, #0xb68]'),
     # English-only build: the factory suffix, the menu toggle, the font counts
     (0x08009B08, 12, 'factory suffix "(FACT)"'), (0x0800D844, 12, 'factory suffix "(FACT)"'),
     (0x0800F78E, 4, 'nop.w for str.w r0, [r4, #0xbe0]'), (0x0800F796, 4, 'nop.w for str.w r5, [r4, #0xbe0]'),
-    (0x0802C788, 2, 'F1 range 6 code count'), (0x0802EBD4, 2, 'F2 range 4 code count'),
     # the region table: entry 0 handler (copy_init_addr), entry 1 source (image_end)
     (0x0805151C, 4, 'region table entry 0 handler'), (0x08051520, 4, 'region table entry 1 source'),
     # revision 17: the reset handler's clock call, the bounded clock
@@ -146,12 +284,12 @@ POOL_RETARGET = {0x08009954: 0x08040F10, 0x0800995C: 0x08041184, 0x08009964: 0x0
 # the expected bytes of the patched fields whose value is fixed (checked as they are)
 PATCH_BYTES = {0x08009B08: b'(FACT)' + bytes(6), 0x0800D844: b'(FACT)' + bytes(6),
                0x0800F78E: bytes.fromhex('aff30080'), 0x0800F796: bytes.fromhex('aff30080'),
-               0x0802C788: struct.pack('<H', 1), 0x0802EBD4: struct.pack('<H', 1),
+               # (the F1 / F2 range code counts 0x0802C788 / 0x0802EBD4: freed with the vendor fonts, redraw)
                # S1.6 (movw T3, imm16 0x0E10), S1.9 (b.n T2 offset 12, nop.n)
                0x0800B072: bytes.fromhex('40f61061'), 0x0800BD0A: struct.pack('<H', 0xE006),
                0x08009A64: struct.pack('<H', 0xBF00),
-               # stage 2F / 2G: bls.n T1 (cond 9, the offset 9 of the beq.n it replaces), nop.w
-               0x0800A03A: struct.pack('<H', 0xD909), 0x080281E2: bytes.fromhex('aff30080'),
+               # stage 2G: nop.w
+               0x080281E2: bytes.fromhex('aff30080'),
                # stage 3: movs T1 r0, #0 (0x2000), nop T1 (0xBF00)
                0x0800BDBA: struct.pack('<HH', 0x2000, 0xBF00),
                # revision 14: addw T4 (0xF200 | i << 10 | Rn, imm3 << 12 | Rd << 8 | imm8; imm12 0x358 /
@@ -292,6 +430,8 @@ def expected_ram(so, pm=None):
             want = map_value(x, so, pm)
             check(want is not None, 'C3: 0x%08X = 0x%08X lies in a freed range' % (0x20000000 + off, x))
             struct.pack_into('<I', ram, off, want)
+    for a, sym in RAM_OWN.items():          # our own texts (redraw)
+        struct.pack_into('<I', ram, a - 0x20000000, so[sym])
     return bytes(ram)
 
 
@@ -335,7 +475,7 @@ def run():
     so, sv = nm(OWN_ELF), nm(V11_ELF)
     pm = PieceMap()
     check(len(v) == V11_END - APP, 'V1.1 size %d' % len(v))
-    check(sum(l - f + 1 for f, l in FREED) == 10538 and pm.total_shift == 10524,
+    check(sum(l - f + 1 for f, l in FREED) == 20348 and pm.total_shift == 20348,
           'freed list: %d bytes, shift %d' % (sum(l - f + 1 for f, l in FREED), pm.total_shift))
     check(so['own_image_end'] == APP + len(o), 'own_image_end 0x%08X, image end 0x%08X'
           % (so['own_image_end'], APP + len(o)))
@@ -423,11 +563,14 @@ def run():
         if any(in_freed(x) for x in range(a, a + 4)):
             continue
         x = vword(a)
-        if FIRST_FREED <= x < V11_END and pm(a) not in ptr and a not in DATA_WORDS:
+        if FIRST_FREED <= x < V11_END and pm(a) not in ptr and a not in DATA_WORDS \
+                and not any(pa <= a < pa + pn for pa, pn, _ in PATCHES):   # a patched site (e.g. a font's kerning 0)
             raw.append((a, x))
     check(not raw, 'C2: %d raw words with an address value, first %r'
           % (len(raw), [(hex(a), hex(x)) for a, x in raw[:8]]))
     for a in DATA_WORDS:
+        if any(pa <= a < pa + pn for pa, pn, _ in PATCHES):
+            continue            # inside a replaced block (e.g. a redraw picture)
         check(FIRST_FREED <= vword(a) < V11_END and pm(a) not in ptr and o[pm(a) - APP:pm(a) - APP + 4] == v[a - APP:a - APP + 4],
               'C2: data word 0x%08X not as listed' % a)
     notes.append('C2: no raw address word; %d data words listed' % len(DATA_WORDS))
@@ -459,9 +602,9 @@ def run():
         at = pm.remainder_at(f)
         check(o[at - APP:at - APP + r] == b'\xff' * r, 'C4: remainder of 0x%08X at 0x%08X' % (f, at))
         left += r
-    check(left == 14, 'C4: %d bytes left of the freed ranges' % left)
+    check(left == 0, 'C4: %d bytes left of the freed ranges' % left)
     end = so['own_image_end']
-    notes.append('C4: 14 bytes of 0xFF left of 10538 freed; free block 0x%08X..0x%08X, %d bytes'
+    notes.append('C4: 0 bytes of 0xFF left of 20348 freed; free block 0x%08X..0x%08X, %d bytes'
                  % (end, APP_END - 1, APP_END - end))
     return notes
 

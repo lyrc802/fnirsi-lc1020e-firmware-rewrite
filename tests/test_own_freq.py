@@ -1,0 +1,305 @@
+# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+"""test_own_freq.py - the custom frequency (owner 2026-12-01): meas.s own_fplan / fp_calc / own_fcal /
+own_open_lim / own_freq_step and view.s vw_fed* / vw_ftext / own_freq_label.
+
+Checks, calling the functions of the built image in a stopped own_rig (test_own_measure):
+  - fp_calc (a Python copy of its rule) finds a plan for every whole frequency 20 .. 200000 Hz: k a power
+    of two, P a multiple of 64 / k, n in 16 .. 180 dividing P, d = P / n in 20 .. 65536, sampling at
+    most 800 kS/s, TIM1 count k P / 64 at most 65535, and the frequency made within 1.2 % up to
+    100 kHz, 5 % above (measured: 0.2 % up to 10 kHz, 0.85 % up to 100 kHz, 1.7 % above: the DAC's
+    3.6 MS/s and n >= 16 leave few P up there); the firmware's own_fplan gives the same n, k, P on a sample;
+  - the six FREQ-key frequencies keep the vendor's n and k and P = 72 MHz / f;
+  - own_fcal: the six their own entry (60 -> 100), w 0; a custom frequency the two nearest entries
+    and the log weight; below 100 Hz / above 100 kHz one entry;
+  - own_open_lim: the vendor's three values, ~1 / f in between;
+  - own_freq_step (through fn_0800d940 mode 0): from a custom frequency up / down to the cycle;
+  - vw_ftext: full and short texts; the short ones fit the FREQ field (as wide as "100KHz" + 2 digits);
+  - the editor: long FREQ opens it, the keys change the digits, OK sets the word, long OK or another key cancels;
+  - measured in the model at 20, 1325, 33333 and 200000 Hz: TIM1 / TIM6 / table length as planned,
+    the generator at 72 MHz / P, every published |Z| / theta (after the first two) within 0.5 % /
+    0.3 degree of the model part at that frequency.
+
+Usage: venv/bin/python -I tests/test_own_freq.py   (from the repository root; needs unicorn)
+"""
+import cmath, math, os, struct, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_own_measure as M
+from measure_model import DutSource
+from unicorn.arm_const import UC_ARM_REG_R1, UC_ARM_REG_R3, UC_ARM_REG_S0
+
+V_FREQ, V_MODE, V_KEY = 0x20001144, 0x200011A8, 0x20001192
+OWN_PICK = 0x20018000 + 0x4800
+VW_WIN, VW_WL1, VW_WL2, VW_FED, VW_FVAL, VW_FCUR = 0x3C, 0x40, 0x44, 0x168, 0x16C, 0x170
+O_TEXT = 0x24
+fails = checks = 0
+
+
+def check(ok, msg):
+    global fails, checks
+    checks += 1
+    if not ok:
+        fails += 1
+        print('FAIL', msg)
+
+
+def u2f(u):
+    return struct.unpack('<f', struct.pack('<I', u))[0]
+
+
+# ------------------------------------------------------------------ the rule, in Python
+def plan(f):
+    f = min(max(f, 20), 200000)
+    p0 = (72000000 + f // 2) // f
+    kk = max(-(-f // 6250), min(-(-f // 4500), 16))
+    k = 1
+    while k < kk:
+        k *= 2
+    q = 64 // k
+
+    def nof(p):
+        if p < 320:
+            return 0
+        for n in range(min(180, p // 20), 15, -1):
+            if p % n == 0:
+                return n if p // n <= 65536 else 0
+        return 0
+    pa = p0 // q * q
+    pb = pa + q
+    for _ in range(200):
+        if p0 - pa <= pb - p0:
+            n = nof(pa)
+            if n:
+                return n, k, pa
+            pa -= q
+        else:
+            n = nof(pb)
+            if n:
+                return n, k, pb
+            pb += q
+    return None
+
+
+worst = {}
+for f in range(20, 200001):
+    r = plan(f)
+    if r is None:
+        check(False, 'plan(%d): none' % f)
+        continue
+    n, k, p = r
+    d = p // n
+    ok = (p % n == 0 and 16 <= n <= 180 and 20 <= d <= 65536 and (k * p) % 64 == 0 and k * p // 64 <= 65535
+          and 128 * 72e6 / p / k <= 800000 * 1.0001 and k in (1, 2, 4, 8, 16, 32))
+    if not ok:
+        check(False, 'plan(%d) = %r breaks a limit' % (f, r))
+    e = abs(72e6 / p / f - 1)
+    band = 'hi' if f > 100000 else 'lo'
+    worst[band] = max(worst.get(band, 0), e)
+check(worst['lo'] <= 0.012 and worst['hi'] <= 0.05, 'frequency made: worst %r' % worst)
+print('frequency made, worst relative error: up to 100 kHz %.3f %%, above %.3f %%'
+      % (100 * worst['lo'], 100 * worst['hi']))
+
+# ------------------------------------------------------------------ the firmware
+rig = M.own_rig(DutSource('C', 1e-7))
+rig.run(0.5)
+uc = rig.m.uc
+
+
+def call(name, *regs):
+    ctx = uc.context_save()
+    r0 = rig.m.call(rig.s[name], *regs)
+    out = (r0, uc.reg_read(UC_ARM_REG_R1), uc.reg_read(UC_ARM_REG_R3), uc.reg_read(UC_ARM_REG_S0))
+    end = rig.m.st['end']
+    uc.context_restore(ctx)
+    rig.m.st['end'] = None
+    check(end == 'return', '%s(%r) did not return: %r' % (name, regs, end))
+    return out
+
+
+def wr(a, v):
+    uc.mem_write(a, struct.pack('<I', v & 0xFFFFFFFF))
+
+
+def rdw(a):
+    return struct.unpack('<I', bytes(uc.mem_read(a, 4)))[0]
+
+
+def cstr(a, n=40):
+    return bytes(uc.mem_read(a, n)).split(b'\0')[0].decode('latin-1')
+
+
+for f, nk in ((60, (150, 1)), (100, (180, 1)), (120, (150, 1)), (1000, (180, 1)), (10000, (180, 4)),
+              (100000, (36, 16))):
+    n, k, p, _ = call('own_fplan', f)
+    check((n, k, p) == nk + (72000000 // f,), 'own_fplan(%d) = %r' % (f, (n, k, p)))
+for f in [20, 21, 99, 101, 1325, 4499, 4501, 6250, 9999, 10001, 33333, 50000, 99999, 100001, 150000, 199999,
+          200000, 5, 0, 300000] + list(range(23, 200000, 7919)):
+    n, k, p, _ = call('own_fplan', f)
+    check((n, k, p) == plan(f if f else 20), 'own_fplan(%d) = %r, rule %r' % (f, (n, k, p), plan(f)))
+    if f:
+        n2, k2, p2, _ = call('own_fplan', f)        # the cached plan
+        check((n2, k2, p2) == (n, k, p), 'own_fplan(%d) again (cache) = %r' % (f, (n2, k2, p2)))
+
+for f, a, b in ((60, 100, 100), (100, 100, 100), (120, 120, 120), (1000, 1000, 1000), (10000, 10000, 10000),
+                (100000, 100000, 100000), (50, 100, 100), (20, 100, 100), (150000, 100000, 100000),
+                (110, 100, 120), (1325, 1000, 10000), (500, 120, 1000), (33333, 10000, 100000)):
+    ra, rb, _, s0 = call('own_fcal', f)
+    w = u2f(s0)
+    if a == b:
+        want = 0.0
+    else:
+        fa = 72e6 / plan(f)[2]
+        want = math.log(fa / a) / math.log(b / a)
+    check((ra, rb) == (a, b) and abs(w - want) <= 0.02, 'own_fcal(%d) = %d %d %.4f, expected %d %d %.4f'
+          % (f, ra, rb, w, a, b, want))
+
+for f, want in ((60, 110000000), (100, 110000000), (120, 110000000), (1000, 110000000), (10000, 11000000),
+                (100000, 1100000), (20, 110000000), (2000, 55000000), (200000, 550000)):
+    ctx = uc.context_save()
+    r0 = rig.m.call(rig.s['own_open_lim'], 0, f)
+    uc.context_restore(ctx)
+    rig.m.st['end'] = None
+    check(r0 == want, 'own_open_lim(%d) = %d, expected %d' % (f, r0, want))
+saved = rdw(V_FREQ)
+for f0, step, want in ((1325, 1, 10000), (1325, -1, 1000), (200000, 1, 60), (20, -1, 100000), (50, 1, 60),
+                       (110, -1, 100), (1000, 1, 10000), (60, -1, 100000)):
+    wr(V_MODE, 0)
+    wr(V_FREQ, f0)
+    call('fn_0800d940', step & 0xFFFFFFFF)
+    check(rdw(V_FREQ) == want, 'FREQ step %d from %d -> %d, expected %d' % (step, f0, rdw(V_FREQ), want))
+wr(V_FREQ, saved)
+
+GLYPH = None
+img = open(os.path.join(os.path.dirname(M.__file__), '..', 'firmware', 'build', 'own', 'APP_OWN.bin'), 'rb').read()
+VDIR = os.path.join(os.path.dirname(M.__file__), '..', 'firmware', 'assets', 'vendor')
+CMAP = bytes([0x0A, 0x00]) + open(os.path.join(VDIR, '0802c702.bin'), 'rb').read()
+GLY = open(os.path.join(VDIR, '0802c2a4.bin'), 'rb').read()
+GID = {}
+for _i in range(1, 6):
+    _st, _ln, _g0 = struct.unpack('<IHH', CMAP[_i * 20:_i * 20 + 8])
+    for _k in range(_ln):
+        GID[chr(_st + _k)] = _g0 + _k
+GID.update({' ': 2, '%': 3})
+
+
+def width(t):
+    return sum((struct.unpack('<I', GLY[GID[c] * 8:GID[c] * 8 + 4])[0] >> 20) / 16 for c in t)
+
+
+BUF = 0x20014400
+for f, full, short in ((1325, '1325.09 Hz', '1325Hz'), (20, '20.00 Hz', '20.0Hz'), (512, '512.06 Hz', '512.1Hz'),
+                       (200000, '200.000 kHz', '200.0KHz'), (33333, '33.333 kHz', '33.3KHz'),
+                       (999, None, None), (9999, None, None), (150001, None, None)):
+    out = []
+    for mode in (1, 0):
+        wr(BUF, 0)
+        call('vw_ftext', BUF, f, mode)
+        out.append(cstr(BUF))
+    fa = 72e6 / plan(f)[2]
+    if full is not None:
+        check(out == [full, short], 'vw_ftext(%d) = %r, expected %r' % (f, out, [full, short]))
+    num = float(out[0].split()[0]) * (1000 if 'kHz' in out[0] else 1)
+    check(abs(num - fa) <= 0.0051 * (1000 if 'kHz' in out[0] else 1), 'vw_ftext(%d) %r against %.4f Hz' % (f, out[0], fa))
+    check(all(c in GID for c in out[1]) and width(out[1]) <= width('100KHz') + 2 * width('0'),
+          'short %r %.0f px (100KHz %.0f px)' % (out[1], width(out[1]), width('100KHz')))
+    check(all(c in GID for c in out[0]), 'full %r: glyphs' % out[0])
+print('FREQ field: "100KHz" %.0f px, "204.5KHz" %.0f px, "1325Hz" %.0f px'
+      % (width('100KHz'), width('204.5KHz'), width('1325Hz')))
+
+
+# ------------------------------------------------------------------ the editor (keys on screen 1)
+def key(code, mask):
+    uc.mem_write(V_KEY, struct.pack('<HH', code, mask))
+    call('own_vw_key')
+
+
+def label(off):
+    obj = rdw(OWN_PICK + off)
+    return cstr(rdw(obj + O_TEXT)) if obj else None
+
+
+wr(V_FREQ, 1000)
+key(0xFE, 0x2000)                          # long FREQ
+check(rdw(OWN_PICK + VW_FED) == 1 and rdw(OWN_PICK + VW_WIN) != 0, 'long FREQ: the editor open')
+check(label(VW_WL1) == '00[1]000 Hz' and label(VW_WL2) == '= 1000.00 Hz', 'editor lines %r %r' % (label(VW_WL1), label(VW_WL2)))
+key(0xFE, 0x2000)                          # its held events and release eaten
+key(0xFF, 0x2000)
+check(rdw(OWN_PICK + VW_FED) == 1 and rdw(V_FREQ) == 1000, 'the held FREQ eaten')
+key(1, 0x0004)                             # right: the hundreds
+key(1, 0x0002)
+key(1, 0x0002)
+key(1, 0x0002)                             # 1300
+key(1, 0x0004)
+key(1, 0x0004)                             # the units
+key(1, 0x0020)                             # 1309
+check(rdw(OWN_PICK + VW_FVAL) == 1309 and label(VW_WL1) == '00130[9] Hz', 'edited %d %r' % (rdw(OWN_PICK + VW_FVAL), label(VW_WL1)))
+key(1, 0x0008)                             # OK
+check(rdw(V_FREQ) == 1309 and rdw(0x20018000 + 0x5DE0 + 0xD8) == 1309 and rdw(OWN_PICK + VW_WIN) == 0 and rdw(OWN_PICK + VW_FED) == 0, 'OK: 1309 Hz set, closed (%d)' % rdw(V_FREQ))
+key(0xFE, 0x2000)
+key(0xFF, 0x2000)
+key(1, 0x0002)                             # 2309
+key(1, 0x0040)                             # another key: cancelled
+check(rdw(V_FREQ) == 1309 and rdw(OWN_PICK + VW_WIN) == 0, 'cancel: frequency kept')
+key(0xFE, 0x2000)
+key(0xFF, 0x2000)
+key(1, 0x0002)                             # 2309
+key(0xFE, 0x0008)                          # long OK: cancelled (owner 2026-12-02)
+check(rdw(V_FREQ) == 1309 and rdw(OWN_PICK + VW_WIN) == 0 and rdw(OWN_PICK + VW_FED) == 0, 'long OK: cancelled, kept')
+check(rdw(OWN_PICK + 0x5C) == 1, 'long OK: the rest of the press marked eaten')
+key(0xFE, 0x0008)
+check(rdw(OWN_PICK + VW_WIN) == 0 and struct.unpack('<H', bytes(uc.mem_read(V_KEY, 2)))[0] == 0, 'long OK: held events eaten')
+key(0xFF, 0x0008)
+check(rdw(OWN_PICK + 0x5C) == 0 and rdw(V_FREQ) == 1309, 'long OK: release eaten, mark ended')
+key(0xFE, 0x2000)
+key(0xFF, 0x2000)
+for _ in range(3):
+    key(1, 0x0010)                         # left to the first digit
+key(1, 0x0002)
+key(1, 0x0002)
+key(1, 0x0002)                             # 301309: clamped to 200000
+key(1, 0x0008)
+check(rdw(V_FREQ) == 200000, 'clamped to 200 kHz (%d)' % rdw(V_FREQ))
+# the custom frequency joins the FREQ cycle (one, the last set)
+OWN_FUNC, MF_CUST = 0x20018000 + 0x5DE0, 0xD8
+for cust, f0, step, want in ((200000, 100000, 1, 200000), (200000, 200000, 1, 60), (200000, 60, -1, 200000),
+                             (1300, 1000, 1, 1300), (1300, 1300, 1, 10000), (1300, 10000, -1, 1300),
+                             (1300, 1300, -1, 1000), (13000, 10000, 1, 13000), (13000, 1000, 1, 10000)):
+    wr(OWN_FUNC + MF_CUST, cust)
+    wr(V_MODE, 0)
+    wr(V_FREQ, f0)
+    call('fn_0800d940', step & 0xFFFFFFFF)
+    check(rdw(V_FREQ) == want, 'custom %d: step %d from %d -> %d, expected %d' % (cust, step, f0, rdw(V_FREQ), want))
+
+# ------------------------------------------------------------------ measured in the model
+TIM1, TIM6 = 0x40012C00, 0x40001000
+for f, src in ((20, DutSource('C', 1e-5, esr=2.0)), (1325, DutSource('C', 1e-6, esr=0.5)),
+               (33333, DutSource('L', 1e-3, esr=1.0)), (200000, DutSource('C', 1e-8))):
+    r = M.own_rig(src)
+    r.run(0.3)
+    ruc = r.m.uc
+    ruc.mem_write(V_FREQ, struct.pack('<I', f))
+    ctx = ruc.context_save()
+    r.m.call(r.s['fn_08009f10'])
+    ruc.context_restore(ctx)
+    r.m.st['end'] = None
+    r.run(3.0 if f > 100 else 8.0)
+    n, k, p = plan(f)
+    fa = 72e6 / p
+    check(r.meas.tim[TIM1].reg(0x2C) == k * p // 64 - 1, '%d Hz: TIM1 AR %d' % (f, r.meas.tim[TIM1].reg(0x2C)))
+    check(r.meas.tim[TIM6].reg(0x2C) == p // n - 1, '%d Hz: TIM6 AR %d' % (f, r.meas.tim[TIM6].reg(0x2C)))
+    check(r.meas.dma[1][2].init == n, '%d Hz: table %d' % (f, r.meas.dma[1][2].init))
+    check(abs(r.meas.frequency() - fa) <= 1e-6 * fa, '%d Hz: generator %.4f, planned %.4f' % (f, r.meas.frequency(), fa))
+    pubs = r.probe.normal()
+    t0 = max(a['t'] for a in pubs) - 2.0 if pubs else 0
+    pubs = [q for q in pubs if q['t'] > t0][2:]
+    z = src.z(fa)
+    check(len(pubs) >= 2, '%d Hz: %d windows' % (f, len(pubs)))
+    bad = [(M.u32f(q['Z']), M.u32f(q['TH'])) for q in pubs
+           if abs(M.u32f(q['Z']) / abs(z) - 1) > 0.005 or abs(M.u32f(q['TH']) - math.degrees(cmath.phase(z))) > 0.3]
+    check(not bad, '%d Hz: |Z| / theta off %r, model %.5g / %.3f' % (f, bad[:3], abs(z), math.degrees(cmath.phase(z))))
+    print('%6d Hz: made %.3f Hz, n %d k %d, %d windows, model |Z| %.5g theta %.2f' % (f, fa, n, k, len(pubs), abs(z),
+                                                                                    math.degrees(cmath.phase(z))))
+    r.watch.check(what='custom %d Hz' % f)
+
+print('%d checks, %d failed' % (checks, fails))
+sys.exit(1 if fails else 0)

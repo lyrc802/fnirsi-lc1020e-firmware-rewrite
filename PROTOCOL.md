@@ -1,5 +1,7 @@
 # FNIRSI LC1020E USB control protocol (protocol version 1)
 
+> Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+
 This document specifies the control channel of our firmware for the FNIRSI LC1020E: a USB serial
 port (CDC ACM) through which a host reads and controls every function of the meter, reads and
 restores its settings and calibration, takes screenshots and updates the application and the slot
@@ -185,8 +187,8 @@ its key that lands on the value; the key is named for reference, it is not press
 #### 5.3.1 Limits of COMPARE_SET
 
 - nominal: 0.001 <= nominal < 1e9 (compared as float bit patterns: negative values, NaN and
-  infinity give status 2); tolerance: 0 <= tolerance <= 99.9 (-0.0 gives status 2); warn type,
-  sound, LED: 0 or 1 each (else status 2).
+  infinity give status 2); tolerance: 0 <= tolerance <= 99.9 (-0.0 gives status 2); warn type
+  0, 1 or 2 (BOTH), sound and LED 0 or 1 (else status 2).
 - The sorting editor holds the nominal as a scale (0.001, 1, 1000 or 1e6) and five digits. The
   scale is chosen by the nominal: below 1 -> 0.001, below 1000 -> 1, below 1e6 -> 1000, else 1e6;
   the digit count is round(nominal x 100 / scale), limited to 100..99999. COMPARE_SET stores the
@@ -314,7 +316,7 @@ the pF modes) against the limits gives IN, HI or LO; IN with a failed secondary 
 separately. The result is final once two consecutive results agree within min(band / 4, 0.1 %)
 (band: the smaller limit); before that "---". It is counted once per insertion (pass for IN, fail
 for every other result, each counter at most 999); the alarm follows the warn type (1 on IN, 0 on
-every other result): the LED level held until the part is removed or the screen is left, and 1
+every other result, 2 BOTH on every result: green LED and 1 beep for IN, red LED and 2 beeps else): the LED level held until the part is removed or the screen is left, and 1
 beep (IN) or 2 beeps (other) of 200 ms. A long press of key bit 8 (mask 0x100) on the compare screen
 resets both counters (once per press).
 
@@ -451,8 +453,11 @@ value 0, unit 0, decimals 0 and an empty text (validity 3 or 2 as above, else 0)
 The measured values (firmware/own/meas.s): theta (offset 45) is the phase of the measured
 impedance in degrees from -180 to 180, not folded into -90..90 as the vendor firmware V1.1 did, so
 a part with a negative resistive part keeps its sign in R (0x200050B8 in series mode). A new result
-comes once per averaging window: 1, 2 or 4 per second for speed 0, 1 or 2 (a window holds at least
-3 acquisitions, so it can last longer when an acquisition is slow). Series / parallel in circuit
+comes once per averaging window: 1 or 4 per second for speed 0 or 2 (a window holds at least
+3 acquisitions, so it can last longer when an acquisition is slow). Speed 1 is AVG in our build (was
+MEDIUM): 4 results per second, each the average of all acquisitions since the window last started
+(a part or setting change, a range step, no reading, overload, hold), so the result settles further
+the longer a part stays on. Series / parallel in circuit
 mode auto: series below 1 kohm, parallel above 10 kohm, the mode in use kept in between (after a
 change of frequency, level, bias or speed: series below 3.16 kohm). In AUTO the main quantity
 changes R -> C below -11 degrees, R -> L above 11 degrees and back to R above -9 / below 9 degrees;
@@ -682,7 +687,7 @@ choices u8, then per choice its text (choice i has the value min + i x step).
 | 0 | brightness (0x20001158) | range | 10..100 step 10 (backlight percent) | menu item 2 | menu label ("Brightness") |
 | 1 | volume (0x20001160) | range | 10..100 step 10 | menu item 3 | menu label ("Volume") |
 | 2 | off time (0x20001164) | choices | 0..3: "NO", "5min", "15min", "30min" | menu item 4 | menu label ("Off Time") |
-| 3 | warn type (0x2000116C) | choices | 0 "NG", 1 "OK" | sorting dialog row 2 | sorting row label ("Warn") |
+| 3 | warn type (0x2000116C) | choices | 0 "NG", 1 "OK", 2 "BOTH" | sorting dialog row 2 | sorting row label ("Warn") |
 | 4 | warn sound (0x20001170) | range | 0..1 | sorting dialog row 3 | sorting row label ("Volume") |
 | 5 | warn LED (0x20001174) | range | 0..1 | sorting dialog row 4 | sorting row label ("LED") |
 

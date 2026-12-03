@@ -13,3 +13,5 @@ starter/build/
 # slash matches only a directory, not a symbolic link
 bootloader/build
 starter/build
+# taken from your own vendor build (vfonts.py --save): vendor-derived, not shared
+tools/redraw/vendor_fonts.json

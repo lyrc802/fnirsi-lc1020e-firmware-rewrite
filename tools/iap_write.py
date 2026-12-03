@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """iap_write.py - install an application image through the LC1020E update drive.
 
 Usage (no sudo; meter in update mode, drive "LC1020E-IAP" attached):
@@ -32,7 +33,7 @@ cluster 2, and its data is written once, in order, after the root entry.
 """
 import os, struct, subprocess, sys, tempfile, time
 
-HELPER = ['sudo', '-n', '/opt/homebrew/bin/python3', '-I', '/usr/local/libexec/iap_raw_lc1020e.py']
+HELPER = ['sudo', '-n', '/usr/bin/python3', '-I', '/usr/local/libexec/iap_raw_lc1020e.py']
 SECT = 2048
 FIRST_CLUSTER = 3                      # vendor: data offset 0x8800, the first one 0x08003C60 receives
 DATA0_LBA = 16                         # cluster 2

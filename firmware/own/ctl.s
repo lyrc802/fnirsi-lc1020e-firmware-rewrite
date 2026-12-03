@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ ctl.s - control core of our build: start-up, the main-loop step, frames, key injection with
 @ its refusal and guard, events, streams, the command state machine and the BOOT_* page erase.
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
@@ -286,6 +287,7 @@ ctl_loop:
 					@ inj_post, the event slot holds only events of the key scan
 	bl	inj_post		@ (2)
 	bl	key_step		@ (3)
+	bl	own_vw_step		@ the compare screen from the settings, auto frequency (view.s)
 	bl	ev_detect		@ (4)
 	bl	scr_step
 	bl	stream_step
@@ -1042,7 +1044,7 @@ key_step:
 	ldr	r0, =own_save_count
 	ldr	r0, [r0]
 	str	r0, [r4, #CT_SAVES_SEEN]
-	bl	fn_08009400
+	bl	own_vw_key		@ the one-reading screen keys (view.s), else fn_08009400
 	movs	r0, #0
 	bl	own_sec_pick		@ the secondary-key mark of own_sec_key ends (cmp.s)
 	movs	r0, #0

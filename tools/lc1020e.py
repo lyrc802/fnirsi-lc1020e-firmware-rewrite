@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """lc1020e.py - host library and command-line tool for the USB control channel of the FNIRSI LC1020E
 firmware rewrite. The protocol is specified in PROTOCOL.md (protocol version 1).
 
@@ -1803,7 +1804,7 @@ def build_parser():
     x = sp.add_parser('compare', help='COMPARE, or COMPARE_SET with any of the options')
     x.add_argument('--nominal', type=float)
     x.add_argument('--tolerance', type=float)
-    x.add_argument('--warn-type', type=_num, choices=(0, 1))
+    x.add_argument('--warn-type', type=_num, choices=(0, 1, 2))
     x.add_argument('--warn-sound', type=_num, choices=(0, 1))
     x.add_argument('--warn-led', type=_num, choices=(0, 1))
     x = sp.add_parser('tolerance', help='TOLERANCE_SET (RAM only): mode 0 vendor +-%%, 1 lower / upper '

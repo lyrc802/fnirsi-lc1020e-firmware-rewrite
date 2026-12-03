@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ cmd.s - the commands of the control channel: dispatch, device, state and key, measurement,
 @ settings, diagnostics and update commands, the records (STATE, MEASURE, COMPARE), the option
 @ tables, and the reading and appending of the starter's records for the BOOT_* writer.
@@ -896,8 +897,8 @@ h_compare_set:
 	ldr	r0, =0x42C7CCCD		@ 99.9 (fn_0800e224 limit)
 	cmp	r6, r0			@ above it, infinity, NaN
 	bgt	h_bad
-	ldrb	r0, [r4, #8]		@ warn type 0 / 1
-	cmp	r0, #1
+	ldrb	r0, [r4, #8]		@ warn type 0 / 1 / 2
+	cmp	r0, #WT_BOTH
 	bhi	h_bad
 	ldrb	r0, [r4, #9]		@ warn sound 0 / 1
 	cmp	r0, #1
@@ -2863,7 +2864,7 @@ lcr_lists:
 @ choices, 0, 0}, address, min, max, step, name (English table entry), choice pointer table
 @ (English row) or 0. English rows: menu labels 0x20000078 (row 1 of 0x20000054, vendor item
 @ n at +4 n), sorting rows 0x20000130 (row 1 of 0x2000011C), off times 0x20000184 (row 1 of
-@ 0x20000174), warn types 0x2000014C (row 1 of 0x20000144). The language (vendor item 1)
+@ 0x20000174), warn types own_warn_names (cmp.s: NG, OK, BOTH). The language (vendor item 1)
 @ has no id: our build is English only.
 	.p2align 2
 set_tab:
@@ -2873,8 +2874,8 @@ set_tab:
 	.word	V_VOLUME, 10, 100, 10, T_MENU + 36 + 12, 0
 	.byte	0, 4, 0, 0		@ 2 off time: item 4, 0..3
 	.word	V_OFFTIME, 0, 3, 1, T_MENU + 36 + 16, T_OFFTIME + 16
-	.byte	0, 2, 0, 0		@ 3 warn type: sorting row 2
-	.word	V_WARN_TYPE, 0, 1, 1, T_SORTROW + 20 + 8, T_WARNTYPE + 8
+	.byte	0, 3, 0, 0		@ 3 warn type: sorting row 2, NG / OK / BOTH
+	.word	V_WARN_TYPE, 0, WT_BOTH, 1, T_SORTROW + 20 + 8, own_warn_names
 	.byte	1, 0, 0, 0		@ 4 warn sound: row 3, 0 / 1 (pictures, no text)
 	.word	V_WARN_SOUND, 0, 1, 1, T_SORTROW + 20 + 12, 0
 	.byte	1, 0, 0, 0		@ 5 warn LED: row 4

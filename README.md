@@ -1,3 +1,435 @@
+# FNIRSI LC1020E firmware rewrite (lyrc802's version)
+
+<p align="center">
+  <img src=".github/assets/fork/00-splash.png" alt="Splash screen: Reactance, for the LC1020E" width="320">
+</p>
+
+This is my version of **[zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite)**
+for the FNIRSI LC1020E LCR meter. zombu4 did the hard part: the whole firmware rewritten from scratch,
+a better measurement engine, better calibration, safe updates over USB and full USB control. Full credit
+to them.
+
+I built on top of it so the meter works the way I use it. The main additions are one big reading, part
+types that set everything up for you, a capacitor health check, and a new look.
+
+**Current version: 1.00.** It shows on the splash screen and in Settings → System.
+Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
+
+> [!IMPORTANT]
+> **Made with Claude, and lightly tested.** I'm not a programmer: these changes were written with
+> [Claude](https://claude.com/claude-code), Anthropic's AI assistant, and tested on one meter, mine. They
+> pass the build checks and many of the automated tests, but they could use more testing. Use at your own
+> risk, and keep the backup the install steps make.
+
+> [!NOTE]
+> **Shared as is.** I won't be working on this further, and I'm not taking issues or pull requests. I hope
+> this helps someone. Feel free to fork it and change it however you like. Please don't report problems with
+> this version to zombu4.
+
+## What's different from zombu4's version
+
+- **[One big reading](#one-big-reading):** one large value, and two keys to choose what it shows.
+- **[Part types](#part-types):** tell the meter what kind of capacitor it is, and it sets itself up.
+- **[AUTO finds the part](#auto-finds-the-part):** resistor, capacitor or inductor, recognized by itself.
+- **[Capacitor health check](#capacitor-health-check):** GOOD, CHECK or BAD for a capacitor, with the reasons.
+- **[Checker](#checker):** sort parts against a value and tolerance you set on the screen.
+- **[AVG mode](#avg-mode):** a steady value from a continuous average of the readings.
+- **[MEASURING and settle beep](#measuring-and-settle-beep):** see, or hear, when a reading is ready.
+- **[Custom frequency](#custom-frequency):** measure at any frequency from 20 Hz to 200 kHz.
+- **[Display](#display):** `----` and `SHORT` instead of `0L`, and a few smaller changes.
+- **[New look and key help](#new-look-and-key-help):** redrawn screens, and a help page for every key.
+
+## One big reading
+
+The measure screen shows one large value. The corner says what it is: `[C]` for capacitance, `C:[ESR]` for
+ESR, and so on.
+
+<img src=".github/assets/fork/key-func.png" alt="Function key (AUTO, R, C, L, Z)" height="44" align="absmiddle"> picks what to measure:
+
+<p align="center">
+  <img src=".github/assets/fork/01-measure-c.png" alt="[C]: 74.33 uF" width="260">
+  <img src=".github/assets/fork/10-z.png" alt="[Z]: 384.6 milliohm" width="260">
+</p>
+
+<img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> steps through the other readings for it: ESR, the health check, phase, D, Q, X:
+
+<p align="center">
+  <img src=".github/assets/fork/02-c-esr.png" alt="C:[ESR]: 238.1 milliohm" width="260">
+  <img src=".github/assets/fork/02b-c-q.png" alt="C:[Q]: 28.8" width="260">
+</p>
+
+<details>
+<summary>More detail</summary>
+
+<img src=".github/assets/fork/key-func.png" alt="Function key (AUTO, R, C, L, Z)" height="44" align="absmiddle"> steps AUTO → R → C → L → Z and shows the main value alone. <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> then steps
+through the other readings of that function:
+
+| Function | <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> steps through |
+|---|---|
+| C | `[C]` → `C:[ESR]` → `C:[HEALTH]` → `C:[PHASE]` → `C:[D]` → `C:[Q]` → `C:[X]` |
+| L | `[L]` → `L:[Q]` → `L:[ESR]` → `L:[PHASE]` → `L:[X]` |
+| R | `[R]` → `R:[X]` |
+| Z | `[Z]` → `Z:[PHASE]` |
+| AUTO | the list of whatever it found (C without the health check) |
+
+ESR shows as Rp when the meter uses the parallel model.
+
+</details>
+
+## Part types
+
+In **C**, the **RANGE** key picks the kind of capacitor: electrolytic (ELCO), tantalum, ceramic or film. The
+meter then sets the right test frequency, level and DC offset for it. Ceramic and film even pick their
+frequency from the value they measure.
+
+In **L**, RANGE picks an inductance band, from µH to H, each with its own test frequency. On AUTO, the meter
+finds the band by itself.
+
+In **R** and **Z**, RANGE picks the resistor range as before. On AUTO, the meter locks onto the right range
+once the reading settles, so the value stops hopping between ranges.
+
+<p align="center">
+  <img src=".github/assets/fork/02-c-esr.png" alt="C:[ESR] with part type ELCO: 100 kHz, 0.3 V, offset 0.5 V" width="260">
+</p>
+
+<details>
+<summary>More detail</summary>
+
+In C, RANGE picks the kind of capacitor, and in L an inductance band; that sets frequency, level, DC offset
+and circuit. The RANGE field shows the item, or **MANUAL** once you change one of those by hand (RANGE brings
+it back).
+
+| Reading | Part types |
+|---|---|
+| `[C]`, `C:[PHASE]`, `C:[Q]`, `C:[X]` | **ELCO** (electrolytic: 120 Hz, 0.3 V, offset 0.5 V, series) · **TANTAL** (same) · **CERAMIC** · **FILM** · AUTO |
+| `C:[ESR]` | **ELCO** (100 kHz, 0.3 V, offset 0.5 V, series) · **TANTAL** (same) · **FILM** (100 kHz, 0.6 V, series) · AUTO |
+| `C:[D]` | **ELCO** (120 Hz) · **TANTAL** · **CERAMIC** · **FILM** (both 1 kHz, 0.6 V) · AUTO |
+| `C:[HEALTH]` | ELCO · TANTAL · X7R · C0G · PP FILM · PET FILM |
+| L | **AUTO** · 0-100u (100 kHz) · 0.1-10m (10 kHz) · 10m-1 (1 kHz) · 1+ (100 Hz) (henries, 0.6 V) |
+
+- C starts on ELCO. Only ELCO and TANTAL get the DC offset and the series circuit; the others use 0.6 V, no
+  offset and automatic circuit.
+- **CERAMIC and FILM pick their own frequency:** they start at 1 kHz, and once the reading settles they move
+  to 100 kHz below 1 nF, 1 kHz below 10 µF, or 120 Hz above. Setting FREQ by hand turns this off until you
+  press RANGE again.
+- **L AUTO finds the band:** a rough reading at 10 kHz, then the band for that inductance. Taking the part off
+  goes back to AUTO.
+- **R and Z on AUTO lock the range** once the reading settles (the field then shows it, e.g. `1KΩ`), so the
+  value stops hopping between ranges. R also sets the frequency (100 Hz from 100 kΩ up, else 1 kHz). Taking
+  the part off, or putting on a very different one, unlocks it.
+- The AUTO item only sets the range back to AUTO.
+
+</details>
+
+## AUTO finds the part
+
+Clip on any part with the meter on AUTO, and it works out whether it's a resistor, capacitor or inductor and
+switches to it. For a capacitor, it reminds you that RANGE sets the type.
+
+<p align="center">
+  <img src=".github/assets/fork/11a-auto-waiting.png" alt="AUTO waiting for a part: 1 kHz, 0.6 V" width="260">
+  <img src=".github/assets/fork/11-auto-finder.png" alt="A capacitor found: switched to C, hint CAPACITOR - RANGE sets type" width="260">
+</p>
+<p align="center"><sub>AUTO waiting for a part, then a capacitor found and the meter switched to C.</sub></p>
+
+<details>
+<summary>More detail</summary>
+
+AUTO measures at 1 kHz, 0.6 V, no offset. Once it's sure what the part is, it switches:
+
+- resistor → **R** (with the range lock),
+- inductor → **L**, with its band found,
+- capacitor → **C** as **CERAMIC**, never with the electrolytic offset on an unknown part, plus the hint
+  *"CAPACITOR - RANGE sets type"*. The first RANGE press then goes straight to ELCO.
+
+Taking the part off returns to AUTO. Once you press <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> yourself, it stays in the function it found.
+
+</details>
+
+## Capacitor health check
+
+Is this capacitor still good? Choose `C:[HEALTH]`, enter what's printed on the capacitor, clip it on, and the
+meter answers **GOOD**, **CHECK** or **BAD**. It checks the capacitance, ESR and loss against datasheet limits
+for that type of capacitor, and explains each result on its own page.
+
+It works with electrolytic, tantalum, ceramic (X7R and C0G) and film (PP and PET) capacitors.
+
+<p align="center">
+  <img src=".github/assets/fork/03-health-window.png" alt="Health check: enter the capacitance and rated voltage" width="260">
+  <img src=".github/assets/fork/05-health-result.png" alt="Result: GOOD" width="260">
+  <img src=".github/assets/fork/06-health-page2.png" alt="Result page: value OK" width="260">
+</p>
+
+<details>
+<summary>How to use it</summary>
+
+`C:[HEALTH]` is two presses of <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> from `[C]`.
+
+1. **Set it up.** The window opens by itself. RANGE picks the type: **ELCO · TANTAL · X7R · C0G · PP FILM ·
+   PET FILM**. Enter the capacitance printed on the part and, for ELCO and X7R, the rated voltage; for
+   TANTAL the case size (A-E or POLYMER, or leave it unknown). ◀ ▶ move, ▲ ▼ change, **OK starts**, long OK
+   cancels. The values stay until power-off; OK or long RANGE opens the window again.
+2. **Measure.** Clip the part on. The meter runs the steps for that type and waits for each reading to
+   settle, showing the limits it will judge by:
+
+   | Type | Steps |
+   |---|---|
+   | ELCO, TANTAL | ESR at 100 kHz, then C and D at 120 Hz |
+   | X7R | C and D, then leakage |
+   | C0G | C and D |
+   | PP / PET film | C and D, leakage, then D at 10 kHz |
+
+   Leakage is checked from 100 nF up, and the 10 kHz step for films up to 1 µF. A whole check takes about
+   8-12 s. Lifting the part during the check cancels it; lifting it after the result keeps the result.
+3. **Read the result.** **GOOD** (green LED, 1 beep), **CHECK** (orange, 1 beep) or **BAD** (red, 2 beeps).
+   Page 1 is the summary; then one page per check, worst first, with the value, the limit and what it means.
+   **◀ ▶ flip the pages.**
+
+<p align="center">
+  <img src=".github/assets/fork/04-health-measuring.png" alt="Health check measuring" width="260">
+  <img src=".github/assets/fork/07-health-page3.png" alt="Result page: ESR OK, limit is an estimate" width="260">
+  <img src=".github/assets/fork/08-health-page4.png" alt="Result page: Loss OK" width="260">
+</p>
+
+</details>
+
+<details>
+<summary>How it judges, and where the limits come from</summary>
+
+- **Value:** how far C is from what you entered. GOOD within the usual tolerance class: ±20 % (M) for
+  electrolytics, tantalum and X7R, ±10 % (K) for films, ±5 % (J) for C0G. BAD more than 30 % / 20 % / 10 %
+  low (aging capacitors lose capacitance; this margin is my own choice). CHECK in between, or too high.
+- **ESR, loss (D), leakage, HF loss:** the measured value as a percentage of the limit: up to 100 % GOOD,
+  up to 200 % CHECK, beyond that BAD (my own choice).
+- The overall verdict is the worst of the checks.
+
+The limits come from **manufacturers' published datasheet maximums**, not from my own measurements. Your
+part's own datasheet always wins.
+
+| Check | Type | Based on |
+|---|---|---|
+| ESR | ELCO | Panasonic **FC-A** (general-purpose low-impedance electrolytics): maximum impedance at 100 kHz, 20 °C, of 310 parts, fitted to one formula in capacitance and voltage. At 100 kHz an electrolytic's impedance is nearly all ESR. Above 100 V the limit is extrapolated and marked as an estimate |
+| ESR | TANTAL A-E | KYOCERA AVX **TAJ** (standard tantalum), 599 parts: maximum ESR at 100 kHz, fitted per case size and raised until no TAJ part's own maximum is above it |
+| ESR | TANTAL unknown, POLYMER | All TAJ parts, or the 403 AVX **TCJ** polymer parts, at their 95th percentile: an **estimate**. Setting the case size gives a firmer limit |
+| D | ELCO | The standard maximum tan δ at 120 Hz that general-purpose aluminum series list (Panasonic, Nichicon and others): 0.22 at 6.3 V, 0.19 at 10 V, 0.16 at 16 V, 0.14 at 25 V, 0.12 at 35 V, 0.10 at 50 V, 0.09 at 63 V, 0.08 at 100 V, 0.15 at 160-250 V, 0.20 at 350 V, 0.24 at 400-450 V, plus 0.02 per 1000 µF above 1000 µF |
+| D | TANTAL | AVX TAJ maximum DF at 120 Hz (90th percentile of the 599 parts): 0.06 up to 4.7 µF, 0.08 up to 68 µF, 0.12 up to 220 µF, 0.30 above |
+| D | X7R / X5R | Typical class 2 ceramic datasheets (Vishay, KEMET, Johanson) at 1 kHz: 0.025 above 25 V, 0.035 at 16-25 V, 0.05 at 10 V or below (0.10 from 1 µF) |
+| D | C0G, PP film | Real parts are around 0.001 and 0.0005, below what the meter can resolve, so 0.005 is used: it only catches a clearly bad part |
+| D | PET film | WIMA **MKS** polyester film: 0.008-0.010 at 1 kHz, so 0.010 |
+| HF loss | PET / PP film | D at 10 kHz: WIMA MKS 0.015 (up to 1 µF); WIMA MKP gives 0.0008, below the meter's resolution, so 0.005 |
+| Leakage | X7R, films | Not a datasheet number: a leaky dielectric adds loss at low frequency, so the rise of D at 120 Hz over D at the other frequency is judged against the type's D limit |
+
+Test frequencies follow the usual IEC 60384-style conditions: 120 Hz for electrolytics and tantalum
+(100 kHz for their ESR), otherwise 1 kHz, with 100 kHz below 1 nF and 120 Hz above 10 µF.
+
+There's no ESR check for ceramics: a healthy ceramic's ESR is a few milliohms, too small for this meter to
+judge, and ceramics fail by cracking (short, leakage, lost capacitance), which the other checks catch.
+
+</details>
+
+## Checker
+
+For sorting a pile of parts. Hold **HOLD** to open the checker, pick the part type, and set the nominal value
+and tolerance right on the screen. The meter judges each part as IN, HI or LO and counts the good and bad
+ones. A new alarm setting can beep for every part, good or bad.
+
+<p align="center">
+  <img src=".github/assets/fork/15-checker.png" alt="Checker: 74.27 uF against 82 uF plus or minus 20 percent: IN" width="260">
+  <img src=".github/assets/fork/16-checker-nom-focus.png" alt="Checker: NOM selected" width="260">
+  <img src=".github/assets/fork/17-checker-nom-edit.png" alt="Checker: editing NOM" width="260">
+</p>
+
+<details>
+<summary>More detail</summary>
+
+**Hold HOLD** to open the checker (or Settings → Sorting → long OK); hold it again to go back.
+
+- **TYPE** (the RANGE key here): ELCO → TANTAL → CERAMIC → FILM → RES → IND. It sets everything: the
+  function, frequency, level, offset and tolerance (ELCO ±20 %, TANTAL ±10 %, CERAMIC ±10 %, FILM ±5 %,
+  RES ±1 %, IND ±20 %). Opened from a capacitor part type or after a health check, it starts on that type.
+- **Nominal and tolerance, edited in place:** ▲ moves up to the NOM row (▼ goes back), ◀ ▶ pick **NOM**,
+  **TOL** or **CNT**, **OK** starts editing (amber):
+  - **NOM** has 4 digits and a unit. Editing starts on the decimal point: ▲ ▼ move it, which also steps the
+    unit. ◀ ▶ go to a digit, ▲ ▼ change it, OK when done.
+  - **TOL**: ▲ ▼ step 0.1, 0.25, 0.5, 1, 2, 5, 10, 20 %.
+  - **CNT**: OK clears the counters (so does holding OFFSET).
+- The **CNT** box counts good (green) and bad (red) parts; **DEV** is the deviation from NOM; the verdict
+  (IN / HI / LO) shows on the right.
+
+**The alarm (Settings → Sorting)**
+
+Settings → **Sorting** has three rows: **Warn**, **Beep** and **LED**. Warn picks when the checker alarms:
+
+- **BAD**: only for a part outside the tolerance,
+- **OK**: only for a part inside it,
+- **BOTH** (new): for every part: green LED and 1 beep if it's good, red LED and 2 beeps if not.
+
+<p align="center">
+  <img src=".github/assets/fork/22-sorting.png" alt="Sorting: Warn BOTH, Beep ON, LED ON" width="260">
+</p>
+
+</details>
+
+## AVG mode
+
+A steady value from a continuous average of the readings. The longer the part stays on, the steadier the value
+gets, and it starts over by itself when you change parts. **SPEED** steps SLOW → AVG → FAST; AVG takes
+MEDIUM's place.
+
+<details>
+<summary>More detail</summary>
+
+SPEED steps SLOW → AVG → FAST. AVG takes the place of zombu4's MEDIUM.
+
+- A new reading 4 times a second, each the average of **every measurement since the part went on**.
+- It averages the raw impedance and works out C, L, R, D, Q and θ from that, so all readings agree.
+- It starts over by itself on a new part, lifted probes, overload, any setting change, the meter's own
+  range or band switches, and HOLD.
+- It skips the first quarter second after contact, and a brief wobble of the clips on the same part
+  doesn't restart it. An electrolytic at 100 kHz, whose tiny reactance flips sign with noise, keeps
+  averaging.
+- Restore defaults now gives AVG. Calibration always runs at SLOW.
+
+</details>
+
+## MEASURING and settle beep
+
+*MEASURING...* shows under the value until the reading is ready. Turn on **Settle beep** in the settings, and
+the meter beeps once when it is.
+
+<p align="center">
+  <img src=".github/assets/fork/12-range-elco.png" alt="MEASURING... while the reading settles" width="260">
+</p>
+
+<details>
+<summary>More detail</summary>
+
+*MEASURING...* shows from the moment a part goes on until the reading has settled and no automatic switch
+(frequency, band, range) is still to come. It starts again when you change a setting or swap the part.
+
+**Settle beep** (Settings → page 2, OFF / ON): one short beep when MEASURING ends, at the Volume setting.
+Once per part or setting change; a quick swap or re-clip beeps again. The health check uses its own
+verdict beeps instead.
+
+</details>
+
+## Custom frequency
+
+Hold **FREQ** to type in any test frequency from 20 Hz to 200 kHz.
+
+<p align="center">
+  <img src=".github/assets/fork/13-custom-freq.png" alt="Custom frequency editor: 1325 Hz" width="260">
+  <img src=".github/assets/fork/14-custom-freq-set.png" alt="Measuring at 1325 Hz" width="260">
+</p>
+
+<details>
+<summary>More detail</summary>
+
+- **Hold FREQ** to open the editor: six digits in Hz. ◀ ▶ pick a digit, ▲ ▼ change it, **OK sets it**, long OK
+  cancels. Anything from 20 Hz to 200 kHz.
+- The line below shows the frequency the meter can actually make (`= 1325.09 Hz`): within 0.2 % up to
+  10 kHz, 0.85 % up to 100 kHz, 1.7 % above. The calculations use that exact frequency.
+- The meter is calibrated at 100 Hz, 120 Hz, 1 kHz, 10 kHz and 100 kHz; a custom frequency blends the two
+  nearest calibrations.
+- It joins the FREQ key's list until power-off (a new one replaces it).
+- The accuracy table only covers the standard frequencies, so custom-frequency readings show in orange.
+
+</details>
+
+## Display
+
+`----` when nothing is connected and `SHORT` for a short, instead of `0L`.
+
+<details>
+<summary>More detail</summary>
+
+- 4 digits (9,999 counts). Capacitance stays in µF up to 9999 µF; values below 1 Ω show in mΩ.
+- `----` for no part, no reading or out of range; `SHORT` in C for shorted probes.
+- The value only changes once the reading moves by 1.5 counts of the last digit (immediately for a new
+  part), so the last digit doesn't flicker. USB still gets the raw values.
+- **Orange digits** mean the reading is outside the manual's accuracy table for that range and frequency.
+- With a resistor range forced in C or L, the RANGE field shows the capacitance or inductance band that
+  range measures best (e.g. `50-500n` at 1 kHz; `u` = µ).
+- Faster readings after switching to a setting with a different DC offset (e.g. from L back to an
+  electrolytic).
+
+</details>
+
+## New look and key help
+
+Redrawn screens, fonts and colors; none of FNIRSI's artwork is used. Settings → **Keys** shows what every key
+does.
+
+<p align="center">
+  <img src=".github/assets/fork/20-keys-1.png" alt="Keys help page 1" width="260">
+  <img src=".github/assets/fork/21-keys-2.png" alt="Keys help page 2" width="260">
+</p>
+
+<details>
+<summary>Keys, settings and the look</summary>
+
+| Key | Press | Hold |
+|---|---|---|
+| <img src=".github/assets/fork/key-func.png" alt="Function key (AUTO, R, C, L, Z)" height="44" align="absmiddle"> | next function | - |
+| <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> | next reading | - |
+| **FREQ** | next frequency | custom frequency |
+| **LEVEL** | next test level | - |
+| **OFFSET** | next DC offset | checker: clear the counters |
+| **RANGE** | next part type | health check: open its window |
+| **SPEED** | SLOW → AVG → FAST | series / parallel / auto |
+| **HOLD** | hold the reading | checker |
+| **OK** | open / set | settings |
+| **▲ ▼** | change a value, move in a menu | - |
+| **◀ ▶** | next field, next health-check page | - |
+| **⏻** | - | power off |
+
+Settings page 1: Sorting, Brightness, Volume, Off Time, Calibration. Page 2: **Keys**, **Settle beep**,
+System. ▶ opens an item like OK. Restore defaults asks before it resets (CANCEL / YES). Measurement settings
+are saved at a normal power-off, as before; the custom frequency isn't saved.
+
+<p align="center">
+  <img src=".github/assets/fork/18-settings-1.png" alt="Settings page 1" width="260">
+  <img src=".github/assets/fork/19-settings-2.png" alt="Settings page 2" width="260">
+</p>
+
+The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tools that drew the screens are in `tools/redraw/`.
+
+</details>
+
+## Versions
+
+- **1.00** (2026-12-03): first release.
+
+## Installing and building
+
+Install and build as in zombu4's instructions below; `make -C firmware own` builds this version. There's no
+ready-made firmware file to download: a build contains data from FNIRSI's own firmware, which can't be
+shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own copy of the vendor's update file.
+
+<details>
+<summary><b>Notes for developers</b></summary>
+
+- Every file I changed or added says so in its first line, as the license asks. To see every change,
+  compare this repository with zombu4's on GitHub.
+- USB: speed 1 is AVG, and the Sorting warn type has a third value, 2 = BOTH ([PROTOCOL.md](PROTOCOL.md)).
+  I haven't tested the FNIRSI Companion app with this version.
+- A few of zombu4's emulator tests now fail because the screens changed: `tests/test_own_func.py` f21, f27,
+  f29 and f31, and `tests/test_own_dset.py` d06. New tests: `test_own_view.py`, `test_own_freq.py`,
+  `test_own_avg.py`, `test_own_hys.py`, `test_own_rlbl.py`, `test_own_warn.py`.
+- The tools that drew the pictures, fonts and splash screen are in `tools/redraw/`, with the fonts (Chakra
+  Petch and Share Tech Mono, SIL Open Font License). `tools/redraw/vendor_fonts.json` isn't included:
+  `vfonts.py --save` makes it from your own vendor build.
+- The version is in two places: the splash (`tools/redraw/gen_splash.py`) and the System page text in
+  `firmware/src/rodata_03.s`. The USB INFO text stays `LC1020E V1.1 OWN`, the FNIRSI version it's based on.
+- The application flash is nearly full: about 1 KB is left.
+
+</details>
+
+---
+
+*Below is zombu4's original README, unchanged. It describes the original firmware; its install and build
+steps apply to this version too.*
+
 # FNIRSI LC1020E firmware rewrite
 
 Replacement firmware for the **FNIRSI LC1020E** LCR meter in **Thumb-2 assembly**:

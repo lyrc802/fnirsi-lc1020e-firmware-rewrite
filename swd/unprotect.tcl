@@ -1,3 +1,4 @@
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 # unprotect.tcl - read protection L1 -> L0 over SWD. IRREVERSIBLE for the flash contents: the chip
 # erases all of main flash when RDP1 is rewritten to 0xA5 (user manual V3.5.0 p.58). Run only after
 # the backup of GUIDE.md section 5 or 6 exists and has been verified (GUIDE.md section 7).
@@ -31,7 +32,7 @@ proc busywait {ms} {
 echo [format "before: OB 0x%08X  0x1FFFF800 0x%08X  0x1FFFF810 0x%08X" [rd 0x4002201C] [rd 0x1FFFF800] [rd 0x1FFFF810]]
 # accepted states: as dumped, or all 0xFF (an option erase done by an interrupted earlier run)
 set o0 [rd 0x1FFFF800]; set o4 [rd 0x1FFFF810]
-if {!(($o0 == 0x00FF00FF && $o4 == 0x00FFFF00) || ($o0 == 0xFFFFFFFF && $o4 == 0xFFFFFFFF))} { echo "option bytes not as dumped: stop"; shutdown error }
+if {!(($o0 == 0x00FF00FF && $o4 == 0x00FFFF00) || ($o0 == 0x00FFFF00 && $o4 == 0xFFFFFFFF) || ($o0 == 0xFFFFFFFF && $o4 == 0xFFFFFFFF))} { echo "option bytes not as dumped: stop"; shutdown error }
 # stop the independent watchdog while the core is halted (DBG_CTRL 0xE0042004 bit 8 IWDG_STOP; V1.1
 # starts it with a period of about 1 s), then halt the core
 wr 0xE0042004 [expr {[rd 0xE0042004] | 0x100}]

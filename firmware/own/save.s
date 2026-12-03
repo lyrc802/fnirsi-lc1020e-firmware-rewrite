@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ save.s - settings / calibration storage of our build: load, save, recovery, flash primitives
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
 @
@@ -578,8 +579,10 @@ stage_markers:
 
 @ ----------------------------------------------------------------------------
 @ stage_freq_fix - S2.12 (D60-a): the frequency word of the staged block (OWN_STAGE + 0xBC8, the
-@   offset of 0x20001144) 60 -> 100, any other value kept, so no copy our firmware writes holds
-@   60 and the meter (and V1.1 after a downgrade) starts at 100 Hz. Uses r1, r2.
+@   offset of 0x20001144) 60 -> 100, and a word that is none of the five of load_freqs (a point
+@   of the sweep, view.s) -> 1000, as load_fix repairs it; so no copy our firmware writes holds
+@   60 or a sweep point and the meter (and V1.1 after a downgrade) starts at 100 Hz / 1 kHz.
+@   Uses r1, r2, r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	stage_freq_fix, %function
@@ -587,8 +590,20 @@ stage_freq_fix:
 	ldr	r1, =OWN_STAGE + (V_FREQ - V_BLOCK)
 	ldr	r2, [r1]
 	cmp	r2, #60
-	bne	.Lff_out
+	bne	.Lff_five
 	movs	r2, #100
+	str	r2, [r1]
+	bx	lr
+.Lff_five:
+	ldr	r3, =load_freqs + 20
+.Lff_next:
+	ldr	r12, [r3, #-4]!
+	cmp	r12, r2
+	beq	.Lff_out		@ one of the five: kept
+	ldr	r12, =load_freqs
+	cmp	r3, r12
+	bhi	.Lff_next
+	mov	r2, #1000
 	str	r2, [r1]
 .Lff_out:
 	bx	lr

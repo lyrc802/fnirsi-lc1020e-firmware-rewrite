@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """test_own_dset.py - the direct changes of SCREEN, LCR_SET, HOLD, SETTINGS_SET and COMPARE_SET
 (firmware/own/dset.s, revision 2), in the emulator.
 
@@ -1155,16 +1156,16 @@ def d05_settings_set():
         pair(snap, 'SET_SET id %d in the menu' % sid, lambda r: press(r, 0x0004 if up else 0x0010), 'SET_SET',
              struct.pack('<BH', sid, t), (), STATE_SIZE)
         runs += 2
-    # sorting dialog, row being edited: rows 2..4 = warn type / sound / LED (fn_0800f5e8 item 0)
+    # sorting dialog (our three rows, own/keys.s): rows 0..2 = warn type / beep / LED, DOWN moves,
+    # LEFT / RIGHT set the value directly (no edit mode)
     for sid in (3, 4, 5):
         rig = base()
         nav_dialog(rig, 0)
-        for _ in range(sid - 1):
-            press(rig, 0x0004)                  # row 0x200011B4 + 1
-        press(rig, 0x0008)                      # edit the row
+        for _ in range(sid - 3):
+            press(rig, 0x0020)                  # row 0x200011B4 + 1
         rig.run(0.2)
         to_pass(rig)
-        check(rig.rd(V_SEL) == sid - 1 and rig.rd8(V_EDIT) == 1, 'row %d not being edited' % (sid - 1))
+        check(rig.rd(V_SEL) == sid - 3 and rig.rd8(V_EDIT) == 0, 'row %d not selected' % (sid - 3))
         snap = Snapshot(rig)
         cur = rig.rd(V_WARN[sid - 3])
         pair(snap, 'SET_SET id %d in the sorting dialog' % sid,

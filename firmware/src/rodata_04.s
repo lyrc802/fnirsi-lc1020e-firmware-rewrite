@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ rodata_04.s - read-only data 0x0805113c..0x08051757: display strings (ASCII and UTF-8), region table, packed RAM image
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 	.syntax unified
@@ -385,21 +386,37 @@ ram_image:
 	@ 0x20000024: language names (1 per row): "English"
 	.word d_080511dc, d_080511dc
 	@ 0x2000002C: settings screen title (1 per row): "SETTING"
+.ifdef OWN
+	.word own_s_settings, own_s_settings	@ redraw: our text (own/redraw.s)
+.else
 	.word d_08051124, d_08051124
+.endif
 	@ 0x20000034: calibration title (1 per row): "Cali"
 	.word d_080511ec, d_080511ec
 	@ 0x2000003C: restore title (1 per row): "Restore"
 	.word d_080511cc, d_080511cc
 	@ 0x20000044: restore warning (1 per row)
+.ifdef OWN
+	.word own_s_reset, own_s_reset	@ redraw: our text (own/redraw.s)
+.else
 	.word d_08051188, d_08051188
+.endif
 	@ 0x2000004C..0x20000053: zero
 	.word 0x00000000, 0x00000000
 	@ 0x20000054: menu labels (9 per row; words 7 and 8 zero): Sorting, Language,
 	@ Brightness, Volume, Off Time, Calibration, System
 	.word d_080511d4, d_080511ac, d_08051244, d_080511c4, d_080511b8, d_08051230
+.ifdef OWN
+	.word d_08051200, own_s_keys, own_s_sbeep	@ redraw: Keys (own/keys.s), Settle beep (view.s)
+.else
 	.word d_08051200, 0x00000000, 0x00000000
+.endif
 	.word d_080511d4, d_080511ac, d_08051244, d_080511c4, d_080511b8, d_08051230
+.ifdef OWN
+	.word d_08051200, own_s_keys, own_s_sbeep	@ redraw: Keys (own/keys.s), Settle beep (view.s)
+.else
 	.word d_08051200, 0x00000000, 0x00000000
+.endif
 	@ 0x2000009C: calibration types (12 per row): Short, 10mR, 100mR, 1R, 10R, 100R, 1K,
 	@ 10K, 100K, 1M, 10M, Open
 	.word d_08051258, d_0805117c, d_08051174, d_08051170, d_0805116c, d_08051164
@@ -417,7 +434,11 @@ ram_image:
 	@ 0x20000154: off / on (2 per row): OFF, ON
 	.word d_08051110, d_0805115c, d_08051110, d_0805115c
 	@ 0x20000164: yes / no (2 per row): YES, NO
+.ifdef OWN
+	.word d_08051184, own_s_cancel, d_08051184, own_s_cancel	@ redraw: our text (own/redraw.s)
+.else
 	.word d_08051184, d_08051160, d_08051184, d_08051160
+.endif
 	@ 0x20000174: off time texts (4 per row): NO, 5min, 15min, 30min
 	.word d_08051160, d_08051228, d_08051220, d_08051218
 	.word d_08051160, d_08051228, d_08051220, d_08051218
@@ -430,8 +451,13 @@ ram_image:
 	@ 0x200001D4..0x20000223: zero
 	.space 0x50
 	@ 0x20000224: cursor labels (4 per row): FREQ, AMP, BIAS, RANGE
+.ifdef OWN
+	.word d_08051434, own_s_level, own_s_offset, d_08051418	@ redraw: our text (own/redraw.s)
+	.word d_08051434, own_s_level, own_s_offset, d_08051418	@ redraw: our text (own/redraw.s)
+.else
 	.word d_08051434, d_08051430, d_08051440, d_08051418
 	.word d_08051434, d_08051430, d_08051440, d_08051418
+.endif
 	@ 0x20000244: AUTO, 100 Ohm, 1K Ohm, 10K Ohm, 100K Ohm
 	.word d_08051428, d_080514bc, d_080514d4, d_080514cc, d_080514c4
 	@ 0x20000258: function names (6 per row): AUTO, R, C, L, Z, TOL

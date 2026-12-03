@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ app_01.s - application functions 0x080093b8..0x0800b000 (output-bit drivers, key scan and key handlers)
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 	.syntax unified
@@ -109,7 +110,11 @@ fn_08009400:
 	bl fn_08009614
 	b.n .L0800944a
 .L08009440:
+.ifdef OWN
+	bl own_keys_key			@ redraw: the Keys help pages first (own/keys.s)
+.else
 	bl fn_08009974
+.endif
 	b.n .L0800944a
 .L08009446:
 	bl fn_080095f0
@@ -146,7 +151,11 @@ fn_08009400:
 	bl fn_08009614
 	b.n .L08009494
 .L0800948a:
+.ifdef OWN
+	bl own_keys_key			@ redraw: the Keys help pages first (own/keys.s)
+.else
 	bl fn_08009974
+.endif
 	b.n .L08009494
 .L08009490:
 	strh.w r5, [r4, #0xc14]         @ 0x20001190 = 0

@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ ui_44.s - system settings menu screen builder, its key handler and the compare result display
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 	.syntax unified
@@ -514,7 +515,11 @@ fn_0800f5e8:
 	movs	r0, #5
 	b.n	.L0800f678
 .L0800f684:
+.ifdef OWN
+	bl	own_warn_up		@ WarnType NG -> OK -> BOTH (own/cmp.s)
+.else
 	str.w	r3, [r4, #0xbf0]
+.endif
 .L0800f688:
 	b.n	.L0800f82a
 .L0800f68a:
@@ -543,7 +548,11 @@ fn_0800f5e8:
 .L0800f6b4:
 	b.n	.L0800f82a
 .L0800f6b6:
+.ifdef OWN
+	bl	own_warn_down		@ WarnType BOTH -> OK -> NG (own/cmp.s)
+.else
 	str.w	r5, [r4, #0xbf0]
+.endif
 	b.n	.L0800f82a
 .L0800f6bc:
 	str.w	r5, [r4, #0xbf4]
@@ -801,13 +810,15 @@ fn_0800f854:
 	@ S2.5: the AUTO decision with hysteresis (own/cmp.s); the rest
 	@ of the vendor block is not reached (same size, the labels the code outside uses kept)
 	bl	own_auto_class		@ 0x0800F874
-	b.n	.L0800f8ec		@ 0x0800F878
-	.rept	46			@ 0x0800F87A..0x0800F8D5: not reached
+	bl	own_range_lbl		@ 0x0800F878: the RANGE field for the class (own/rlbl.s)
+	b.n	.L0800f8ec		@ 0x0800F87C
+	.rept	44			@ 0x0800F87E..0x0800F8D5: not reached
 	nop.n
 	.endr
 .L0800f8d6:
-	b.n	.L0800f8ec		@ 0x0800F8D6: the target of the cbnz (Func not AUTO)
-	.rept	10			@ 0x0800F8D8..0x0800F8EB: not reached
+	bl	own_range_lbl		@ 0x0800F8D6: the target of the cbnz (Func not AUTO): the
+	b.n	.L0800f8ec		@ RANGE field for Func (own/rlbl.s); 0x0800F8DA
+	.rept	8			@ 0x0800F8DC..0x0800F8EB: not reached
 	nop.n
 	.endr
 .else

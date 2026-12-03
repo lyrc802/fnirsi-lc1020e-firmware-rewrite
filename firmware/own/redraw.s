@@ -1,0 +1,18 @@
+@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ redraw.s - texts and code of the "Reactance" look (our build): see ~/projects/lc1020e/notes/redraw.md.
+@ Part of the FNIRSI LC1020E firmware rewrite, our build.
+	.syntax	unified
+	.thumb
+	.section .rodata.own.redraw,"a",%progbits
+	.global	own_s_settings, own_s_level, own_s_offset, own_s_reset, own_s_cancel, own_s_keys, own_s_type
+	.global	own_s_sbeep, own_s_on, own_s_off
+own_s_settings:	.asciz	"SETTINGS"
+own_s_level:	.asciz	"LEVEL"
+own_s_offset:	.asciz	"OFFSET"
+own_s_reset:	.asciz	"Reset to factory defaults and calibration?"
+own_s_cancel:	.asciz	"CANCEL"
+own_s_keys:	.asciz	"Keys"
+own_s_type:	.asciz	"TYPE"
+own_s_sbeep:	.asciz	"Settle beep"
+own_s_on:	.asciz	"ON"
+own_s_off:	.asciz	"OFF"

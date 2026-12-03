@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ ui_43.s - user-interface code: sorting value editor, sorting tolerance marker, sorting value text formatter, and the large screen-drawing routine at 0x0800e6c8
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 	.syntax unified
@@ -315,9 +316,15 @@ fn_0800e49c:
 	movs	r1, #2
 	mov	r0, r4
 	bl	fn_08026616
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 	bl	rgb_to_565_0801d792
 	mov	r1, r0
 	mov	r0, r4
@@ -707,9 +714,15 @@ fn_0800e6c8:
 	movs	r1, #9
 	mov	r0, r4
 	bl	fn_08023170
+.ifdef OWN
+	movs	r2, #0x3a		@ redraw: Restore button card #12223A (notes/redraw.md)
+	movs	r1, #0x22
+	movs	r0, #0x12
+.else
 	movs	r2, #0
 	mov	r1, r2
 	mov	r0, r2
+.endif
 	bl	rgb_to_565_0801d792	@ black
 	mov	r1, r0
 	movs	r2, #0
@@ -723,9 +736,15 @@ fn_0800e6c8:
 	movs	r1, #1
 	mov	r0, r4
 	bl	fn_080265be
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 	bl	rgb_to_565_0801d792
 	mov	r1, r0
 	movs	r2, #0
@@ -755,9 +774,15 @@ fn_0800e6c8:
 	ldr	r1, .L0800eadc		@ 0x0802f0d8
 	ldr	r0, [r7, #0xc]
 	bl	fn_080266ac
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 	bl	rgb_to_565_0801d792
 	mov	r1, r0
 	movs	r2, #0
@@ -788,9 +813,15 @@ fn_0800e6c8:
 	movs	r1, #9
 	mov	r0, r6
 	bl	fn_08023170
+.ifdef OWN
+	movs	r2, #0x3a		@ redraw: reset dialog (notes/redraw.md): panel card #12223A
+	movs	r1, #0x22
+	movs	r0, #0x12
+.else
 	movs	r2, #0
 	mov	r1, r2
 	mov	r0, r2
+.endif
 	bl	rgb_to_565_0801d792
 	mov	r1, r0
 	movs	r2, #0
@@ -804,9 +835,15 @@ fn_0800e6c8:
 	movs	r1, #1
 	mov	r0, r6
 	bl	fn_080265be
+.ifdef OWN
+	movs	r2, #0x5a		@ redraw: reset dialog (notes/redraw.md): panel edge #21385A
+	movs	r1, #0x38
+	movs	r0, #0x21
+.else
 	movs	r2, #0xff
 	mov	r1, r2
 	mov	r0, r2
+.endif
 	bl	rgb_to_565_0801d792	@ white
 	mov	r1, r0
 	movs	r2, #0
@@ -853,39 +890,70 @@ fn_0800e6c8:
 	bl	fn_08023678
 	mov	r6, r0			@ button b2
 	movs	r2, #0x1a
+.ifdef OWN
+	movs	r1, #0x48		@ redraw: reset dialog (notes/redraw.md): 72 px buttons
+.else
 	movs	r1, #0x30
+.endif
 	mov	r0, r7
 	bl	fn_080263a8
 	movs	r2, #0x1a
+.ifdef OWN
+	movs	r1, #0x48
+.else
 	movs	r1, #0x30
+.endif
 	mov	r0, r6
 	bl	fn_080263a8
 	mvn	r4, #0xe		@ r4 = -15
 	mov	r3, r4
 	mvn	r2, #0x2c		@ x = -45
 	movs	r1, #5
+.ifdef OWN
+	mov	r0, r6		@ redraw: reset dialog (notes/redraw.md): x -45 = b2 (CANCEL; the keys only toggle sel)
+.else
 	mov	r0, r7
+.endif
 	bl	fn_08023170
 	mov	r3, r4
 	movs	r2, #0x2d
 	movs	r1, #5
+.ifdef OWN
+	mov	r0, r7		@ x +45 = b1 (YES)
+.else
 	mov	r0, r6
+.endif
 	bl	fn_08023170
+.ifdef OWN
+	movs	r2, #0x3a		@ redraw: reset dialog (notes/redraw.md): button card
+	movs	r1, #0x22
+.else
 	movs	r2, #0
 	mov	r1, r2
+.endif
 	b.n	.L0800e922
 .L0800e920:
 	b.n	.L0800ef64
 .L0800e922:
+.ifdef OWN
+	movs	r0, #0x12
+.else
 	mov	r0, r2
+.endif
 	bl	rgb_to_565_0801d792
 	mov	r1, r0
 	movs	r2, #0
 	mov	r0, r7
 	bl	fn_0802657a
+.ifdef OWN
+	movs	r2, #0x3a		@ redraw: reset dialog (notes/redraw.md): button card
+	movs	r1, #0x22
+	movs	r0, #0x12
+.else
 	movs	r2, #0
 	mov	r1, r2
 	mov	r0, r2
+.endif
 	bl	rgb_to_565_0801d792
 	mov	r1, r0
 	movs	r2, #0
@@ -916,8 +984,13 @@ fn_0800e6c8:
 	b.n	.L0800f17c
 .L0800e97e:
 	@ mode 0
+.ifdef OWN
+	bl	own_sort_show		@ redraw: our Sorting dialog (own/keys.s), three rows
+	b.w	.L0800ef64
+.else
 	ldr.w	r11, .L0800ead8		@ 0x20000194
 	ldr.w	r9, .L0800ead0		@ 0x200058f0
+.endif
 	movs	r4, #0
 	sub.w	r11, r11, #0x78		@ 0x2000011c
 	add.w	r9, r9, #0x3c		@ 0x2000592c
@@ -930,9 +1003,15 @@ fn_0800e6c8:
 	mov	r7, r9
 	cmp	r0, r4
 	bne	.L0800e9ae
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 	b.n	.L0800e9b4
 .L0800e9ae:
 	movs	r2, #0x54
@@ -964,9 +1043,15 @@ fn_0800e6c8:
 	bne	.L0800ea06
 	ldrb	r0, [r6, #0]
 	cbz	r0, .L0800ea06
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 	b.n	.L0800ea0c
 .L0800ea06:
 	movs	r2, #0xff
@@ -1104,25 +1189,43 @@ fn_0800e6c8:
 	ldr	r1, .L0800ef00
 .L0800eb44:
 	bl	fn_08021c14
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 	bl	rgb_to_565_0801d792
 	mov	r1, r0
 	movs	r2, #0
 	ldr	r0, [r4, #0]
 	bl	fn_080265dc
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 	bl	rgb_to_565_0801d792
 	mov	r1, r0
 	movs	r2, #0
 	ldr	r0, [r4, #4]
 	bl	fn_080265dc
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 	bl	rgb_to_565_0801d792
 	mov	r1, r0
 	movs	r2, #0
@@ -1274,11 +1377,22 @@ fn_0800e6c8:
 	movs	r1, #9
 	ldr	r0, [r4, #0x10]
 	bl	fn_08023170
+.ifdef OWN
+	bl	own_warn_text		@ 0x0800ECDA: r2 = NG / OK / BOTH (own/cmp.s)
+	nop
+	nop
+	nop
+	nop
+	nop
+	nop
+	nop
+.else
 	ldr	r1, .L0800ef0c		@ 0x20000144
 	ldr.w	r0, [r9, #0xbe0]	@ lang
 	add.w	r0, r1, r0, lsl #3
 	ldr.w	r1, [r9, #0xbf0]	@ word 0x2000116c
 	ldr.w	r2, [r0, r1, lsl #2]	@ word 0x20000144[lang*2 + word 0x2000116c]
+.endif
 	adr.w	r1, .L0800eae4		@ "%s"
 	add.w	r5, r9, #0xbe0		@ r5 = address of lang
 	ldr	r0, [r4, #0]
@@ -1287,24 +1401,40 @@ fn_0800e6c8:
 	ldr	r0, [r5, #0]
 	adds	r7, #0x10		@ 0x20000154
 	ldr.w	r2, [r7, r0, lsl #3]	@ word 0x20000154[lang*2]
+.ifdef OWN
+	adr.w	r1, .L0800f28c		@ redraw: no OFF / ON beside the switch (the switch has the words)
+.else
 	adr.w	r1, .L0800eae4
+.endif
 	ldr	r0, [r4, #4]
 	bl	fn_080228d0
 	ldr	r0, [r5, #0]
 	add.w	r0, r7, r0, lsl #3
 	ldr	r2, [r0, #4]		@ word 0x20000158[lang*2]
+.ifdef OWN
+	adr.w	r1, .L0800f28c		@ redraw: no OFF / ON beside the switch (the switch has the words)
+.else
 	adr.w	r1, .L0800eae4
+.endif
 	ldr	r0, [r4, #8]
 	bl	fn_080228d0
 	ldr	r0, [r5, #0]
 	ldr.w	r2, [r7, r0, lsl #3]
+.ifdef OWN
+	adr.w	r1, .L0800f28c		@ redraw: no OFF / ON beside the switch (the switch has the words)
+.else
 	adr.w	r1, .L0800eae4
+.endif
 	ldr	r0, [r4, #0xc]
 	bl	fn_080228d0
 	ldr	r0, [r5, #0]
 	add.w	r0, r7, r0, lsl #3
 	ldr	r2, [r0, #4]
+.ifdef OWN
+	adr.w	r1, .L0800f28c		@ redraw: no OFF / ON beside the switch (the switch has the words)
+.else
 	adr.w	r1, .L0800eae4
+.endif
 	sub.w	r5, r5, #0xbe0		@ r5 = 0x2000057c again
 	ldr	r0, [r4, #0x10]
 	bl	fn_080228d0
@@ -1761,9 +1891,15 @@ fn_0800e6c8:
 	pop.w	{r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, lr}	@ restores the original r2, r3
 	b.w	fn_080228d0
 .L0800f1be:
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 .L0800f1c4:
 	bl	rgb_to_565_0801d792
 	mov	r1, r0
@@ -1773,9 +1909,15 @@ fn_0800e6c8:
 	ldr.w	r0, [r5, #0xc38]
 	cmp	r0, #1
 	beq	.L0800f272
+.ifdef OWN
+	movs	r2, #0xff		@ redraw: the accent blue #5CB8FF (was the vendor yellow 0xFD, 0xD0, 0x1B)
+	movs	r1, #0xb8
+	movs	r0, #0x5c
+.else
 	movs	r2, #0x1b
 	movs	r1, #0xd0
 	movs	r0, #0xfd
+.endif
 .L0800f1e0:
 	bl	rgb_to_565_0801d792
 	mov	r1, r0
@@ -1824,13 +1966,21 @@ fn_0800e6c8:
 	ldr.w	r0, [r5, #0xbe0]
 	ldr.w	r1, [r7, r0, lsl #3]	@ word 0x20000164[lang*2]
 	mov	r0, r4
+.ifdef OWN
+	bl	own_rb_yes		@ redraw: YES's label kept for own_rb_style (own/keys.s)
+.else
 	bl	fn_0802285c
+.endif
 	ldr.w	r0, [r5, #0xbe0]
 	add.w	r0, r7, r0, lsl #3
 	ldr	r1, [r0, #4]		@ word 0x20000168[lang*2]
 	mov	r0, r6
 	pop.w	{r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, lr}	@ restores the original r2, r3
+.ifdef OWN
+	b.w	own_rb_style		@ redraw: selected button solid, the other an outline
+.else
 	b.w	fn_0802285c
+.endif
 .L0800f272:
 	movs	r2, #0xff
 	mov	r1, r2
