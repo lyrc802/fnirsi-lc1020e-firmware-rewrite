@@ -299,7 +299,7 @@ the meter beeps once when it is.
 
 <p align="center">
   <img src=".github/assets/fork/12-range-elco.png" alt="MEASURING... while the reading settles" width="260">
-  <img src=".github/assets/fork/19-settings-2.png" alt="Settings page 2: Settle beep ON" width="260">
+  <img src=".github/assets/fork/19b-settle-beep.png" alt="Settings: Settle beep selected, ON" width="260">
 </p>
 
 <details>
