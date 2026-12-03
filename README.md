@@ -343,7 +343,8 @@ MEDIUM's place.
 
 SPEED steps SLOW → AVG → FAST. AVG takes the place of zombu4's MEDIUM.
 
-- A new reading 4 times a second, each the average of **every measurement since the part went on**.
+- The display updates 4 times a second, but what it shows is a running average of **every measurement
+  since the part went on**, so it settles closer to the true value the longer the part stays on.
 - It averages the raw impedance and works out C, L, R, D, Q and θ from that, so all readings agree.
 - It starts over by itself on a new part, lifted probes, overload, any setting change, the meter's own
   range or band switches, and HOLD.
