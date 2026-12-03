@@ -70,7 +70,7 @@ through the other readings of that function:
 | L | `[L]` → `L:[Q]` → `L:[ESR]` → `L:[PHASE]` → `L:[X]` |
 | R | `[R]` → `R:[X]` |
 | Z | `[Z]` → `Z:[PHASE]` |
-| AUTO | the list of whatever it found (C without the health check) |
+| AUTO | detects whether the part is a C, L or R and switches the meter to measure it; then steps through that function's list (C without the health check) |
 
 ESR shows as Rp when the meter uses the parallel model.
 
