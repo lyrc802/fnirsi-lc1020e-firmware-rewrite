@@ -165,12 +165,14 @@ It works with electrolytic, tantalum, ceramic (X7R and C0G) and film (PP and PET
 
 `C:[HEALTH]` is two presses of <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> from `[C]`.
 
-1. **Set it up.** The window opens by itself. RANGE picks the type: **ELCO · TANTAL · X7R · C0G · PP FILM ·
-   PET FILM**. Enter the capacitance printed on the part and, for ELCO and X7R, the rated voltage; for
-   TANTAL the case size (A-E or POLYMER, or leave it unknown). For ELCO also pick the grade: **Standard**
-   (the default, for ordinary electrolytics) or **Low ESR** (parts sold as low-ESR / low-impedance,
-   such as those in switching power supplies). If you don't know, leave it on Standard. ◀ ▶ move, ▲ ▼ change, **OK starts**, long OK
-   cancels. The values stay until power-off; OK or long RANGE opens the window again.
+1. **Set it up.** The window opens by itself.
+   - **Type:** RANGE picks it: **ELCO · TANTAL · X7R · C0G · PP FILM · PET FILM**.
+   - **Capacitance:** the value printed on the part.
+   - **Rated voltage:** for ELCO and X7R.
+   - **Case size:** for TANTAL: A-E or POLYMER, or leave it unknown.
+   - **Grade:** for ELCO: **Standard** (the default, for ordinary electrolytics) or **Low ESR** (parts
+     sold as low-ESR / low-impedance, such as those in switching power supplies). If you don't know,
+     leave it on Standard.
 2. **Measure.** Clip the part on. The meter runs the steps for that type and waits for each reading to
    settle, showing the limits it will judge by:
 
