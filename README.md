@@ -234,12 +234,12 @@ circuits. The check runs up to 1 µF, where WIMA publishes a 10 kHz limit.
 
 **What the verdicts mean:**
 
-- $\color{green}{\textsf{GOOD}}$: within the limit for this type of part.
-- $\color{orange}{\textsf{CHECK}}$: doesn't mean the part is bad. It is above the typical limit but within twice it, and many good
+- $\color{#4ADE80}{\mathbf{GOOD}}$: within the limit for this type of part.
+- $\color{#F5B544}{\mathbf{CHECK}}$: doesn't mean the part is bad. It is above the typical limit but within twice it, and many good
   parts sit there, depending on the series. Try to find the datasheet for your exact part and compare its
   own maximum with the value on the result page. If the part matters, for example in a power supply,
   replace it when in doubt.
-- $\color{red}{\textsf{BAD}}$: more than twice the limit. The part is very likely worn or damaged, though its own datasheet still
+- $\color{#FF6B6B}{\mathbf{BAD}}$: more than twice the limit. The part is very likely worn or damaged, though its own datasheet still
   has the final word.
 
 All checks run at a low test voltage (0.3-0.6 V) and room temperature. A fault that only appears near the
@@ -250,11 +250,11 @@ rated voltage or when hot can pass. A GOOD result means nothing wrong was found,
 <details>
 <summary>How it judges, and where the limits come from</summary>
 
-- **Value:** how far C is from what you entered. $\color{green}{\textsf{GOOD}}$ within the usual tolerance class: ±20 % (M) for
-  electrolytics, tantalum and X7R, ±10 % (K) for films, ±5 % (J) for C0G. $\color{red}{\textsf{BAD}}$ more than 30 % / 20 % / 10 %
-  low (aging capacitors lose capacitance; this margin is my own choice). $\color{orange}{\textsf{CHECK}}$ in between, or too high.
-- **ESR, loss (D), leakage, HF loss:** the measured value as a percentage of the limit: up to 100 % $\color{green}{\textsf{GOOD}}$,
-  up to 200 % $\color{orange}{\textsf{CHECK}}$, beyond that $\color{red}{\textsf{BAD}}$ (my own choice).
+- **Value:** how far C is from what you entered. $\color{#4ADE80}{\mathbf{GOOD}}$ within the usual tolerance class: ±20 % (M) for
+  electrolytics, tantalum and X7R, ±10 % (K) for films, ±5 % (J) for C0G. $\color{#FF6B6B}{\mathbf{BAD}}$ more than 30 % / 20 % / 10 %
+  low (aging capacitors lose capacitance; this margin is my own choice). $\color{#F5B544}{\mathbf{CHECK}}$ in between, or too high.
+- **ESR, loss (D), leakage, HF loss:** the measured value as a percentage of the limit: up to 100 % $\color{#4ADE80}{\mathbf{GOOD}}$,
+  up to 200 % $\color{#F5B544}{\mathbf{CHECK}}$, beyond that $\color{#FF6B6B}{\mathbf{BAD}}$ (my own choice).
 - The overall verdict is the worst of the checks.
 
 The limits come from **manufacturers' published datasheet maximums** (and, for ordinary electrolytics, a
