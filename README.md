@@ -349,9 +349,7 @@ SPEED steps SLOW → AVG → FAST. AVG takes the place of zombu4's MEDIUM.
 - It starts over by itself on a new part, lifted probes, overload, any setting change, the meter's own
   range or band switches, and HOLD.
 - It skips the first quarter second after contact, and a brief wobble of the clips on the same part
-  doesn't restart it. An electrolytic at 100 kHz, whose tiny reactance flips sign with noise, keeps
-  averaging.
-- Restore defaults now gives AVG. Calibration always runs at SLOW.
+  doesn't restart it.
 
 </details>
 
