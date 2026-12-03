@@ -256,7 +256,7 @@ own_fmt_th:
 @   value as its own_fmt_* would, names the quantity and the row, and goes to dfmt_hys with the
 @   wrapper to call: row 0 (main) own_dfmt_rz (R / |Z| by r3), own_dfmt_c, own_dfmt_l; row 1
 @   (secondary) own_dfmt_rs, own_dfmt_x, own_dfmt_dqs (D / Q by r3), own_dfmt_th.
-@ dfmt_hys - the display hysteresis: s0 = value, r0..r2 the vendor interface, r3 = the own_fmt_*
+@ dfmt_hys - the display hysteresis (not at speed AVG: every value shows): s0 = value, r0..r2 the vendor interface, r3 = the own_fmt_*
 @   to call, r12 = quantity id 1..8 + 0x100 for row 1. When the row showed the same quantity last,
 @   its text had digits (N > 0), the new value is finite with the same sign, and |new - shown| <
 @   1.5 |shown| / N (1.5 counts of the last digit shown: |shown| / N is the value of one count in
@@ -358,6 +358,10 @@ dfmt_hys:
 	addne	r8, r8, #MF_HYS1 - MF_HYS0
 	and	r12, r12, #0xFF		@ r12 = quantity id
 	vmov.f32	s16, s0		@ s16 = the value to format
+	ldr	r0, =V_SPEED
+	ldr	r0, [r0]
+	cmp	r0, #SPEED_AVG
+	beq	.Ldh_fmt		@ AVG: no hold, the running average shows as it settles (owner 2026-12-03)
 	ldr	r0, [r8, #HYS_ID]
 	cmp	r0, r12
 	bne	.Ldh_fmt		@ another quantity (or none) shown last

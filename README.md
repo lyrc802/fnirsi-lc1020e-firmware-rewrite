@@ -403,8 +403,9 @@ Hold **FREQ** to type in any test frequency from 20 Hz to 200 kHz.
 - 4 digits (9,999 counts). Capacitance stays in µF up to 9999 µF; values below 1 Ω show in mΩ.
 - `----` when nothing is connected (no part, no reading, or out of range) and, in C, `SHORT` for shorted
   probes, instead of `0L`.
-- At every speed (SLOW, AVG and FAST), the shown value only changes once the reading moves by 1.5 counts of
-  the last digit (at once for a new part), so the last digit doesn't flicker.
+- At SLOW and FAST, the shown value only changes once the reading moves by 1.5 counts of the last digit
+  (at once for a new part), so the last digit doesn't flicker. At AVG every new value shows, since the
+  running average settles on its own.
 - **Orange digits** mean the reading is outside the manual's accuracy table for that range and frequency.
 
 ## New look and key help
@@ -450,7 +451,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
-- **1.02** (2026-12-03): Health check, TANTAL: loss limits raised a little (0.10 up to 68 µF, 0.15 up to 220 µF), so no tantalum within its datasheet is called BAD.
+- **1.02** (2026-12-03): Health check, TANTAL: loss limits raised a little (0.10 up to 68 µF, 0.15 up to 220 µF), so no tantalum within its datasheet is called BAD. AVG: the display no longer holds the last digit, so the running average settles on its own.
 - **1.01** (2026-12-03): Health check, ELCO: choose Standard or Low ESR. Standard (the default) judges ESR against typical values for ordinary electrolytics (Peak Atlas table), so a good ordinary part is no longer called BAD.
 - **1.00** (2026-12-03): first release.
 

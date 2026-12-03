@@ -5,7 +5,8 @@
 The two display rows call own_dfmt_*; a row keeps its text while the same quantity moves by less
 than 1.5 counts of the last digit shown (count = |shown| / N, N = the text's digits as one
 integer), and shows the new value at 1.5 counts or more, after a quantity or sign change, after
-OL or a text of 0, and for Inf / NaN. The host path (own_fmt_*) is never held. The expected texts
+OL or a text of 0, and for Inf / NaN. The host path (own_fmt_*) is never held. At speed AVG nothing
+is held: the running average shows as it settles. The expected texts
 come from the plain own_fmt_* of the same image (test_own_func.py checks those against the
 vendor formats), so this file checks only the hold rule.
 
@@ -19,6 +20,7 @@ from test_own_func import (base_rig, fcall, cstr, check, TXT, UNIT, IDX, OWN_FUN
                            V_Z, V_R, V_D, V_Q, V_MAIN_ROW, wf)
 
 MF_HYS0, MF_HYS1 = 0xA4, 0xB0
+V_SPEED = 0x20001150               # 0 SLOW, 1 AVG, 2 FAST
 CASES = []
 
 
@@ -27,8 +29,9 @@ def case(fn):
     return fn
 
 
-def reset(rig, freq=1000):
+def reset(rig, freq=1000, speed=2):
     rig.wr(OWN_FUNC + MF_HYS0, bytes(24))
+    rig.wr(V_SPEED, speed.to_bytes(4, 'little'))   # the hold runs at SLOW / FAST
     rig.wr(V_FREQ, freq)
     rig.wr(V_SERPAR, 0)
     rig.wr(V_MAIN_ROW, 1)            # main row R: D / Q need no C / L zero rule
@@ -137,6 +140,24 @@ def h04_rows_apart_and_shared_calls():
     th = show(rig, 'own_dfmt_th', -45.67)
     ct = count(th, -45.67)
     check(show(rig, 'own_dfmt_th', -45.67 - ct) == th, 'theta held (negative)')
+    return True
+
+
+@case
+def h05_avg_no_hold():
+    """speed AVG: every value shows, even 0.5 count away (the running average converges on its own);
+    SLOW holds as FAST does"""
+    rig = base_rig()
+    reset(rig, speed=1)
+    v = 47.123
+    t0 = show(rig, 'own_dfmt_c', v)
+    c = count(t0, v)
+    for k in (0.5, -0.4, 1.0):
+        t = show(rig, 'own_dfmt_c', v + k * c)
+        check(t == show(rig, 'own_fmt_c', v + k * c), 'AVG %+.1f counts: %r, expected the new value' % (k, t))
+    reset(rig, speed=0)
+    t0 = show(rig, 'own_dfmt_c', v)
+    check(show(rig, 'own_dfmt_c', v + 0.5 * c) == t0, 'SLOW 0.5 count: not held')
     return True
 
 
