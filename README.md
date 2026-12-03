@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.02.** It shows on the splash screen and in Settings → System.
+**Current version: 1.02.**
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
