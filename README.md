@@ -404,7 +404,12 @@ Long-press **FREQ** to set a custom frequency from 20 Hz to 200 kHz.
 
 ## Display
 
-- 4 digits (9,999 counts). Capacitance stays in µF up to 9999 µF; values below 1 Ω show in mΩ.
+- **Fewer digits than the factory firmware, on purpose.** The factory firmware shows up to 19,999 counts
+  (4½ digits) and up to 4 decimals. This one shows 4 digits (9,999 counts) for R, C, L, |Z| and X,
+  3 decimals for D, 1 decimal for Q below 100 (none above) and 0.1° for θ. The meter's accuracy (see the
+  accuracy table in its manual) doesn't reach that fifth digit: on the factory screen it was mostly noise
+  that kept changing. The readings sent over USB keep the full 19,999 counts.
+- Capacitance stays in µF up to 9999 µF; values below 1 Ω show in mΩ.
 - `----` when nothing is connected (no part, no reading, or out of range) and, in C, `SHORT` for shorted
   probes, instead of `0L`.
 - At SLOW and FAST, the shown value only changes once the reading moves by 1.5 counts of the last digit
