@@ -17,7 +17,7 @@ Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNI
 
 > [!IMPORTANT]
 > **Made with Claude, and lightly tested.** I'm not a programmer: these changes were written with
-> [Claude](https://claude.com/claude-code), Anthropic's AI assistant, and tested on one meter, mine. They
+> [Claude Code](https://claude.com/claude-code) and tested on one meter, mine. They
 > pass the build checks and many of the automated tests, but they could use more testing. Use at your own
 > risk, and keep the backup the install steps make.
 
