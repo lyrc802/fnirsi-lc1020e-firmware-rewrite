@@ -119,12 +119,12 @@ own_logo:
 	.section .rodata.own.logo,"a",%progbits
 	.p2align 2
 @ lines: x, top (halfwords), text, shade table; x = (320 - width) / 2, the widths by F1's
-@ advances (the test's f1_draw): 142, 260, 236. The version is in the footer text (and
+@ advances (the test's f1_draw): 142, 264, 236. The version is in the footer text (and
 @ rodata_03.s "Version:").
 lg_lines:
 	.hword	89, 140
 	.word	lg_t0, lg_muted
-	.hword	30, 196
+	.hword	28, 196
 	.word	lg_t1, lg_white
 	.hword	42, 216
 	.word	lg_t2, lg_muted
@@ -136,7 +136,7 @@ lg_white:
 lg_muted:
 	.hword	0x08A4, 0x3A4B, 0x6BF2, 0x9D99
 lg_t0:	.asciz	"FOR THE LC1020E"
-lg_t1:	.asciz	"v1.02.1 - by lyrc802 using Claude"
+lg_t1:	.asciz	"v1.02.2 - by lyrc802 using Claude"
 lg_t2:	.asciz	"based on the zombu4 rewrite"
 	.p2align 2
 	.global	own_splash

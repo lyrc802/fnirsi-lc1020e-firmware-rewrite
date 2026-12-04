@@ -613,7 +613,7 @@ d_080510d0:
 .ifdef OWN
 @ lyrc802's version (also on the splash footer: own/logo.s lg_t1); 14 characters + NUL + one
 @ zero byte take V1.1's 13 bytes and its 3 bytes of padding
-	.asciz "Version:1.02.1"
+	.asciz "Version:1.02.2"
 	.byte 0x00
 .else
 	.asciz "Version:V1.1"

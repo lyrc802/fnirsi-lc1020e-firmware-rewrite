@@ -3415,7 +3415,10 @@ meas_bias_wait:
 @     no-reading set, +400 an open "not resolved" by cal.s), t11 not finite, or |Zo| below 1e3 or
 @     Zo = Zs; else Yo = 1 / (Zo - Zs) and Zdut = (Zm - Zs) / (1 - (Zm - Zs) Yo) (meas_cz);
 @   - (K): b'_k = |comp((b_k + |t0|) e^(j theta_k))| for the references k = 1..10 (assumption A1:
-@     b_k was stored as |Zm_k| - |t0|). One not finite, a guard at one, or b'_k not
+@     b_k was stored as |Zm_k| - |t0|). The references belong to the meter, not to the leads:
+@     with the pointy probes in use (V_PROBES 1) comp and |t0| here are the Kelvin set's (co_kel;
+@     with the probes' 29 pF open the 1 and 10 Mohm references came out not increasing, so every
+@     reading at 10 kHz 0.6 V and 100 kHz fell back to the magnitude chain, v1.02.2). One not finite, a guard at one, or b'_k not
 @     strictly increasing: r0 = 0 (the stage-1 chain for this reading); skipped where the OCAL
 @     gain was applied (ocal_gain_on): |Z|c = |Zdut| then;
 @   - Zdut = comp(Zbar): the guard |1 - (Zm - Zs) Yo| < 1e-6, or Zdut not finite: r0 = 2 (the
@@ -3430,71 +3433,15 @@ meas_bias_wait:
 meas_comp:
 	push	{r6, r8, r9, r10, r11, lr}
 	sub	sp, #48			@ b'_k at sp + 4 k, k = 1..10 (the layout meas_interp reads)
-	vldr	s0, [r7]		@ t0
-	bl	meas_fin
+	bl	co_act			@ the set in use: s23..s27, r8
 	cmp	r0, #0
-	beq	.Lco_none
-	vldr	s0, [r7]
-	vabs.f32	s23, s0		@ s23 = |t0|
-	vldr	s0, [r7, #PH_OFF]	@ theta0
-	bl	meas_angok
-	cmp	r0, #0
-	beq	.Lco_none
-	vldr	s0, [r7, #PH_OFF]
-	bl	meas_cis		@ s0 = cos theta0, s1 = sin theta0
-	vmul.f32	s24, s23, s0	@ s24 = Re Zs
-	vmul.f32	s25, s23, s1	@ s25 = Im Zs
-	movs	r8, #0			@ r8 = 1: the open is usable
-	ldr	r0, [r7, #0x2C]		@ t11 bits
-	ldr	r1, [r7, #PH_OFF + 0x2C]	@ theta11 bits
-	ldr	r2, =F_OPENDEF
-	cmp	r0, r2
-	bne	.Lco_o1
-	cmp	r1, #0
-	beq	.Lco_refs		@ the default open, 1e12 at 0 degrees
-.Lco_o1:
-	ldr	r2, =F_1E10
-	cmp	r0, r2
-	beq	.Lco_refs		@ the no-reading value
-	vmov	s0, r0
-	bl	meas_fin
-	cmp	r0, #0
-	beq	.Lco_refs
-	vldr	s0, [r7, #PH_OFF + 0x2C]
-	bl	meas_angok
-	cmp	r0, #0
-	beq	.Lco_refs		@ -400, +400 ("not resolved") or not finite
-	vldr	s0, [r7, #0x2C]
-	vadd.f32	s28, s0, s23	@ s28 = |Zo| = t11 + |t0|
-	ldr	r0, =meas_ck
-	vldr	s1, [r0, #CK_ZOMIN]
-	vcmpe.f32	s28, s1
-	vmrs	APSR_nzcv, fpscr
-	blt	.Lco_refs		@ below 1 kohm (or not ordered)
-	vldr	s0, [r7, #PH_OFF + 0x2C]
-	bl	meas_cis
-	vmul.f32	s2, s28, s0
-	vsub.f32	s2, s2, s24	@ Re (Zo - Zs)
-	vmul.f32	s3, s28, s1
-	vsub.f32	s3, s3, s25	@ Im (Zo - Zs)
-	vmul.f32	s4, s2, s2
-	vmla.f32	s4, s3, s3	@ |Zo - Zs|^2
-	vmov	r0, s4
-	ldr	r1, =EXP_MASK
-	and	r0, r0, r1
-	cmp	r0, r1
-	beq	.Lco_refs		@ not finite
-	vcmp.f32	s4, #0
-	vmrs	APSR_nzcv, fpscr
-	beq	.Lco_refs		@ Zo = Zs
-	vdiv.f32	s26, s2, s4	@ s26 = Re Yo
-	vdiv.f32	s27, s3, s4
-	vneg.f32	s27, s27	@ s27 = Im Yo
-	movs	r8, #1
+	beq	.Lco_none		@ its short unusable
 .Lco_refs:
 	bl	ocal_gain_on		@ the gain applied: no S4.2 (K) references
 	cmp	r0, #0
 	bne	.Lco_zdut
+	bl	co_kel			@ pointy probes: the references by the Kelvin set (owner
+	mov	r11, r0			@   2026-12-03, v1.02.2); r11 = 1: the set in use again after
 	movs	r9, #1			@ r9 = k
 .Lco_ref:
 	add	r10, r7, r9, lsl #2	@ r10 = &b_k
@@ -3534,6 +3481,9 @@ meas_comp:
 	adds	r9, r9, #1
 	cmp	r9, #10
 	bls	.Lco_ref
+	cmp	r11, #0
+	beq	.Lco_zdut
+	bl	co_act			@ the pointy set again for the reading (its short was usable)
 .Lco_zdut:
 	vmov.f32	s0, s16
 	vmov.f32	s1, s17
@@ -3584,6 +3534,131 @@ meas_comp:
 .Lco_ret:
 	add	sp, #48
 	pop	{r6, r8, r9, r10, r11, pc}
+
+@ ----------------------------------------------------------------------------
+@ co_load - for meas_comp: one set's short and open, r0 = &t0, r1 = &theta0, r2 = &t11, r3 =
+@   &theta11 (the user table: theta at + PH_OFF, t11 at + 0x2C; the stored other set: EXT_SET
+@   order t0, t11, theta0, theta11). The short unusable (|t0| or theta0 not finite, or |theta0| >
+@   180): r0 = 0. Else r0 = 1, s23 = |t0|, s24 / s25 = Re / Im Zs, r8 = 1 with s26 / s27 = Yo
+@   when the open is usable (the rules in meas_comp's header), else r8 = 0. Changes r0..r3, r8,
+@   r12, s0..s15, s23..s28.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	co_load, %function
+co_load:
+	push	{r3, r4, r5, r6, r11, lr}
+	mov	r4, r0
+	mov	r5, r1
+	mov	r6, r2
+	mov	r11, r3
+	vldr	s0, [r4]		@ t0
+	bl	meas_fin
+	cmp	r0, #0
+	beq	.Lcl_no
+	vldr	s0, [r4]
+	vabs.f32	s23, s0		@ s23 = |t0|
+	vldr	s0, [r5]	@ theta0
+	bl	meas_angok
+	cmp	r0, #0
+	beq	.Lcl_no
+	vldr	s0, [r5]
+	bl	meas_cis		@ s0 = cos theta0, s1 = sin theta0
+	vmul.f32	s24, s23, s0	@ s24 = Re Zs
+	vmul.f32	s25, s23, s1	@ s25 = Im Zs
+	movs	r8, #0			@ r8 = 1: the open is usable
+	ldr	r0, [r6]		@ t11 bits
+	ldr	r1, [r11]	@ theta11 bits
+	ldr	r2, =F_OPENDEF
+	cmp	r0, r2
+	bne	.Lcl_o1
+	cmp	r1, #0
+	beq	.Lcl_yes		@ the default open, 1e12 at 0 degrees
+.Lcl_o1:
+	ldr	r2, =F_1E10
+	cmp	r0, r2
+	beq	.Lcl_yes		@ the no-reading value
+	vmov	s0, r0
+	bl	meas_fin
+	cmp	r0, #0
+	beq	.Lcl_yes
+	vldr	s0, [r11]
+	bl	meas_angok
+	cmp	r0, #0
+	beq	.Lcl_yes		@ -400, +400 ("not resolved") or not finite
+	vldr	s0, [r6]
+	vadd.f32	s28, s0, s23	@ s28 = |Zo| = t11 + |t0|
+	ldr	r0, =meas_ck
+	vldr	s1, [r0, #CK_ZOMIN]
+	vcmpe.f32	s28, s1
+	vmrs	APSR_nzcv, fpscr
+	blt	.Lcl_yes		@ below 1 kohm (or not ordered)
+	vldr	s0, [r11]
+	bl	meas_cis
+	vmul.f32	s2, s28, s0
+	vsub.f32	s2, s2, s24	@ Re (Zo - Zs)
+	vmul.f32	s3, s28, s1
+	vsub.f32	s3, s3, s25	@ Im (Zo - Zs)
+	vmul.f32	s4, s2, s2
+	vmla.f32	s4, s3, s3	@ |Zo - Zs|^2
+	vmov	r0, s4
+	ldr	r1, =EXP_MASK
+	and	r0, r0, r1
+	cmp	r0, r1
+	beq	.Lcl_yes		@ not finite
+	vcmp.f32	s4, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	.Lcl_yes		@ Zo = Zs
+	vdiv.f32	s26, s2, s4	@ s26 = Re Yo
+	vdiv.f32	s27, s3, s4
+	vneg.f32	s27, s27	@ s27 = Im Yo
+	movs	r8, #1
+.Lcl_yes:
+	movs	r0, #1
+	pop	{r3, r4, r5, r6, r11, pc}
+.Lcl_no:
+	movs	r0, #0
+	pop	{r3, r4, r5, r6, r11, pc}
+
+@ co_act - co_load of the set in use: r7's entry of the user table.
+	.thumb_func
+	.type	co_act, %function
+co_act:
+	mov	r0, r7
+	add	r1, r7, #PH_OFF
+	add	r2, r7, #0x2C
+	add	r3, r7, #PH_OFF + 0x2C
+	b	co_load
+
+@ co_kel - Pointy probes in use (V_PROBES 1): co_load of the Kelvin set of r7's point, kept in
+@   OWN_PRB (EXT_SET + 16 p; p = (r7 - V_CAL_COPY) / 0x30). r0 = 1 loaded; else r0 = 0 and the
+@   set in use loaded again (Kelvin in use, r7 outside the table, or its short unusable).
+	.thumb_func
+	.type	co_kel, %function
+co_kel:
+	push	{r4, lr}
+	ldr	r0, =V_PROBES
+	ldr	r0, [r0]
+	cmp	r0, #1
+	bne	.Lck_no
+	ldr	r0, =V_CAL_COPY
+	subs	r0, r7, r0
+	cmp	r0, #14 * 0x30
+	bhi	.Lck_no			@ (also below the table: unsigned)
+	movs	r1, #3
+	udiv	r0, r0, r1		@ 16 p
+	ldr	r4, =OWN_PRB + EXT_SET
+	add	r0, r0, r4		@ &t0; t11, theta0, theta11 follow
+	add	r1, r0, #8
+	add	r2, r0, #4
+	add	r3, r0, #12
+	bl	co_load
+	cbz	r0, .Lck_act
+	pop	{r4, pc}
+.Lck_act:
+	bl	co_act
+.Lck_no:
+	movs	r0, #0
+	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
 @ meas_cz - comp(Zm) of S4.1 for s0 / s1 = Re / Im Zm, with s24 / s25 = Zs, s26 / s27 = Yo and

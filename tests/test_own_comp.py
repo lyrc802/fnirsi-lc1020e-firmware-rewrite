@@ -471,6 +471,66 @@ def m49_sixty_hertz_takes_the_100_hz_entry():
     return True
 
 
+# ---------------------------------------------------------------- m50 pointy probes
+
+@case
+def m50_pointy_probes_references_by_the_kelvin_set():
+    """m50 (v1.02.2): the pointy set in use (V_PROBES 1): short 0.31 ohm at 13 degrees, open 60 kohm at -70
+    degrees (the probes' ~29 pF at 100 kHz-like size), the Kelvin set (the fixture's Zs / Zo, the set the
+    references were stored through) in OWN_PRB. With the pointy set the rebuilt references are not increasing
+    (checked here: the old code fell back to the magnitude chain); meas_comp now rebuilds them with the Kelvin
+    set and compensates the window with the pointy set: every publish equals that value (bounds of the module
+    docstring), and the DUT 100 + j50 ohm (the rig gives no readings for 10 + j50 ohm or less) seen through the pointy leads is recovered within 1e-3 / 0.2 degree."""
+    OWN_PRB = 0x20018000 + 0x4B20
+    EXT_SET = 0x08
+    zsp = cmath.rect(0.31, math.radians(13.0))
+    zop = cmath.rect(6e4, math.radians(-70.0))
+    zd = complex(100.0, 50.0)
+    blk = bytearray(fixture_block(t11=abs(zop) - abs(zsp), th11=deg(zop)))
+    for fi in range(5):
+        for li in range(3):
+            off = 0x5A4 + 0x90 * fi + 0x30 * li
+            struct.pack_into('<f', blk, off, abs(zsp))
+            struct.pack_into('<f', blk, off + 0x2D0, deg(zsp))
+    struct.pack_into('<I', blk, 0xC00, 1)                     # V_PROBES: Pointy
+    blk = bytes(blk)
+    z, th = struct.unpack_from('<12f', blk, 0x5A4), struct.unpack_from('<12f', blk, 0x5A4 + 0x2D0)
+    kel = (abs(ZS), abs(ZO) - abs(ZS), deg(ZS), deg(ZO))      # EXT_SET order t0, t11, theta0, theta11
+
+    def comp_with(t0, th0, t11, th11):
+        t0, th0, t11, th11 = f32(t0), f32(th0), f32(t11), f32(th11)
+        zs = t0 * cis(th0)
+        zo = (t11 + t0) * cis(th11)
+        yo = 1 / (zo - zs) if abs(zo) >= 1e3 else None
+        return lambda zm: (zm - zs) if yo is None else (zm - zs) / (1 - (zm - zs) * yo), t0
+
+    cp, t0p = comp_with(z[0], th[0], z[11], th[11])
+    ck, t0k = comp_with(kel[0], kel[2], kel[1], kel[3])
+    bpp = [abs(cp((f32(z[k]) + t0p) * cis(f32(th[k])))) for k in range(1, 11)]
+    check(any(bpp[i + 1] <= bpp[i] for i in range(9)), 'm50: the pointy set gives increasing references %r' % bpp)
+    bpk = [abs(ck((f32(z[k]) + t0k) * cis(f32(th[k])))) for k in range(1, 11)]
+    yop = 1 / (zop - zsp)
+    rig = own_rig(DutSource(z=lambda f: zsp + zd / (1 + zd * yop)), block=blk)
+    check(rig.rd(0x2000117C) == 1, 'm50: V_PROBES %d' % rig.rd(0x2000117C))
+    for p_ in range(15):
+        for i, v in enumerate(kel):
+            rig.wr(OWN_PRB + EXT_SET + 16 * p_ + 4 * i, f2u(v))
+    rig.run(5.0)
+    pubs = rig.probe.normal(1.0)
+    check(len(pubs) >= 3, 'm50: %d publishes' % len(pubs))
+    for p in pubs:
+        zdut = cp(zbar_of(p))
+        zc, tc = interp64([0.0] + bpk + [0.0], abs(zdut)), deg(zdut)
+        gz, gt = u32f(p['Z']), u32f(p['TH'])
+        check(abs(gz - zc) <= 1e-4 * abs(zc) and abs(gt - tc) <= 0.01,
+              'm50: |Z| %.7g theta %.5f, expected %.7g / %.5f' % (gz, gt, zc, tc))
+    gz, gt = u32f(pubs[-1]['Z']), u32f(pubs[-1]['TH'])
+    check(abs(gz - abs(zd)) <= 1e-3 * abs(zd) and abs(gt - deg(zd)) <= 0.2,
+          'm50: recovered %.6g at %.4f, the part %.6g at %.4f' % (gz, gt, abs(zd), deg(zd)))
+    NOTES.append('m50: |Z| %.6g theta %.4f for %.6g at %.4f' % (gz, gt, abs(zd), deg(zd)))
+    return True
+
+
 def main():
     sel = sys.argv[1:]
     bad = run = 0

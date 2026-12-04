@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.02.1.**
+**Current version: 1.02.2.**
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -504,6 +504,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
+- **1.02.2** (2026-12-03): Pointy probes: the reading is now corrected with the probes' calibration as a full vector. Before, the meter's factory references were adjusted with the probes' open calibration, which broke them at 10 kHz and 100 kHz, and the meter fell back to subtracting only the size of the short: small inductors read too low, or 0.0 at 10 kHz. The references now always use the Kelvin calibration.
 - **1.02.1** (2026-12-03): Calibration: separate calibrations for Kelvin clips and pointy probes (Cal. Kelvin clips / Cal. probes; Settings → Probes asks before switching) on a new full calibration screen; Full or Quick (▲ / ▼); each point averages until it is steady (at most 180 readings in Full, 7 in Quick) instead of taking 3 (short) or 7 (open), on a fixed range; the open calibration no longer fails with probe leads (lead capacitance up to 200 pF is used). The splash screen's small text lines use the menu font. Settings: Probes and the two calibrations first, Sorting moves to page 2; HOLD in the checker opens and closes the Sorting screen. From now on versions go 1.02.1, 1.02.2, ...
 - **1.02** (2026-12-03): Health check, TANTAL: loss limits raised a little (0.10 up to 68 µF, 0.15 up to 220 µF), so no tantalum within its datasheet is called BAD. AVG: the display no longer holds the last digit, so the running average settles on its own.
 - **1.01** (2026-12-03): Health check, ELCO: choose Standard or Low ESR. Standard (the default) judges ESR against typical values for ordinary electrolytics (Peak Atlas table), so a good ordinary part is no longer called BAD.
