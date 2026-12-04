@@ -184,6 +184,9 @@ pwr_step:
 	str	r0, [r4, #PW_IDLE_T]
 @ once a second
 .Lps_second:
+	ldr	r0, [r4, #PW_IDLE_T]
+	bl	since
+	bl	own_saver		@ the screen saver (keys.s), r0 = idle ms
 	ldr	r0, [r4, #PW_SEC_T]
 	bl	since
 	movw	r1, #SEC_MS
@@ -494,6 +497,7 @@ batt_level:
 	.section .rodata.own.power,"a",%progbits
 	.p2align 2
 @ Off Time limits in ms for the settings 1, 2, 3 (texts "5min / 15min / 30min", T_OFFTIME)
+	.global	pwr_off_ms
 pwr_off_ms:
 	.word	5 * 60000, 15 * 60000, 30 * 60000
 @ battery icon pictures of the levels 0..4, as 0x0800C724 picks them (app_02.s, descriptors in

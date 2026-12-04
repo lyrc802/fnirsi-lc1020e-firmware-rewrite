@@ -3181,8 +3181,8 @@ vw_busy:
 	str	r0, [r4, #VW_BST]
 	ldr	r0, =V_SBEEP		@ Settle beep ON (owner 2026-12-02): one short beep now (not
 	ldr	r0, [r0]		@ on a health item: its verdict beeps)
-	cmp	r0, #1
-	bne	.Lby_show
+	tst	r0, #1
+	beq	.Lby_show
 	cbz	r5, .Lby_sb
 	ldr	r0, [r5, #IT_FLAGS]
 	tst	r0, #F_HEALTH

@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.02.2.**
+**Current version: 1.02.3.**
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -35,6 +35,7 @@ Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNI
 - **[Checker](#checker):** sort parts against a value and tolerance you set on the screen.
 - **[AVG mode](#avg-mode):** a steady value from a continuous average of the readings.
 - **[MEASURING and settle beep](#measuring-and-settle-beep):** see, or hear, when a reading is ready.
+- **[Screen saver](#screen-saver):** a dark screen after 1, 5 or 10 minutes without a key press.
 - **[Custom frequency](#custom-frequency):** measure at any frequency from 20 Hz to 200 kHz.
 - **[Display](#display):** `----` and `SHORT` instead of `0L`, and a few smaller changes.
 - **[Calibration](#calibration):** separate calibrations for Kelvin clips and pointy probes; Full or Quick; each point averages until it is steady.
@@ -377,6 +378,27 @@ verdict beeps instead.
 
 </details>
 
+## Screen saver
+
+Settings → page 2 → **Screen saver**: OFF, 1min, 5min or 10min. When no key has been pressed for that long, the
+screen goes black and "Reactance" moves to a new place every few seconds. Press any key to get the screen back;
+that press does nothing else.
+
+<p align="center">
+  <img src=".github/assets/fork/23-screen-saver.png" alt="Screen saver: Reactance on a black screen (drawn from the meter font; a USB screenshot wakes it)" width="260">
+  <img src=".github/assets/fork/19-settings-2.png" alt="Settings page 2: Screen saver 1min" width="260">
+</p>
+
+<details>
+<summary>More detail</summary>
+
+Only times shorter than **Off Time** are offered: with Off Time 5min the choices are OFF and 1min; with 15min,
+30min or NO, all of them. If Off Time is later set shorter than the screen saver time, the screen saver shows OFF.
+◀ steps back, OK and ▶ step forward. Measuring goes on under the screen saver, and a computer talking to the
+meter over USB keeps it away, as it keeps the meter from turning off. The setting is saved like the other settings.
+
+</details>
+
 ## Custom frequency
 
 Long-press **FREQ** to set a custom frequency from 20 Hz to 200 kHz.
@@ -494,13 +516,14 @@ does.
 | **⏻** | - | power off |
 
 Settings page 1: **Probes** (Kelvin / Pointy: [which calibration is used](#calibration)), **Cal. Kelvin
-clips**, **Cal. probes**, Brightness, Volume. Page 2: Off Time, Sorting, **Settle beep**, **Keys**, System.
+clips**, **Cal. probes**, Brightness, Volume. Page 2: Off Time, Sorting, **Settle beep**, **[Screen saver](#screen-saver)**, **Keys**. Page 3: System.
 Settings opens on Probes. ▶ opens an item like OK. Restore defaults asks before it resets (CANCEL / YES). Measurement settings
 are saved at a normal power-off, as before; the custom frequency isn't saved.
 
 <p align="center">
   <img src=".github/assets/fork/18-settings-1.png" alt="Settings page 1" width="260">
   <img src=".github/assets/fork/19-settings-2.png" alt="Settings page 2" width="260">
+  <img src=".github/assets/fork/19c-settings-3.png" alt="Settings page 3: System" width="260">
 </p>
 
 The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tools that drew the screens are in `tools/redraw/`.
@@ -509,6 +532,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
+- **1.02.3** (2026-12-03): Screen saver (Settings page 2: OFF, 1min, 5min or 10min, only times shorter than Off Time): a black screen with "Reactance" moving around; any key brings the screen back (that key does nothing else). System moved to a page 3 of its own.
 - **1.02.2** (2026-12-03): Pointy probes: the reading is now corrected with the probes' calibration as a full vector. Before, the meter's factory references were adjusted with the probes' open calibration, which broke them at 10 kHz and 100 kHz, and the meter fell back to subtracting only the size of the short: small inductors read too low, or 0.0 at 10 kHz. The references now always use the Kelvin calibration.
 - **1.02.1** (2026-12-03): Calibration: separate calibrations for Kelvin clips and pointy probes (Cal. Kelvin clips / Cal. probes; Settings → Probes asks before switching) on a new full calibration screen; Full or Quick (▲ / ▼); each point averages until it is steady (at most 180 readings in Full, 7 in Quick) instead of taking 3 (short) or 7 (open), on a fixed range; the open calibration no longer fails with probe leads (lead capacitance up to 200 pF is used). The splash screen's small text lines use the menu font. Settings: Probes and the two calibrations first, Sorting moves to page 2; HOLD in the checker opens and closes the Sorting screen. From now on versions go 1.02.1, 1.02.2, ...
 - **1.02** (2026-12-03): Health check, TANTAL: loss limits raised a little (0.10 up to 68 µF, 0.15 up to 220 µF), so no tantalum within its datasheet is called BAD. AVG: the display no longer holds the last digit, so the running average settles on its own.

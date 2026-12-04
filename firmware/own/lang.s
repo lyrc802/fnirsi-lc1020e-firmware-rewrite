@@ -32,7 +32,8 @@
 @   stay objects: fn_0800e6c8 calls fn_08023050 on each).
 @   Rows (v1.02.1, owner 2026-12-03): page 1 (positions 0..4) = items 9 (Probes), 5 (Cal. Kelvin
 @   clips), 10 (Cal. probes, ours), 2, 3; page 2 (positions 5..9) = items 4 (Off Time), 0
-@   (Sorting), 8 (Settle beep), 7 (Keys), 6 (System) (om_item / om_pos). A new menu with item 0
+@   (Sorting), 8 (Settle beep), 11 (Screen saver), 7 (Keys); page 3 (position 10) = item 6
+@   (System) alone (v1.02.3) (om_item / om_pos). A new menu with item 0
 @   (the vendor's entry value) starts on Probes. After the calibration
 @   dialog of item 10 (PC_RET) the menu shows item 10 again. Per row r with item n:
 @   fn_080228d0(label r, word 0x20000054[9 language + n]; items 5, 9, 10: own_s_calk /
@@ -56,8 +57,9 @@
 	.equ	MENU_ROWS,	0x200058F0	@ 5 row objects; +0x14 their labels, +0x28 their
 	.equ	MENU_LABELS,	0x14		@ value objects (fn_0800f294: r6, r9, r8)
 	.equ	MENU_VALUES,	0x28
-	.equ	MENU_LAST,	9		@ last position (item 7 Keys, own/keys.s; items 8 Settle beep, 9 Probes, 10 Cal. probes, ours)
-	.equ	MENU_PAGE2,	5		@ first position of page 2 (Off Time, Probes, Settle beep, Keys, System)
+	.equ	MENU_LAST,	10		@ last position (item 7 Keys, own/keys.s; items 8 Settle beep, 9 Probes, 10 Cal. probes, 11 Screen saver, ours)
+	.equ	MENU_PAGE2,	5		@ first position of page 2 (Off Time, Sorting, Settle beep, Screen saver, Keys)
+	.equ	MENU_PAGE3,	10		@ page 3: System alone
 	.equ	V_UI_WORDS,	0x2000000C	@ +8: word 0x20000014, parent of the rows
 	.equ	T_MENU_TXT,	0x20000054	@ menu labels, 9 pointers per language
 	.equ	T_OFF_TXT,	0x20000174	@ off time texts, 4 pointers per language
@@ -101,7 +103,7 @@ own_menu:
 	str.w	r3, [r5, #B_MENU]
 .Lom_item:
 	ldr.w	r7, [r5, #B_MENU]	@ r7 = position of the menu item (om_pos; any other -> 0)
-	cmp	r7, #10
+	cmp	r7, #11
 	it	hi
 	movhi	r7, #0
 	ldr	r2, =om_pos
@@ -193,7 +195,10 @@ own_menu:
 	movs	r4, #0			@ r4 = row
 .Lom_row:
 	ldr	r8, =om_item		@ r8 = item of the row: page 1 rows 0..4 = positions 0..4,
-	cmp	r7, #MENU_PAGE2		@ page 2 rows 0..2 = positions 5..7
+	cmp	r7, #MENU_PAGE2		@ page 2 rows 0..4 = positions 5..9, page 3 row 0 = 10
+	it	ge
+	addge	r8, r8, #MENU_PAGE2
+	cmp	r7, #MENU_PAGE3
 	it	ge
 	addge	r8, r8, #MENU_PAGE2
 	ldrb	r8, [r8, r4]
@@ -211,6 +216,9 @@ own_menu:
 	cmp	r8, #5
 	it	eq
 	ldreq	r1, =own_s_calk		@ item 5: "Cal. Kelvin clips" (v1.02.1)
+	cmp	r8, #11
+	it	eq
+	ldreq	r1, =own_s_saver	@ item 11: "Screen saver" (v1.02.3)
 	ldr.w	r0, [r9, r4, lsl #2]
 	bl	fn_080228d0
 	ldr.w	r0, [r6, r4, lsl #2]
@@ -230,6 +238,8 @@ own_menu:
 	cmp	r8, #4
 	beq	.Lom_offtime
 	cmp	r8, #8
+	beq	.Lom_sbeep
+	cmp	r8, #11
 	beq	.Lom_sbeep
 	cmp	r8, #9
 	beq	.Lom_probes
@@ -270,12 +280,19 @@ own_menu:
 	subs	r11, r11, #1
 	b	.Lom_bar
 .Lom_sbeep:
-	ldr	r1, =V_SBEEP		@ Settle beep: OFF / ON text, as the off time
+	cmp	r8, #11
+	beq	.Lom_saver
+	ldr	r11, =own_s_on		@ Settle beep (bit 0): OFF / ON
+	ldr	r1, =V_SBEEP
 	ldr	r1, [r1]
-	cmp	r1, #1
-	ite	eq
-	ldreq	r11, =own_s_on
-	ldrne	r11, =own_s_off
+	tst	r1, #1
+	it	eq
+	ldreq	r11, =own_s_off
+	b	.Lom_text
+.Lom_saver:
+	bl	own_saver_lvl		@ Screen saver: OFF / 1min / 5min / 10min (keys.s)
+	ldr	r1, =om_saver
+	ldr	r11, [r1, r0, lsl #2]
 	b	.Lom_text
 .Lom_probes:
 	ldr	r1, =V_PROBES		@ Probes: Pointy / Kelvin
@@ -307,8 +324,10 @@ own_menu:
 	mov	r0, r8
 	bl	fn_080228d0
 .Lom_next:
+	cmp	r7, #MENU_PAGE3
+	bge	.Lom_out		@ page 3: one row
 	adds	r4, r4, #1
-	cmp	r4, #5			@ five rows on both pages
+	cmp	r4, #5			@ five rows on pages 1 and 2
 	blt	.Lom_row
 .Lom_out:
 	add	sp, #4
@@ -317,8 +336,10 @@ own_menu:
 	.ltorg
 @ the menu order (owner 2026-12-02: System stays last): position -> vendor item, item -> position
 om_item:
-	.byte	9, 5, 10, 2, 3, 4, 0, 8, 7, 6	@ Probes, Cal. Kelvin clips, Cal. probes, Brightness,
-					@ Volume | Off Time, Sorting, Settle beep, Keys, System (v1.02.1)
+	.byte	9, 5, 10, 2, 3, 4, 0, 8, 11, 7, 6	@ Probes, Cal. Kelvin clips, Cal. probes, Brightness,
+					@ Volume | Off Time, Sorting, Settle beep, Screen saver, Keys | System (v1.02.3)
 om_pos:
-	.byte	6, 0, 3, 4, 5, 1, 9, 8, 7, 0, 2	@ items 0..10 (item 1, Language: position 0)
-	.p2align 1
+	.byte	6, 0, 3, 4, 5, 1, 10, 9, 7, 0, 2, 8	@ items 0..11 (item 1, Language: position 0)
+	.p2align 2
+om_saver:
+	.word	own_s_off, own_s_1min, own_s_5min, own_s_10min

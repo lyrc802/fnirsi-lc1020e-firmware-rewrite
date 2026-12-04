@@ -9,9 +9,14 @@
 @ own_keys_key - the settings screen's key handler (screen state 3): app_01.s calls it in place of
 @   fn_08009974 (.ifdef OWN). With the panel open it takes every key event; closed, OK (event 1,
 @   mask 8) on item 7 with no dialog opens it; OK / LEFT / RIGHT on item 8 (Settle beep) switch
-@   V_SBEEP 0 <-> 1, on item 9 (Probes, v1.02.1) Kelvin <-> Pointy (save.s own_probes_swap: the
+@   V_SBEEP bit 0 (item 11, Screen saver: its timer, sv_step), on item 9 (Probes, v1.02.1) Kelvin <-> Pointy (save.s own_probes_swap: the
 @   calibration sets change places, then a save), and draw the rows again (own_menu); RIGHT on items 0, 5, 6, 7 is turned into
 @   OK (K_MASK := 8) first; anything else goes on to fn_08009974.
+@ own_saver - pwr_step (power.s) every pass, r0 = idle ms (no key, no USB answer): with Screen
+@   saver timer in force (own_saver_lvl) and that long idle, a black cover over everything (top layer) with
+@   "Reactance" moved to a new place every SV_MOVE_MS. Activity (or OFF) deletes it; the key that
+@   woke it is eaten: V_KEY_CODE cleared every pass until no key is held (the next pass's key_step
+@   would act on it).
 @ own_keys_reset - forget the panel (own_menu calls it when it creates the rows: the screen was
 @   built again, an old panel object is gone with the old screen).
 @ RAM: OWN_KEYS +0 the panel object (0: closed), +4 the page 0 / 1.
@@ -121,18 +126,25 @@ own_keys_key:
 	bl	ky_show
 	pop	{r4, pc}
 .Lk_sbeep:
-	ldr	r2, [r3, #K_MENU]	@ Settle beep (item 8): OK / LEFT / RIGHT switch OFF <-> ON
-	cmp	r2, #9
+	ldr	r2, [r3, #K_MENU]	@ Settle beep (item 8, bit 0): OK / LEFT / RIGHT switch OFF <-> ON;
+	cmp	r2, #9			@ Screen saver (item 11): its timer
 	beq	.Lk_probes
+	cmp	r2, #11
+	bne	.Lk_sb8
+	cmp	r0, #0x10		@ Screen saver: LEFT the timer down, OK / RIGHT up (sv_step)
+	ite	eq
+	moveq	r1, #-1
+	movne	r1, #1
+	bl	sv_step
+	b	.Lk_rows
+.Lk_sb8:
+	movs	r0, #1
 	cmp	r2, #8
 	bne	.Lk_vendor
 	ldr	r1, =V_SBEEP
-	ldr	r0, [r1]
-	cmp	r0, #1
-	ite	eq
-	moveq	r0, #0
-	movne	r0, #1
-	str	r0, [r1]
+	ldr	r2, [r1]
+	eors	r2, r2, r0
+	str	r2, [r1]
 	b	.Lk_rows
 .Lk_probes:
 	movs	r0, #1			@ Probes (item 9): ask first (YES selected)
@@ -983,6 +995,145 @@ own_cal_show:
 	pop	{r4, r5, r6, r7, r8, lr}
 	b.w	own_cal_stxt			@ the status text and the bar for the state now
 
+	.equ	SV_OBJ,		0x0		@ OWN_SVR: the cover (0: none)
+	.equ	SV_TXT,		0x4		@ its label
+	.equ	SV_T,		0x8		@ tick of the last move
+	.equ	SV_EAT,		0xC		@ 1: key events eaten until no key is held
+	.equ	SV_MOVE_MS,	4000
+@ Screen saver timer (owner 2026-12-03): V_SBEEP bits 1..2 = level 0 OFF, 1 1min, 2 5min, 3 10min.
+@ A level is allowed only when it is shorter than Off Time (NO: every level).
+@ sv_ok - r0 = level -> r0 = its ms when allowed, else 0 (level 0: 0). Uses r0..r2.
+	.thumb_func
+	.type	sv_ok, %function
+sv_ok:
+	ldr	r1, =sv_ms
+	ldr	r0, [r1, r0, lsl #2]
+	ldr	r1, =V_OFFTIME
+	ldr	r1, [r1]
+	subs	r1, r1, #1		@ 1..3 -> 0..2; 0 (NO) wraps above 2
+	cmp	r1, #2
+	it	hi
+	bxhi	lr
+	ldr	r2, =pwr_off_ms
+	ldr	r1, [r2, r1, lsl #2]
+	cmp	r0, r1
+	it	hs
+	movhs	r0, #0
+	bx	lr
+
+@ own_saver_lvl - r0 = the level in force: the stored one, 0 when Off Time does not allow it.
+	.global	own_saver_lvl
+	.thumb_func
+	.type	own_saver_lvl, %function
+own_saver_lvl:
+	push	{r4, lr}
+	ldr	r0, =V_SBEEP
+	ldr	r0, [r0]
+	ubfx	r4, r0, #1, #2
+	mov	r0, r4
+	bl	sv_ok
+	cmp	r0, #0
+	ite	ne
+	movne	r0, r4
+	moveq	r0, #0
+	pop	{r4, pc}
+
+@ sv_step - r1 = +1 / -1: the next allowed level that way (OFF always allowed), stored.
+	.thumb_func
+	.type	sv_step, %function
+sv_step:
+	push	{r4, r5, r6, lr}
+	mov	r5, r1
+	bl	own_saver_lvl
+	mov	r4, r0
+.Lst_next:
+	add	r4, r4, r5
+	and	r4, r4, #3
+	cbz	r4, .Lst_set
+	mov	r0, r4
+	bl	sv_ok
+	cmp	r0, #0
+	beq	.Lst_next
+.Lst_set:
+	ldr	r1, =V_SBEEP
+	ldr	r0, [r1]
+	bfi	r0, r4, #1, #2
+	str	r0, [r1]
+	pop	{r4, r5, r6, pc}
+
+	.global	own_saver
+	.thumb_func
+	.type	own_saver, %function
+own_saver:
+	push	{r4, r5, r6, lr}
+	ldr	r5, =OWN_SVR
+	ldr	r4, [r5, #SV_OBJ]
+	mov	r6, r0
+	bl	own_saver_lvl
+	bl	sv_ok			@ r0 = the timer in ms, 0 off
+	cmp	r0, #0
+	beq	.Lsv_off
+	cmp	r6, r0
+	blo	.Lsv_off
+	cbnz	r4, .Lsv_due
+	bl	fn_0801dccc		@ the top layer of the display: over every screen and popup
+	bl	fn_0801dd38
+	ldr	r1, =sv_box
+	bl	cs_box
+	str	r0, [r5, #SV_OBJ]
+	ldr	r1, =sv_name
+	ldr	r2, =FONT_L
+	ldr	r3, =cs_muted
+	bl	cs_text
+	str	r0, [r5, #SV_TXT]
+	b	.Lsv_move
+.Lsv_due:
+	ldr	r0, [r5, #SV_T]
+	bl	since
+	cmp	r0, #SV_MOVE_MS
+	blo	.Lsv_eat
+.Lsv_move:
+	bl	now
+	str	r0, [r5, #SV_T]
+	movw	r1, #0x8C35		@ scramble the tick: x from the low bits, y from the high
+	mul	r4, r0, r1
+	movs	r6, #181		@ x -90..90 (label about 110 px wide)
+	ubfx	r0, r4, #4, #12
+	udiv	r1, r0, r6
+	mls	r2, r1, r6, r0
+	subs	r2, #90
+	movs	r6, #201		@ y -100..100
+	ubfx	r0, r4, #16, #12
+	udiv	r1, r0, r6
+	mls	r3, r1, r6, r0
+	subs	r3, #100
+	ldr	r0, [r5, #SV_TXT]
+	movs	r1, #9			@ from the centre
+	bl	fn_08023170
+	b	.Lsv_eat
+.Lsv_off:
+	cbz	r4, .Lsv_eat
+	movs	r0, #0
+	str	r0, [r5, #SV_OBJ]
+	movs	r0, #1
+	str	r0, [r5, #SV_EAT]
+	mov	r0, r4
+	bl	fn_08023690		@ the cover and its label
+.Lsv_eat:
+	ldr	r0, [r5, #SV_EAT]
+	cbz	r0, .Lsv_ret
+	movs	r0, #0
+	ldr	r1, =V_KEY_CODE
+	strh	r0, [r1]
+	ldr	r1, =V_KEYS_DOWN
+	ldrh	r1, [r1]
+	cbnz	r1, .Lsv_ret
+	str	r0, [r5, #SV_EAT]
+.Lsv_ret:
+	pop	{r4, r5, r6, pc}
+
+	.ltorg
+
 @ cs_box - r0 = parent, r1 = spec (w, h, x, y: halfwords; fill r g b, edge r g b, radius,
 @   border: bytes): a box at the top left corner (x, y) of the parent -> r0. AAPCS.
 	.thumb_func
@@ -1145,6 +1296,9 @@ pc_pointy:	.word	pc_qp, pc_mp
 cs_kelvin:	.word	cs_ak, cs_tk, cs_sk, cs_ok
 cs_probes:	.word	cs_ap, cs_tp, cs_sp, cs_op
 @ boxes: w, h, x, y; fill; edge; radius, border
+sv_ms:		.word	0, 60000, 300000, 600000	@ the timer levels, ms
+sv_box:		.hword	320, 240, 0, 0
+		.byte	0, 0, 0, 0, 0, 0, 0, 0
 pc_panel:	.hword	288, 156, 16, 42
 		.byte	0x10, 0x20, 0x39, 0x5C, 0xB8, 0xFF, 10, 2
 pc_bno:		.hword	114, 32, 22, 112
@@ -1164,6 +1318,7 @@ cs_fill:	.hword	1, 6, 0, 0
 cs_dark:	.byte	0x0A, 0x14, 0x24
 cs_orange:	.byte	0xFF, 0x9F, 0x1C
 cs_muted:	.byte	0x9D, 0xB3, 0xCC
+sv_name:	.asciz	"Reactance"
 pc_qk:		.asciz	"Use Kelvin clips?"
 pc_qp:		.asciz	"Use pointy probes?"
 pc_mk:		.asciz	"Make sure the Kelvin clips"

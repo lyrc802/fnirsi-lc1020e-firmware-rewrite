@@ -57,8 +57,9 @@
         .equ    V_PROBES,       0x2000117C      @ ours: 1 = Pointy probes, any other value Kelvin clips
                                                 @ (v1.02.1; a block word no V1.1 code reads, 0 on the
                                                 @ meter before; save.s prb_*: the other set)
-        .equ    V_SBEEP,        0x20001180      @ ours: 1 = Settle beep ON (any other value OFF); a
-                                                @ block word no V1.1 code reads, saved with the block
+        .equ    V_SBEEP,        0x20001180      @ ours, flags: bit 0 Settle beep ON, bit 1 Screen saver
+                                                @ ON (v1.02.3); a block word no V1.1 code reads, saved
+                                                @ with the block
         .equ    V_NOMINAL,      0x20001184      @ float, default 1000
         .equ    V_TOLERANCE,    0x20001188      @ float percent, default 5, at most 99.9
         .equ    V_PREV_SCREEN,  0x200011BC      @ screen before the settings screen
@@ -614,6 +615,9 @@
         .equ    PC_SEL,         0x4             @ its button: 0 CANCEL, 1 YES
         .equ    PC_RET,         0x8             @ menu item to show after the calibration dialog (10)
         .equ    PC_BAR,         0xC             @ the screen's progress bar fill (cal.s cal_bar)
+        .equ    O_SVR,          0x4C30          @ keys.s: the screen saver (v1.02.3; from the unused
+        .equ    SVR_SIZE,       0x10            @ gap below O_OCAL)
+        .equ    OWN_SVR,        OWN_RAM + O_SVR
         .equ    O_OCAL,         0x4F00          @ ocal.s state, 0xCE0 bytes (revision 3:
                                                 @ state 0xA0 = 0x80 + the level-monitor snapshot,
                                                 @ raw record 0x40, trace 0x200, staging 0xA00):
@@ -708,6 +712,9 @@
         .endif
         .if     O_MEAS + MEAS_SIZE > O_PWR
         .error  "own.inc: O_MEAS overlaps O_PWR"
+        .endif
+        .if     O_SVR + SVR_SIZE > O_OCAL
+        .error  "own.inc: O_SVR overlaps O_OCAL"
         .endif
         .if     O_PWR + PWR_SIZE > OWN_RAM_SIZE
         .error  "own.inc: O_PWR runs past the end of our RAM"
