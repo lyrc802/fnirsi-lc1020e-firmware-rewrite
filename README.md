@@ -515,17 +515,6 @@ does.
 | **◀ ▶** | next field, next health-check page | - |
 | **⏻** | - | power off |
 
-Settings page 1: **Probes** (Kelvin / Pointy: [which calibration is used](#calibration)), **Cal. Kelvin
-clips**, **Cal. probes**, Brightness, Volume. Page 2: Off Time, Sorting, **Settle beep**, **[Screen saver](#screen-saver)**, **Keys**. Page 3: System.
-Settings opens on Probes. ▶ opens an item like OK. Restore defaults asks before it resets (CANCEL / YES). Measurement settings
-are saved at a normal power-off, as before; the custom frequency isn't saved.
-
-<p align="center">
-  <img src=".github/assets/fork/18-settings-1.png" alt="Settings page 1" width="260">
-  <img src=".github/assets/fork/19-settings-2.png" alt="Settings page 2" width="260">
-  <img src=".github/assets/fork/19c-settings-3.png" alt="Settings page 3: System" width="260">
-</p>
-
 The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tools that drew the screens are in `tools/redraw/`.
 
 </details>
