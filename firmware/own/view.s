@@ -886,8 +886,8 @@ vw_lfind:
 @   0.6 V, else 0.3 V: within of 0.1 V's -> 0.3 V, else 0.1 V (VW_LCK steps, MEASURING meanwhile;
 @   no 3 x part test between). A level set by hand stops it; lifting (also a part change) returns
 @   Func R to 0.6 V. An open publish within LC_MS of our level change is no lift (a restart may
-@   publish open once).
-	.equ	LC_MS,		1500
+@   publish open once; at 100 Hz the first came 2.1 s after). No check from 100 kohm (100 Hz lock).
+	.equ	LC_MS,		3000
 	.thumb_func
 	.type	vw_rfind, %function
 vw_rfind:
@@ -1070,7 +1070,12 @@ vw_rfind:
 	bne	.Lrf_out		@ Func Z: no level check
 	ldr	r0, =V_LEVEL
 	ldr	r0, [r0]
-	ldr	r1, =LV6
+	ldr	r1, =V_FREQ
+	ldr	r1, [r1]
+	cmp	r1, #100
+	it	eq
+	moveq	r0, #0			@ 100 Hz (from 100 kohm): no check, 0.1 V reads noise there
+	ldr	r1, =LV6		@ (meter 2026-12-10: 198 kohm read 400..650 kohm at 0.1 V)
 	cmp	r0, r1
 	ite	eq
 	moveq	r0, #1			@ 0.6 V: the level check starts

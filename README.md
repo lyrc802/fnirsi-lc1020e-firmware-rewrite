@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.02.5.**
+**Current version: 1.02.6.**
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -92,7 +92,7 @@ right range by itself.
 
 In **R** the meter also picks the test level for in-circuit readings. 0.6 V can switch on diodes and
 transistors that sit in parallel with the resistor, so the reading comes out low. After the range lock, the
-meter measures at 0.6 V and again at 0.1 V. If the two agree, it goes back to 0.6 V; if not, it tries 0.3 V
+meter measures at 0.6 V and again at 0.1 V (below 100 kΩ only: above that 0.1 V is too weak to read, so it stays at 0.6 V). If the two agree, it goes back to 0.6 V; if not, it tries 0.3 V
 and keeps 0.3 V if that matches 0.1 V, otherwise 0.1 V. LEVEL shows the choice, and MEASURING... stays on until
 it is done (about 1-2 s). A level you set by hand is kept until the probes are lifted. Lifting the probes goes
 back to 0.6 V. This only catches parallel paths that change with the voltage; a plain resistor in parallel
@@ -529,6 +529,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
+- **1.02.6** (2026-12-10): R level check only below 100 kΩ (a 200 kΩ resistor read 400-650 kΩ at 0.1 V, so the check kept switching levels and starting over).
 - **1.02.5** (2026-12-10): Fixes: using the checker (compare screen) could change the ELCO grade of C:HEALTH (Standard / Low ESR) or show garbage in its window (the two shared one memory word). In R, open probes reading as inductive (100 Hz, 100 kΩ range) now count as lifted, so the range, frequency and level reset. The screen saver no longer wakes on a new part (keys only, as in 1.02.3).
 - **1.02.4** (2026-12-10): R: automatic test level for in-circuit resistors (0.6 V, checked against 0.1 V, then 0.3 V; a level set by hand is kept until the probes are lifted). The screen saver also wakes when a new part's reading settles.
 - **1.02.3** (2026-12-03): Screen saver (Settings page 2: OFF, 1min, 5min or 10min, only times shorter than Off Time): a black screen with "Reactance" moving around; any key brings the screen back (that key does nothing else). System moved to a page 3 of its own.
