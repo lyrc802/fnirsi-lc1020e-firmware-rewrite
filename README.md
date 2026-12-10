@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.02.3.**
+**Current version: 1.02.4.**
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -89,6 +89,14 @@ and the meter finds the band by itself.
 
 In **R** and **Z**, RANGE picks the resistor range as before. Leave RANGE on AUTO and the meter finds the
 right range by itself.
+
+In **R** the meter also picks the test level for in-circuit readings. 0.6 V can switch on diodes and
+transistors that sit in parallel with the resistor, so the reading comes out low. After the range lock, the
+meter measures at 0.6 V and again at 0.1 V. If the two agree, it goes back to 0.6 V; if not, it tries 0.3 V
+and keeps 0.3 V if that matches 0.1 V, otherwise 0.1 V. LEVEL shows the choice, and MEASURING... stays on until
+it is done (about 1-2 s). A level you set by hand is kept until the probes are lifted. Lifting the probes goes
+back to 0.6 V. This only catches parallel paths that change with the voltage; a plain resistor in parallel
+reads the same at every level.
 
 <p align="center">
   <img src=".github/assets/fork/02-c-esr.png" alt="C:[ESR] with part type ELCO: 100 kHz, 0.3 V, offset 0.5 V" width="260">
@@ -382,7 +390,8 @@ verdict beeps instead.
 
 Settings → page 2 → **Screen saver**: OFF, 1min, 5min or 10min. When no key has been pressed for that long, the
 screen goes black and "Reactance" moves to a new place every few seconds. Press any key to get the screen back;
-that press does nothing else.
+that press does nothing else. A new part on the probes also brings the screen back once its reading has
+settled; a part left on the probes does not keep the screen on.
 
 <p align="center">
   <img src=".github/assets/fork/23-screen-saver.png" alt="Screen saver: Reactance on a black screen (drawn from the meter font; a USB screenshot wakes it)" width="260">
@@ -521,6 +530,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
+- **1.02.4** (2026-12-10): R: automatic test level for in-circuit resistors (0.6 V, checked against 0.1 V, then 0.3 V; a level set by hand is kept until the probes are lifted). The screen saver also wakes when a new part's reading settles.
 - **1.02.3** (2026-12-03): Screen saver (Settings page 2: OFF, 1min, 5min or 10min, only times shorter than Off Time): a black screen with "Reactance" moving around; any key brings the screen back (that key does nothing else). System moved to a page 3 of its own.
 - **1.02.2** (2026-12-03): Pointy probes: the reading is now corrected with the probes' calibration as a full vector. Before, the meter's factory references were adjusted with the probes' open calibration, which broke them at 10 kHz and 100 kHz, and the meter fell back to subtracting only the size of the short: small inductors read too low, or 0.0 at 10 kHz. The references now always use the Kelvin calibration.
 - **1.02.1** (2026-12-03): Calibration: separate calibrations for Kelvin clips and pointy probes (Cal. Kelvin clips / Cal. probes; Settings → Probes asks before switching) on a new full calibration screen; Full or Quick (▲ / ▼); each point averages until it is steady (at most 180 readings in Full, 7 in Quick) instead of taking 3 (short) or 7 (open), on a fixed range; the open calibration no longer fails with probe leads (lead capacitance up to 200 pF is used). The splash screen's small text lines use the menu font. Settings: Probes and the two calibrations first, Sorting moves to page 2; HOLD in the checker opens and closes the Sorting screen. From now on versions go 1.02.1, 1.02.2, ...

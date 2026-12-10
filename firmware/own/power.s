@@ -492,6 +492,18 @@ batt_level:
 	mov	r0, r2
 	bx	lr
 
+@ pwr_wake - a new part settled (view.s vw_busy): activity as a key is (the screen saver goes, the
+@   Off Time counts from now), the part not eaten. Changes r0, r1.
+	.global	pwr_wake
+	.thumb_func
+	.type	pwr_wake, %function
+pwr_wake:
+	ldr	r0, =V_TICK		@ (now)
+	ldr	r0, [r0]
+	ldr	r1, =OWN_PWR
+	str	r0, [r1, #PW_IDLE_T]
+	bx	lr
+
 	.ltorg
 
 	.section .rodata.own.power,"a",%progbits

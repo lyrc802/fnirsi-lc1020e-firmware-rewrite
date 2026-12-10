@@ -206,6 +206,7 @@
 	.equ	HT_PET,		5
 	.equ	N_TG,		7		@ tan_cg points
 	.equ	LB_TOP,		0x1000		@ vw_label: y from the top, centred in x
+	.equ	LV1,		0x3DCCCCCD	@ 0.1 V
 	.equ	LV3,		0x3E99999A	@ 0.3 V
 	.equ	LV6,		0x3F19999A	@ 0.6 V
 	.equ	B5,		0x3F000000	@ bias 0.5 V
@@ -880,6 +881,13 @@ vw_lfind:
 @   100 ohm range the short had locked, 0.3 % high): max(|Z|, 1 ohm) of a publish more than 3 x
 @   above or below that at the lock (VW_RLZ), with V_RANGE still the range we forced (VW_RLR; a
 @   range set by hand stays), returns to range AUTO as a lift does (VW_FOUND kept).
+@   Level check (Func R, after our lock at 0.6 V; owner 2026-12-10: in circuit 0.6 V turns on
+@   junctions in parallel, R reads low): settled |Z| at 0.6 V, then at 0.1 V; within vw_k002 ->
+@   0.6 V, else 0.3 V: within of 0.1 V's -> 0.3 V, else 0.1 V (VW_LCK steps, MEASURING meanwhile;
+@   no 3 x part test between). A level set by hand stops it; lifting (also a part change) returns
+@   Func R to 0.6 V. An open publish within LC_MS of our level change is no lift (a restart may
+@   publish open once).
+	.equ	LC_MS,		1500
 	.thumb_func
 	.type	vw_rfind, %function
 vw_rfind:
@@ -905,6 +913,13 @@ vw_rfind:
 	bl	vw_is_open
 	cmp	r0, #0
 	beq	.Lrf_part
+	ldr	r0, =V_TICK
+	ldr	r0, [r0]
+	ldr	r1, [r4, #VW_LCT]
+	subs	r0, r0, r1
+	movw	r1, #LC_MS
+	cmp	r0, r1
+	blo	.Lrf_out		@ right after our level change: no lift
 	ldr	r0, [r4, #VW_FOUND]	@ lifted after a part: range AUTO, 1 kHz
 	cmp	r0, #0
 	beq	.Lrf_reset
@@ -913,8 +928,17 @@ vw_rfind:
 .Lrf_auto:
 	movs	r0, #0
 	str	r0, [r4, #VW_RLZ]	@ our lock gone
+	str	r0, [r4, #VW_LCK]	@ the level check anew
 	ldr	r1, =V_RANGE
 	str	r0, [r1]
+	ldr	r0, =V_FUNC
+	ldr	r0, [r0]
+	cmp	r0, #1
+	bne	.Lrf_af
+	ldr	r0, =LV6		@ Func R: 0.6 V again
+	ldr	r1, =V_LEVEL
+	str	r0, [r1]
+.Lrf_af:
 	movw	r0, #1000
 	bl	vw_rzfreq		@ (Z: its own frequency)
 	bl	vw_rset
@@ -928,10 +952,14 @@ vw_rfind:
 	beq	.Lrf_free
 	ldr	r1, [r4, #VW_RLR]
 	cmp	r0, r1
-	bne	.Lrf_reset		@ a range set by hand: kept
+	bne	.Lrf_hand		@ a range set by hand: kept
 	ldr	r0, [r4, #VW_RLZ]
 	cmp	r0, #0
 	beq	.Lrf_reset		@ not our lock
+	ldr	r0, [r4, #VW_LCK]
+	subs	r0, r0, #2
+	cmp	r0, #1
+	bls	.Lrf_lvl		@ at another level than the lock's: no part test
 	bl	vw_rlz			@ s0 = max(|Z|, 1)
 	vldr	s1, [r4, #VW_RLZ]	@ s1 = that at the lock
 	vmov.f32	s2, #3.0
@@ -943,7 +971,71 @@ vw_rfind:
 	vcmpe.f32	s3, s1
 	vmrs	APSR_nzcv, fpscr
 	blt	.Lrf_auto		@ more than 3 x below
-	b	.Lrf_reset		@ the same part: the range in force
+.Lrf_lvl:				@ the same part: the range in force; the level check
+	ldr	r0, [r4, #VW_LCK]
+	subs	r0, r0, #1
+	cmp	r0, #2
+	bhi	.Lrf_reset		@ none (Func Z, a level not ours at the lock) or done
+	ldr	r1, =vw_lvls
+	ldr	r1, [r1, r0, lsl #2]
+	ldr	r2, =V_LEVEL
+	ldr	r2, [r2]
+	cmp	r1, r2
+	bne	.Lrf_hand		@ a level set by hand: kept, no check until a lift
+	add	r0, r4, #VW_LFN
+	bl	vw_stable
+	cmp	r0, #0
+	beq	.Lrf_out
+	bl	vw_rlz			@ s0 = |Z| at this level
+	ldr	r2, [r4, #VW_LCK]
+	cmp	r2, #1
+	beq	.Lrf_to01
+	vldr	s1, [r4, #VW_RLZ]	@ at the level before
+	vsub.f32	s2, s0, s1
+	vabs.f32	s2, s2
+	ldr	r0, =vw_k002
+	vldr	s3, [r0]
+	vmul.f32	s3, s3, s1
+	subs	r3, r2, #2		@ 0 step 2, 1 step 3 (cbnz below keeps the flags)
+	ldr	r0, =LV6
+	movs	r1, #4
+	vcmpe.f32	s2, s3
+	vmrs	APSR_nzcv, fpscr	@ ls: agree
+	cbnz	r3, .Lrf_st3
+	bls	.Lrf_setl		@ step 2, 0.1 V agrees with 0.6 V: 0.6 V
+	vstr	s0, [r4, #VW_RLZ]	@ step 2, it does not: 0.3 V, compared with 0.1 V's
+	ldr	r0, =LV3
+	movs	r1, #3
+	b	.Lrf_setl
+.Lrf_st3:
+	ldr	r0, =LV3		@ step 3: agrees with 0.1 V -> 0.3 V, else 0.1 V
+	it	hi
+	ldrhi	r0, =LV1
+	b	.Lrf_setl
+.Lrf_to01:
+	vstr	s0, [r4, #VW_RLZ]	@ step 1: |Z| at 0.6 V, now 0.1 V
+	ldr	r0, =LV1
+	movs	r1, #2
+.Lrf_setl:				@ r0 = level, r1 = the next step: set, restarted if changed
+	str	r1, [r4, #VW_LCK]
+	ldr	r2, =V_LEVEL
+	ldr	r3, [r2]
+	cmp	r0, r3
+	beq	.Lrf_out
+	str	r0, [r2]
+	ldr	r0, =V_TICK
+	ldr	r0, [r0]
+	str	r0, [r4, #VW_LCT]
+	movs	r0, #0			@ MEASURING settles anew at this level
+	str	r0, [r4, #VW_BN]
+	str	r0, [r4, #VW_BT]
+	bl	fn_08009f10		@ the measurement restart
+	bl	fn_0800da6c		@ the cursor labels and values redrawn
+	b	.Lrf_out
+.Lrf_hand:
+	movs	r0, #4			@ set by hand: no level check
+	str	r0, [r4, #VW_LCK]
+	b	.Lrf_reset
 .Lrf_free:
 	add	r0, r4, #VW_LFN
 	bl	vw_stable
@@ -972,6 +1064,18 @@ vw_rfind:
 	movwlt	r0, #1000
 	bl	vw_rzfreq		@ (Z: its own frequency)
 	bl	vw_rset			@ the frequency, the restart with the range
+	ldr	r0, =V_FUNC
+	ldr	r0, [r0]
+	cmp	r0, #1
+	bne	.Lrf_out		@ Func Z: no level check
+	ldr	r0, =V_LEVEL
+	ldr	r0, [r0]
+	ldr	r1, =LV6
+	cmp	r0, r1
+	ite	eq
+	moveq	r0, #1			@ 0.6 V: the level check starts
+	movne	r0, #4			@ another level (by hand): kept
+	str	r0, [r4, #VW_LCK]
 	b	.Lrf_out
 .Lrf_reset:
 	movs	r0, #0
@@ -3176,9 +3280,14 @@ vw_busy:
 	ldr	r0, [r0]
 	cmp	r0, #0
 	beq	.Lby_show
+	ldr	r0, [r4, #VW_LCK]	@ its level check still measures
+	subs	r0, r0, #1
+	cmp	r0, #2
+	bls	.Lby_show
 .Lby_ready:
 	movs	r0, #2
 	str	r0, [r4, #VW_BST]
+	bl	pwr_wake		@ a new part: the screen saver goes (owner 2026-12-10)
 	ldr	r0, =V_SBEEP		@ Settle beep ON (owner 2026-12-02): one short beep now (not
 	ldr	r0, [r0]		@ on a health item: its verdict beeps)
 	tst	r0, #1
@@ -4495,6 +4604,7 @@ vt_xpl:		.word	vt_xclo, vt_xesr, vt_xd, vt_xleak, vt_xhf
 vw_lbands:	.float	100.0, 10000.0, 1.0e6	@ uH: upper ends of the bands vl_l 1..3
 vw_kropen:	.float	-45.0		@ vw_is_open, Func R: theta below this is no resistor
 vw_krhigh:	.float	100000.0	@ vw_rfind: from this R, 100 Hz
+vw_lvls:	.word	LV6, LV1, LV3	@ vw_rfind: the level of check steps 1..3
 vw_kstray:	.float	-80.0		@ vw_hstray: theta below this is a pure capacitance
 vw_k01:		.float	0.1		@ vw_hplan: the leak step from 0.1 uF
 vw_k1000:	.float	1000.0
@@ -4744,7 +4854,9 @@ vv_13:	.asciz	"450"
 	.equ	VW_RLZ,		0x1FC		@ vw_rfind: max(|Z|, 1 ohm) at our range lock (0: none)
 	.equ	VW_RLR,		0x200		@ vw_rfind: the range it forced (V_RANGE 1..4)
 	.equ	VW_BPCH,	0x204		@ vw_busy: MF_PCHG seen last
-	.equ	RL_END,		0x208
+	.equ	VW_LCK,		0x208		@ vw_rfind level check: 0 none, 1..3 measuring at vw_lvls[n-1], 4 done
+	.equ	VW_LCT,		0x20C		@ vw_rfind: tick of its last level change
+	.equ	RL_END,		0x210
 	.if	RL_END > PICK_SIZE
 	.error	"OWN_PICK too small for the checker and the range lock"
 	.endif
