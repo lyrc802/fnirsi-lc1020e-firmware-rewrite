@@ -94,9 +94,14 @@ In **R** the meter also picks the test level for in-circuit readings. 0.6 V can 
 transistors that sit in parallel with the resistor, so the reading comes out low. After the range lock, the
 meter measures at 0.6 V and again at 0.1 V (below 100 kΩ only: above that 0.1 V is too weak to read, so it stays at 0.6 V). If the two agree, it goes back to 0.6 V; if not, it tries 0.3 V
 and keeps 0.3 V if that matches 0.1 V, otherwise 0.1 V. LEVEL shows the choice, and MEASURING... stays on until
-it is done (about 1-2 s). A level you set by hand is kept until the probes are lifted. Lifting the probes goes
-back to 0.6 V. This only catches parallel paths that change with the voltage; a plain resistor in parallel
-reads the same at every level.
+it is done (about 1-2 s). Lifting the probes goes back to 0.6 V. This only catches parallel paths that change
+with the voltage; a plain resistor in parallel reads the same at every level.
+
+**Manual means manual.** Each Func starts on AUTO. As soon as you set RANGE, FREQ, LEVEL or OFFSET yourself, the
+meter stops changing anything by itself: no range lock, no level check, no automatic frequency or band, and
+lifting the probes or changing the part no longer resets anything. In R and Z with RANGE on AUTO, the RANGE field
+then shows MANUAL. To get AUTO back, step RANGE back to AUTO or press the Func key. In C, picking a part type with
+RANGE is still automatic; in L, picking a band yourself is manual.
 
 <p align="center">
   <img src=".github/assets/fork/02-c-esr.png" alt="C:[ESR] with part type ELCO: 100 kHz, 0.3 V, offset 0.5 V" width="260">
@@ -123,10 +128,10 @@ it back).
   to 100 kHz below 1 nF, 1 kHz below 10 µF, or 120 Hz above. Setting FREQ by hand turns this off until you
   press RANGE again.
 - **L AUTO finds the band:** a rough reading at 10 kHz, then the band for that inductance. Taking the part off
-  goes back to AUTO.
+  goes back to AUTO (not after a setting of your own: manual means manual).
 - **R and Z on AUTO lock the range** once the reading settles (the field then shows it, e.g. `1KΩ`), so the
   value stops hopping between ranges. R also sets the frequency (100 Hz from 100 kΩ up, else 1 kHz). Taking
-  the part off, or putting on a very different one, unlocks it.
+  the part off, or putting on a very different one, unlocks it (not after a setting of your own).
 - The AUTO item only sets the range back to AUTO.
 
 </details>
@@ -529,7 +534,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
-- **1.02.6** (2026-12-10): R level check only below 100 kΩ (a 200 kΩ resistor read 400-650 kΩ at 0.1 V, so the check kept switching levels and starting over).
+- **1.02.6** (2026-12-10): Manual means manual: once you set RANGE, FREQ, LEVEL or OFFSET yourself, nothing changes by itself any more (no range lock, level check, automatic frequency or band, no return to AUTO when the probes are lifted) until RANGE is back on AUTO or the Func key is pressed. R level check only below 100 kΩ (a 200 kΩ resistor read 400-650 kΩ at 0.1 V, so the check kept switching levels and starting over).
 - **1.02.5** (2026-12-10): Fixes: using the checker (compare screen) could change the ELCO grade of C:HEALTH (Standard / Low ESR) or show garbage in its window (the two shared one memory word). In R, open probes reading as inductive (100 Hz, 100 kΩ range) now count as lifted, so the range, frequency and level reset. The screen saver no longer wakes on a new part (keys only, as in 1.02.3).
 - **1.02.4** (2026-12-10): R: automatic test level for in-circuit resistors (0.6 V, checked against 0.1 V, then 0.3 V; a level set by hand is kept until the probes are lifted). The screen saver also wakes when a new part's reading settles.
 - **1.02.3** (2026-12-03): Screen saver (Settings page 2: OFF, 1min, 5min or 10min, only times shorter than Off Time): a black screen with "Reactance" moving around; any key brings the screen back (that key does nothing else). System moved to a page 3 of its own.

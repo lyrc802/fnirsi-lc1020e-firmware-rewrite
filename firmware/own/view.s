@@ -701,6 +701,7 @@ own_vw_step:
 .Ls_unit:
 	movs	r1, #0
 	str	r1, [r4, #VW_CMPGO]
+	bl	vw_manual		@ a setting changed by hand since our last pass: MANUAL
 	bl	vw_enter		@ a list not entered yet (start-up: VW_OLDL 0, or a mode changed
 					@ another way): its first item, C: ELCO (owner, 2026-12-01)
 	bl	vw_finder		@ Func AUTO: R / C / L by the part (owner 2026-12-02)
@@ -710,7 +711,89 @@ own_vw_step:
 	bl	vw_rfind		@ R: AUTO locks the range
 	bl	vw_busy			@ MEASURING... until the reading is final
 .Ls_out:
+	movs	r0, #1			@ every screen: our own changes are no hand change
+	bl	vw_msnap
 	pop	{r4, pc}
+
+@ ----------------------------------------------------------------------------
+@ Manual means manual (owner 2026-12-10): each Func starts AUTO; a hand change of RANGE, FREQ,
+@   LEVEL or OFFSET (keys, the frequency editor, USB) turns MANUAL on (OWN_MAN MN_ON): no
+@   automatic change at all (vw_rfind, vw_lfind, vw_autofreq, vw_finder stop; vw_busy waits for
+@   none of them; the finder's Func stays). Only the Func key (V_FUNC changed) or RANGE back to
+@   AUTO (R / Z: V_RANGE 0) turn it off; a RANGE item in C (part type, a preset) too, an L band
+@   by hand turns it on. Found by a snapshot of the settings taken at the end of every
+@   own_vw_step (vw_msnap): what differs at the next pass was changed by hand.
+@ vw_msnap - r0 = 1: the snapshot taken; 0: r0 = index in vw_mtab of the first setting that
+@   differs from it (7: none). Changes r0..r3, r12.
+	.equ	MN_ON,		0
+	.equ	MN_SNAP,	4		@ 7 words, as vw_mtab
+	.thumb_func
+	.type	vw_msnap, %function
+vw_msnap:
+	push	{r4, lr}
+	ldr	r1, =vw_mtab
+	ldr	r2, =OWN_MAN + MN_SNAP
+	movs	r3, #0
+.Lms_next:
+	ldr	r12, [r1, r3, lsl #2]
+	ldr	r12, [r12]
+	cbz	r0, .Lms_cmp
+	str	r12, [r2, r3, lsl #2]
+	b	.Lms_inc
+.Lms_cmp:
+	ldr	r4, [r2, r3, lsl #2]
+	cmp	r4, r12
+	bne	.Lms_out
+.Lms_inc:
+	adds	r3, r3, #1
+	cmp	r3, #7
+	blo	.Lms_next
+.Lms_out:
+	mov	r0, r3
+	pop	{r4, pc}
+
+@ vw_manual - MN_ON from the first setting changed since the snapshot (Func 0, list / item 1-2,
+@   range 3, frequency / level / bias 4-6). Changes r0..r3, r12.
+	.thumb_func
+	.type	vw_manual, %function
+vw_manual:
+	push	{r4, lr}
+	ldr	r4, =OWN_MAN
+	ldr	r0, [r4, #MN_SNAP + 16]	@ (its frequency: 0 = no snapshot yet, the start)
+	cbz	r0, .Lmn_out
+	movs	r0, #0
+	bl	vw_msnap
+	ldr	r2, =OWN_PICK
+	cmp	r0, #7
+	beq	.Lmn_out		@ nothing changed
+	cbz	r0, .Lmn_off		@ the Func key (or the finder): AUTO
+	cmp	r0, #3
+	bhi	.Lmn_on			@ FREQ / LEVEL / OFFSET by hand
+	blo	.Lmn_item
+	ldr	r1, =V_RANGE		@ R / Z: RANGE back to AUTO, or a range by hand
+	ldr	r1, [r1]
+	cbz	r1, .Lmn_off
+	b	.Lmn_on
+.Lmn_item:
+	ldr	r1, [r2, #VW_LIST]	@ RANGE picked an item: a C part type is a preset (AUTO),
+	ldr	r3, =vl_l		@ an L band is manual, L AUTO is AUTO
+	cmp	r1, r3
+	bne	.Lmn_off
+	ldr	r1, [r2, #VW_CH]
+	cbz	r1, .Lmn_off
+.Lmn_on:
+	movs	r1, #0
+	str	r1, [r2, #VW_FIND]	@ the finder's Func stays (no return to Func AUTO)
+	movs	r1, #1
+	b	.Lmn_set
+.Lmn_off:
+	movs	r1, #0
+.Lmn_set:
+	str	r1, [r4, #MN_ON]
+.Lmn_out:
+	pop	{r4, pc}
+
+	.ltorg
 
 @ ----------------------------------------------------------------------------
 @ vw_autofreq - with an F_AUTOF item in force, at each new publish (MF_PSEQ) of a part (not
@@ -723,6 +806,10 @@ own_vw_step:
 vw_autofreq:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_PICK
+	ldr	r0, =OWN_MAN
+	ldr	r0, [r0, #MN_ON]
+	cmp	r0, #0
+	bne	.Laf_reset		@ MANUAL: nothing by itself
 	ldr	r0, =OWN_FUNC
 	ldr	r0, [r0, #MF_PSEQ]
 	ldr	r1, [r4, #VW_PSEQ]
@@ -800,6 +887,10 @@ vw_autofreq:
 	.type	vw_lfind, %function
 vw_lfind:
 	push	{r4, r5, r6, lr}
+	ldr	r0, =OWN_MAN
+	ldr	r0, [r0, #MN_ON]
+	cmp	r0, #0
+	bne	.Llf_out		@ MANUAL: nothing by itself
 	ldr	r4, =OWN_PICK
 	ldr	r0, =OWN_FUNC
 	ldr	r0, [r0, #MF_PSEQ]
@@ -892,6 +983,10 @@ vw_lfind:
 	.type	vw_rfind, %function
 vw_rfind:
 	push	{r4, lr}
+	ldr	r0, =OWN_MAN
+	ldr	r0, [r0, #MN_ON]
+	cmp	r0, #0
+	bne	.Lrf_out		@ MANUAL: nothing by itself
 	ldr	r4, =OWN_PICK
 	ldr	r0, =V_FUNC
 	ldr	r0, [r0]
@@ -976,13 +1071,7 @@ vw_rfind:
 	subs	r0, r0, #1
 	cmp	r0, #2
 	bhi	.Lrf_reset		@ none (Func Z, a level not ours at the lock) or done
-	ldr	r1, =vw_lvls
-	ldr	r1, [r1, r0, lsl #2]
-	ldr	r2, =V_LEVEL
-	ldr	r2, [r2]
-	cmp	r1, r2
-	bne	.Lrf_hand		@ a level set by hand: kept, no check until a lift
-	add	r0, r4, #VW_LFN
+	add	r0, r4, #VW_LFN		@ (a level by hand is MANUAL: no check)
 	bl	vw_stable
 	cmp	r0, #0
 	beq	.Lrf_out
@@ -1301,7 +1390,15 @@ own_vw_range:
 	cmp	r0, #1
 	bne	.Lr_none		@ the measure screen only
 	bl	vw_item
-	cbz	r0, .Lr_out
+	cbnz	r0, .Lr_list
+	ldr	r1, =OWN_MAN		@ R / Z (no list): MANUAL with range AUTO shows MANUAL
+	ldr	r1, [r1, #MN_ON]
+	ldr	r2, =V_RANGE
+	ldr	r2, [r2]
+	cbz	r1, .Lr_out
+	cbz	r2, .Lr_manual
+	b	.Lr_out
+.Lr_list:
 	ldr	r1, [r0, #IT_FLAGS]
 	tst	r1, #F_ONLYR
 	bne	.Lr_none
@@ -2978,6 +3075,10 @@ vw_dlimit:
 	.type	vw_finder, %function
 vw_finder:
 	push	{r4, r5, r6, lr}
+	ldr	r0, =OWN_MAN
+	ldr	r0, [r0, #MN_ON]
+	cmp	r0, #0
+	bne	.Lfd_out		@ MANUAL: nothing by itself
 	ldr	r4, =OWN_PICK
 	ldr	r0, =OWN_FUNC
 	ldr	r0, [r0, #MF_PSEQ]
@@ -3252,6 +3353,10 @@ vw_busy:
 	bl	vw_stable
 	cmp	r0, #0
 	beq	.Lby_show
+	ldr	r0, =OWN_MAN		@ MANUAL: no automatic switch to wait for
+	ldr	r0, [r0, #MN_ON]
+	cmp	r0, #0
+	bne	.Lby_ready
 	ldr	r0, [r4, #VW_AFF]	@ auto frequency: another band asked
 	cmp	r0, #0
 	bne	.Lby_show
@@ -4610,7 +4715,7 @@ vt_xpl:		.word	vt_xclo, vt_xesr, vt_xd, vt_xleak, vt_xhf
 vw_lbands:	.float	100.0, 10000.0, 1.0e6	@ uH: upper ends of the bands vl_l 1..3
 vw_kropen:	.float	-45.0		@ vw_is_open, Func R: -|theta| below this is no resistor
 vw_krhigh:	.float	100000.0	@ vw_rfind: from this R, 100 Hz
-vw_lvls:	.word	LV6, LV1, LV3	@ vw_rfind: the level of check steps 1..3
+vw_mtab:	.word	V_FUNC, OWN_PICK + VW_LIST, OWN_PICK + VW_CH, V_RANGE, V_FREQ, V_LEVEL, V_BIAS
 vw_kstray:	.float	-80.0		@ vw_hstray: theta below this is a pure capacitance
 vw_k01:		.float	0.1		@ vw_hplan: the leak step from 0.1 uF
 vw_k1000:	.float	1000.0

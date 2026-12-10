@@ -618,6 +618,9 @@
         .equ    O_SVR,          0x4C30          @ keys.s: the screen saver (v1.02.3; from the unused
         .equ    SVR_SIZE,       0x10            @ gap below O_OCAL)
         .equ    OWN_SVR,        OWN_RAM + O_SVR
+        .equ    O_MAN,          0x4C40          @ view.s: manual means manual (v1.02.6; from the unused
+        .equ    MAN_SIZE,       0x20            @ gap below O_OCAL): MN_ON, then the snapshot
+        .equ    OWN_MAN,        OWN_RAM + O_MAN
         .equ    O_OCAL,         0x4F00          @ ocal.s state, 0xCE0 bytes (revision 3:
                                                 @ state 0xA0 = 0x80 + the level-monitor snapshot,
                                                 @ raw record 0x40, trace 0x200, staging 0xA00):
@@ -713,8 +716,8 @@
         .if     O_MEAS + MEAS_SIZE > O_PWR
         .error  "own.inc: O_MEAS overlaps O_PWR"
         .endif
-        .if     O_SVR + SVR_SIZE > O_OCAL
-        .error  "own.inc: O_SVR overlaps O_OCAL"
+        .if     O_SVR + SVR_SIZE > O_MAN || O_MAN + MAN_SIZE > O_OCAL
+        .error  "own.inc: O_SVR / O_MAN overlap"
         .endif
         .if     O_PWR + PWR_SIZE > OWN_RAM_SIZE
         .error  "own.inc: O_PWR runs past the end of our RAM"
