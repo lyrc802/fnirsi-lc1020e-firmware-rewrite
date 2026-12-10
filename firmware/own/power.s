@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ power.s - automatic power-off of our build: the Off Time setting and the low-voltage countdown.
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
 @
