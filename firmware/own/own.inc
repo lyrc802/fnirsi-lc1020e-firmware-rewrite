@@ -619,7 +619,7 @@
         .equ    SVR_SIZE,       0x10            @ gap below O_OCAL)
         .equ    OWN_SVR,        OWN_RAM + O_SVR
         .equ    O_MAN,          0x4C40          @ view.s: manual means manual (v1.02.6; from the unused
-        .equ    MAN_SIZE,       0x24            @ gap below O_OCAL): MN_ON, the snapshot, the MANUAL picture
+        .equ    MAN_SIZE,       0x28            @ gap below O_OCAL): MN_ON, the snapshot, the AUTO / MANUAL tag
         .equ    OWN_MAN,        OWN_RAM + O_MAN
         .equ    O_OCAL,         0x4F00          @ ocal.s state, 0xCE0 bytes (revision 3:
                                                 @ state 0xA0 = 0x80 + the level-monitor snapshot,

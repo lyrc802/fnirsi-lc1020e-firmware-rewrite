@@ -49,9 +49,12 @@ def rgb565(c):
     return (c[0] >> 3) << 11 | (c[1] >> 2) << 5 | c[2] >> 3
 
 
+COLOURS = 10    # of 16: longer runs, 1 KB less than 16 (v1.02.6, owner 2026-12-10: flash full)
+
+
 def encode(im):
-    q = im.quantize(colors=16, method=Image.Quantize.MEDIANCUT)
-    pal = q.getpalette()[:48]
+    q = im.quantize(colors=COLOURS, method=Image.Quantize.MEDIANCUT)
+    pal = (q.getpalette()[:3 * COLOURS] + [0] * 48)[:48]   # the header keeps room for 16
     cols = [tuple(pal[3 * i:3 * i + 3]) for i in range(16)]
     px = list(q.getdata())
     # colour 0 = the background (the most common index)

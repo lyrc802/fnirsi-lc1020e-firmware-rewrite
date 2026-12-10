@@ -45,11 +45,15 @@ own_range_ptr:
 	cbnz	r1, .Lrp_store
 	ldr	r3, =V_RANGE
 	ldr	r2, [r3]		@ r2 = range 0..4
+	cbnz	r2, .Lrp_rng
+	ldr	r2, =0x200011C8		@ range AUTO: the range in use (byte 0..3; owner 2026-12-10, the
+	ldrb	r2, [r2]		@   AUTO tag above the field says AUTO)
+	adds	r2, r2, #1
+.Lrp_rng:
 	ldr	r1, =RL_NAMES
 	cmp	r2, #4
 	bhi	.Lrp_store		@ not a range: name 0 (as below, never expected)
 	ldr	r1, [r1, r2, lsl #2]	@ r1 = the vendor's name
-	cbz	r2, .Lrp_store		@ range AUTO: its name
 	ldr	r0, =V_FUNC
 	ldr	r0, [r0]		@ Func 0 AUTO, 1 R, 2 C, 3 L, 4 Z
 	cbnz	r0, .Lrp_kind

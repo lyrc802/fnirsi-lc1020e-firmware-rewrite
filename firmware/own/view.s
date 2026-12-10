@@ -178,7 +178,6 @@
 	.equ	IT_CIRC,	16
 	.equ	IT_FLAGS,	20
 	.equ	IT_SIZE,	24
-	.equ	F_ONLYR,	1		@ only range AUTO
 	.equ	F_AUTOF,	2		@ frequency from the value
 	.equ	F_HEALTH,	4		@ the ESR health check
 	.equ	VC_HEALTH,	5		@ cycle entry: C:HEALTH (VW_SEC 2)
@@ -347,7 +346,7 @@ own_vw_key:
 	cmp	r6, #KEY_0080
 	bne	.Lk_m2
 	cmp	r5, #KEY_CODE_HELD
-	beq	.Lk_ok			@ long RANGE: as OK (the health window again on HEALTH)
+	beq	.Lk_long		@ long RANGE: AUTO (on HEALTH the health window again)
 .Lk_m2:
 	cmp	r5, #KEY_CODE_SHORT
 	bne	.Lk_pass
@@ -403,8 +402,9 @@ own_vw_key:
 	pop	{r3, r4, r5, r6, r7, pc}
 .Lk_range:
 	bl	vw_list
+	movs	r1, #1
 	cmp	r0, #0
-	beq	.Lk_pass		@ no part list: the vendor ranges
+	beq	.Lk_rnext		@ no part list: our range cycle
 	ldr	r1, [r4, #VW_FHINT]
 	cbz	r1, .Lk_rstep
 	movs	r1, #0			@ the finder's hint: this press goes to ELCO (owner)
@@ -432,10 +432,25 @@ own_vw_key:
 	movs	r0, #0
 	str	r0, [r4, #VW_FHINT]
 	bl	vw_list
-	cmp	r0, #0
-	beq	.Lk_pass
 	mov	r1, r7
+	cmp	r0, #0
+	beq	.Lk_rnext
 	bl	vw_step
+	b	.Lk_eat
+.Lk_rnext:
+	mov	r0, r1
+	bl	vw_rnext
+	b	.Lk_eat
+.Lk_long:
+	bl	vw_item
+	cbz	r0, .Lk_auto
+	ldr	r0, [r0, #IT_FLAGS]
+	tst	r0, #F_HEALTH
+	beq	.Lk_auto
+	bl	vw_win_open
+	b	.Lk_eat
+.Lk_auto:
+	bl	vw_goauto
 	b	.Lk_eat
 .Lk_ok:
 	bl	vw_item
@@ -727,7 +742,9 @@ own_vw_step:
 @   differs from it (7: none). Changes r0..r3, r12.
 	.equ	MN_ON,		0
 	.equ	MN_SNAP,	4		@ 7 words, as vw_mtab
-	.equ	VW_MPIC,	OWN_MAN + 0x20 - OWN_PICK	@ the MANUAL picture (vw_obj offset)
+	.equ	MN_PIC,		0x20		@ the tag's picture object
+	.equ	MN_TAG,		0x24		@ the picture in it (vw_apic / vw_mpic)
+	.equ	VW_MPIC,	OWN_MAN + MN_PIC - OWN_PICK	@ (as a vw_obj offset)
 	.thumb_func
 	.type	vw_msnap, %function
 vw_msnap:
@@ -791,8 +808,8 @@ vw_manual:
 	movs	r1, #0
 .Lmn_set:
 	str	r1, [r4, #MN_ON]
-.Lmn_out:				@ the small MANUAL picture above the RANGE title while MN_ON
-	mov	r0, #VW_MPIC		@   (owner 2026-12-10; the RANGE field itself never says MANUAL)
+.Lmn_out:				@ the small AUTO / MANUAL tag above the RANGE title (owner
+	mov	r0, #VW_MPIC		@   2026-12-10; the RANGE field itself never says either)
 	bl	vw_obj
 	movs	r4, r0
 	bne	.Lmn_vis
@@ -802,25 +819,106 @@ vw_manual:
 	bl	fn_0802122c		@ a picture object on the root
 	movs	r4, r0
 	beq	.Lmn_ret
-	ldr	r1, =OWN_PICK + VW_MPIC
-	str	r4, [r1]
-	ldr	r1, =vw_mpic
-	bl	fn_08021c14
-	mov	r0, r4
+	ldr	r1, =OWN_MAN
+	str	r4, [r1, #MN_PIC]
+	movs	r2, #0
+	str	r2, [r1, #MN_TAG]	@ no picture in it yet
 	movs	r1, #5			@ bottom middle: over the RANGE column (x 240-320), its bottom
 	movs	r2, #120		@   3 px above the bottom bar
 	mvn	r3, #48			@ y -49
 	bl	fn_08023170
 .Lmn_vis:
-	ldr	r1, =OWN_MAN
-	ldr	r1, [r1, #MN_ON]
 	mov	r0, r4
-	cbz	r1, .Lmn_hide
-	bl	vw_show
-	b	.Lmn_ret
-.Lmn_hide:
-	bl	vw_hide
+	bl	vw_show			@ (the compare screen hides it)
+	ldr	r2, =OWN_MAN
+	ldr	r1, =vw_apic
+	ldr	r0, [r2, #MN_ON]
+	cbz	r0, .Lmn_src
+	ldr	r1, =vw_mpic
+.Lmn_src:
+	ldr	r0, [r2, #MN_TAG]
+	cmp	r0, r1
+	beq	.Lmn_ret		@ set already: no redraw
+	str	r1, [r2, #MN_TAG]
+	mov	r0, r4
+	bl	fn_08021c14
 .Lmn_ret:
+	pop	{r4, pc}
+
+@ vw_rnext - r0 = +1 / -1: RANGE (or UP / DOWN on it) with no part list (R, Z, Func AUTO): in AUTO
+@   the range in use is kept, now by hand; in MANUAL the next / previous of 100 ohm .. 100 kohm
+@   (around; AUTO is no RANGE choice, owner 2026-12-10). MANUAL on, the cursor on RANGE.
+	.thumb_func
+	.type	vw_rnext, %function
+vw_rnext:
+	push	{r4, lr}
+	ldr	r3, =V_RANGE
+	ldr	r2, [r3]
+	ldr	r4, =OWN_MAN
+	cbz	r2, .Lrn_use
+	ldr	r1, [r4, #MN_ON]
+	cbz	r1, .Lrn_set		@ AUTO, range locked: that one
+	subs	r2, r2, #1
+	add	r2, r2, r0
+	and	r2, r2, #3
+	b	.Lrn_one
+.Lrn_use:
+	ldr	r2, =V_C8
+	ldrb	r2, [r2]
+	and	r2, r2, #3
+.Lrn_one:
+	adds	r2, r2, #1
+.Lrn_set:
+	str	r2, [r3]
+	movs	r1, #1
+	str	r1, [r4, #MN_ON]
+	movs	r1, #0
+	ldr	r2, =OWN_PICK
+	str	r1, [r2, #VW_FIND]	@ the finder's Func stays
+	ldr	r2, =V_DISP_A8
+	movs	r1, #3
+	str	r1, [r2]		@ the cursor on RANGE, as the vendor RANGE key
+	bl	fn_08009f10		@ the measurement restart
+	bl	fn_0800da6c		@ the cursor labels and values redrawn
+	b	.Lga_snap
+
+@ vw_goauto - long RANGE (not on HEALTH): MANUAL back to AUTO. A part list: its item again (L: item
+@   0, AUTO); Func AUTO: the finder's settings; R / Z: vw_rauto. Nothing in AUTO already (the held
+@   key repeats).
+	.thumb_func
+	.type	vw_goauto, %function
+vw_goauto:
+	push	{r4, lr}
+	ldr	r4, =OWN_MAN
+	ldr	r0, [r4, #MN_ON]
+	cbz	r0, .Lga_out
+	movs	r0, #0
+	str	r0, [r4, #MN_ON]
+	bl	vw_list
+	cbz	r0, .Lga_nol
+	ldr	r1, =vl_l
+	cmp	r0, r1
+	bne	.Lga_list
+	ldr	r2, =OWN_PICK
+	movs	r1, #0
+	str	r1, [r2, #VW_CH]	@ L: item 0, AUTO
+.Lga_list:
+	movs	r1, #0
+	bl	vw_step
+	b	.Lga_snap
+.Lga_nol:
+	ldr	r1, =V_FUNC
+	ldr	r1, [r1]
+	cbnz	r1, .Lga_rz
+	ldr	r0, =vi_find
+	bl	vw_apply
+	b	.Lga_snap
+.Lga_rz:
+	bl	vw_rauto
+.Lga_snap:
+	movs	r0, #1			@ our own changes: no hand change
+	bl	vw_msnap
+.Lga_out:
 	pop	{r4, pc}
 
 	.ltorg
@@ -1009,6 +1107,18 @@ vw_lfind:
 @   Func R to 0.6 V. An open publish within LC_MS of our level change is no lift (a restart may
 @   publish open once; at 100 Hz the first came 2.1 s after). No check from 100 kohm (100 Hz lock).
 	.equ	LC_MS,		3000
+@ vw_rauto - R / Z back to AUTO (vw_goauto): no offset, then as a lift (range AUTO, our lock and
+@   the level check anew, R 0.6 V and 1 kHz, Z its frequency). Changes r0..r3, r12.
+	.thumb_func
+	.type	vw_rauto, %function
+vw_rauto:
+	push	{r4, lr}
+	ldr	r4, =OWN_PICK
+	ldr	r0, =V_BIAS
+	movs	r1, #0
+	str	r1, [r0]
+	b	.Lrf_auto
+
 	.thumb_func
 	.type	vw_rfind, %function
 vw_rfind:
@@ -1325,8 +1435,8 @@ vw_item:
 .Li_out:
 	pop	{r4, pc}
 
-@ vw_step - r0 = list, r1 = +1 / -1: the next / previous item (around), the cursor on RANGE,
-@   its settings (vw_apply); HEALTH opens the input window.
+@ vw_step - r0 = list, r1 = +1 / -1: the next / previous item (around; L skips its AUTO), 0: the
+@   same again; the cursor on RANGE, its settings (vw_apply); HEALTH opens the input window.
 	.thumb_func
 	.type	vw_step, %function
 vw_step:
@@ -1337,6 +1447,7 @@ vw_step:
 	ldr	r0, [r4, #VW_LIST]
 	ldr	r2, [r0, #L_N]
 	ldr	r3, [r4, #VW_CH]
+.Lsp_next:
 	adds	r3, r3, r6
 	cmp	r3, #0
 	it	lt
@@ -1344,6 +1455,12 @@ vw_step:
 	cmp	r3, r2
 	it	ge
 	subge	r3, r3, r2
+	cbnz	r3, .Lsp_set		@ L: item 0 (AUTO) only by long RANGE (owner 2026-12-10;
+	cbz	r6, .Lsp_set		@   r1 0: the item again)
+	ldr	r1, =vl_l
+	cmp	r0, r1
+	beq	.Lsp_next
+.Lsp_set:
 	str	r3, [r4, #VW_CH]
 	movs	r1, #0
 	str	r1, [r4, #VW_HON]
@@ -1366,16 +1483,13 @@ vw_step:
 	bl	own_vw_paint
 	pop	{r4, r5, r6, pc}
 
-@ vw_apply - r0 = item: frequency (F_AUTOF: the start, VW_AFSET), level, bias, circuit mode (F_ONLYR:
-@   none of these but circuit AUTO), range AUTO; one measurement restart; the cursor row redrawn.
+@ vw_apply - r0 = item: frequency (F_AUTOF: the start, VW_AFSET), level, bias, circuit mode,
+@   range AUTO; one measurement restart; the cursor row redrawn.
 	.thumb_func
 	.type	vw_apply, %function
 vw_apply:
 	push	{r4, lr}
 	mov	r4, r0
-	ldr	r1, [r4, #IT_FLAGS]
-	tst	r1, #F_ONLYR
-	bne	.La_auto
 	ldr	r1, [r4, #IT_FREQ]
 	ldr	r2, =V_FREQ
 	str	r1, [r2]
@@ -1387,11 +1501,7 @@ vw_apply:
 	ldr	r1, [r4, #IT_BIAS]
 	ldr	r2, =V_BIAS
 	str	r1, [r2]
-	ldr	r0, [r4, #IT_CIRC]
-	b	.La_circ
-.La_auto:
-	movs	r0, #CA			@ series only where a part type needs it (owner 2026-12-01)
-.La_circ:
+	ldr	r0, [r4, #IT_CIRC]	@ (series only where a part type needs it, owner 2026-12-01)
 	bl	ds_circuit		@ the word and its icon
 	movs	r1, #0
 	ldr	r2, =V_RANGE
@@ -1421,10 +1531,10 @@ own_vw_range:
 	bne	.Lr_none		@ the measure screen only
 	bl	vw_item		@ the RANGE field never says MANUAL (owner 2026-12-10: the small
 	cbz	r0, .Lr_out		@   MANUAL picture above it does, vw_manual)
-	ldr	r1, [r0, #IT_FLAGS]
-	tst	r1, #F_ONLYR
-	bne	.Lr_none
 	ldr	r0, [r0, #IT_NAME]
+	ldr	r1, =vt_auto
+	cmp	r0, r1
+	beq	.Lr_none		@ L AUTO: the band of the range in use
 	pop	{r4, pc}
 .Lr_none:
 	movs	r0, #0
@@ -4612,19 +4722,17 @@ vw_utoa:
 	.endm
 @ the part lists (RANGE): count, items
 @ C lists: ELCO first (applied when the mode is entered: the owner tests mostly electrolytics),
-@ AUTO last (owner 2026-12-01)
+@ no AUTO item (owner 2026-12-10: AUTO is long RANGE, not a RANGE choice)
 vi_find:	item	vt_auto, 1000, LV6, 0, CA, 0	@ Func AUTO (the finder): 1 kHz, 0.6 V, no bias
-vl_c:	.word	5
+vl_c:	.word	4
 	item	vn_elco, 120, LV3, B5, CS, 0
 	item	vn_tant, 120, LV3, B5, CS, 0		@ tantalum: as ELCO (owner 2026-12-02)
 	item	vn_ceramic, 1000, LV6, 0, CA, F_AUTOF	@ start at 1 kHz (owner)
 	item	vn_film, 1000, LV6, 0, CA, F_AUTOF
-	item	vt_auto, 0, 0, 0, 0, F_ONLYR
-vl_esr:	.word	4
+vl_esr:	.word	3
 	item	vn_elco, 100000, LV3, B5, CS, 0
 	item	vn_tant, 100000, LV3, B5, CS, 0
 	item	vn_film, 100000, LV6, 0, CS, 0
-	item	vt_auto, 0, 0, 0, 0, F_ONLYR
 vl_health:	.word	6			@ C:HEALTH: the type (HT_*); RANGE the next + its window
 	item	vn_elco, 100000, LV3, B5, CS, F_HEALTH
 	item	vn_tant, 120, LV3, B5, CS, F_HEALTH
@@ -4632,12 +4740,11 @@ vl_health:	.word	6			@ C:HEALTH: the type (HT_*); RANGE the next + its window
 	item	vn_c0g, 1000, LV6, 0, CA, F_HEALTH
 	item	vn_pp, 1000, LV6, 0, CA, F_HEALTH
 	item	vn_pet, 1000, LV6, 0, CA, F_HEALTH
-vl_d:	.word	5
+vl_d:	.word	4
 	item	vn_elco, 120, LV3, B5, CS, 0
 	item	vn_tant, 120, LV3, B5, CS, 0
 	item	vn_ceramic, 1000, LV6, 0, CA, 0	@ as FILM, by name (owner 2026-12-03)
 	item	vn_film, 1000, LV6, 0, CA, 0
-	item	vt_auto, 0, 0, 0, 0, F_ONLYR
 vl_l:	.word	5			@ AUTO: a rough reading at 10 kHz, then the band (vw_lfind)
 	item	vt_auto, 10000, LV6, 0, CA, 0
 	item	vn_l1, 100000, LV6, 0, CA, 0
@@ -4702,8 +4809,10 @@ vt_xpl:		.word	vt_xclo, vt_xesr, vt_xd, vt_xleak, vt_xhf
 vw_lbands:	.float	100.0, 10000.0, 1.0e6	@ uH: upper ends of the bands vl_l 1..3
 vw_kropen:	.float	-45.0		@ vw_is_open, Func R: -|theta| below this is no resistor
 vw_krhigh:	.float	100000.0	@ vw_rfind: from this R, 100 Hz
-vw_mpic:	.word	0x0100B408, 112, vw_mpic_px	@ cf 8, 45 x 8 (tools/redraw/gen_manual.py)
-vw_mpic_px:	.incbin	"assets/own/pic/manual.bin"
+vw_mpic:	.word	0x0100B408, 112, vw_mpic_px	@ cf 8, 45 x 8 \ the tags (tools/redraw/
+vw_apic:	.word	0x01007408, 80, vw_apic_px	@ cf 8, 29 x 8 /  gen_manual.py)
+vw_mpic_px:	.incbin	"assets/own/pic/tag_manual.bin"
+vw_apic_px:	.incbin	"assets/own/pic/tag_auto.bin"
 vw_mtab:	.word	V_FUNC, OWN_PICK + VW_LIST, OWN_PICK + VW_CH, V_RANGE, V_FREQ, V_LEVEL, V_BIAS
 vw_kstray:	.float	-80.0		@ vw_hstray: theta below this is a pure capacitance
 vw_k01:		.float	0.1		@ vw_hplan: the leak step from 0.1 uF
