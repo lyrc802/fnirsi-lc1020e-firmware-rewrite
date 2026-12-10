@@ -162,8 +162,8 @@
 	.equ	VW_FOPN,	0x1C4		@ vw_finder: open publishes in a row
 	.equ	VW_FCLS,	0x1C8		@ vw_finder: the class being caught
 	.equ	VW_MTXT,	0x1CC		@ 32 bytes: mode name with its colour commands (vw_mode_text)
-	.equ	VW_HGR,		0x1EC		@ health: ELCO grade 0 Standard, 1 Low ESR (window field 6)
-	.equ	VW_END,		0x1F0
+	.equ	VW_HGR,		0x100		@ health: ELCO grade 0 Standard, 1 Low ESR (window field 6; own word: 0x1EC is VW_CKB)
+	.equ	VW_END,		0x1EC		@ the checker's block (VW_CKB) from here
 	.equ	IDX_CERAMIC,	2		@ vl_c: ELCO, TANTAL, CERAMIC, FILM, AUTO
 	.if	VW_END > PICK_SIZE
 	.error	"view.s: state larger than PICK_SIZE"
@@ -3287,7 +3287,6 @@ vw_busy:
 .Lby_ready:
 	movs	r0, #2
 	str	r0, [r4, #VW_BST]
-	bl	pwr_wake		@ a new part: the screen saver goes (owner 2026-12-10)
 	ldr	r0, =V_SBEEP		@ Settle beep ON (owner 2026-12-02): one short beep now (not
 	ldr	r0, [r0]		@ on a health item: its verdict beeps)
 	tst	r0, #1
@@ -4265,12 +4264,14 @@ vw_is_open_f:
 	bgt	.Lio_yes
 	ldr	r0, =V_FUNC		@ Func L: a capacitive reading is no inductor (lifted probes at
 	ldr	r0, [r0]		@ 100 kHz read their own ~23 pF, 70 kohm: meter 2026-12-01);
-	ldr	r1, =V_THETA		@ Func R: theta below -45 degrees is no resistor
-	vldr	s0, [r1]
+	ldr	r1, =V_THETA		@ Func R: |theta| above 45 degrees is no resistor (open probes at
+	vldr	s0, [r1]		@ 100 Hz, range 4 read 65 Mohm at +90: meter 2026-12-10)
 	cmp	r0, #3
 	beq	.Lio_l
 	cmp	r0, #1
 	bne	.Lio_no
+	vabs.f32	s0, s0
+	vneg.f32	s0, s0
 	ldr	r0, =vw_kropen
 	vldr	s1, [r0]
 	vcmpe.f32	s0, s1
@@ -4602,7 +4603,7 @@ vw_ccmd:	.word	vt_empty, vt_cc1, vt_cc2, vt_cc3
 vt_vlab:	.word	vt_empty, vt_esr_, vt_d_, vt_vl3, vt_vl4
 vt_xpl:		.word	vt_xclo, vt_xesr, vt_xd, vt_xleak, vt_xhf
 vw_lbands:	.float	100.0, 10000.0, 1.0e6	@ uH: upper ends of the bands vl_l 1..3
-vw_kropen:	.float	-45.0		@ vw_is_open, Func R: theta below this is no resistor
+vw_kropen:	.float	-45.0		@ vw_is_open, Func R: -|theta| below this is no resistor
 vw_krhigh:	.float	100000.0	@ vw_rfind: from this R, 100 Hz
 vw_lvls:	.word	LV6, LV1, LV3	@ vw_rfind: the level of check steps 1..3
 vw_kstray:	.float	-80.0		@ vw_hstray: theta below this is a pure capacitance

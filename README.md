@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.02.4.**
+**Current version: 1.02.5.**
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -390,8 +390,7 @@ verdict beeps instead.
 
 Settings → page 2 → **Screen saver**: OFF, 1min, 5min or 10min. When no key has been pressed for that long, the
 screen goes black and "Reactance" moves to a new place every few seconds. Press any key to get the screen back;
-that press does nothing else. A new part on the probes also brings the screen back once its reading has
-settled; a part left on the probes does not keep the screen on.
+that press does nothing else.
 
 <p align="center">
   <img src=".github/assets/fork/23-screen-saver.png" alt="Screen saver: Reactance on a black screen (drawn from the meter font; a USB screenshot wakes it)" width="260">
@@ -530,6 +529,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
+- **1.02.5** (2026-12-10): Fixes: using the checker (compare screen) could change the ELCO grade of C:HEALTH (Standard / Low ESR) or show garbage in its window (the two shared one memory word). In R, open probes reading as inductive (100 Hz, 100 kΩ range) now count as lifted, so the range, frequency and level reset. The screen saver no longer wakes on a new part (keys only, as in 1.02.3).
 - **1.02.4** (2026-12-10): R: automatic test level for in-circuit resistors (0.6 V, checked against 0.1 V, then 0.3 V; a level set by hand is kept until the probes are lifted). The screen saver also wakes when a new part's reading settles.
 - **1.02.3** (2026-12-03): Screen saver (Settings page 2: OFF, 1min, 5min or 10min, only times shorter than Off Time): a black screen with "Reactance" moving around; any key brings the screen back (that key does nothing else). System moved to a page 3 of its own.
 - **1.02.2** (2026-12-03): Pointy probes: the reading is now corrected with the probes' calibration as a full vector. Before, the meter's factory references were adjusted with the probes' open calibration, which broke them at 10 kHz and 100 kHz, and the meter fell back to subtracting only the size of the short: small inductors read too low, or 0.0 at 10 kHz. The references now always use the Kelvin calibration.

@@ -1,4 +1,3 @@
-@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ power.s - automatic power-off of our build: the Off Time setting and the low-voltage countdown.
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
 @
@@ -491,18 +490,6 @@ batt_level:
 	blo	.Lbl_next
 .Lbl_done:
 	mov	r0, r2
-	bx	lr
-
-@ pwr_wake - a new part settled (view.s vw_busy): activity as a key is (the screen saver goes, the
-@   Off Time counts from now), the part not eaten. Changes r0, r1.
-	.global	pwr_wake
-	.thumb_func
-	.type	pwr_wake, %function
-pwr_wake:
-	ldr	r0, =V_TICK		@ (now)
-	ldr	r0, [r0]
-	ldr	r1, =OWN_PWR
-	str	r0, [r1, #PW_IDLE_T]
 	bx	lr
 
 	.ltorg
