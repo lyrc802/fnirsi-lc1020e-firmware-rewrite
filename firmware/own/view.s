@@ -727,6 +727,7 @@ own_vw_step:
 @   differs from it (7: none). Changes r0..r3, r12.
 	.equ	MN_ON,		0
 	.equ	MN_SNAP,	4		@ 7 words, as vw_mtab
+	.equ	VW_MPIC,	OWN_MAN + 0x20 - OWN_PICK	@ the MANUAL picture (vw_obj offset)
 	.thumb_func
 	.type	vw_msnap, %function
 vw_msnap:
@@ -790,7 +791,36 @@ vw_manual:
 	movs	r1, #0
 .Lmn_set:
 	str	r1, [r4, #MN_ON]
-.Lmn_out:
+.Lmn_out:				@ the small MANUAL picture above the RANGE title while MN_ON
+	mov	r0, #VW_MPIC		@   (owner 2026-12-10; the RANGE field itself never says MANUAL)
+	bl	vw_obj
+	movs	r4, r0
+	bne	.Lmn_vis
+	ldr	r0, =V_ROOT
+	ldr	r0, [r0]
+	cbz	r0, .Lmn_ret
+	bl	fn_0802122c		@ a picture object on the root
+	movs	r4, r0
+	beq	.Lmn_ret
+	ldr	r1, =OWN_PICK + VW_MPIC
+	str	r4, [r1]
+	ldr	r1, =vw_mpic
+	bl	fn_08021c14
+	mov	r0, r4
+	movs	r1, #5			@ bottom middle: over the RANGE column (x 240-320), its bottom
+	movs	r2, #120		@   3 px above the bottom bar
+	mvn	r3, #48			@ y -49
+	bl	fn_08023170
+.Lmn_vis:
+	ldr	r1, =OWN_MAN
+	ldr	r1, [r1, #MN_ON]
+	mov	r0, r4
+	cbz	r1, .Lmn_hide
+	bl	vw_show
+	b	.Lmn_ret
+.Lmn_hide:
+	bl	vw_hide
+.Lmn_ret:
 	pop	{r4, pc}
 
 	.ltorg
@@ -1372,8 +1402,8 @@ vw_apply:
 
 @ ----------------------------------------------------------------------------
 @ own_vw_range - rlbl.s own_range_ptr asks first: r0 = the RANGE field text of the item in force
-@   (its name, or MANUAL when frequency (not F_AUTOF), level, bias, circuit or range no longer
-@   match it), or 0: item 0 (AUTO) or no list, the vendor / band name. Changes r0..r3, r12.
+@   (its name, also when settings were changed by hand), or 0: item 0 (AUTO) or no list, the
+@   vendor / band name. Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.global	own_vw_range
 	.thumb_func
@@ -1389,55 +1419,12 @@ own_vw_range:
 .Lr_s1:
 	cmp	r0, #1
 	bne	.Lr_none		@ the measure screen only
-	bl	vw_item
-	cbnz	r0, .Lr_list
-	ldr	r1, =OWN_MAN		@ R / Z (no list): MANUAL with range AUTO shows MANUAL
-	ldr	r1, [r1, #MN_ON]
-	ldr	r2, =V_RANGE
-	ldr	r2, [r2]
-	cbz	r1, .Lr_out
-	cbz	r2, .Lr_manual
-	b	.Lr_out
-.Lr_list:
+	bl	vw_item		@ the RANGE field never says MANUAL (owner 2026-12-10: the small
+	cbz	r0, .Lr_out		@   MANUAL picture above it does, vw_manual)
 	ldr	r1, [r0, #IT_FLAGS]
 	tst	r1, #F_ONLYR
 	bne	.Lr_none
-	mov	r4, r0
-	ldr	r2, =V_RANGE
-	ldr	r2, [r2]
-	cbnz	r2, .Lr_manual
-	tst	r1, #F_HEALTH
-	bne	.Lr_lvl			@ (the health check sets the frequency itself)
-	ldr	r2, =V_FREQ
-	ldr	r2, [r2]
-	ldr	r3, [r4, #IT_FREQ]
-	tst	r1, #F_AUTOF
-	beq	.Lr_fcmp
-	ldr	r3, =OWN_PICK
-	ldr	r3, [r3, #VW_AFSET]	@ auto frequency: the one it set
-.Lr_fcmp:
-	cmp	r2, r3
-	bne	.Lr_manual
-.Lr_lvl:
-	ldr	r2, =V_LEVEL
-	ldr	r2, [r2]
-	ldr	r3, [r4, #IT_LEVEL]
-	cmp	r2, r3
-	bne	.Lr_manual
-	ldr	r2, =V_BIAS
-	ldr	r2, [r2]
-	ldr	r3, [r4, #IT_BIAS]
-	cmp	r2, r3
-	bne	.Lr_manual
-	ldr	r2, =V_CIRCUIT
-	ldr	r2, [r2]
-	ldr	r3, [r4, #IT_CIRC]
-	cmp	r2, r3
-	bne	.Lr_manual
-	ldr	r0, [r4, #IT_NAME]
-	pop	{r4, pc}
-.Lr_manual:
-	ldr	r0, =vt_manual
+	ldr	r0, [r0, #IT_NAME]
 	pop	{r4, pc}
 .Lr_none:
 	movs	r0, #0
@@ -1701,7 +1688,7 @@ own_vw_paint:
 @   holds the checker's CNT; its letter hidden), the row-2 letter shown, the Func label the vendor's text (fn_0800f294's table 0x20000258 by language
 @   and Func) in white.
 .Lq_two:
-	movs	r0, #8			@ none of our screen-1 labels over the checker
+	movs	r0, #9			@ none of our screen-1 labels over the checker
 	bl	vw_labels_hide
 	ldr	r6, =V_GLY
 	movs	r9, #0
@@ -2411,7 +2398,7 @@ vw_labels_hide:
 .Llh_out:
 	pop	{r4, pc}
 	.p2align 2
-vw_lbls:	.hword	VW_PG1, VW_PG2, VW_PGL, VW_INFO1, VW_INFO2, VW_HSET, VW_HINT, VW_BUSY
+vw_lbls:	.hword	VW_PG1, VW_PG2, VW_PGL, VW_INFO1, VW_INFO2, VW_HSET, VW_HINT, VW_BUSY, VW_MPIC
 
 @ vw_fcat - r0 = text end, s0 = value: it written with 3 / 2 / 1 / 0 decimals (below 1 / 10 / 100
 @   / from 100) -> r0 = the new end. Changes r0..r3, r12, s0..s1.
@@ -4715,6 +4702,8 @@ vt_xpl:		.word	vt_xclo, vt_xesr, vt_xd, vt_xleak, vt_xhf
 vw_lbands:	.float	100.0, 10000.0, 1.0e6	@ uH: upper ends of the bands vl_l 1..3
 vw_kropen:	.float	-45.0		@ vw_is_open, Func R: -|theta| below this is no resistor
 vw_krhigh:	.float	100000.0	@ vw_rfind: from this R, 100 Hz
+vw_mpic:	.word	0x0100B408, 112, vw_mpic_px	@ cf 8, 45 x 8 (tools/redraw/gen_manual.py)
+vw_mpic_px:	.incbin	"assets/own/pic/manual.bin"
 vw_mtab:	.word	V_FUNC, OWN_PICK + VW_LIST, OWN_PICK + VW_CH, V_RANGE, V_FREQ, V_LEVEL, V_BIAS
 vw_kstray:	.float	-80.0		@ vw_hstray: theta below this is a pure capacitance
 vw_k01:		.float	0.1		@ vw_hplan: the leak step from 0.1 uF

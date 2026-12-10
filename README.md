@@ -99,8 +99,8 @@ with the voltage; a plain resistor in parallel reads the same at every level.
 
 **Manual means manual.** Each Func starts on AUTO. As soon as you set RANGE, FREQ, LEVEL or OFFSET yourself, the
 meter stops changing anything by itself: no range lock, no level check, no automatic frequency or band, and
-lifting the probes or changing the part no longer resets anything. In R and Z with RANGE on AUTO, the RANGE field
-then shows MANUAL. To get AUTO back, step RANGE back to AUTO or press the Func key. In C, picking a part type with
+lifting the probes or changing the part no longer resets anything. A small orange MANUAL above the RANGE title
+shows it (the RANGE field keeps its own value). To get AUTO back, step RANGE back to AUTO or press the Func key. In C, picking a part type with
 RANGE is still automatic; in L, picking a band yourself is manual.
 
 <p align="center">
@@ -111,8 +111,8 @@ RANGE is still automatic; in L, picking a band yourself is manual.
 <summary>More detail</summary>
 
 In C, RANGE picks the kind of capacitor, and in L an inductance band; that sets frequency, level, DC offset
-and circuit. The RANGE field shows the item, or **MANUAL** once you change one of those by hand (RANGE brings
-it back).
+and circuit. The RANGE field always shows the item; changing one of those by hand turns on the small MANUAL tag
+above it (RANGE brings the item's settings back).
 
 | Reading | Part types |
 |---|---|
@@ -534,7 +534,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
-- **1.02.6** (2026-12-10): Manual means manual: once you set RANGE, FREQ, LEVEL or OFFSET yourself, nothing changes by itself any more (no range lock, level check, automatic frequency or band, no return to AUTO when the probes are lifted) until RANGE is back on AUTO or the Func key is pressed. R level check only below 100 kΩ (a 200 kΩ resistor read 400-650 kΩ at 0.1 V, so the check kept switching levels and starting over).
+- **1.02.6** (2026-12-10): Manual means manual: once you set RANGE, FREQ, LEVEL or OFFSET yourself, nothing changes by itself any more (no range lock, level check, automatic frequency or band, no return to AUTO when the probes are lifted) until RANGE is back on AUTO or the Func key is pressed; a small MANUAL tag above the RANGE title shows it, and the RANGE field never says MANUAL. R level check only below 100 kΩ (a 200 kΩ resistor read 400-650 kΩ at 0.1 V, so the check kept switching levels and starting over).
 - **1.02.5** (2026-12-10): Fixes: using the checker (compare screen) could change the ELCO grade of C:HEALTH (Standard / Low ESR) or show garbage in its window (the two shared one memory word). In R, open probes reading as inductive (100 Hz, 100 kΩ range) now count as lifted, so the range, frequency and level reset. The screen saver no longer wakes on a new part (keys only, as in 1.02.3).
 - **1.02.4** (2026-12-10): R: automatic test level for in-circuit resistors (0.6 V, checked against 0.1 V, then 0.3 V; a level set by hand is kept until the probes are lifted). The screen saver also wakes when a new part's reading settles.
 - **1.02.3** (2026-12-03): Screen saver (Settings page 2: OFF, 1min, 5min or 10min, only times shorter than Off Time): a black screen with "Reactance" moving around; any key brings the screen back (that key does nothing else). System moved to a page 3 of its own.
