@@ -720,6 +720,7 @@ own_vw_step:
 	bl	vw_enter		@ a list not entered yet (start-up: VW_OLDL 0, or a mode changed
 					@ another way): its first item, C: ELCO (owner, 2026-12-01)
 	bl	vw_finder		@ Func AUTO: R / C / L by the part (owner 2026-12-02)
+	bl	vw_lcfind		@ C / L: the level check (before auto frequency)
 	bl	vw_autofreq
 	bl	vw_hstep		@ the health check
 	bl	vw_lfind		@ L: AUTO finds the band
@@ -955,6 +956,9 @@ vw_autofreq:
 	ldr	r1, [r4, #VW_AFSET]
 	cmp	r0, r1
 	bne	.Laf_reset		@ FREQ changed by hand: it stays (owner, 2026-12-01)
+	ldr	r0, [r4, #VW_LCK]
+	cmp	r0, #4
+	bne	.Laf_reset		@ the level check first (vw_lcfind)
 	ldr	r0, =V_HOLD
 	ldr	r0, [r0]
 	cmp	r0, #0
@@ -1040,6 +1044,8 @@ vw_lfind:
 	bl	vw_is_open
 	cmp	r0, #0
 	beq	.Llf_part
+	bl	vw_lcwait
+	bne	.Llf_out		@ right after our level change: no lift
 	ldr	r0, [r4, #VW_FOUND]	@ open after a part: AUTO again (owner: always, also after a
 	cmp	r0, #0			@ band or FREQ set by hand)
 	beq	.Llf_reset
@@ -1053,7 +1059,7 @@ vw_lfind:
 	movs	r0, #1
 	str	r0, [r4, #VW_FOUND]	@ a part on the probes: lifting it returns to AUTO
 	cmp	r5, #0
-	bne	.Llf_reset		@ a band in force
+	bne	.Llf_out		@ a band in force (VW_LFN: vw_lchk's catch now)
 	ldr	r0, =V_L
 	vldr	s0, [r0]
 	vcmpe.f32	s0, #0
@@ -1100,12 +1106,10 @@ vw_lfind:
 @   100 ohm range the short had locked, 0.3 % high): max(|Z|, 1 ohm) of a publish more than 3 x
 @   above or below that at the lock (VW_RLZ), with V_RANGE still the range we forced (VW_RLR; a
 @   range set by hand stays), returns to range AUTO as a lift does (VW_FOUND kept).
-@   Level check (Func R, after our lock at 0.6 V; owner 2026-12-10: in circuit 0.6 V turns on
-@   junctions in parallel, R reads low): settled |Z| at 0.6 V, then at 0.1 V; within vw_k002 ->
-@   0.6 V, else 0.3 V: within of 0.1 V's -> 0.3 V, else 0.1 V (VW_LCK steps, MEASURING meanwhile;
-@   no 3 x part test between). A level set by hand stops it; lifting (also a part change) returns
-@   Func R to 0.6 V. An open publish within LC_MS of our level change is no lift (a restart may
-@   publish open once; at 100 Hz the first came 2.1 s after). No check from 100 kohm (100 Hz lock).
+@   Level check (R and Z, after our lock at 0.6 V): vw_lchk (VW_LCK steps, MEASURING meanwhile;
+@   no 3 x part test between). A level set by hand is MANUAL; lifting (also a part change) returns
+@   to 0.6 V. An open publish within LC_MS of our level change is no lift (vw_lcwait; a restart
+@   may publish open once; at 100 Hz the first came 2.1 s after).
 	.equ	LC_MS,		3000
 @ vw_rauto - R / Z back to AUTO (vw_goauto): no offset, then as a lift (range AUTO, our lock and
 @   the level check anew, R 0.6 V and 1 kHz, Z its frequency). Changes r0..r3, r12.
@@ -1148,13 +1152,8 @@ vw_rfind:
 	bl	vw_is_open
 	cmp	r0, #0
 	beq	.Lrf_part
-	ldr	r0, =V_TICK
-	ldr	r0, [r0]
-	ldr	r1, [r4, #VW_LCT]
-	subs	r0, r0, r1
-	movw	r1, #LC_MS
-	cmp	r0, r1
-	blo	.Lrf_out		@ right after our level change: no lift
+	bl	vw_lcwait
+	bne	.Lrf_out		@ right after our level change: no lift
 	ldr	r0, [r4, #VW_FOUND]	@ lifted after a part: range AUTO, 1 kHz
 	cmp	r0, #0
 	beq	.Lrf_reset
@@ -1166,14 +1165,9 @@ vw_rfind:
 	str	r0, [r4, #VW_LCK]	@ the level check anew
 	ldr	r1, =V_RANGE
 	str	r0, [r1]
-	ldr	r0, =V_FUNC
-	ldr	r0, [r0]
-	cmp	r0, #1
-	bne	.Lrf_af
-	ldr	r0, =LV6		@ Func R: 0.6 V again
+	ldr	r0, =LV6		@ R and Z: 0.6 V again
 	ldr	r1, =V_LEVEL
 	str	r0, [r1]
-.Lrf_af:
 	movw	r0, #1000
 	bl	vw_rzfreq		@ (Z: its own frequency)
 	bl	vw_rset
@@ -1207,59 +1201,7 @@ vw_rfind:
 	vmrs	APSR_nzcv, fpscr
 	blt	.Lrf_auto		@ more than 3 x below
 .Lrf_lvl:				@ the same part: the range in force; the level check
-	ldr	r0, [r4, #VW_LCK]
-	subs	r0, r0, #1
-	cmp	r0, #2
-	bhi	.Lrf_reset		@ none (Func Z, a level not ours at the lock) or done
-	add	r0, r4, #VW_LFN		@ (a level by hand is MANUAL: no check)
-	bl	vw_stable
-	cmp	r0, #0
-	beq	.Lrf_out
-	bl	vw_rlz			@ s0 = |Z| at this level
-	ldr	r2, [r4, #VW_LCK]
-	cmp	r2, #1
-	beq	.Lrf_to01
-	vldr	s1, [r4, #VW_RLZ]	@ at the level before
-	vsub.f32	s2, s0, s1
-	vabs.f32	s2, s2
-	ldr	r0, =vw_k002
-	vldr	s3, [r0]
-	vmul.f32	s3, s3, s1
-	subs	r3, r2, #2		@ 0 step 2, 1 step 3 (cbnz below keeps the flags)
-	ldr	r0, =LV6
-	movs	r1, #4
-	vcmpe.f32	s2, s3
-	vmrs	APSR_nzcv, fpscr	@ ls: agree
-	cbnz	r3, .Lrf_st3
-	bls	.Lrf_setl		@ step 2, 0.1 V agrees with 0.6 V: 0.6 V
-	vstr	s0, [r4, #VW_RLZ]	@ step 2, it does not: 0.3 V, compared with 0.1 V's
-	ldr	r0, =LV3
-	movs	r1, #3
-	b	.Lrf_setl
-.Lrf_st3:
-	ldr	r0, =LV3		@ step 3: agrees with 0.1 V -> 0.3 V, else 0.1 V
-	it	hi
-	ldrhi	r0, =LV1
-	b	.Lrf_setl
-.Lrf_to01:
-	vstr	s0, [r4, #VW_RLZ]	@ step 1: |Z| at 0.6 V, now 0.1 V
-	ldr	r0, =LV1
-	movs	r1, #2
-.Lrf_setl:				@ r0 = level, r1 = the next step: set, restarted if changed
-	str	r1, [r4, #VW_LCK]
-	ldr	r2, =V_LEVEL
-	ldr	r3, [r2]
-	cmp	r0, r3
-	beq	.Lrf_out
-	str	r0, [r2]
-	ldr	r0, =V_TICK
-	ldr	r0, [r0]
-	str	r0, [r4, #VW_LCT]
-	movs	r0, #0			@ MEASURING settles anew at this level
-	str	r0, [r4, #VW_BN]
-	str	r0, [r4, #VW_BT]
-	bl	fn_08009f10		@ the measurement restart
-	bl	fn_0800da6c		@ the cursor labels and values redrawn
+	bl	vw_lchk
 	b	.Lrf_out
 .Lrf_hand:
 	movs	r0, #4			@ set by hand: no level check
@@ -1293,18 +1235,9 @@ vw_rfind:
 	movwlt	r0, #1000
 	bl	vw_rzfreq		@ (Z: its own frequency)
 	bl	vw_rset			@ the frequency, the restart with the range
-	ldr	r0, =V_FUNC
+	ldr	r0, =V_LEVEL		@ R and Z (from 100 kohm vw_lchk skips it)
 	ldr	r0, [r0]
-	cmp	r0, #1
-	bne	.Lrf_out		@ Func Z: no level check
-	ldr	r0, =V_LEVEL
-	ldr	r0, [r0]
-	ldr	r1, =V_FREQ
-	ldr	r1, [r1]
-	cmp	r1, #100
-	it	eq
-	moveq	r0, #0			@ 100 Hz (from 100 kohm): no check, 0.1 V reads noise there
-	ldr	r1, =LV6		@ (meter 2026-12-10: 198 kohm read 400..650 kohm at 0.1 V)
+	ldr	r1, =LV6
 	cmp	r0, r1
 	ite	eq
 	moveq	r0, #1			@ 0.6 V: the level check starts
@@ -1332,6 +1265,187 @@ vw_rlz:
 	it	lt
 	vmovlt.f32	s0, s1
 	bx	lr
+
+@ vw_lcwait - r0 = 1 (flags ne) within LC_MS of our last level change (an open publish then is no
+@   lift: a restart may publish open once), else 0 (eq). Changes r0, r1.
+	.thumb_func
+	.type	vw_lcwait, %function
+vw_lcwait:
+	ldr	r0, =V_TICK
+	ldr	r0, [r0]
+	ldr	r1, =OWN_PICK
+	ldr	r1, [r1, #VW_LCT]
+	subs	r0, r0, r1
+	movw	r1, #LC_MS
+	cmp	r0, r1
+	ite	lo
+	movlo	r0, #1
+	movhs	r0, #0
+	cmp	r0, #0
+	bx	lr
+
+@ vw_lchk - the level check (owner 2026-12-10: in circuit, 0.6 V turns on junctions in parallel;
+@   R reads low, a ceramic reads pF) at a publish of the same part (VW_LCK 1..3), once settled
+@   (catch VW_LFN). Step 1, the item's level and offset (R / Z: 0.6 V, none): |Z| (vw_rlz) from
+@   100 kohm -> done (0.1 V reads noise there: 198 kohm read 400..650 k), else 0.1 V, no offset;
+@   step 2 within vw_k002 (Func R) / vw_k01 (C, L, Z: ceramics and ferrites change with the drive
+@   level) of step 1 -> step 1's settings, else 0.3 V, no offset; step 3 within of 0.1 V's -> 0.3 V,
+@   else 0.1 V; done (VW_LCK 4). Each change: VW_LCT, vw_busy's catch cleared, restart, redraw.
+@   ELCO / TANTAL: 0.3 V + 0.5 V offset, then 0.1 V / 0.3 V with none (a tantalum never sees
+@   0.6 V without its offset). Changes r0..r3, r12, s0..s4.
+	.thumb_func
+	.type	vw_lchk, %function
+vw_lchk:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =OWN_PICK
+	ldr	r0, [r4, #VW_LCK]
+	subs	r0, r0, #1
+	cmp	r0, #2
+	bhi	.Llc_out		@ none or done
+	add	r0, r4, #VW_LFN
+	bl	vw_stable
+	cmp	r0, #0
+	beq	.Llc_out
+	ldr	r5, =LV6		@ r5, r6 = step 1's level and offset
+	movs	r6, #0
+	bl	vw_item
+	cbz	r0, .Llc_z
+	ldr	r5, [r0, #IT_LEVEL]
+	ldr	r6, [r0, #IT_BIAS]
+.Llc_z:
+	bl	vw_rlz			@ s0 = |Z| at this level
+	ldr	r2, [r4, #VW_LCK]
+	movs	r1, #4
+	cmp	r2, #1
+	bne	.Llc_cmp
+	ldr	r0, =vw_krhigh
+	vldr	s1, [r0]
+	vcmpe.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	bge	.Llc_done		@ from 100 kohm: no check
+	vstr	s0, [r4, #VW_RLZ]	@ step 1's |Z|, now 0.1 V
+	movs	r1, #2
+	b	.Llc_01
+.Llc_cmp:
+	vldr	s1, [r4, #VW_RLZ]	@ at the level before
+	vsub.f32	s2, s0, s1
+	vabs.f32	s2, s2
+	ldr	r0, =V_FUNC
+	ldr	r0, [r0]
+	ldr	r3, =vw_k002
+	cmp	r0, #1
+	it	ne
+	ldrne	r3, =vw_k01
+	vldr	s3, [r3]
+	vmul.f32	s3, s3, s1
+	subs	r0, r2, #2		@ 0 step 2, 1 step 3 (cbnz below keeps the flags)
+	vcmpe.f32	s2, s3
+	vmrs	APSR_nzcv, fpscr	@ ls: agree
+	cbnz	r0, .Llc_st3
+	bls	.Llc_one		@ step 2, 0.1 V agrees: step 1's settings
+	vstr	s0, [r4, #VW_RLZ]	@ it does not: 0.3 V, compared with 0.1 V's
+	movs	r1, #3
+.Llc_03:
+	ldr	r0, =LV3
+	b	.Llc_none
+.Llc_st3:
+	bls	.Llc_03			@ step 3: agrees with 0.1 V -> 0.3 V, else 0.1 V
+.Llc_01:
+	ldr	r0, =LV1
+.Llc_none:
+	movs	r6, #0			@ no offset
+	b	.Llc_set
+.Llc_one:
+	mov	r0, r5
+.Llc_set:				@ r0 = level, r6 = offset, r1 = the next step: set, restarted if changed
+	str	r1, [r4, #VW_LCK]
+	ldr	r2, =V_LEVEL
+	ldr	r3, =V_BIAS
+	ldr	r12, [r2]
+	cmp	r0, r12
+	bne	.Llc_chg
+	ldr	r12, [r3]
+	cmp	r6, r12
+	beq	.Llc_out
+.Llc_chg:
+	str	r0, [r2]
+	str	r6, [r3]
+	ldr	r0, =V_TICK
+	ldr	r0, [r0]
+	str	r0, [r4, #VW_LCT]
+	movs	r0, #0			@ MEASURING settles anew at this level
+	str	r0, [r4, #VW_BN]
+	str	r0, [r4, #VW_BT]
+	bl	fn_08009f10		@ the measurement restart
+	bl	fn_0800da6c		@ the cursor labels and values redrawn
+	b	.Llc_out
+.Llc_done:
+	str	r1, [r4, #VW_LCK]
+.Llc_out:
+	pop	{r4, r5, r6, pc}
+
+@ vw_lcfind - the level check in C (the [C] Q PHASE X and D lists, every part type; not ESR /
+@   HEALTH) and L (a band item, once AUTO found it), not in MANUAL: a part's first publish starts
+@   it (VW_LCK 1, catch fresh), vw_lchk steps it; CERAMIC / FILM auto frequency waits for it
+@   (VW_LCK 4). Lifting the probes after a check in C applies the item again (its level, offset,
+@   frequency; vw_apply clears VW_LCK, so each item starts it anew), not within LC_MS of our level
+@   change; L: vw_lfind returns to AUTO. Uses vw_rfind's VW_RPSEQ (R / Z only). Changes r0..r3, r12.
+	.thumb_func
+	.type	vw_lcfind, %function
+vw_lcfind:
+	push	{r4, r5, r6, lr}
+	ldr	r0, =OWN_MAN
+	ldr	r0, [r0, #MN_ON]
+	cbnz	r0, .Lcf_out		@ MANUAL: nothing by itself
+	ldr	r4, =OWN_PICK
+	bl	vw_list
+	mov	r5, r0
+	ldr	r1, =vl_c
+	cmp	r0, r1
+	beq	.Lcf_ok
+	ldr	r1, =vl_d
+	cmp	r0, r1
+	beq	.Lcf_ok
+	ldr	r1, =vl_l
+	cmp	r0, r1
+	bne	.Lcf_out
+	bl	vw_item			@ (VW_CH of this list)
+	ldr	r0, [r4, #VW_CH]
+	cbz	r0, .Lcf_out		@ L AUTO: its band first
+.Lcf_ok:
+	ldr	r0, =OWN_FUNC
+	ldr	r0, [r0, #MF_PSEQ]
+	ldr	r1, [r4, #VW_RPSEQ]
+	cmp	r0, r1
+	beq	.Lcf_out		@ no new publish
+	str	r0, [r4, #VW_RPSEQ]
+	ldr	r0, =V_HOLD
+	ldr	r0, [r0]
+	cbnz	r0, .Lcf_out
+	bl	vw_is_open
+	cbz	r0, .Lcf_part
+	ldr	r0, [r4, #VW_LCK]
+	cbz	r0, .Lcf_out		@ no part since the item was set
+	ldr	r1, =vl_l
+	cmp	r5, r1
+	beq	.Lcf_out		@ L: vw_lfind returns to AUTO
+	bl	vw_lcwait
+	bne	.Lcf_out		@ right after our level change: no lift
+	bl	vw_item
+	bl	vw_apply		@ C: the item's settings again
+	b	.Lcf_out
+.Lcf_part:
+	ldr	r0, [r4, #VW_LCK]
+	cbnz	r0, .Lcf_step
+	movs	r0, #1			@ a part: the check starts, its catch fresh
+	str	r0, [r4, #VW_LCK]
+	movs	r0, #0
+	str	r0, [r4, #VW_LFN]
+	str	r0, [r4, #VW_LFT]
+.Lcf_step:
+	bl	vw_lchk
+.Lcf_out:
+	pop	{r4, r5, r6, pc}
 
 @ vw_rzfreq - r0 = R's frequency -> r0 = it in Func R, the frequency in force in Func Z. Changes r1.
 	.thumb_func
@@ -1495,6 +1609,8 @@ vw_apply:
 	str	r1, [r2]
 	ldr	r2, =OWN_PICK
 	str	r1, [r2, #VW_AFSET]	@ (F_AUTOF: the start; auto frequency from here)
+	movs	r1, #0
+	str	r1, [r2, #VW_LCK]	@ C / L: the level check anew (vw_lcfind)
 	ldr	r1, [r4, #IT_LEVEL]
 	ldr	r2, =V_LEVEL
 	str	r1, [r2]
@@ -3482,12 +3598,13 @@ vw_busy:
 	b	.Lby_ready
 .Lby_rr:
 	cmp	r0, #1
-	bne	.Lby_ready
+	bne	.Lby_lck		@ C / L / Z: the level check
 	ldr	r0, =V_RANGE		@ Func R, range AUTO: vw_rfind locks it
 	ldr	r0, [r0]
 	cmp	r0, #0
 	beq	.Lby_show
-	ldr	r0, [r4, #VW_LCK]	@ its level check still measures
+.Lby_lck:
+	ldr	r0, [r4, #VW_LCK]	@ the level check still measures
 	subs	r0, r0, #1
 	cmp	r0, #2
 	bls	.Lby_show
@@ -5063,8 +5180,8 @@ vv_13:	.asciz	"450"
 	.equ	VW_RLZ,		0x1FC		@ vw_rfind: max(|Z|, 1 ohm) at our range lock (0: none)
 	.equ	VW_RLR,		0x200		@ vw_rfind: the range it forced (V_RANGE 1..4)
 	.equ	VW_BPCH,	0x204		@ vw_busy: MF_PCHG seen last
-	.equ	VW_LCK,		0x208		@ vw_rfind level check: 0 none, 1..3 measuring at vw_lvls[n-1], 4 done
-	.equ	VW_LCT,		0x20C		@ vw_rfind: tick of its last level change
+	.equ	VW_LCK,		0x208		@ level check (vw_lchk): 0 none, 1..3 measuring step n, 4 done
+	.equ	VW_LCT,		0x20C		@ vw_lchk: tick of its last level change
 	.equ	RL_END,		0x210
 	.if	RL_END > PICK_SIZE
 	.error	"OWN_PICK too small for the checker and the range lock"
