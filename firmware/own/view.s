@@ -1286,9 +1286,9 @@ vw_lcwait:
 
 @ vw_lchk - the level check (owner 2026-12-10: in circuit, 0.6 V turns on junctions in parallel;
 @   R reads low, a ceramic reads pF) at a publish of the same part (VW_LCK 1..3), once settled
-@   (catch VW_LFN). Step 1, the item's level and offset (R / Z: 0.6 V, none): |Z| (vw_rlz) from
-@   100 kohm -> done (0.1 V reads noise there: 198 kohm read 400..650 k), else 0.1 V, no offset;
-@   step 2 within vw_k002 (Func R) / vw_k01 (C, L, Z: ceramics and ferrites change with the drive
+@   (catch VW_LFN). Step 1, the item's level and offset (R / Z: 0.6 V, none): |Z| (vw_rlz), then
+@   0.1 V, no offset; step 2 from 100 kohm at both levels -> step 1's settings (0.1 V too weak),
+@   else within vw_k002 (Func R) / vw_k01 (C, L, Z: ceramics and ferrites change with the drive
 @   level) of step 1 -> step 1's settings, else 0.3 V, no offset; step 3 within of 0.1 V's -> 0.3 V,
 @   else 0.1 V; done (VW_LCK 4). Each change: VW_LCT, vw_busy's catch cleared, restart, redraw.
 @   ELCO / TANTAL: 0.3 V + 0.5 V offset, then 0.1 V / 0.3 V with none (a tantalum never sees
@@ -1318,16 +1318,22 @@ vw_lchk:
 	movs	r1, #4
 	cmp	r2, #1
 	bne	.Llc_cmp
-	ldr	r0, =vw_krhigh
-	vldr	s1, [r0]
-	vcmpe.f32	s0, s1
-	vmrs	APSR_nzcv, fpscr
-	bge	.Llc_done		@ from 100 kohm: no check
 	vstr	s0, [r4, #VW_RLZ]	@ step 1's |Z|, now 0.1 V
 	movs	r1, #2
 	b	.Llc_01
 .Llc_cmp:
 	vldr	s1, [r4, #VW_RLZ]	@ at the level before
+	cmp	r2, #2
+	bne	.Llc_tol
+	ldr	r0, =vw_krhigh		@ step 2: both from 100 kohm -> step 1's settings (0.1 V
+	vldr	s4, [r0]		@   reads noise there: 198 kohm read 400..650 k; a 0.6 V
+	vcmpe.f32	s0, s4		@   junction reading can look high too: a ceramic's pF)
+	vmrs	APSR_nzcv, fpscr
+	blt	.Llc_tol
+	vcmpe.f32	s1, s4
+	vmrs	APSR_nzcv, fpscr
+	bge	.Llc_one
+.Llc_tol:
 	vsub.f32	s2, s0, s1
 	vabs.f32	s2, s2
 	ldr	r0, =V_FUNC
@@ -1379,8 +1385,6 @@ vw_lchk:
 	bl	fn_08009f10		@ the measurement restart
 	bl	fn_0800da6c		@ the cursor labels and values redrawn
 	b	.Llc_out
-.Llc_done:
-	str	r1, [r4, #VW_LCK]
 .Llc_out:
 	pop	{r4, r5, r6, pc}
 
@@ -4592,12 +4596,17 @@ vw_is_open_f:
 	vldr	s0, [r1]		@ 100 Hz, range 4 read 65 Mohm at +90: meter 2026-12-10)
 	cmp	r0, #3
 	beq	.Lio_l
+	ldr	r1, =vw_kropen		@ Func C: |theta| above 100 degrees is no part (lifted probes
+	cmp	r0, #2			@   at 100 kHz read 8 pF at -135, 174 k at +149: meter
+	it	eq			@   2026-12-10, CERAMIC stuck at 100 kHz)
+	addeq	r1, r1, #4		@   vw_kcopen
+	beq	.Lio_th
 	cmp	r0, #1
 	bne	.Lio_no
+.Lio_th:
 	vabs.f32	s0, s0
 	vneg.f32	s0, s0
-	ldr	r0, =vw_kropen
-	vldr	s1, [r0]
+	vldr	s1, [r1]
 	vcmpe.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
 	blt	.Lio_yes
@@ -4925,6 +4934,7 @@ vt_vlab:	.word	vt_empty, vt_esr_, vt_d_, vt_vl3, vt_vl4
 vt_xpl:		.word	vt_xclo, vt_xesr, vt_xd, vt_xleak, vt_xhf
 vw_lbands:	.float	100.0, 10000.0, 1.0e6	@ uH: upper ends of the bands vl_l 1..3
 vw_kropen:	.float	-45.0		@ vw_is_open, Func R: -|theta| below this is no resistor
+vw_kcopen:	.float	-100.0		@ (right after vw_kropen) Func C: no passive part
 vw_krhigh:	.float	100000.0	@ vw_rfind: from this R, 100 Hz
 vw_mpic:	.word	0x0100B408, 112, vw_mpic_px	@ cf 8, 45 x 8 \ the tags (tools/redraw/
 vw_apic:	.word	0x01007408, 80, vw_apic_px	@ cf 8, 29 x 8 /  gen_manual.py)

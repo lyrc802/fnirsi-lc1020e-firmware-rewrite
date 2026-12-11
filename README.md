@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.02.7.**
+**Current version: 1.02.8.**
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -93,7 +93,7 @@ range by itself, and the field shows the range it is using.
 In **R, Z, C and L** the meter also picks the test level for in-circuit readings. 0.6 V can switch on diodes and
 transistors that sit in parallel with the part, so a resistor reads low and a ceramic capacitor can read picofarads
 instead of microfarads. Once the part is on the probes, the meter measures at the normal level and again at 0.1 V
-with no DC offset (below 100 kΩ only: above that 0.1 V is too weak to read, so it stays). If the two agree (R within
+with no DC offset (if both read 100 kΩ or more, 0.1 V is too weak to trust, so it stays). If the two agree (R within
 2 %, C, L and Z within 10 %, since ceramics and ferrite cores really change a little with the level), it goes back
 to the normal level; if not, it tries 0.3 V with no offset and keeps 0.3 V if that matches 0.1 V, otherwise 0.1 V.
 The normal level is 0.6 V, except ELCO and TANTAL: 0.3 V on a 0.5 V offset, and the checks are at 0.1 V and 0.3 V
@@ -546,6 +546,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
+- **1.02.8** (2026-12-10): Fixes for the C level check: a ceramic whose 0.6 V reading looked like a few pF skipped the check; now 0.1 V is always tried, and only when both read 100 kΩ or more does it stay. In C, lifted probes at 100 kHz (reading a few pF at an impossible phase) now count as lifted, so CERAMIC goes back to 1 kHz instead of getting stuck at 100 kHz.
 - **1.02.7** (2026-12-10): The automatic test level (0.6 V checked against 0.1 V and 0.3 V) now also runs in C, L and Z, not just R. ELCO and TANTAL are checked with the DC offset off. In C, CERAMIC and FILM pick their frequency after the level is chosen, and lifting the probes goes back to the part type's own settings.
 - **1.02.6** (2026-12-10): AUTO or MANUAL: a small tag above RANGE shows which; setting RANGE, FREQ, LEVEL or OFFSET yourself turns on MANUAL, and then nothing changes by itself (no range lock, level check, automatic frequency or band, no return to AUTO when the probes are lifted); hold RANGE (or press the Func key) for AUTO again. AUTO is no longer a RANGE choice; R and Z on AUTO show the range in use. R level check only below 100 kΩ (a 200 kΩ resistor read 400-650 kΩ at 0.1 V, so the check kept switching levels and starting over). The splash picture uses 10 colours instead of 16 (flash space).
 - **1.02.5** (2026-12-10): Fixes: using the checker (compare screen) could change the ELCO grade of C:HEALTH (Standard / Low ESR) or show garbage in its window (the two shared one memory word). In R, open probes reading as inductive (100 Hz, 100 kΩ range) now count as lifted, so the range, frequency and level reset. The screen saver no longer wakes on a new part (keys only, as in 1.02.3).
