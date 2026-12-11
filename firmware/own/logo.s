@@ -136,7 +136,7 @@ lg_white:
 lg_muted:
 	.hword	0x08A4, 0x3A4B, 0x6BF2, 0x9D99
 lg_t0:	.asciz	"FOR THE LC1020E"
-lg_t1:	.asciz	"v1.02.10 - by lyrc802 using Claude"
+lg_t1:	.asciz	"v1.02.11 - by lyrc802 using Claude"
 lg_t2:	.asciz	"based on the zombu4 rewrite"
 	.p2align 2
 	.global	own_splash

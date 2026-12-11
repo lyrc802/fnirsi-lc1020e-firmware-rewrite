@@ -982,6 +982,32 @@ vw_autofreq:
 	cmp	r0, r5
 	it	ne
 	ldrne	r0, [r6]		@ near a band edge: the frequency now
+	ldr	r1, =V_D		@ a parallel R (owner 2026-12-10): D ~ 1 / f, so x = D x f stays;
+	vldr	s0, [r1]		@   the band must be >= 1.25 x, else the first of 1k / 10k /
+	vabs.f32	s0, s0		@   100k that is (theta then below -45 degrees)
+	ldr	r1, [r6]
+	vmov	s1, r1
+	vcvt.f32.u32	s1, s1
+	vmul.f32	s0, s0, s1
+	vmov.f32	s1, #1.25
+	vmul.f32	s0, s0, s1
+	vcmp.f32	s0, s0
+	vmrs	APSR_nzcv, fpscr
+	bvs	.Laf_have		@ (NaN D)
+	ldr	r1, =vw_fup
+	movs	r2, #4
+	b	.Laf_try
+.Laf_up:
+	ldr	r0, [r1], #4
+.Laf_try:
+	vmov	s1, r0
+	vcvt.f32.u32	s1, s1
+	vcmpe.f32	s1, s0
+	vmrs	APSR_nzcv, fpscr
+	bge	.Laf_have
+	subs	r2, r2, #1
+	bne	.Laf_up
+.Laf_have:
 	ldr	r1, [r6]
 	cmp	r0, r1
 	beq	.Laf_reset		@ the right one already
@@ -1332,6 +1358,12 @@ vw_lchk:
 	vmrs	APSR_nzcv, fpscr
 	bge	.Llc_one
 	vstr	s0, [r4, #VW_RLZ]	@ step 1's |Z|, now 0.1 V
+	ldr	r3, =V_RES_C		@ C and D at this level too (Func C compares them)
+	ldr	r12, [r3]
+	str	r12, [r4, #VW_HCM]
+	ldr	r3, =V_D
+	ldr	r12, [r3]
+	str	r12, [r4, #VW_HD]
 	movs	r1, #2
 	b	.Llc_01
 .Llc_cmp:
@@ -1347,22 +1379,60 @@ vw_lchk:
 	vmrs	APSR_nzcv, fpscr
 	bge	.Llc_one
 .Llc_tol:
+	sub	r0, r2, #2		@ 0 step 2, 1 step 3 (no flags: cbnz below)
+	ldr	r3, =V_FUNC
+	ldr	r3, [r3]
+	cmp	r3, #2
+	bne	.Llc_ztol
+	ldr	r3, =V_RES_C		@ Func C (owner 2026-12-10): C within vw_k01 and D within
+	vldr	s4, [r3]		@   0.25 x D + vw_k002 (a junction adds loss before C moves)
+	vldr	s5, [r4, #VW_HCM]
+	vsub.f32	s2, s4, s5
+	vabs.f32	s2, s2
+	vabs.f32	s3, s5
+	ldr	r3, =vw_k01
+	vldr	s6, [r3]
+	vmul.f32	s3, s3, s6
+	vcmpe.f32	s2, s3
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Llc_res		@ C differs (hi)
+	ldr	r3, =V_D
+	vldr	s4, [r3]
+	vabs.f32	s4, s4
+	vldr	s5, [r4, #VW_HD]
+	vabs.f32	s5, s5
+	vsub.f32	s2, s4, s5
+	vabs.f32	s2, s2
+	vmov.f32	s6, #0.25
+	vmul.f32	s3, s5, s6
+	ldr	r3, =vw_k002
+	vldr	s6, [r3]
+	vadd.f32	s3, s3, s6
+	b	.Llc_cmpf
+.Llc_ztol:
 	vsub.f32	s2, s0, s1
 	vabs.f32	s2, s2
-	ldr	r0, =V_FUNC
-	ldr	r0, [r0]
+	ldr	r12, =V_FUNC
+	ldr	r12, [r12]
 	ldr	r3, =vw_k002
-	cmp	r0, #1
+	cmp	r12, #1
 	it	ne
 	ldrne	r3, =vw_k01
 	vldr	s3, [r3]
 	vmul.f32	s3, s3, s1
-	subs	r0, r2, #2		@ 0 step 2, 1 step 3 (cbnz below keeps the flags)
+.Llc_cmpf:
 	vcmpe.f32	s2, s3
 	vmrs	APSR_nzcv, fpscr	@ ls: agree
+.Llc_res:
 	cbnz	r0, .Llc_st3
 	bls	.Llc_one		@ step 2, 0.1 V agrees: step 1's settings
 	vstr	s0, [r4, #VW_RLZ]	@ it does not: 0.3 V, compared with 0.1 V's
+	ldr	r3, =V_RES_C		@ C and D at this level too (Func C compares them)
+	ldr	r12, [r3]
+	str	r12, [r4, #VW_HCM]
+	ldr	r3, =V_D
+	ldr	r12, [r3]
+	str	r12, [r4, #VW_HD]
 	movs	r1, #3
 .Llc_03:
 	ldr	r0, =LV3
@@ -4903,8 +4973,8 @@ vw_utoa:
 @ no AUTO item (owner 2026-12-10: AUTO is long RANGE, not a RANGE choice)
 vi_find:	item	vt_auto, 1000, LV6, 0, CA, 0	@ Func AUTO (the finder): 1 kHz, 0.6 V, no bias
 vl_c:	.word	4
-	item	vn_elco, 120, LV3, B5, CS, 0
-	item	vn_tant, 120, LV3, B5, CS, 0		@ tantalum: as ELCO (owner 2026-12-02)
+	item	vn_elco, 120, LV3, 0, CS, 0	@ no offset (owner 2026-12-10: in circuit, polarity unknown)
+	item	vn_tant, 120, LV3, 0, CS, 0		@ tantalum: as ELCO (owner 2026-12-02)
 	item	vn_ceramic, 1000, LV6, 0, CA, F_AUTOF	@ start at 1 kHz (owner)
 	item	vn_film, 1000, LV6, 0, CA, F_AUTOF
 vl_esr:	.word	3
@@ -4919,8 +4989,8 @@ vl_health:	.word	6			@ C:HEALTH: the type (HT_*); RANGE the next + its window
 	item	vn_pp, 1000, LV6, 0, CA, F_HEALTH
 	item	vn_pet, 1000, LV6, 0, CA, F_HEALTH
 vl_d:	.word	4
-	item	vn_elco, 120, LV3, B5, CS, 0
-	item	vn_tant, 120, LV3, B5, CS, 0
+	item	vn_elco, 120, LV3, 0, CS, 0
+	item	vn_tant, 120, LV3, 0, CS, 0
 	item	vn_ceramic, 1000, LV6, 0, CA, 0	@ as FILM, by name (owner 2026-12-03)
 	item	vn_film, 1000, LV6, 0, CA, 0
 vl_l:	.word	5			@ AUTO: a rough reading at 10 kHz, then the band (vw_lfind)
@@ -4987,6 +5057,7 @@ vt_xpl:		.word	vt_xclo, vt_xesr, vt_xd, vt_xleak, vt_xhf
 vw_lbands:	.float	100.0, 10000.0, 1.0e6	@ uH: upper ends of the bands vl_l 1..3
 vw_kropen:	.float	-45.0		@ vw_is_open, Func R: -|theta| below this is no resistor
 vw_kcopen:	.float	-100.0		@ (right after vw_kropen) Func C: no passive part
+vw_fup:		.word	1000, 10000, 100000	@ vw_autofreq: the parallel-R steps up
 vw_kzair:	.float	3.183e9		@ 1 / (2 pi 50 pF): vw_lchk, no check above this |Z| x f
 vw_krhigh:	.float	100000.0	@ vw_rfind: from this R, 100 Hz
 vw_mpic:	.word	0x0100B408, 112, vw_mpic_px	@ cf 8, 45 x 8 \ the tags (tools/redraw/
