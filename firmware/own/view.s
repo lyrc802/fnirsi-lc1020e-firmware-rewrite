@@ -997,6 +997,9 @@ vw_autofreq:
 	bl	vw_stable		@ settled (vw_stable), every publish in that band
 	cmp	r0, #0
 	beq	.Laf_out
+	ldr	r0, =V_TICK
+	ldr	r0, [r0]
+	str	r0, [r4, #VW_LCT]	@ (vw_lcfind: a new baseline after it)
 	ldr	r0, [r4, #VW_AFF]
 	movs	r1, #0
 	str	r1, [r4, #VW_AFF]
@@ -1393,14 +1396,16 @@ vw_lchk:
 @   it (VW_LCK 1, catch fresh), vw_lchk steps it; CERAMIC / FILM auto frequency waits for it
 @   (VW_LCK 4). Lifting the probes after a check in C applies the item again (its level, offset,
 @   frequency; vw_apply clears VW_LCK, so each item starts it anew), not within LC_MS of our level
-@   change; L: vw_lfind returns to AUTO. Uses vw_rfind's VW_RPSEQ (R / Z only). Changes r0..r3, r12.
+@   change; L: vw_lfind returns to AUTO. A short (|Z| <= 1 ohm, |theta| < 20) counts as lifted, and
+@   once done a reading 3 x off VW_RLZ is another part (as R's lock): the item again. Uses vw_rfind's VW_RPSEQ (R / Z only). Changes r0..r3, r12.
 	.thumb_func
 	.type	vw_lcfind, %function
 vw_lcfind:
 	push	{r4, r5, r6, lr}
 	ldr	r0, =OWN_MAN
 	ldr	r0, [r0, #MN_ON]
-	cbnz	r0, .Lcf_out		@ MANUAL: nothing by itself
+	cmp	r0, #0
+	bne	.Lcf_out		@ MANUAL: nothing by itself
 	ldr	r4, =OWN_PICK
 	bl	vw_list
 	mov	r5, r0
@@ -1415,7 +1420,8 @@ vw_lcfind:
 	bne	.Lcf_out
 	bl	vw_item			@ (VW_CH of this list)
 	ldr	r0, [r4, #VW_CH]
-	cbz	r0, .Lcf_out		@ L AUTO: its band first
+	cmp	r0, #0
+	beq	.Lcf_out		@ L AUTO: its band first
 .Lcf_ok:
 	ldr	r0, =OWN_FUNC
 	ldr	r0, [r0, #MF_PSEQ]
@@ -1425,9 +1431,46 @@ vw_lcfind:
 	str	r0, [r4, #VW_RPSEQ]
 	ldr	r0, =V_HOLD
 	ldr	r0, [r0]
-	cbnz	r0, .Lcf_out
+	cmp	r0, #0
+	bne	.Lcf_out
 	bl	vw_is_open
-	cbz	r0, .Lcf_part
+	cbnz	r0, .Lcf_gone
+	bl	vw_rlz			@ s0 = max(|Z|, 1), s1 = 1.0
+	vcmpe.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Lcf_real
+	ldr	r0, =V_THETA		@ a short (|Z| <= 1 ohm, |theta| < 20: the owner shorts probes and
+	vldr	s2, [r0]		@   cap before each part, meter 2026-12-10) is no part either
+	vabs.f32	s2, s2
+	vmov.f32	s3, #20.0
+	vcmpe.f32	s2, s3
+	vmrs	APSR_nzcv, fpscr
+	blt	.Lcf_gone
+.Lcf_real:
+	ldr	r0, [r4, #VW_LCK]
+	cbz	r0, .Lcf_start
+	cmp	r0, #4
+	bne	.Lcf_step
+	ldr	r0, =OWN_FUNC		@ done: another part (|Z| 3 x off the check's) starts it anew;
+	ldr	r0, [r0, #MF_BIASP]	@   within LC_MS of our level or frequency change, or in a bias
+	cbnz	r0, .Lcf_base		@   wait, the reading is the new baseline instead
+	bl	vw_lcwait
+	bne	.Lcf_base
+	vldr	s1, [r4, #VW_RLZ]
+	vmov.f32	s2, #3.0
+	vmul.f32	s3, s1, s2
+	vcmpe.f32	s0, s3
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Lcf_new
+	vmul.f32	s3, s0, s2
+	vcmpe.f32	s3, s1
+	vmrs	APSR_nzcv, fpscr
+	blt	.Lcf_new
+	b	.Lcf_out
+.Lcf_base:
+	vstr	s0, [r4, #VW_RLZ]
+	b	.Lcf_out
+.Lcf_gone:				@ open or a short
 	ldr	r0, [r4, #VW_LCK]
 	cbz	r0, .Lcf_out		@ no part since the item was set
 	ldr	r1, =vl_l
@@ -1435,12 +1478,11 @@ vw_lcfind:
 	beq	.Lcf_out		@ L: vw_lfind returns to AUTO
 	bl	vw_lcwait
 	bne	.Lcf_out		@ right after our level change: no lift
+.Lcf_new:
 	bl	vw_item
-	bl	vw_apply		@ C: the item's settings again
+	bl	vw_apply		@ the item's settings again, VW_LCK 0
 	b	.Lcf_out
-.Lcf_part:
-	ldr	r0, [r4, #VW_LCK]
-	cbnz	r0, .Lcf_step
+.Lcf_start:
 	movs	r0, #1			@ a part: the check starts, its catch fresh
 	str	r0, [r4, #VW_LCK]
 	movs	r0, #0

@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.02.8.**
+**Current version: 1.02.9.**
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -99,7 +99,8 @@ to the normal level; if not, it tries 0.3 V with no offset and keeps 0.3 V if th
 The normal level is 0.6 V, except ELCO and TANTAL: 0.3 V on a 0.5 V offset, and the checks are at 0.1 V and 0.3 V
 with no offset (a tantalum never gets 0.6 V without its offset). C checks every part type (not in ESR or HEALTH);
 L checks once AUTO has found the band. LEVEL and OFFSET show the choice, and MEASURING... stays on until it is done
-(about 1-3 s). Lifting the probes goes back to the normal settings. This only catches parallel paths that change
+(about 1-3 s). Lifting the probes, or shorting them, goes back to the normal settings, and in C and L a
+clearly different part (impedance 3 times off) starts the check again. This only catches parallel paths that change
 with the voltage; a plain resistor in parallel reads the same at every level.
 
 **AUTO or MANUAL.** A small tag above the RANGE title shows which one is on. Each Func starts on **AUTO**. As soon
@@ -546,6 +547,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
+- **1.02.9** (2026-12-10): C and L level check: a short (probes together) counts as no part and resets it, and a clearly different part (3x impedance) starts it again; before, open probes reading their own few pF counted as the part, and the real one was never checked.
 - **1.02.8** (2026-12-10): Fixes for the C level check: a ceramic whose 0.6 V reading looked like a few pF skipped the check; now 0.1 V is always tried, and only when both read 100 kΩ or more does it stay. In C, lifted probes at 100 kHz (reading a few pF at an impossible phase) now count as lifted, so CERAMIC goes back to 1 kHz instead of getting stuck at 100 kHz.
 - **1.02.7** (2026-12-10): The automatic test level (0.6 V checked against 0.1 V and 0.3 V) now also runs in C, L and Z, not just R. ELCO and TANTAL are checked with the DC offset off. In C, CERAMIC and FILM pick their frequency after the level is chosen, and lifting the probes goes back to the part type's own settings.
 - **1.02.6** (2026-12-10): AUTO or MANUAL: a small tag above RANGE shows which; setting RANGE, FREQ, LEVEL or OFFSET yourself turns on MANUAL, and then nothing changes by itself (no range lock, level check, automatic frequency or band, no return to AUTO when the probes are lifted); hold RANGE (or press the Func key) for AUTO again. AUTO is no longer a RANGE choice; R and Z on AUTO show the range in use. R level check only below 100 kΩ (a 200 kΩ resistor read 400-650 kΩ at 0.1 V, so the check kept switching levels and starting over). The splash picture uses 10 colours instead of 16 (flash space).
