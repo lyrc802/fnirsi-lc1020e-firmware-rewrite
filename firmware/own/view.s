@@ -1321,6 +1321,16 @@ vw_lchk:
 	movs	r1, #4
 	cmp	r2, #1
 	bne	.Llc_cmp
+	ldr	r0, =V_FREQ		@ step 1: |Z| of less than 50 pF -> done (lifted pointy probes
+	ldr	r0, [r0]		@   read 1..26 pF at 1 kHz, 5..200 Mohm, with the hand near:
+	vmov	s2, r0			@   meter 2026-12-10; a junction can only lower |Z|)
+	vcvt.f32.u32	s2, s2
+	ldr	r0, =vw_kzair
+	vldr	s3, [r0]
+	vdiv.f32	s3, s3, s2
+	vcmpe.f32	s0, s3
+	vmrs	APSR_nzcv, fpscr
+	bge	.Llc_one
 	vstr	s0, [r4, #VW_RLZ]	@ step 1's |Z|, now 0.1 V
 	movs	r1, #2
 	b	.Llc_01
@@ -4977,6 +4987,7 @@ vt_xpl:		.word	vt_xclo, vt_xesr, vt_xd, vt_xleak, vt_xhf
 vw_lbands:	.float	100.0, 10000.0, 1.0e6	@ uH: upper ends of the bands vl_l 1..3
 vw_kropen:	.float	-45.0		@ vw_is_open, Func R: -|theta| below this is no resistor
 vw_kcopen:	.float	-100.0		@ (right after vw_kropen) Func C: no passive part
+vw_kzair:	.float	3.183e9		@ 1 / (2 pi 50 pF): vw_lchk, no check above this |Z| x f
 vw_krhigh:	.float	100000.0	@ vw_rfind: from this R, 100 Hz
 vw_mpic:	.word	0x0100B408, 112, vw_mpic_px	@ cf 8, 45 x 8 \ the tags (tools/redraw/
 vw_apic:	.word	0x01007408, 80, vw_apic_px	@ cf 8, 29 x 8 /  gen_manual.py)

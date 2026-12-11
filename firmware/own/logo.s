@@ -124,7 +124,7 @@ own_logo:
 lg_lines:
 	.hword	89, 140
 	.word	lg_t0, lg_muted
-	.hword	28, 196
+	.hword	24, 196		@ (34 chars x 8 px, centered; 28 for 33)
 	.word	lg_t1, lg_white
 	.hword	42, 216
 	.word	lg_t2, lg_muted
@@ -136,7 +136,7 @@ lg_white:
 lg_muted:
 	.hword	0x08A4, 0x3A4B, 0x6BF2, 0x9D99
 lg_t0:	.asciz	"FOR THE LC1020E"
-lg_t1:	.asciz	"v1.02.9 - by lyrc802 using Claude"
+lg_t1:	.asciz	"v1.02.10 - by lyrc802 using Claude"
 lg_t2:	.asciz	"based on the zombu4 rewrite"
 	.p2align 2
 	.global	own_splash

@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.02.9.**
+**Current version: 1.02.10.**
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -547,6 +547,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
+- **1.02.10** (2026-12-10): The level check skips readings below about 50 pF (lifted probes read a few pF from the hand nearby, and the check ran on thin air). A diode or transistor in parallel can only lower the impedance, so a few-pF reading is never a junction effect.
 - **1.02.9** (2026-12-10): C and L level check: a short (probes together) counts as no part and resets it, and a clearly different part (3x impedance) starts it again; before, open probes reading their own few pF counted as the part, and the real one was never checked.
 - **1.02.8** (2026-12-10): Fixes for the C level check: a ceramic whose 0.6 V reading looked like a few pF skipped the check; now 0.1 V is always tried, and only when both read 100 kΩ or more does it stay. In C, lifted probes at 100 kHz (reading a few pF at an impossible phase) now count as lifted, so CERAMIC goes back to 1 kHz instead of getting stuck at 100 kHz.
 - **1.02.7** (2026-12-10): The automatic test level (0.6 V checked against 0.1 V and 0.3 V) now also runs in C, L and Z, not just R. ELCO and TANTAL are checked with the DC offset off. In C, CERAMIC and FILM pick their frequency after the level is chosen, and lifting the probes goes back to the part type's own settings.
