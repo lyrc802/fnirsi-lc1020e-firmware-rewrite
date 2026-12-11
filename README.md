@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, and a new look.
 
-**Current version: 1.02.10.**
+**Current version: 1.02.11.**
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -96,8 +96,9 @@ instead of microfarads. Once the part is on the probes, the meter measures at th
 with no DC offset (if both read 100 kΩ or more, 0.1 V is too weak to trust, so it stays). If the two agree (R within
 2 %, C, L and Z within 10 %, since ceramics and ferrite cores really change a little with the level), it goes back
 to the normal level; if not, it tries 0.3 V with no offset and keeps 0.3 V if that matches 0.1 V, otherwise 0.1 V.
-The normal level is 0.6 V, except ELCO and TANTAL: 0.3 V on a 0.5 V offset, and the checks are at 0.1 V and 0.3 V
-with no offset (a tantalum never gets 0.6 V without its offset). C checks every part type (not in ESR or HEALTH);
+The normal level is 0.6 V, except ELCO and TANTAL: 0.3 V with no offset in C and D (in circuit the polarity is
+unknown; ESR, HEALTH and the checker keep the 0.5 V offset). In C the steps must agree on both C and D (a junction
+adds loss before C moves). C checks every part type (not in ESR or HEALTH);
 L checks once AUTO has found the band. LEVEL and OFFSET show the choice, and MEASURING... stays on until it is done
 (about 1-3 s). Lifting the probes, or shorting them, goes back to the normal settings, and in C and L a
 clearly different part (impedance 3 times off) starts the check again. This only catches parallel paths that change
@@ -547,6 +548,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Versions
 
+- **1.02.11** (2026-12-10): In C the level check compares C and D, not just the impedance. CERAMIC and FILM move to a higher frequency when a resistor in parallel dominates the reading (D x frequency). ELCO and TANTAL measure without the 0.5 V offset in C and D (ESR, HEALTH and the checker keep it).
 - **1.02.10** (2026-12-10): The level check skips readings below about 50 pF (lifted probes read a few pF from the hand nearby, and the check ran on thin air). A diode or transistor in parallel can only lower the impedance, so a few-pF reading is never a junction effect.
 - **1.02.9** (2026-12-10): C and L level check: a short (probes together) counts as no part and resets it, and a clearly different part (3x impedance) starts it again; before, open probes reading their own few pF counted as the part, and the real one was never checked.
 - **1.02.8** (2026-12-10): Fixes for the C level check: a ceramic whose 0.6 V reading looked like a few pF skipped the check; now 0.1 V is always tried, and only when both read 100 kΩ or more does it stay. In C, lifted probes at 100 kHz (reading a few pF at an impossible phase) now count as lifted, so CERAMIC goes back to 1 kHz instead of getting stuck at 100 kHz.
