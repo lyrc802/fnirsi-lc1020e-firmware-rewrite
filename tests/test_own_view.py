@@ -5,7 +5,7 @@ Checks, in a stopped own_rig (test_own_measure), calling the functions of the bu
   - the RANGE part lists vl_c / vl_esr / vl_d / vl_l: names of the font 0x0802ce5c only and at most
     70 px wide (the RANGE field), frequency / level / bias / circuit values of the meter's lists,
     bias only with level 0.3 V or below, AUTO with F_ONLYR last in the C lists (which start with ELCO); vl_l's AUTO first, at 10 kHz;
-  - the display texts (MF_DISP 1, as dfmt_hys formats a row): C in units of 1 .. 999 (uF up to 9999),
+  - the display texts (MF_DISP 1, as own_dfmt_* format a row): C in units of 1 .. 999 (uF up to 9999),
     4 digits; D 3 decimals; Q 1 decimal below 100, none from 100; theta 0.1 degree; R 4 digits; a whole
     number gets a blank after it (fmt_pad). USB texts (MF_DISP 0) keep 19,999 counts;
   - vw_limit: Low ESR against the fitted Panasonic FC model (view.s header) within 3 % on and between the

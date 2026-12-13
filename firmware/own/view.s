@@ -2751,6 +2751,32 @@ vw_labels_hide:
 	pop	{r4, pc}
 	.p2align 2
 vw_lbls:	.hword	VW_PG1, VW_PG2, VW_PGL, VW_INFO1, VW_INFO2, VW_HSET, VW_HINT, VW_BUSY, VW_MPIC
+vw_lbls_end:
+
+@ own_vw_root - in place of fn_0800ca2c's fn_08023678 (ui_41.s 0x0800CA66, the measure screen's new
+@   root): our object words (vw_lbls, VW_WIN) cleared first, then fn_08023678 with r0 kept. The old
+@   screen's objects are freed, and a freed label's address can come back as a vendor object on the
+@   new root, which vw_obj would take for ours (v1.02.12: vw_labels_hide hid the checker's NOM / TOL
+@   strip from its second opening on). AAPCS.
+	.global	own_vw_root
+	.thumb_func
+	.type	own_vw_root, %function
+own_vw_root:
+	push	{r0, r4, r5, lr}
+	ldr	r4, =OWN_PICK
+	ldr	r5, =vw_lbls
+	movs	r1, #0
+	str	r1, [r4, #VW_WIN]
+	movs	r2, #vw_lbls_end - vw_lbls
+.Lvr_next:
+	subs	r2, r2, #2
+	bmi	.Lvr_out
+	ldrh	r3, [r5, r2]
+	str	r1, [r4, r3]
+	b	.Lvr_next
+.Lvr_out:
+	pop	{r0, r4, r5, lr}
+	b.w	fn_08023678
 
 @ vw_fcat - r0 = text end, s0 = value: it written with 3 / 2 / 1 / 0 decimals (below 1 / 10 / 100
 @   / from 100) -> r0 = the new end. Changes r0..r3, r12, s0..s1.
@@ -3663,11 +3689,8 @@ vw_busy:
 	ldr	r0, [r4, #VW_BST]
 	cmp	r0, #1
 	bne	.Lby_open
-	ldr	r0, =V_TICK		@ measuring: the restart after a setting change may publish
-	ldr	r0, [r0]		@ open once (no blink)
-	ldr	r1, [r4, #VW_BCHG]
-	subs	r0, r0, r1
-	movw	r1, #1500
+	bl	vw_chg_ms		@ measuring: the restart after a setting change may publish
+	movw	r1, #CHG_QUIET_MS	@ open once (no blink)
 	cmp	r0, r1
 	blo	.Lby_show
 .Lby_open:
@@ -4679,6 +4702,19 @@ vw_limit_t:
 @ ----------------------------------------------------------------------------
 @ Small helpers.
 @ ----------------------------------------------------------------------------
+@ vw_chg_ms - r0 = ms since the last setting change vw_busy saw (VW_BCHG; fmt.s row_ol_word).
+@   Changes r0, r12.
+	.global	vw_chg_ms
+	.thumb_func
+	.type	vw_chg_ms, %function
+vw_chg_ms:
+	ldr	r0, =V_TICK
+	ldr	r0, [r0]
+	ldr	r12, =OWN_PICK
+	ldr	r12, [r12, #VW_BCHG]
+	subs	r0, r0, r12
+	bx	lr
+
 @ vw_is_open - r0 = 1 when the probes hold no part: |Z| not finite, or (Func L) a capacitive
 @   reading (theta below 0: no inductor), (Func R) theta below -45 degrees, or above the impedance of
 @   5 pF at the test frequency (1 / (2 pi f 5 pF) = 3.183e10 / f: 31.8 Mohm at 1 kHz, 318 kohm at

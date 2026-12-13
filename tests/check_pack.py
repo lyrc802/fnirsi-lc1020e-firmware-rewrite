@@ -123,6 +123,7 @@ PATCHES = [
     (0x0800ED26, 4, 'sorting dialog: no OFF / ON beside the switch (adr.w r1, empty string) (redraw)'),
     (0x0800ED38, 4, 'sorting dialog: no OFF / ON beside the switch (adr.w r1, empty string) (redraw)'),
     (0x0800E97E, 8, 'sorting dialog (mode 0): bl own_sort_show + b.w epilogue, three rows (redraw)'),
+    (0x0800CA66, 4, 'measure screen build: bl own_vw_root (our object words cleared before the new root; view.s)'),
     (0x0800D50E, 4, 'compare build: bl own_ck_pre (the bar with TYPE; checker, view.s)'),
     (0x0800D694, 4, 'compare build tail: b.w own_ck_build (CNT box, TOL; checker, view.s)'),
     (0x0800F25A, 4, 'reset dialog: bl own_rb_yes (YES label kept; redraw, keys.s)'),

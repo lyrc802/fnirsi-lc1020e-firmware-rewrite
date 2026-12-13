@@ -322,7 +322,11 @@ fn_0800ca2c:
 	str	r0, [r6, #0x60]
 	str	r0, [r6, #0x5c]
 	str	r0, [r6, #0x6c]
+.ifdef OWN
+	bl	own_vw_root		@ 0x0800CA66: our view.s object words cleared, then fn_08023678 (own/view.s)
+.else
 	bl	fn_08023678
+.endif
 	ldr	r4, .L0800cde8
 .ifdef OWN
 	movs	r2, #0x24		@ redraw: navy background #0A1424 (notes/redraw.md)

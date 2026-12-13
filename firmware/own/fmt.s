@@ -251,161 +251,73 @@ own_fmt_th:
 	b	fmt_core
 
 @ ----------------------------------------------------------------------------
-@ own_dfmt_* - the seven formatter calls of the two display rows (src/ui_41.s, .ifdef OWN) come
-@   here; the host (own/cmd.s fmt_fn) keeps calling own_fmt_* with the raw value. Each loads the
-@   value as its own_fmt_* would, names the quantity and the row, and goes to dfmt_hys with the
-@   wrapper to call: row 0 (main) own_dfmt_rz (R / |Z| by r3), own_dfmt_c, own_dfmt_l; row 1
-@   (secondary) own_dfmt_rs, own_dfmt_x, own_dfmt_dqs (D / Q by r3), own_dfmt_th.
-@ dfmt_hys - the display hysteresis (not at speed AVG: every value shows): s0 = value, r0..r2 the vendor interface, r3 = the own_fmt_*
-@   to call, r12 = quantity id 1..8 + 0x100 for row 1. When the row showed the same quantity last,
-@   its text had digits (N > 0), the new value is finite with the same sign, and |new - shown| <
-@   1.5 |shown| / N (1.5 counts of the last digit shown: |shown| / N is the value of one count in
-@   any unit), the shown value is formatted again, so the text stays; otherwise the new value. Then
-@   the row's state = quantity, the value formatted, N of the new text (fmt_count). AAPCS.
+@ own_dfmt_* - the seven formatter calls of the two display rows (src/ui_41.s, .ifdef OWN): the
+@   own_fmt_* of the same name with MF_DISP 1 (the display digit rules: 4 digits, D / Q / theta
+@   decimals); the host (own/cmd.s fmt_fn) calls own_fmt_* directly. Row 0 (main) own_dfmt_rz (R /
+@   |Z| by r3), own_dfmt_c, own_dfmt_l; row 1 (secondary) own_dfmt_rs, own_dfmt_x, own_dfmt_dqs (D / Q
+@   by r3), own_dfmt_th. No value hold since v1.02.12 (owner 2026-12-13): every reading shows as it is.
+@ dfmt - r12 = the own_fmt_* to call with r0..r3 and s0 as given; MF_DISP 1 around it. AAPCS.
 @ ----------------------------------------------------------------------------
-	.equ	Q_R, 1
-	.equ	Q_Z, 2
-	.equ	Q_C, 3
-	.equ	Q_L, 4
-	.equ	Q_X, 5
-	.equ	Q_D, 6
-	.equ	Q_Q, 7
-	.equ	Q_TH, 8
-	.equ	ROW1, 0x100
-
 	.global	own_dfmt_rz
 	.thumb_func
 	.type	own_dfmt_rz, %function
 own_dfmt_rz:
-	vldr	s0, [r3]		@ the word the case chose
-	ldr	r12, =V_Z
-	cmp	r3, r12
-	ldr	r3, =own_fmt_r
-	mov	r12, #Q_R
-	bne	dfmt_hys		@ case 1: R
-	ldr	r3, =own_fmt_z
-	mov	r12, #Q_Z
-	b	dfmt_hys		@ case 4: |Z|
+	ldr	r12, =own_fmt_rz
+	b	dfmt
 
 	.global	own_dfmt_c
 	.thumb_func
 	.type	own_dfmt_c, %function
 own_dfmt_c:
-	ldr	r3, =own_fmt_c
-	mov	r12, #Q_C
-	b	dfmt_hys
+	ldr	r12, =own_fmt_c
+	b	dfmt
 
 	.global	own_dfmt_l
 	.thumb_func
 	.type	own_dfmt_l, %function
 own_dfmt_l:
-	ldr	r3, =own_fmt_l
-	mov	r12, #Q_L
-	b	dfmt_hys
+	ldr	r12, =own_fmt_l
+	b	dfmt
 
 	.global	own_dfmt_rs
 	.thumb_func
 	.type	own_dfmt_rs, %function
 own_dfmt_rs:
-	ldr	r3, =V_R
-	vldr	s0, [r3]		@ the signed R, as own_fmt_rs
-	ldr	r3, =own_fmt_r
-	movw	r12, #Q_R + ROW1
-	b	dfmt_hys
+	ldr	r12, =own_fmt_rs
+	b	dfmt
 
 	.global	own_dfmt_x
 	.thumb_func
 	.type	own_dfmt_x, %function
 own_dfmt_x:
-	ldr	r3, =own_fmt_x
-	movw	r12, #Q_X + ROW1
-	b	dfmt_hys
+	ldr	r12, =own_fmt_x
+	b	dfmt
 
 	.global	own_dfmt_dqs
 	.thumb_func
 	.type	own_dfmt_dqs, %function
 own_dfmt_dqs:
-	vldr	s0, [r3]		@ the word the case chose
-	ldr	r12, =V_D
-	cmp	r3, r12
-	ldr	r3, =own_fmt_q
-	movw	r12, #Q_Q + ROW1
-	bne	dfmt_hys		@ case 3: Q
-	ldr	r3, =own_fmt_d
-	movw	r12, #Q_D + ROW1
-	b	dfmt_hys		@ case 2: D
+	ldr	r12, =own_fmt_dqs
+	b	dfmt
 
 	.global	own_dfmt_th
 	.thumb_func
 	.type	own_dfmt_th, %function
 own_dfmt_th:
-	ldr	r3, =own_fmt_th
-	movw	r12, #Q_TH + ROW1
-					@ fall through to dfmt_hys
+	ldr	r12, =own_fmt_th
+					@ fall through to dfmt
 
 	.thumb_func
-	.type	dfmt_hys, %function
-dfmt_hys:
-	push	{r4, r5, r6, r7, r8, lr}
-	vpush	{d8}			@ 32 bytes: the stack stays 8-aligned
-	mov	r4, r0
-	mov	r5, r1
-	mov	r6, r2
-	mov	r7, r3
-	ldr	r8, =OWN_FUNC + MF_HYS0
-	tst	r12, #ROW1
-	it	ne
-	addne	r8, r8, #MF_HYS1 - MF_HYS0
-	and	r12, r12, #0xFF		@ r12 = quantity id
-	vmov.f32	s16, s0		@ s16 = the value to format
-	ldr	r0, =V_SPEED
-	ldr	r0, [r0]
-	cmp	r0, #SPEED_AVG
-	beq	.Ldh_fmt		@ AVG: no hold, the running average shows as it settles (owner 2026-12-03)
-	ldr	r0, [r8, #HYS_ID]
-	cmp	r0, r12
-	bne	.Ldh_fmt		@ another quantity (or none) shown last
-	ldr	r1, [r8, #HYS_N]
-	cbz	r1, .Ldh_fmt		@ OL or a text of 0 shown: no hold
-	vmov	r3, s16
-	and	r2, r3, #0x7F800000
-	cmp	r2, #0x7F800000
-	beq	.Ldh_fmt		@ Inf or NaN: as it is (OL)
-	vldr	s1, [r8, #HYS_VAL]	@ s1 = the value shown
-	vmov	r2, s1
-	eors	r2, r2, r3
-	bmi	.Ldh_fmt		@ the sign changed
-	vsub.f32	s2, s16, s1
-	vabs.f32	s2, s2		@ |new - shown|
-	vabs.f32	s3, s1
-	vmov	s4, r1
-	vcvt.f32.u32	s4, s4
-	vdiv.f32	s3, s3, s4	@ one count
-	vmov.f32	s5, #1.5
-	vmul.f32	s3, s3, s5	@ 1.5 counts
-	vcmpe.f32	s2, s3
-	vmrs	APSR_nzcv, fpscr
-	bge	.Ldh_fmt		@ moved by 1.5 counts or more: the new value
-	vmov.f32	s16, s1		@ within: the value shown stays
-.Ldh_fmt:
-	str	r12, [r8, #HYS_ID]
-	vstr	s16, [r8, #HYS_VAL]
-	ldr	r0, =OWN_FUNC
-	movs	r1, #1
-	str	r1, [r0, #MF_DISP]	@ the display digit rules for this call
-	vmov.f32	s0, s16
-	mov	r0, r4
-	mov	r1, r5
-	mov	r2, r6
-	blx	r7			@ the wrapper: text, unit, index, MF_MARK
-	ldr	r0, =OWN_FUNC
+	.type	dfmt, %function
+dfmt:
+	push	{r4, lr}		@ 8 bytes: the stack stays 8-aligned for fmt_core
+	ldr	r4, =OWN_FUNC
+	mov	lr, #1
+	str	lr, [r4, #MF_DISP]	@ the display digit rules for this call
+	blx	r12
 	movs	r1, #0
-	str	r1, [r0, #MF_DISP]
-	mov	r0, r4
-	bl	fmt_count		@ r0 = N of the text now shown
-	str	r0, [r8, #HYS_N]
-	vpop	{d8}
-	pop	{r4, r5, r6, r7, r8, pc}
+	str	r1, [r4, #MF_DISP]
+	pop	{r4, pc}
 	.ltorg
 
 @ ----------------------------------------------------------------------------
@@ -1125,13 +1037,13 @@ own_row_draw:
 	pop	{r3, r4, r5, r6, r7, r8, r9, pc}
 
 @ ----------------------------------------------------------------------------
-@ row_ol_word - r0 = row, r1 = text: a text "0L.." becomes the word for the display (owner
-@   2026-12-02; USB keeps "0L"): "SHORT" in Func C for shorted probes (|Z| below 1 ohm, finite,
-@   theta from -45 degrees up: Cs = -1 / (w Xs) of Xs near 0), else "----" (no part, no reading,
-@   or beyond the range alike: owner 2026-12-02, "OVER" dropped, it flickered with "----" on
-@   open probes as the phase noise crossed the line). Other texts unchanged. For row 0 also
-@   MF_DASH = 1 when it shows a word, else 0 (view.s vw_busy: a word is no part). Keeps r0, r2,
-@   r4..r11.
+@ row_ol_word - r0 = row, r1 = text: a text "0L.." for the display (USB keeps "0L"; owner
+@   2026-12-13, as on bench meters): "SHORT" in Func C or L for shorted probes (|Z| below 1 ohm,
+@   finite; C: theta from -45 degrees up, as Cs = -1 / (w Xs) of Xs near 0; L: theta up to +45, so
+@   a large L of low |Z| stays OL); else "----" within CHG_QUIET_MS of a setting change (no reading
+@   yet: the restart may publish open once; view.s vw_chg_ms); else "0L" stays (open probes or
+@   beyond the range: fn_0800d14c draws 0 and its L). Other texts unchanged. For row 0 also
+@   MF_DASH = 1 for a "0L" text, else 0 (view.s vw_busy: no part). Keeps r0, r2, r4..r11.
 @ row_letters - r0 = row, r1 = the text drawn: each letter of own_letters in it gets its picture
 @   (fn_0800d14c drew the blank there). AAPCS but r4, r5 kept.
 @ ----------------------------------------------------------------------------
@@ -1151,26 +1063,36 @@ row_ol_word:
 .Low_row:
 	cmp	r12, #0
 	beq	.Low_out		@ not "0L": the text stays
-	ldr	r1, =ow_none
 	ldr	r0, =V_FUNC
 	ldr	r0, [r0]
-	cmp	r0, #2
-	bne	.Low_out		@ not Func C: "----"
-	ldr	r0, =0x200050C4		@ |Z|
-	vldr	s0, [r0]
+	subs	r0, r0, #2		@ r0 = 0 Func C, 1 Func L
+	cmp	r0, #1
+	bhi	.Low_dash		@ not Func C / L: no SHORT
+	ldr	r3, =0x200050C4		@ |Z|
+	vldr	s0, [r3]
 	vabs.f32	s0, s0
 	vmov.f32	s3, #1.0
 	vcmpe.f32	s0, s3
 	vmrs	APSR_nzcv, fpscr
-	bhs	.Low_out		@ 1 ohm or more, or not a number (unordered: hs)
-	ldr	r0, =V_THETA
-	vldr	s1, [r0]
-	ldr	r0, =0xC2340000		@ -45
-	vmov	s2, r0
+	bhs	.Low_dash		@ 1 ohm or more, or not a number (unordered: hs)
+	ldr	r3, =V_THETA
+	vldr	s1, [r3]
+	cmp	r0, #0
+	it	ne
+	vnegne.f32	s1, s1		@ L: theta up to +45 is -theta from -45 up
+	ldr	r3, =0xC2340000		@ -45
+	vmov	s2, r3
 	vcmpe.f32	s1, s2
 	vmrs	APSR_nzcv, fpscr
-	blt	.Low_out		@ below -45 (also the no-reading -400)
+	blt	.Low_dash		@ C: below -45 (also the no-reading -400); L: above +45
 	ldr	r1, =ow_short
+	b	.Low_out
+.Low_dash:
+	bl	vw_chg_ms		@ r0 = ms since the last setting change (r12 changed)
+	movw	r3, #CHG_QUIET_MS
+	cmp	r0, r3
+	bhs	.Low_out		@ "0L" stays: open or beyond the range
+	ldr	r1, =ow_none		@ just after a change: no reading yet
 .Low_out:
 	pop	{r0, r2, r3, pc}
 

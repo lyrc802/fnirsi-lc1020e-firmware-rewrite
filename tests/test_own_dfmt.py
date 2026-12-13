@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+"""test_own_dfmt.py - the display-row formatters of fmt.s (own_dfmt_*), in the emulator.
+
+The two display rows call own_dfmt_*: the own_fmt_* of the same name with MF_DISP 1. Since v1.02.12
+there is no value hold (owner 2026-12-13): every value shows as it is, at every speed; MF_DISP is 0
+again after each call. The expected texts come from fresh calls of the same wrapper (test_own_func.py
+checks the formats themselves). row_ol_word (the display word for "0L", v1.02.12): SHORT in Func C / L
+for shorted probes, "----" just after a setting change, else "0L" (open or beyond the range).
+
+Usage (from the repository root, after `make -C firmware own`):
+    venv/bin/python tests/test_own_dfmt.py      (PYTHONPATH=tests, unicorn 2.1.4)
+"""
+import os
+import sys
+from unicorn.arm_const import UC_ARM_REG_R1
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_own_func import (base_rig, fcall, cstr, check, TXT, UNIT, IDX, OWN_FUNC, V_FREQ, V_SERPAR,  # noqa: E402
+                           V_Z, V_R, V_D, V_Q, V_MAIN_ROW, wf)
+
+MF_DISP = 0xBC
+V_FUNC, V_TICK, V_ZABS, V_THETA = 0x20001148, 0x20000480, 0x200050C4, 0x200050CC
+VW_BCHG = 0x2001C800 + 0x1A0      # OWN_PICK + view.s VW_BCHG
+CHG_QUIET_MS = 1500
+V_SPEED = 0x20001150               # 0 SLOW, 1 AVG, 2 FAST
+CASES = []
+
+
+def case(fn):
+    CASES.append(fn)
+    return fn
+
+
+def reset(rig, freq=1000, speed=2):
+    rig.wr(V_SPEED, speed.to_bytes(4, 'little'))
+    rig.wr(V_FREQ, freq)
+    rig.wr(V_SERPAR, 0)
+    rig.wr(V_MAIN_ROW, 1)            # main row R: D / Q need no C / L zero rule
+    wf(rig, V_Z, 1000.0)             # |Z| below 1e7: no low-frequency OL
+
+
+def show(rig, name, v, r3=None):
+    """one formatter call with value v; the text it writes"""
+    rig.wr(TXT, bytes(32))
+    if r3 is not None:
+        wf(rig, r3, v)
+        fcall(rig, name, TXT, UNIT, IDX, r3, s0=0.0)
+    else:
+        fcall(rig, name, TXT, UNIT, IDX, s0=v)
+    return cstr(rig, TXT)
+
+
+def count(text, shown):
+    n = int(''.join(c for c in text if c.isdigit()) or '0')
+    return abs(shown) / n
+
+
+WRAPPERS = (('own_dfmt_c', None, 47.123), ('own_dfmt_l', None, 47.1235), ('own_dfmt_x', None, 0.0015),
+            ('own_dfmt_th', None, -45.67), ('own_dfmt_rz', V_Z, 1000.4), ('own_dfmt_rz', V_R, 1000.4),
+            ('own_dfmt_dqs', V_D, 0.01234), ('own_dfmt_dqs', V_Q, 12.34), ('own_dfmt_rs', V_R, 100.4))
+
+
+@case
+def d01_every_value_shows():
+    """each wrapper at FAST and PREC/AVG: after its text for v, a move of 1 count (held before
+    v1.02.12, which kept 1.5 counts) shows the new text, the same as a fresh call; back to v shows
+    v's text again"""
+    for speed in (2, 1):
+        rig = base_rig()
+        reset(rig, speed=speed)
+        for name, r3, v in WRAPPERS:
+            t0 = show(rig, name, v, r3)
+            c = count(t0, v)
+            v1 = v + c if v > 0 else v - c
+            t1 = show(rig, name, v1, r3)
+            reset(rig, speed=speed)
+            fresh = show(rig, name, v1, r3)
+            check(t1 == fresh and t1 != t0, '%s (%s) speed %d: 1 count %r -> %r, fresh %r' % (
+                name, r3 and hex(r3), speed, t0, t1, fresh))
+            check(show(rig, name, v, r3) == t0, '%s back to v' % name)
+    return True
+
+
+@case
+def d02_flag_cleared():
+    """MF_DISP is 0 after every display call (the host calls get the plain rules)"""
+    rig = base_rig()
+    reset(rig)
+    for name, r3, v in WRAPPERS:
+        show(rig, name, v, r3)
+        check(rig.rd(OWN_FUNC + MF_DISP) == 0, '%s left MF_DISP set' % name)
+    return True
+
+
+def ol_word(rig, func, z, th, since_ms, text=b'0L  '):
+    """row_ol_word(1, text) with Func, |Z|, theta and the last setting change since_ms ago; the
+    text it hands on (r1)"""
+    rig.wr(V_FUNC, func)
+    wf(rig, V_ZABS, z)
+    wf(rig, V_THETA, th)
+    rig.wr(VW_BCHG, (rig.rd(V_TICK) - since_ms) & 0xFFFFFFFF)
+    rig.wr(TXT, text.ljust(8, b'\0'))
+    uc = rig.m.uc
+    ctx = uc.context_save()
+    rig.m.call(rig.s['row_ol_word'], 1, TXT)
+    end, r1 = rig.m.st['end'], uc.reg_read(UC_ARM_REG_R1)
+    uc.context_restore(ctx)
+    check(end == 'return', 'row_ol_word did not return: %r' % end)
+    rig.m.st['end'] = None
+    return cstr(rig, r1, 8)
+
+
+@case
+def d03_ol_short_dashes():
+    """C short (0.2 ohm, theta 0 / +60) and L short (0.2 ohm, theta 0 / -60): SHORT; a big C or L of
+    low |Z| (theta -89 / +89): 0L; Func R / Z / AUTO with 0.2 ohm: 0L; open (the no-reading set:
+    |Z| 1e10, theta -400): 0L long after a change, ---- within CHG_QUIET_MS of one; a number is
+    never changed"""
+    rig = base_rig()
+    late, soon = 10 * CHG_QUIET_MS, 200
+    want = [((2, 0.2, 0.0, late), 'SHORT'), ((2, 0.2, 60.0, late), 'SHORT'), ((2, 0.2, -89.0, late), '0L'),
+            ((3, 0.2, 0.0, late), 'SHORT'), ((3, 0.2, -60.0, late), 'SHORT'), ((3, 0.2, 89.0, late), '0L'),
+            ((1, 0.2, 0.0, late), '0L'), ((4, 0.2, 0.0, late), '0L'), ((0, 0.2, 0.0, late), '0L'),
+            ((2, 1e10, -400.0, late), '0L'), ((3, 1e10, -400.0, late), '0L'), ((1, 1e10, -400.0, late), '0L'),
+            ((2, 1e10, -400.0, soon), '----'), ((1, 1e10, -400.0, soon), '----'), ((2, 0.2, 0.0, soon), 'SHORT')]
+    for args, w in want:
+        t = ol_word(rig, *args)
+        check(t.strip() == w, 'Func %d |Z| %g theta %g, change %d ms ago: %r, expected %r' % (args + (t, w)))
+    t = ol_word(rig, 2, 0.2, 0.0, soon, text=b'12.34')
+    check(t == '12.34', 'a number changed: %r' % t)
+    return True
+
+
+def main():
+    bad = 0
+    for fn in CASES:
+        try:
+            ok, msg = fn(), ''
+        except AssertionError as e:
+            ok, msg = False, str(e)
+        print('%-40s %s %s' % (fn.__name__, 'ok' if ok else 'FAIL', msg), flush=True)
+        bad += not ok
+    print('%d tests, %d failed' % (len(CASES), bad))
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == '__main__':
+    main()

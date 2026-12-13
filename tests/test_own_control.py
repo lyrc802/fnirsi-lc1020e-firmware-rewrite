@@ -2059,47 +2059,40 @@ def k33_crystal_fault_screen_then_power_off():
     return True
 
 
-def splash_decode(blob):
-    """Test's own decoding of assets/own/splash.bin (logo.s format) -> (window, pixels, colour 0)."""
-    x0, y0, x1, y1, n = struct.unpack_from('<4HI', blob, 0)
-    pal = struct.unpack_from('<16H', blob, 12)
-    out, i = [], 44
-    while len(out) < n:
-        b = blob[i]; i += 1
-        run = (b & 15) + 1
-        if b & 15 == 15:
-            run = 16 + blob[i]; i += 1
-        out += [pal[b >> 4]] * run
-    check(len(out) == n == (x1 - x0 + 1) * (y1 - y0 + 1), 'splash: %d pixels for the window' % len(out))
-    return (x0, y0, x1, y1), out, pal[0]
-
-
 @case
-def k34_start_up_splash_reactance():
-    """Redraw (start-up splash): own_logo (logo.s) fills the panel with the background colour, then
-    draws assets/own/splash.bin in its window. Expected (panel model, the windows between own_logo
-    and the GUI set-up fn_08021e98): first the whole panel (0, 0, 319, 239) in colour 0, then the
-    picture's window with this test's decoding of the file; the start-up then reaches the main loop."""
+def k34_start_up_without_splash():
+    """Start-up without a splash (v1.02.12, logo.s): own_logo fills the whole panel black, sets the
+    backlight to the brightness setting and starts the GUI, with no picture and no wait. Expected
+    (panel model, the windows between own_logo and the GUI set-up fn_08021e98): exactly one window
+    (0, 0, 319, 239) of 76800 black pixels; one backlight call fn_08009e60 with the setting
+    (V_BLOCK + 0xBDC) before fn_08021e98; under 0.2 s from own_logo to fn_08021e98 (the splash
+    took 1.5 s plus the ramp); the start-up then reaches the main loop."""
     rig = Ctl(panel=True, usb=False)
     m, p = rig.m, rig.m.panel
-    marks = {}
+    marks, bl = {}, []
     for name in ('own_logo', 'fn_08021e98'):
         def f(uc, addr, size, user, name=name):
-            marks.setdefault(name, len(p.flushes))
+            marks.setdefault(name, (len(p.flushes), m.now()))
         a = rig.s[name] & ~1
         m.uc.hook_add(UC_HOOK_CODE, f, begin=a, end=a)
+
+    def light(uc, addr, size, user):
+        if 'own_logo' in marks and 'fn_08021e98' not in marks:
+            bl.append(uc.reg_read(UC_ARM_REG_R0))
+    a = rig.s['fn_08009e60'] & ~1
+    m.uc.hook_add(UC_HOOK_CODE, light, begin=a, end=a)
     rig.to_main_loop()
     check('own_logo' in marks and 'fn_08021e98' in marks, 'marks %r' % marks)
-    fl = p.flushes[marks['own_logo']:marks['fn_08021e98']]
-    blob = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'firmware', 'assets', 'own', 'splash.bin'), 'rb').read()
-    win, want, bg = splash_decode(blob)
-    check(len(fl) == 2, '%d windows drawn, expected 2' % len(fl))
-    check(tuple(fl[0][:4]) == (0, 0, 319, 239) and set(fl[0][4]) == {bg} and len(fl[0][4]) == 76800,
-          'fill: window %r, %d pixels, colours %r, expected 0x%04X' % (tuple(fl[0][:4]), len(fl[0][4]), sorted(set(fl[0][4]))[:4], bg))
-    check(tuple(fl[1][:4]) == win, 'splash window %r, expected %r' % (tuple(fl[1][:4]), win))
-    check(fl[1][4] == want, 'splash pixels differ from the file (%d of %d)' % (
-        sum(1 for u, v in zip(fl[1][4], want) if u != v), len(want)))
+    fl = p.flushes[marks['own_logo'][0]:marks['fn_08021e98'][0]]
+    check(len(fl) == 1, '%d windows drawn, expected 1' % len(fl))
+    check(tuple(fl[0][:4]) == (0, 0, 319, 239) and set(fl[0][4]) == {0} and len(fl[0][4]) == 76800,
+          'fill: window %r, %d pixels, colours %r' % (tuple(fl[0][:4]), len(fl[0][4]), sorted(set(fl[0][4]))[:4]))
+    want = rig.rd(V_BLOCK + 0xBDC)
+    check(bl == [want], 'backlight calls %r, expected [%d]' % (bl, want))
+    dt = marks['fn_08021e98'][1] - marks['own_logo'][1]
+    check(dt < 0.2, 'own_logo to the GUI set-up took %.3f s' % dt)
     check(not m.st['viol'], 'violations %r' % m.st['viol'])
+    NOTES.append('k34: own_logo to GUI set-up %.3f s, backlight %d' % (dt, want))
     return True
 
 

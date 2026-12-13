@@ -776,14 +776,9 @@
                                                 @ the secondary key or LCR_SET secondary is handled
                                                 @ (own_auto_class keeps that secondary), else 0
         .equ    MF_RLBL,        0xA0            @ rlbl.s: the RANGE field text drawn last (0: none)
-        .equ    MF_HYS0,        0xA4            @ fmt.s own_dfmt_*: display row 0 (main) hysteresis:
-                                                @ +0 quantity id (0 none), +4 value shown (float),
-                                                @ +8 N of its text (0: no hold)
-        .equ    MF_HYS1,        0xB0            @ fmt.s: the same for display row 1 (secondary)
-        .equ    HYS_ID,         0x00
-        .equ    HYS_VAL,        0x04
-        .equ    HYS_N,          0x08
-        .equ    MF_DISP,        0xBC            @ fmt.s: 1 while dfmt_hys formats a display row (the
+                                                @ 0xA4..0xBB free (v1.02.12: was the value hold
+                                                @ of fmt.s, MF_HYS0 / MF_HYS1)
+        .equ    MF_DISP,        0xBC            @ fmt.s: 1 while dfmt formats a display row (the
                                                 @ display digit rules: 4 digits, D / Q / theta decimals)
         .equ    MF_RMAXC,       0xC0            @ fmt.s: fmt_reduce's count limit for this call
         .equ    MF_RMAXD,       0xC4            @ fmt.s: fmt_reduce's decimal limit for this call
@@ -800,6 +795,8 @@
                                                 @   vw_busy measures again when it moves
         .equ    MF_DASH,        0xE4            @ fmt.s row_ol_word: 1 while the main row (row 0) shows a
                                                 @   word (---- / SHORT, no number), else 0; view.s: no part
+        .equ    CHG_QUIET_MS,   1500            @ view.s vw_busy / fmt.s row_ol_word: the restart after
+                                                @ a setting change may publish open once (no reading yet)
         .equ    MF_END,         0xE8
         .if     MF_END > FUNC_SIZE
         .error  "own.inc: the OWN_FUNC words do not fit O_FUNC"
