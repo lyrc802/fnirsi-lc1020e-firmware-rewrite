@@ -32,6 +32,7 @@ OBJ     := $(patsubst src/%.s,build/%.o,$(SRC))
 STAMP   := assets/vendor/.ok
 OWN_SRC := $(wildcard own/*.s)
 OWN_INC := $(wildcard own/*.inc)
+OWN_ASSETS := $(wildcard assets/own/*.bin assets/own/*/*.bin)
 OWN_OBJ := $(patsubst src/%.s,build/own/src/%.o,$(SRC)) $(patsubst own/%.s,build/own/mod/%.o,$(OWN_SRC))
 
 # the vendor update file V1.1 (LC1020E_V1.1_250702.bin)
@@ -48,10 +49,10 @@ vendor-data:
 	python3 -I ../tools/vendor_data.py "$(IMAGE)" vendor_blobs.tsv assets/vendor
 	@touch $(STAMP)
 
-build/own/src/%.o: src/%.s $(STAMP) | build/own/src
+build/own/src/%.o: src/%.s $(STAMP) $(OWN_ASSETS) | build/own/src
 	$(AS) $(ASFLAGS) --defsym OWN=1 -o $@ $<
 
-build/own/mod/%.o: own/%.s $(OWN_INC) | build/own/mod
+build/own/mod/%.o: own/%.s $(OWN_INC) $(OWN_ASSETS) | build/own/mod
 	$(AS) $(ASFLAGS) --defsym OWN=1 -o $@ $<
 
 build/%.o: src/%.s $(STAMP) | build
