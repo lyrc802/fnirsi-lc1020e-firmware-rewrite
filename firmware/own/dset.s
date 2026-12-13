@@ -506,12 +506,15 @@ ds_range:
 	str	r0, [r1, #B_RANGE]	@ the range
 	b.w	fn_0800da6c		@ the cursor labels and values redrawn
 
-@ ds_speed - speed 0x20001150 = r0, fn_08021c14([0x200001E0], picture of r0), fn_08009f10
+@ ds_speed - speed 0x20001150 = r0 (0 becomes 1, PREC: v1.02.13), fn_08021c14([0x200001E0], picture of r0), fn_08009f10
 @   (tail call; app_01.s 622-664, the English pictures of our build). Stack: 8 bytes.
 	.thumb_func
 	.type	ds_speed, %function
 ds_speed:
 	push	{r4, lr}		@ keep r4, the return address
+	cmp	r0, #0
+	it	eq
+	moveq	r0, #SPEED_PREC		@ 0 (SLOW before v1.02.13, calibration only now): PREC
 	ldr	r1, =V_SPEED		@ the word
 	str	r0, [r1]		@ speed = value
 	ldr	r1, =speed_pics		@ the pictures

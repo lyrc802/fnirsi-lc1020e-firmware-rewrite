@@ -337,7 +337,7 @@ D['d_0803e250'] = lambda w, h: label_pill(w, h, 'REL', size=15)
 D['d_08040a28'] = lambda w, h: ring(w, h)
 D['d_08040c9c'] = lambda w, h: label_pill(w, h, 'FAST', size=15)
 D['d_08040f10'] = lambda w, h: label_pill(w, h, 'SLOW', size=15)
-D['d_08041184'] = lambda w, h: label_pill(w, h, 'AVG', size=15)
+D['d_08041184'] = lambda w, h: label_pill(w, h, 'PREC', size=15)
 D['d_08044150'] = lambda w, h: flat(w, h, BAR)
 D['d_080442e4'] = lambda w, h: gear_sliders(w, h)
 for lab, lv in zip(['d_08044440', 'd_0804459c', 'd_080446e8', 'd_08044990'], (0, 1, 2, 4)):

@@ -283,6 +283,7 @@
 	.equ	K_SPMID,	48		@ 3162.28: the undecided start
 	.equ	K_T24,		52		@ 64 * 24^2: decisively resolved (S1.3 revision 9)
 	.equ	K_T4,		56		@ 64 * 4^2: decisively noise-limited below it
+	.equ	K_HAMP,		60		@ 3.5 * 1.4826: the Hampel limit in MADs (v1.02.13)
 
 @ ============================================================================
 @ own_measure - one step of the measurement, called once per main-loop pass instead of
@@ -587,12 +588,19 @@ meas_change:
 	movs	r1, #1
 	str	r1, [r4, #MO_SETL]
 .Lmc_reset:
+	ldr	r0, [r4, #MO_TSET]	@ PREC (v1.02.13): no running average before the settle
+	adds	r0, r0, #100		@ deadline + 100 ms
+	ldr	r1, =OWN_FUNC
+	ldr	r2, [r1, #MF_PGATE]
+	subs	r2, r2, r0
+	it	mi
+	strmi	r0, [r1, #MF_PGATE]	@ later than the gate in force: the new gate
 	b	meas_reset
 
 @ ----------------------------------------------------------------------------
 @ meas_reset - the window starts again: MO_CLSN..MO_KAH cleared (counts, phase, start slots,
 @   reference channel, drops, sums, mean, spread, first tick), the anchor bit of MO_FL cleared,
-@   0x200011F4 = 0 and the reject byte 0x2000000A = 0. The class MO_CLS, the overload count and
+@   0x200011F4 = 0, the reject byte 0x2000000A = 0 and the Hampel ring PR_Z emptied. The class MO_CLS, the overload count and
 @   the settle state are kept. Changes r0..r2.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -611,6 +619,9 @@ meas_reset:
 	str	r0, [r5, #VB_RING]	@ 0x200011F4 = 0
 	ldr	r1, =MS_REJ
 	strb	r0, [r1]		@ 0x2000000A = 0
+	ldr	r1, =OWN_PREC + PR_Z
+	str	r0, [r1, #RG_CNT]	@ the Hampel ring empty (v1.02.13)
+	str	r0, [r1, #RG_HEAD]
 	bx	lr
 
 @ ----------------------------------------------------------------------------
@@ -1708,7 +1719,8 @@ meas_test:
 @ ----------------------------------------------------------------------------
 @ meas_outlier - phase 2 of the resolved class for MO_X (S1.3 "Resolved acquisitions"): with
 @   L^2 = max(25 s^2, 1e-4 |mu|^2), an acquisition with |Zm| >= 1.1e8 or |Zm - mu|^2 <= L^2 is
-@   added; else it is an outlier, held in slot MO_ST. The third held outlier: when all three lie
+@   added (PREC with 5 or more values in the ring PR_Z: the Hampel test instead, |Zm - med|^2 <=
+@   L^2 with L of prec_hampel, v1.02.13); else it is an outlier, held in slot MO_ST. The third held outlier: when all three lie
 @   within L of their component-wise median it is a part change (window reset and a cut of the
 @   hunting test, meas_cut; the three are the new start: meas_start); else the oldest is dropped (slots 1, 2 move to 0, 1).
 @   Changes r0..r3, r12, s0..s31.
@@ -1722,11 +1734,24 @@ meas_outlier:
 	bl	meas_exempt
 	cmp	r0, #0
 	bne	.Lou_in
+	ldr	r0, [r5, #VB_SPEED]	@ PREC with 5 or more in the ring: the Hampel test (v1.02.13)
+	cmp	r0, #SPEED_PREC
+	bne	.Lou_old
+	ldr	r0, =OWN_PREC + PR_Z
+	ldr	r1, [r0, #RG_CNT]
+	cmp	r1, #5
+	blo	.Lou_old
+	add	r2, r7, #16
+	bl	prec_hampel		@ s0 = |Zm - med|^2, s1 = its limit^2
+	vmov.f32	s16, s1		@ s16 = L^2
+	b	.Lou_cmp
+.Lou_old:
 	bl	meas_lim2
 	vmov.f32	s16, s0		@ s16 = L^2
 	mov	r0, r7
 	add	r1, r4, #MO_MU
 	bl	meas_dist2
+.Lou_cmp:
 	vcmpe.f32	s0, s16
 	vmrs	APSR_nzcv, fpscr
 	bls	.Lou_in
@@ -1837,8 +1862,10 @@ meas_xflip:
 @   0x200011F4); the window's start tick: the tick of its first addition, or, for a window that
 @   follows a close directly (MO_FL anchor bit), the tick of that close (so the publish's display
 @   update, about 0.12 s of main-loop time in the emulator, does not lengthen the period); at
-@   N >= 3 and T_win (1000 ms for speed 0, else 250 ms: FAST and AVG, the manual's 1 / 4
-@   readings per second) since the start tick: meas_publish.
+@   N >= 3 and T_win (1000 ms for speed 0, calibration only, else 250 ms: FAST and PREC, the
+@   manual's 1 / 4 readings per second) since the start tick: meas_publish. Resolved class: Zm
+@   also into the Hampel ring (prec_push). At N = 1024 (only PREC's running sums get there) N,
+@   MO_M2, the sums and their Kahan terms halve (v1.02.13).
 @   Returns r0 = 1 when the window closed (published and reset), else 0.
 @   Changes r1..r3, r12, s0..s31.
 @ ----------------------------------------------------------------------------
@@ -1924,7 +1951,25 @@ meas_add:
 	vmla.f32	s9, s5, s7
 	vmla.f32	s9, s6, s8	@ M2 + Re(d conj(d2))
 	vstr	s9, [r4, #MO_M2]
+	ldr	r0, =OWN_PREC + PR_Z	@ Zm into the Hampel ring (prec_hampel)
+	add	r1, r6, #16
+	bl	prec_push
+	ldr	r0, [r4, #MO_N]
 .Lad_time:
+	cmp	r0, #1024		@ PREC (v1.02.13): at N = 1024 the spread and the sums with
+	blo	.Lad_t			@ their Kahan terms halve with N, so the average follows a slow
+	lsrs	r0, r0, #1		@ drift and its weights stay bounded
+	str	r0, [r4, #MO_N]
+	add	r1, r4, #MO_M2		@ MO_M2, MO_SUM, MO_KAH: 9 words in a row
+	movs	r2, #9
+	vmov.f32	s1, #0.5
+.Lad_half:
+	vldr	s0, [r1]
+	vmul.f32	s0, s0, s1
+	vstmia	r1!, {s0}
+	subs	r2, r2, #1
+	bne	.Lad_half
+.Lad_t:
 	ldr	r1, =MS_TICK
 	ldr	r1, [r1]
 	cmp	r0, #1
@@ -1945,7 +1990,7 @@ meas_add:
 	ldr	r2, [r5, #VB_SPEED]
 	movw	r3, #1000
 	cbz	r2, .Lad_win
-	movs	r3, #250		@ FAST, and AVG (speed 1, was MEDIUM 500 ms)
+	movs	r3, #250		@ FAST, and PREC (speed 1, was MEDIUM 500 ms)
 .Lad_win:
 	cmp	r1, r3
 	blo	.Lad_open
@@ -2269,16 +2314,17 @@ meas_publish:
 	vstr	s31, [r6, #VR_L]
 .Lpb_x:
 	vstr	s24, [r6, #VR_X]	@ X = Xs in both modes, as V1.1
+	bl	prec_se			@ PR_SER for fmt.s (before the display reads the values)
 	bl	meas_tail
 	ldr	r0, [r5, #VB_SPEED]
-	cmp	r0, #SPEED_AVG		@ AVG (owner 2026-12-02): the window's sums run on, so each
-	bne	.Lpb_reset		@ publish is the average of everything since its last reset,
-	ldr	r0, =OWN_FUNC		@ but not during the S4.4 wait (its windows apart: the average
-	ldr	r0, [r0, #MF_BIASP]	@ starts when the DC midpoints are steady),
+	cmp	r0, #SPEED_PREC		@ PREC (v1.02.13, AVG before): the window's sums run on, so
+	bne	.Lpb_reset		@ each publish is the average of everything since its last
+	ldr	r0, =OWN_FUNC		@ reset, but not during the S4.4 wait (its windows apart: the
+	ldr	r0, [r0, #MF_BIASP]	@ average starts when the DC midpoints are steady),
 	cmp	r0, #0
 	bne	.Lpb_reset
-	ldr	r0, =OWN_FUNC		@ nor of a window begun within 250 ms of a part change
-	ldr	r0, [r0, #MF_AVGT]	@ (contact wobble: meas_avghold)
+	ldr	r0, =OWN_FUNC		@ nor of a window begun before the gate (a part change + 250 ms,
+	ldr	r0, [r0, #MF_PGATE]	@ a setting or range change: its settle + 100 ms)
 	ldr	r1, [r4, #MO_TFIRST]
 	subs	r1, r1, r0
 	bpl	.Lpb_keep
@@ -2300,8 +2346,8 @@ meas_publish:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ meas_avghold - a part change: AVG starts its running average only with a window begun 250 ms
-@   from now (MF_AVGT; owner 2026-12-02: the probes still wobble right after contact); MF_PCHG + 1
+@ meas_avghold - a part change: PREC starts its running average only with a window begun 250 ms
+@   from now (MF_PGATE; owner 2026-12-02: the probes still wobble right after contact); MF_PCHG + 1
 @   (view.s: MEASURING and the settle beep again for the new part). Changes r0, r1.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -2311,10 +2357,185 @@ meas_avghold:
 	ldr	r0, [r0]
 	adds	r0, r0, #250
 	ldr	r1, =OWN_FUNC
-	str	r0, [r1, #MF_AVGT]
+	str	r0, [r1, #MF_PGATE]
 	ldr	r0, [r1, #MF_PCHG]
 	adds	r0, r0, #1
 	str	r0, [r1, #MF_PCHG]
+	bx	lr
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ PREC helpers (v1.02.13). A ring: 9 complex values (re, im) at +0, RG_CNT values held, RG_HEAD
+@   the next slot (own.inc O_PREC: PR_Z of meas.s, PR_C of cal.s).
+@ prec_push - r0 = ring, r1 = pointer to (re, im): stored at RG_HEAD, the oldest replaced once 9
+@   are held. Changes r1..r3, r12.
+@ ----------------------------------------------------------------------------
+	.global	prec_push
+	.thumb_func
+	.type	prec_push, %function
+prec_push:
+	ldr	r2, [r0, #RG_HEAD]
+	cmp	r2, #9
+	it	hs
+	movhs	r2, #0
+	add	r3, r0, r2, lsl #3
+	ldr	r12, [r1]
+	str	r12, [r3]
+	ldr	r12, [r1, #4]
+	str	r12, [r3, #4]
+	adds	r2, r2, #1
+	cmp	r2, #9
+	it	hs
+	movhs	r2, #0
+	str	r2, [r0, #RG_HEAD]
+	ldr	r2, [r0, #RG_CNT]
+	cmp	r2, #9
+	ite	lo
+	addlo	r2, r2, #1
+	movhs	r2, #9
+	str	r2, [r0, #RG_CNT]
+	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ prec_medn - s0 = the median of r1 (1..9) floats from r0, r2 bytes apart (for an even count the
+@   upper middle one), by insertion into a sorted copy on the stack. Changes r0, r3, r12, s0, s1.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	prec_medn, %function
+prec_medn:
+	push	{r4, r5, r6, lr}
+	sub	sp, sp, #40
+	movs	r3, #0			@ r3 = values sorted
+.Lmn_next:
+	vldr	s0, [r0]
+	add	r0, r0, r2
+	mov	r4, r3			@ r4 = its place, from the end
+.Lmn_shift:
+	cbz	r4, .Lmn_put
+	subs	r5, r4, #1
+	add	r6, sp, r5, lsl #2
+	vldr	s1, [r6]
+	vcmpe.f32	s1, s0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lmn_put		@ (NaN: kept where it is)
+	vstr	s1, [r6, #4]		@ the larger one up by one
+	mov	r4, r5
+	b	.Lmn_shift
+.Lmn_put:
+	add	r12, sp, r4, lsl #2
+	vstr	s0, [r12]
+	adds	r3, r3, #1
+	cmp	r3, r1
+	blo	.Lmn_next
+	lsrs	r3, r1, #1
+	add	r12, sp, r3, lsl #2
+	vldr	s0, [r12]
+	add	sp, sp, #40
+	pop	{r4, r5, r6, pc}
+
+@ ----------------------------------------------------------------------------
+@ prec_hampel - the Hampel test: r0 = ring, r1 = its count (1..9), r2 = pointer to the candidate
+@   (re, im). med = the component-wise median of the ring, MAD = the median of |z_k - med| ->
+@   s0 = |candidate - med|^2, s1 = L^2 = max((3.5 * 1.4826 MAD)^2, 1e-4 |med|^2) (the 1 % floor
+@   of meas_lim2), s4 / s5 = med. Changes r0..r3, r12, s0..s7.
+@ ----------------------------------------------------------------------------
+	.global	prec_hampel
+	.thumb_func
+	.type	prec_hampel, %function
+prec_hampel:
+	push	{r4, r5, r6, lr}
+	sub	sp, sp, #40		@ the distances
+	mov	r4, r0
+	mov	r5, r1
+	mov	r6, r2
+	movs	r2, #8
+	bl	prec_medn
+	vmov.f32	s4, s0		@ s4 = med re
+	adds	r0, r4, #4
+	mov	r1, r5
+	movs	r2, #8
+	bl	prec_medn
+	vmov.f32	s5, s0		@ s5 = med im
+	mov	r0, r4
+	mov	r1, sp
+	mov	r2, r5
+.Lhm_d:
+	vldr	s0, [r0]
+	vldr	s1, [r0, #4]
+	adds	r0, r0, #8
+	vsub.f32	s0, s0, s4
+	vsub.f32	s1, s1, s5
+	vmul.f32	s0, s0, s0
+	vmla.f32	s0, s1, s1
+	vsqrt.f32	s0, s0
+	vstmia	r1!, {s0}
+	subs	r2, r2, #1
+	bne	.Lhm_d
+	mov	r0, sp
+	mov	r1, r5
+	movs	r2, #4
+	bl	prec_medn		@ s0 = MAD
+	ldr	r0, =meas_k
+	vldr	s1, [r0, #K_HAMP]
+	vmul.f32	s0, s0, s1
+	vmul.f32	s6, s0, s0	@ (3.5 * 1.4826 MAD)^2
+	vmul.f32	s7, s4, s4
+	vmla.f32	s7, s5, s5
+	vldr	s1, [r0, #K_1EM4]
+	vmul.f32	s7, s7, s1	@ (0.01 |med|)^2
+	vcmpe.f32	s6, s7
+	vmrs	APSR_nzcv, fpscr
+	it	lt
+	vmovlt.f32	s6, s7
+	vldr	s0, [r6]
+	vldr	s1, [r6, #4]
+	vsub.f32	s0, s0, s4
+	vsub.f32	s1, s1, s5
+	vmul.f32	s0, s0, s0
+	vmla.f32	s0, s1, s1
+	vmov.f32	s1, s6
+	add	sp, sp, #40
+	pop	{r4, r5, r6, pc}
+
+@ ----------------------------------------------------------------------------
+@ prec_se - for meas_publish: PR_SER = the relative standard error of the window's mean,
+@   sqrt(MO_M2 / (N (N - 1))) / |mu|, in PREC for a resolved window of N >= 3; else 0 (fmt.s:
+@   no digit limit from it). Changes r0..r2, s0..s4.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	prec_se, %function
+prec_se:
+	ldr	r2, =OWN_PREC
+	movs	r0, #0
+	vmov	s0, r0
+	ldr	r1, [r5, #VB_SPEED]
+	cmp	r1, #SPEED_PREC
+	bne	.Lse_st
+	ldr	r1, [r4, #MO_CLS]
+	cbz	r1, .Lse_st
+	ldr	r1, [r4, #MO_N]
+	cmp	r1, #3
+	blo	.Lse_st
+	vmov	s1, r1
+	vcvt.f32.u32	s1, s1		@ N
+	vmov.f32	s2, #1.0
+	vsub.f32	s2, s1, s2
+	vmul.f32	s1, s1, s2	@ N (N - 1)
+	vldr	s2, [r4, #MO_M2]
+	vdiv.f32	s2, s2, s1
+	vsqrt.f32	s2, s2		@ the standard error
+	vldr	s3, [r4, #MO_MU]
+	vldr	s4, [r4, #MO_MU + 4]
+	vmul.f32	s3, s3, s3
+	vmla.f32	s3, s4, s4
+	vsqrt.f32	s3, s3		@ |mu|
+	vcmp.f32	s3, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	.Lse_st
+	vdiv.f32	s0, s2, s3
+.Lse_st:
+	vstr	s0, [r2, #PR_SER]
 	bx	lr
 
 	.ltorg
@@ -3783,6 +4004,7 @@ meas_k:
 	.word	0x4545A471		@ 3162.2776 = sqrt(1000 * 10000)
 	.word	0x47100000		@ 36864 = 64 * 24^2: S/N 24, a noise-limited window's part change
 	.word	0x44800000		@ 1024 = 64 * 4^2: S/N 4, a resolved window's part change
+	.word	0x40A60D1B		@ 5.1891 = 3.5 * 1.4826 (prec_hampel)
 
 @ meas_ck - floats of stage 4 (offsets CK_*, defined at the top)
 meas_ck:

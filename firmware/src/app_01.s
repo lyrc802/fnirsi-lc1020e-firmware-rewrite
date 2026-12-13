@@ -648,8 +648,13 @@ fn_08009614:
 	cmp r1, #2
 	ldr r0, [r0, #0xc]              @ word 0x200001e0
 	ble.n .L08009804
+.ifdef OWN
+	str.w r6, [r4, #0xbd4]          @ above 2: back to 1 (r6 = 1): FAST <-> PREC (v1.02.13)
+	b.n .L0800981a
+.else
 	str.w r8, [r4, #0xbd4]          @ above 2: back to 0
 	b.n .L08009810
+.endif
 .L08009804:
 	cbz r1, .L08009810
 	cmp r1, #1

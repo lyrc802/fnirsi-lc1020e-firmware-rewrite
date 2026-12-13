@@ -698,8 +698,9 @@ fmt_reduce:
 @ fmt_limits - fmt_core's registers (r7 kind, r10 the rule, s16 value): MF_RMAXC / MF_RMAXD for
 @   fmt_reduce. USB and every caller but the display (MF_DISP 0): 19,999 counts, 4 decimals (S2.4
 @   as before). The display (owner 2026-12-01, the accuracy of the meter): 9,999 counts (4 digits)
-@   for R, C, L, |Z|, X; D 3 decimals; Q 1 decimal below 100, none from 100; theta 1 decimal.
-@   Changes r0, r1.
+@   for R, C, L, |Z|, X (in PREC fewer when the standard error is larger: at most 1 / (2 PR_SER)
+@   counts, at least 99, v1.02.13); D 3 decimals; Q 1 decimal below 100, none from 100; theta 1
+@   decimal. Changes r0, r1, r12, s0, s1.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	fmt_limits, %function
@@ -711,7 +712,7 @@ fmt_limits:
 	beq	.Lfl_set
 	movw	r0, #9999
 	cmp	r7, #K_DQ
-	blo	.Lfl_set		@ R, C, L: 4 digits
+	blo	.Lfl_rcl		@ R, C, L: 4 digits
 	mov	r1, #1			@ theta: 0.1 degree (mov: the flags of the cmp kept)
 	bhi	.Lfl_set
 	movs	r1, #3			@ D: 3 decimals
@@ -725,6 +726,23 @@ fmt_limits:
 	vmrs	APSR_nzcv, fpscr
 	blt	.Lfl_set
 	movs	r1, #0			@ ... none from 100
+	b	.Lfl_set
+.Lfl_rcl:				@ PREC (v1.02.13): no digit finer than 2 standard errors,
+	ldr	r12, =OWN_PREC		@ counts <= 1 / (2 PR_SER), at least 99
+	vldr	s0, [r12, #PR_SER]
+	vcmp.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lfl_set		@ 0 (not PREC, no spread yet) or NaN: 4 digits
+	vmov.f32	s1, #0.5
+	vdiv.f32	s0, s1, s0
+	vcvt.u32.f32	s0, s0
+	vmov	r12, s0
+	cmp	r12, r0
+	it	lo
+	movlo	r0, r12
+	cmp	r0, #99
+	it	lo
+	movlo	r0, #99
 .Lfl_set:
 	str	r0, [r8, #MF_RMAXC]
 	str	r1, [r8, #MF_RMAXD]

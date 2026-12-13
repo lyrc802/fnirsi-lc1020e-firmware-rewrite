@@ -740,11 +740,12 @@ stage_word:
 @     becomes 100, any other value 1000;
 @   level 0x20001138: the floats 0.1, 0.3, 0.6, else 0.6; bias 0x2000113C: 0.0 or 0.5, else 0.0;
 @     bias 0.5 with level 0.6 (the meter's keys never make it, fn_0800d940 mode 2): level 0.3;
-@   Func 0x20001148 0..4 and range 0x2000114C 0..4, else 0; circuit 0x20001154 0..2, else 0;
+@   Func 0x20001148 0..4 and range 0x2000114C 0..4, else 0; speed 0x20001150 1 or 2, else 1
+@     (PREC; 0 was SLOW before v1.02.13); circuit 0x20001154 0..2, else 0;
 @   compare quantity 0x20001178 1..3, else 1;
 @   nominal 0x20001184: finite and above 0, else 1000.0;
 @   tolerance 0x20001188: 0.0 .. 99.9, else 5.0.
-@   (Speed, brightness, volume and language: the vendor's start-up clamp 0x08028046.. after the
+@   (Brightness, volume and language: the vendor's start-up clamp 0x08028046.. after the
 @   load, system_40.s.) Uses r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -811,6 +812,13 @@ load_fix:
 	movs	r1, #0
 	str	r1, [r0, #V_RANGE - V_BLOCK]
 .Llf_circ:
+	ldr	r1, [r0, #V_SPEED - V_BLOCK]
+	subs	r1, r1, #1
+	cmp	r1, #1
+	bls	.Llf_circ2		@ 1 PREC, 2 FAST kept
+	movs	r1, #SPEED_PREC		@ 0 (SLOW before v1.02.13: calibration only now) and any
+	str	r1, [r0, #V_SPEED - V_BLOCK]	@ other value: PREC
+.Llf_circ2:
 	ldr	r1, [r0, #V_CIRCUIT - V_BLOCK]
 	cmp	r1, #2
 	bls	.Llf_cmp

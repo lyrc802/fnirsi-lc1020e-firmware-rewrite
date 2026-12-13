@@ -147,6 +147,8 @@ cal_step:
 	movs	r0, #CAL_R_NONE
 	str	r0, [r4, #CAO_WHY]
 	movs	r0, #0
+	ldr	r1, =OWN_PREC
+	str	r0, [r1, #PR_CSKIP]	@ no window skipped yet (v1.02.13)
 	bl	cal_point		@ point 0
 	b	.Lcs_ret
 .Lcs_on:
@@ -555,7 +557,54 @@ cal_window:
 	pop	{r4, r5, r6, r7, r8, pc}
 
 @ ----------------------------------------------------------------------------
-@ cal_acc - s0 / s1 = the sample (x, y) of a used window: added to the point's sums in CAO_WIN
+@ cal_acc - s0 / s1 = the sample (x, y) of a used window (v1.02.13): from the point's 6th window
+@   on (5 or more in the ring PR_C, emptied at its first) the Hampel test of meas.s prec_hampel
+@   against the last 9 taken: a sample outside is skipped (PR_CSKIP + 1, shown in the status
+@   text of the next point) and r0 = 0; else it goes into the ring and cal_sum. Changes r0..r3,
+@   r12, s0..s9.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	cal_acc, %function
+cal_acc:
+	push	{r4, lr}
+	sub	sp, sp, #8
+	vstr	s0, [sp]
+	vstr	s1, [sp, #4]
+	ldr	r4, =OWN_PREC + PR_C
+	ldr	r3, =OWN_CAL
+	ldr	r1, [r3, #CAO_NW]
+	cbnz	r1, .Lca_gate
+	str	r1, [r4, #RG_CNT]	@ the point's first window: the ring empty
+	str	r1, [r4, #RG_HEAD]
+.Lca_gate:
+	ldr	r1, [r4, #RG_CNT]
+	cmp	r1, #5
+	blo	.Lca_take
+	mov	r0, r4
+	mov	r2, sp
+	bl	prec_hampel		@ s0 = |sample - med|^2, s1 = its limit^2
+	vcmpe.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	bls	.Lca_take
+	ldr	r0, =OWN_PREC		@ an outlier window: skipped, counted
+	ldr	r1, [r0, #PR_CSKIP]
+	adds	r1, r1, #1
+	str	r1, [r0, #PR_CSKIP]
+	movs	r0, #0
+	b	.Lca_out
+.Lca_take:
+	mov	r0, r4
+	mov	r1, sp
+	bl	prec_push
+	vldr	s0, [sp]
+	vldr	s1, [sp, #4]
+	bl	cal_sum
+.Lca_out:
+	add	sp, sp, #8
+	pop	{r4, pc}
+
+@ ----------------------------------------------------------------------------
+@ cal_sum - s0 / s1 = the sample (x, y) of a used window: added to the point's sums in CAO_WIN
 @   (the first sample x0 / y0 kept, then sums of the differences d = x - x0 and of d^2, so the
 @   spread is not lost in float32 when the mean is far larger than it), CAO_NW + 1. r0 = 1 when
 @   the point has its windows: CA_MAX of them (CA_QMAX in a quick calibration, CAO_QUICK); a reference point (types 1..10) CA_REFN; else
@@ -565,8 +614,8 @@ cal_window:
 @   (sum d)^2 / n, the test is v <= T^2 n (n - 1). Else r0 = 0. Changes r0..r3, s0..s9.
 @ ----------------------------------------------------------------------------
 	.thumb_func
-	.type	cal_acc, %function
-cal_acc:
+	.type	cal_sum, %function
+cal_sum:
 	ldr	r3, =OWN_CAL
 	add	r2, r3, #CAO_WIN
 	ldr	r1, [r3, #CAO_NW]
@@ -1366,8 +1415,9 @@ cal_abort:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ cal_text_point - the dialog status text "n/15" and the point's frequency and level (cal_names),
-@   two lines, font F1. Nothing when the object word 0x20005960 is 0. Changes r0..r3, r12.
+@ cal_text_point - the dialog status text "n/15" ("n/15 skip k" once the Hampel test of cal_acc
+@   skipped k windows in this sweep) and the point's frequency and level (cal_names), two lines,
+@   font F1. Nothing when the object word 0x20005960 is 0. Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_text_point, %function
@@ -1381,8 +1431,20 @@ cal_text_point:
 	adds	r2, r3, #1		@ n = point + 1
 	ldr	r1, =cal_names
 	ldr	r3, [r1, r3, lsl #2]
+	ldr	r1, =OWN_PREC
+	ldr	r1, [r1, #PR_CSKIP]
+	cbnz	r1, .Ltp_skip
 	ldr	r1, =txt_point
 	bl	fn_080228d0
+	b	.Ltp_bar
+.Ltp_skip:				@ windows skipped by the Hampel test so far (v1.02.13):
+	sub	sp, sp, #8		@ "n/15 skip k" over the point's name
+	str	r3, [sp]
+	mov	r3, r1
+	ldr	r1, =txt_pskip
+	bl	fn_080228d0
+	add	sp, sp, #8
+.Ltp_bar:
 	ldr	r0, [r4, #CAO_PT]	@ the bar: the points done
 	bl	cal_bar
 .Ltp_ret:
@@ -1594,4 +1656,5 @@ txt_ready:	.asciz	"Ready"
 txt_sshort:	.asciz	"Short saved"
 txt_sopen:	.asciz	"Open saved"
 txt_point:	.asciz	"%d/15\n%s"
+txt_pskip:	.asciz	"%d/15 skip %d\n%s"
 txt_fail:	.asciz	"Fail %d/15\n%s"

@@ -40,7 +40,8 @@
         .equ    V_FUNC,         0x20001148      @ Func: 0 AUTO, 1 R, 2 C, 3 L, 4 Z
         .equ    V_RANGE,        0x2000114C      @ 0 AUTO, 1 100 ohm, 2 1 k, 3 10 k, 4 100 k
         .equ    V_SPEED,        0x20001150      @ 0..2
-        .equ    SPEED_AVG,      1               @ speed 1 = AVG in our build (vendor MEDIUM): meas.s
+        .equ    SPEED_PREC,     1               @ speed 1 = PREC (v1.02.13; vendor MEDIUM), 2 FAST; 0 only
+                                                @ while calibrating (cal.s: 1 s windows, not by key)
         .equ    V_CIRCUIT,      0x20001154      @ 0 auto, 1 series, 2 parallel
         .equ    V_BRIGHT,       0x20001158      @ backlight percent, 10..100 step 10
         .equ    V_LANGUAGE,     0x2000115C      @ 0 Chinese, 1 English
@@ -621,6 +622,16 @@
         .equ    O_MAN,          0x4C40          @ view.s: manual means manual (v1.02.6; from the unused
         .equ    MAN_SIZE,       0x28            @ gap below O_OCAL): MN_ON, the snapshot, the AUTO / MANUAL tag
         .equ    OWN_MAN,        OWN_RAM + O_MAN
+        .equ    O_PREC,         0x4C70          @ meas.s / cal.s: Hampel rings and the PREC standard error
+        .equ    PREC_SIZE,      0xB0            @ (v1.02.13; from the unused gap below O_OCAL)
+        .equ    OWN_PREC,       OWN_RAM + O_PREC
+        .equ    PR_Z,           0x00            @ ring of the last 9 accepted Zm (re, im) of meas.s
+        .equ    PR_C,           0x50            @ ring of the last 9 accepted window samples of cal.s
+        .equ    RG_CNT,         0x48            @ in a ring: values held (0..9)
+        .equ    RG_HEAD,        0x4C            @ in a ring: the next slot (0..8)
+        .equ    PR_SER,         0xA0            @ float: relative standard error of the last PREC publish
+                                                @   (0: none; fmt.s fmt_limits)
+        .equ    PR_CSKIP,       0xA4            @ calibration windows skipped by the Hampel test (this sweep)
         .equ    O_OCAL,         0x4F00          @ ocal.s state, 0xCE0 bytes (revision 3:
                                                 @ state 0xA0 = 0x80 + the level-monitor snapshot,
                                                 @ raw record 0x40, trace 0x200, staging 0xA00):
@@ -691,6 +702,12 @@
         .endif
         .if     BOOT_PROG + 4 > FAULT_FLAG
         .error  "own.inc: BOOT_PROG overlaps FAULT_FLAG"
+        .endif
+        .if     O_MAN + MAN_SIZE > O_PREC
+        .error  "own.inc: O_MAN overlaps O_PREC"
+        .endif
+        .if     O_PREC + PREC_SIZE > O_OCAL
+        .error  "own.inc: O_PREC overlaps O_OCAL"
         .endif
         .if     O_OCAL + OCAL_SIZE > O_CAL
         .error  "own.inc: O_OCAL overlaps O_CAL"
@@ -789,8 +806,9 @@
         .equ    MF_FPNK,        0xD4            @ its n (halfword 0xD4) and k (halfword 0xD6)
         .equ    MF_CUST,        0xD8            @ view.s / meas.s: the custom frequency set last (0 none):
                                                 @ in the FREQ cycle until power-off
-        .equ    MF_AVGT,        0xDC            @ meas.s: AVG keeps the sums only of a window started at or after
-                                                @   this tick (a part change + 250 ms: meas_avghold)
+        .equ    MF_PGATE,       0xDC            @ meas.s: PREC keeps the sums only of a window started at or
+                                                @   after this tick (part change + 250 ms: meas_avghold;
+                                                @   a setting / range change: its settle deadline + 100 ms)
         .equ    MF_PCHG,        0xE0            @ meas.s: count of part changes (meas_avghold); view.s
                                                 @   vw_busy measures again when it moves
         .equ    MF_DASH,        0xE4            @ fmt.s row_ol_word: 1 while the main row (row 0) shows a

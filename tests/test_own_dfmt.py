@@ -22,7 +22,8 @@ MF_DISP = 0xBC
 V_FUNC, V_TICK, V_ZABS, V_THETA = 0x20001148, 0x20000480, 0x200050C4, 0x200050CC
 VW_BCHG = 0x2001C800 + 0x1A0      # OWN_PICK + view.s VW_BCHG
 CHG_QUIET_MS = 1500
-V_SPEED = 0x20001150               # 0 SLOW, 1 AVG, 2 FAST
+V_SPEED = 0x20001150               # 1 PREC, 2 FAST (0: calibration only)
+PR_SER = 0x20018000 + 0x4C70 + 0xA0  # OWN_PREC + PR_SER: PREC's relative standard error (float)
 CASES = []
 
 
@@ -128,6 +129,29 @@ def d03_ol_short_dashes():
         check(t.strip() == w, 'Func %d |Z| %g theta %g, change %d ms ago: %r, expected %r' % (args + (t, w)))
     t = ol_word(rig, 2, 0.2, 0.0, soon, text=b'12.34')
     check(t == '12.34', 'a number changed: %r' % t)
+    return True
+
+
+@case
+def d04_prec_digits():
+    """PREC (v1.02.13): R / C / L rows show no more counts than 1 / (2 PR_SER) (at least 99), only by
+    dropping decimals; PR_SER 0 (FAST, or no spread yet) or tiny: the 4-digit rule; D / theta untouched"""
+    rig = base_rig()
+    for ser, cap in ((0.0, 9999), (1e-6, 9999), (1e-3, 500), (2e-2, 99), (0.5, 99)):
+        reset(rig, speed=1)
+        wf(rig, PR_SER, ser)
+        for name, r3, v in WRAPPERS:
+            t = show(rig, name, v, r3)
+            n = int(''.join(c for c in t if c.isdigit()) or '0')
+            if name in ('own_dfmt_th', 'own_dfmt_dqs'):
+                wf(rig, PR_SER, 0.0)
+                t0 = show(rig, name, v, r3)
+                wf(rig, PR_SER, ser)
+                check(t == t0, '%s PR_SER %g: %r, without it %r' % (name, ser, t, t0))
+            else:
+                ok = n <= cap or '.' not in t
+                check(ok, '%s %g PR_SER %g: %r has %d counts, limit %d' % (name, v, ser, t, n, cap))
+        wf(rig, PR_SER, 0.0)
     return True
 
 

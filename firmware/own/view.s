@@ -671,7 +671,8 @@ own_vw_step:
 	str	r1, [r4, #VW_BUSY]
 	str	r1, [r4, #VW_HINT]
 	ldr	r1, [r4, #VW_CMPGO]
-	cbz	r1, .Ls_out
+	cmp	r1, #0
+	beq	.Ls_out
 	cmp	r1, #VW_SORT
 	beq	.Ls_sort
 	cmp	r0, #3
@@ -720,16 +721,34 @@ own_vw_step:
 	bl	vw_enter		@ a list not entered yet (start-up: VW_OLDL 0, or a mode changed
 					@ another way): its first item, C: ELCO (owner, 2026-12-01)
 	bl	vw_finder		@ Func AUTO: R / C / L by the part (owner 2026-12-02)
+	bl	vw_slow			@ FAST (v1.02.13): no level check, auto frequency, L band hunt
+	cbz	r0, .Ls_fast1
 	bl	vw_lcfind		@ C / L: the level check (before auto frequency)
 	bl	vw_autofreq
+.Ls_fast1:
 	bl	vw_hstep		@ the health check
+	bl	vw_slow
+	cbz	r0, .Ls_fast2
 	bl	vw_lfind		@ L: AUTO finds the band
-	bl	vw_rfind		@ R: AUTO locks the range
+.Ls_fast2:
+	bl	vw_rfind		@ R: AUTO locks the range (FAST: without the level check)
 	bl	vw_busy			@ MEASURING... until the reading is final
 .Ls_out:
 	movs	r0, #1			@ every screen: our own changes are no hand change
 	bl	vw_msnap
 	pop	{r4, pc}
+
+@ vw_slow - r0 = 0 at speed FAST (2), else 1: FAST is zombu4's quick reading without our level
+@   check, auto frequency and L band hunt (v1.02.13). Changes r0.
+	.thumb_func
+	.type	vw_slow, %function
+vw_slow:
+	ldr	r0, =V_SPEED
+	ldr	r0, [r0]
+	subs	r0, r0, #2
+	it	ne
+	movne	r0, #1
+	bx	lr
 
 @ ----------------------------------------------------------------------------
 @ Manual means manual (owner 2026-12-10): each Func starts AUTO; a hand change of RANGE, FREQ,
@@ -1230,6 +1249,9 @@ vw_rfind:
 	vmrs	APSR_nzcv, fpscr
 	blt	.Lrf_auto		@ more than 3 x below
 .Lrf_lvl:				@ the same part: the range in force; the level check
+	bl	vw_slow			@ (not in FAST, v1.02.13)
+	cmp	r0, #0
+	beq	.Lrf_out
 	bl	vw_lchk
 	b	.Lrf_out
 .Lrf_hand:
@@ -3603,7 +3625,7 @@ vw_fhint_paint:
 @   publish of a part until the reading is final: settled (vw_stable) with no automatic switch
 @   still to come (CERAMIC / FILM auto frequency asking another band: VW_AFF; L AUTO item 0 with
 @   an inductor: vw_lfind applies a band; Func R range AUTO: vw_rfind locks it; Func AUTO with a
-@   class: vw_finder switches Func). A frequency, range
+@   class: vw_finder switches Func; FAST waits only for the last two, v1.02.13). A frequency, range
 @   or list item change starts it again, so does a part change of meas.s (MF_PCHG, VW_BPCH);
 @   open probes clear it (not within 1.5 s of such a change:
 @   the restart may publish open once). Not shown under hold, on a health
@@ -3719,6 +3741,9 @@ vw_busy:
 	ldr	r0, [r0, #MN_ON]
 	cmp	r0, #0
 	bne	.Lby_ready
+	bl	vw_slow			@ FAST (v1.02.13): no auto frequency or L band to wait for
+	cmp	r0, #0
+	beq	.Lby_r
 	ldr	r0, [r4, #VW_AFF]	@ auto frequency: another band asked
 	cmp	r0, #0
 	bne	.Lby_show
@@ -3753,6 +3778,9 @@ vw_busy:
 	cmp	r0, #0
 	beq	.Lby_show
 .Lby_lck:
+	bl	vw_slow			@ FAST: no level check to wait for
+	cmp	r0, #0
+	beq	.Lby_ready
 	ldr	r0, [r4, #VW_LCK]	@ the level check still measures
 	subs	r0, r0, #1
 	cmp	r0, #2

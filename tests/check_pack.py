@@ -253,7 +253,7 @@ PATCHES = [
     (0x0800D97A, 4, 'b.w own_freq_step for ldr r1 / movs r5'),
     (0x0800A036, 4, 'b.w own_open_lim for ldr r0 / cmp r1, #0x64 (custom frequency)'),
     (0x0800DAAE, 4, 'bl own_freq_label for bl fn_080228d0 (custom frequency)'),
-    (0x08040F1C, 616, 'picture data of the speed-1 icon d_08041184: AVG for MEDIUM (assets/own/speed_avg.bin)'),
+    (0x08040F1C, 616, 'picture data of the speed-1 icon d_08041184: PREC for MEDIUM (assets/own/pic/08041184.bin)'),
     (0x0800ECDA, 18, 'bl own_warn_text, 7 nop.n for the WarnType name lookup (BOTH)'),
     (0x0800F684, 4, 'bl own_warn_up for str.w r3, [r4, #0xbf0] (WarnType up to BOTH)'),
     (0x08009A22, 8, 'dialog title suffix: bl own_dlg_sfx + 2 nop (FACT / probes of Calibration, cal.s)'),
@@ -281,6 +281,7 @@ PATCHES = [
     (0x0802818E, 4, 'bl own_stg_b0d8'), (0x08028192, 4, 'bl own_stg_87d4'), (0x08028196, 4, 'bl own_stg_8024'),
     (0x0802819A, 4, 'bl own_stg_first for ldr.w r0, [r4, #0xbc4]'),
     (0x080097B8, 4, 'bl own_sec_key for ldr.w r0, [r4, #0xc6c]'),
+    (0x080097FE, 6, 'speed key: above 2 back to 1 (FAST <-> PREC, v1.02.13), str.w r6 + b.n .L0800981a'),
 ]
 # the speed icon pool words (V1.1 address, V1.1 target of our build): pointer words whose target
 # differs by design

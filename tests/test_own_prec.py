@@ -1,0 +1,265 @@
+# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+"""test_own_prec.py - speed 1 = PREC (own/meas.s, v1.02.13; AVG before, MEDIUM in the vendor's), in the
+emulator:
+  - the helpers: prec_push (a ring of 9), prec_hampel (median, MAD, the limit and its 1 % floor);
+  - PREC: a publish every ~0.25 s; the accepted count 0x200011F4 keeps growing, and halves at 1024
+    (so it stays between 512 and 1023 once there); a noisy 1 kohm reads within 2 ohm; PR_SER (the
+    relative standard error for the display digits) is set; FAST: the count starts over at every
+    publish, PR_SER 0;
+  - PREC, part change 1 kohm -> 2 kohm: the count starts over, the reading follows; the running
+    average starts only with a window begun >= 250 ms after the change (meas_avghold, MF_PGATE);
+  - PREC, probes lifted, then the part back: the count starts over both times;
+  - PREC with rare spikes of 3 % (a noisy part, wide spread): the Hampel test keeps them out;
+  - the speed key: PREC -> FAST -> PREC (0 no longer by key); a settings block with speed 0 loads as
+    PREC; speed 0 written directly (the calibration's 1 s window): a publish every ~1 s, the count
+    starts over at every publish.
+Usage: venv/bin/python -I tests/test_own_prec.py   (from the repository root; needs unicorn; ~2-3 min)
+"""
+import os, struct, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_own_measure as M
+from measure_model import DutSource
+from unicorn import UC_HOOK_CODE
+from unicorn.arm_const import UC_ARM_REG_S0, UC_ARM_REG_S1
+
+V_N = 0x200011F4          # accepted count of the open window (meas_add)
+V_R = 0x200050B8          # R (series) of the last publish
+V_SPEED = 0x20001150
+OWN_PREC = 0x20018000 + 0x4C70
+PR_Z, PR_SER = OWN_PREC, OWN_PREC + 0xA0
+RG_CNT, RG_HEAD = 0x48, 0x4C
+SCRATCH = OWN_PREC + 0xA8  # unused bytes of the area: a candidate value
+MN_ON = 0x20018000 + 0x4C40  # OWN_MAN + MN_ON: MANUAL (view.s makes no automatic change)
+KEY_SPEED = 0x1000
+fails = checks = 0
+
+
+def check(ok, msg):
+    global fails, checks
+    checks += 1
+    if not ok:
+        fails += 1
+        print('FAIL', msg)
+
+
+def rd(rig, a, fmt='<I'):
+    return struct.unpack(fmt, bytes(rig.m.uc.mem_read(a, 4)))[0]
+
+
+def wrf(rig, a, *vals):
+    rig.m.uc.mem_write(a, struct.pack('<%df' % len(vals), *vals))
+
+
+def manual(rig):
+    """MANUAL: no level check, auto frequency or range lock (their setting changes restart the
+    average and would hide what is tested here)"""
+    rig.m.uc.mem_write(MN_ON, struct.pack('<I', 1))
+    return rig
+
+
+def run(speed, z, seconds, noise=12, man=True):
+    """Publishes as (time, N before the close's reset) over the run."""
+    rig = M.own_rig(DutSource(z=z, noise_lsb=noise), speed=speed)
+    if man:
+        manual(rig)
+    uc = rig.m.uc
+    pub, pend = [], []
+    a = rig.s['meas_publish'] & ~1
+    t = rig.s['meas_tail'] & ~1
+
+    def on_pub(uc_, addr, size, u):
+        pend[:] = [(rig.m.now(), rd(rig, V_N))]
+
+    def on_tail(uc_, addr, size, u):
+        if pend:
+            pub.append(pend[0])
+            pend.clear()
+    uc.hook_add(UC_HOOK_CODE, on_pub, begin=a, end=a)
+    uc.hook_add(UC_HOOK_CODE, on_tail, begin=t, end=t)
+    rig.run(seconds)
+    return rig, pub
+
+
+def r_after(rig):
+    return rd(rig, V_R, '<f')
+
+
+def hampel(rig, ring, cand):
+    """prec_hampel on the ring (list of complex) and the candidate -> (d^2, L^2)"""
+    uc = rig.m.uc
+    wrf(rig, PR_Z, *[x for z in ring for x in (z.real, z.imag)])
+    wrf(rig, SCRATCH, cand.real, cand.imag)
+    ctx = uc.context_save()
+    rig.m.call(rig.s['prec_hampel'], PR_Z, len(ring), SCRATCH)
+    end = rig.m.st['end']
+    s0 = struct.unpack('<f', struct.pack('<I', uc.reg_read(UC_ARM_REG_S0)))[0]
+    s1 = struct.unpack('<f', struct.pack('<I', uc.reg_read(UC_ARM_REG_S1)))[0]
+    uc.context_restore(ctx)
+    rig.m.st['end'] = None
+    check(end == 'return', 'prec_hampel did not return: %r' % end)
+    return s0, s1
+
+
+def want_hampel(ring, cand):
+    def med(v):
+        v = sorted(v)
+        return v[len(v) // 2]
+    m = complex(med([z.real for z in ring]), med([z.imag for z in ring]))
+    mad = med([abs(z - m) for z in ring])
+    return abs(cand - m) ** 2, max((3.5 * 1.4826 * mad) ** 2, 1e-4 * abs(m) ** 2)
+
+
+# ---- the helpers
+rig = M.own_rig(DutSource(z=lambda f: 1000.0), speed=2)
+rig.run(0.3)
+uc = rig.m.uc
+rig.m.uc.mem_write(PR_Z + RG_CNT, bytes(8))
+for k in range(11):
+    wrf(rig, SCRATCH, 100.0 + k, -k)
+    ctx = uc.context_save()
+    rig.m.call(rig.s['prec_push'], PR_Z, SCRATCH)
+    uc.context_restore(ctx)
+    rig.m.st['end'] = None
+vals = struct.unpack('<18f', bytes(uc.mem_read(PR_Z, 72)))
+check(rd(rig, PR_Z + RG_CNT) == 9 and rd(rig, PR_Z + RG_HEAD) == 2, 'prec_push: count %d head %d'
+      % (rd(rig, PR_Z + RG_CNT), rd(rig, PR_Z + RG_HEAD)))
+check(sorted(vals[0::2]) == [float(100 + k) for k in range(2, 11)], 'prec_push: ring %r' % (vals[0::2],))
+cases = [
+    ([1000 + 0.1 * k for k in range(-4, 5)], 1000.5),          # tight: the 1 % floor decides -> in
+    ([1000 + 0.1 * k for k in range(-4, 5)], 1011.0),          # beyond 1 % -> out
+    ([1000 + 30 * (-1) ** k * (k % 3) for k in range(9)], 1100), # wide: 5.19 MAD decides
+    ([1000 + 30 * (-1) ** k * (k % 3) for k in range(9)], 1200),
+    ([complex(10, 5 + 0.2 * k) for k in range(5)], complex(10, 5.3)),  # 5 held, complex
+    ([complex(10, 5 + 0.2 * k) for k in range(6)], complex(10.5, 5.3)),
+]
+for ring, cand in cases:
+    ring = [complex(z) for z in ring]
+    d2, l2 = hampel(rig, ring, complex(cand))
+    w2, wl = want_hampel(ring, complex(cand))
+    check(abs(d2 - w2) <= 1e-4 * max(w2, 1e-6) + 1e-6 and abs(l2 - wl) <= 1e-4 * wl,
+          'prec_hampel %r / %r: d2 %g L2 %g, want %g %g' % (ring[:2], cand, d2, l2, w2, wl))
+    print('hampel n %d cand %s: %s (d2 %.4g, L2 %.4g)' % (len(ring), cand, 'in' if d2 <= l2 else 'out', d2, l2))
+
+# ---- PREC on a steady part, FAST for comparison (MANUAL)
+for speed in (1, 2):
+    rig, pub = run(speed, lambda f: 1000.0, 7.0)
+    late = [p for p in pub if p[0] > pub[0][0] + 2.0]
+    gaps = [b[0] - a[0] for a, b in zip(late, late[1:])]
+    check(gaps and max(gaps) < 0.4 and min(gaps) > 0.2, 'speed %d: publish gaps %r' % (speed, [round(g, 3) for g in gaps]))
+    ns = [p[1] for p in late]
+    ser = rd(rig, PR_SER, '<f')
+    if speed == 1:
+        full = [n for n in ns if n >= 512]
+        check(full and max(ns) < 1024 and min(full) >= 512, 'PREC: count should halve at 1024 %r' % ns)
+        check(0 < ser < 1e-3, 'PREC: PR_SER %g' % ser)
+    else:
+        check(max(ns) < 3 * min(ns) + 3, 'FAST: count should restart each publish %r' % ns)
+        check(ser == 0, 'FAST: PR_SER %g' % ser)
+    r = r_after(rig)
+    check(abs(r - 1000) < 2.0, 'speed %d: R %.3f' % (speed, r))
+    print('speed %d: %d publishes, N %s, R %.3f, PR_SER %.3g' % (speed, len(pub), ns, r, ser))
+
+# ---- AUTO (the level check may change the level a few times at first): PREC still ends averaging
+rig, pub = run(1, lambda f: 1000.0, 8.0, man=False)
+ns = [p[1] for p in pub if p[0] > pub[0][0] + 5.0]
+check(ns and all(b > a for a, b in zip(ns, ns[1:])) or (ns and max(ns) >= 512),
+      'PREC AUTO: no running average after 5 s %r' % ns)
+check(abs(r_after(rig) - 1000) < 2.0, 'PREC AUTO: R %.3f' % r_after(rig))
+print('PREC AUTO: N %r, R %.3f' % (ns, r_after(rig)))
+
+# ---- PREC, part change (MANUAL)
+sw = {}
+
+
+def zsw(f):
+    return 2000.0 if sw.get('on') else 1000.0
+
+
+rig = manual(M.own_rig(DutSource(z=zsw, noise_lsb=12), speed=1))
+rig.run(2.0)
+n_before = rd(rig, V_N)
+sw['on'] = True
+rig.run(2.0)
+n_after = rd(rig, V_N)
+r = r_after(rig)
+check(abs(r - 2000) < 4.0, 'PREC after the part change: R %.3f' % r)
+check(n_after < 1.5 * n_before, 'PREC: count %d before, %d after the change (should start over)' % (n_before, n_after))
+print('PREC part change: N %d -> %d, R %.3f' % (n_before, n_after, r))
+# the running average starts only with a window begun 250 ms or more after the part change
+rig = manual(M.own_rig(DutSource(z=zsw, noise_lsb=12), speed=1))
+sw['on'] = False
+rig.run(3.0)
+t_sw = rig.m.now()
+tick_sw = rd(rig, 0x20000480)
+sw['on'] = True
+rig.run(3.0)
+pubs = [p for p in rig.probe.normal(t_sw)]
+# the first window kept after the change: the first publish whose follower has a larger count (the
+# halving at 1024 makes a later drop, so the search goes forward)
+k = next((i for i in range(len(pubs) - 1) if pubs[i]['tick'] > tick_sw and pubs[i + 1]['n'] > pubs[i]['n']), 0)
+base = pubs[k]
+check(pubs and any(p['n'] < 150 for p in pubs[:3]), 'PREC hold-off: no restart after the change %r' % [p['n'] for p in pubs[:4]])
+check(tick_sw + 250 <= base['tfirst'] <= tick_sw + 1000,
+      'PREC hold-off: the average starts at tick %d, the change at %d (want +250..+1000)' % (base['tfirst'], tick_sw))
+print('PREC hold-off: change at tick %d, average from tick %d (+%d ms), N %r'
+      % (tick_sw, base['tfirst'], base['tfirst'] - tick_sw, [p['n'] for p in pubs[:8]]))
+
+# ---- PREC, probes lifted and the part put back: both start the average over
+lift = {'z': 1000.0}
+rig = manual(M.own_rig(DutSource(z=lambda f: lift['z'], noise_lsb=12), speed=1))
+rig.run(2.0)
+n_on = rd(rig, V_N)
+lift['z'] = 1e12
+rig.run(0.5)
+n_lift = rd(rig, V_N)
+rig.run(1.5)
+n_open = rd(rig, V_N)
+lift['z'] = 1000.0
+rig.run(0.5)
+n_back = rd(rig, V_N)
+check(n_lift < n_on / 4, 'PREC lifted: count %d -> %d (should start over)' % (n_on, n_lift))
+check(n_back < n_open, 'PREC part back: count %d -> %d (should start over)' % (n_open, n_back))
+check(abs(r_after(rig) - 1000) < 2.0, 'PREC part back: R %.3f' % r_after(rig))
+print('PREC lift: N %d, lifted %d / %d, back %d' % (n_on, n_lift, n_open, n_back))
+
+# ---- PREC with spikes: +20 % for 3 ms in every 100 ms (one or two acquisitions; z() is called per
+# sample, so the spike follows the emulated time). Taken in, they would pull R up by ~6 ohm.
+clock = {}
+
+
+def zspike(f):
+    rig_ = clock.get('rig')
+    return 1200.0 if rig_ is not None and (rig_.m.now() % 0.1) < 0.003 else 1000.0
+
+
+rig = manual(M.own_rig(DutSource(z=zspike, noise_lsb=12), speed=1))
+clock['rig'] = rig
+rig.run(5.0)
+r = r_after(rig)
+check(abs(r - 1000) < 1.0, 'PREC spikes: R %.3f (the 20 %% spikes should stay out)' % r)
+print('PREC spikes: R %.3f, N %d' % (r, rd(rig, V_N)))
+
+# ---- the speed key, a saved 0, and speed 0 written directly (the calibration's window)
+rig = M.own_rig(DutSource(z=lambda f: 1000.0, noise_lsb=12), speed=1)
+seen = [rd(rig, V_SPEED)]
+for _ in range(3):
+    rig.press(KEY_SPEED)
+    rig.run(0.3)
+    seen.append(rd(rig, V_SPEED))
+check(seen == [1, 2, 1, 2], 'speed key: %r (want PREC, FAST, PREC, FAST)' % seen)
+print('speed key: %r' % seen)
+rig = M.own_rig(DutSource(z=lambda f: 1000.0, noise_lsb=12), speed=0)
+check(rd(rig, V_SPEED) == 1, 'a saved speed 0 loads as %d (want 1, PREC)' % rd(rig, V_SPEED))
+rig, pub = run(1, lambda f: 1000.0, 0.5)
+rig.m.uc.mem_write(V_SPEED, struct.pack('<I', 0))
+pub.clear()
+rig.run(6.0)
+late = [p for p in pub if p[0] > pub[0][0] + 1.5] if pub else []
+gaps = [b[0] - a[0] for a, b in zip(late, late[1:])]
+check(gaps and min(gaps) > 0.9 and max(gaps) < 1.4, 'speed 0: publish gaps %r' % [round(g, 3) for g in gaps])
+ns = [p[1] for p in late]
+check(ns and max(ns) < 2 * min(ns) + 3, 'speed 0: count should restart each publish %r' % ns)
+print('speed 0: N %r' % ns)
+
+print('test_own_prec: %d checks, %d failed' % (checks, fails))
+sys.exit(1 if fails else 0)
