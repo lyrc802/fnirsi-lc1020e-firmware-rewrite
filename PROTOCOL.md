@@ -454,8 +454,8 @@ The measured values (firmware/own/meas.s): theta (offset 45) is the phase of the
 impedance in degrees from -180 to 180, not folded into -90..90 as the vendor firmware V1.1 did, so
 a part with a negative resistive part keeps its sign in R (0x200050B8 in series mode). A new result
 comes once per averaging window: 1 or 4 per second for speed 0 or 2 (a window holds at least
-3 acquisitions, so it can last longer when an acquisition is slow). Speed 1 is AVG in our build (was
-MEDIUM): 4 results per second, each the average of all acquisitions since the window last started
+3 acquisitions, so it can last longer when an acquisition is slow). Speed 1 is PREC in our build (was
+MEDIUM; 0 now also means PREC): 4 results per second, each the average of all acquisitions since the window last started
 (a part or setting change, a range step, no reading, overload, hold), so the result settles further
 the longer a part stays on. Series / parallel in circuit
 mode auto: series below 1 kohm, parallel above 10 kohm, the mode in use kept in between (after a

@@ -1,7 +1,7 @@
 # FNIRSI LC1020E firmware rewrite (lyrc802's version)
 
 <p align="center">
-  <img src=".github/assets/fork/00-splash.png" alt="Splash screen: Reactance, for the LC1020E" width="320">
+  <img src=".github/assets/fork/00-measure-prec.png" alt="Measure screen: R 2.967 kohm in PREC mode" width="320">
 </p>
 
 This is my version of **[zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite)**
@@ -10,9 +10,9 @@ a better measurement engine, better calibration, safe updates over USB and full 
 to them.
 
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
-types that set everything up for you, a capacitor health check, and a new look.
+types that set everything up for you, a capacitor health check, a precision mode, and a new look.
 
-**Current version: 1.02.11.**
+**Current version: 1.02.14.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -33,12 +33,13 @@ Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNI
 - **[AUTO finds the part](#auto-finds-the-part):** resistor, capacitor or inductor, recognized by itself.
 - **[Capacitor health check](#capacitor-health-check):** GOOD, CHECK or BAD for a capacitor, with the reasons.
 - **[Checker](#checker):** sort parts against a value and tolerance you set on the screen.
-- **[AVG mode](#avg-mode):** a steady value from a continuous average of the readings.
+- **[FAST and PREC](#fast-and-prec):** two speeds: quick readings, or a precise value that gets steadier the longer the part stays on.
+- **[Circuit setting](#circuit-setting):** tell the meter whether the part is in a circuit (IN), loose (OUT) or let it decide (AUTO).
 - **[MEASURING and settle beep](#measuring-and-settle-beep):** see, or hear, when a reading is ready.
 - **[Screen saver](#screen-saver):** a dark screen after 1, 5 or 10 minutes without a key press.
 - **[Custom frequency](#custom-frequency):** measure at any frequency from 20 Hz to 200 kHz.
-- **[Display](#display):** `----` and `SHORT` instead of `0L`, and a few smaller changes.
-- **[Calibration](#calibration):** separate calibrations for Kelvin clips and pointy probes; Full or Quick; each point averages until it is steady.
+- **[Display](#display):** `OL`, `SHORT` and `----` instead of `0L`, and a few smaller changes.
+- **[Calibration](#calibration):** separate calibrations for Kelvin clips and pointy probes; Full or Quick; each point averages until it is steady and throws out stray spikes.
 - **[New look and key help](#new-look-and-key-help):** redrawn screens, and a help page for every key.
 
 ## One big reading
@@ -95,9 +96,10 @@ transistors that sit in parallel with the part, so a resistor reads low and a ce
 instead of microfarads. Once the part is on the probes, the meter measures at the normal level and again at 0.1 V
 with no DC offset (if both read 100 kΩ or more, 0.1 V is too weak to trust, so it stays). If the two agree (R within
 2 %, C, L and Z within 10 %, since ceramics and ferrite cores really change a little with the level), it goes back
-to the normal level; if not, it tries 0.3 V with no offset and keeps 0.3 V if that matches 0.1 V, otherwise 0.1 V.
-The normal level is 0.6 V, except ELCO and TANTAL: 0.3 V with no offset in C and D (in circuit the polarity is
-unknown; ESR, HEALTH and the checker keep the 0.5 V offset). In C the steps must agree on both C and D (a junction
+to the normal level; if not, it tries 0.2 V with no offset and keeps 0.2 V if that matches 0.1 V, otherwise 0.1 V.
+The normal level is 0.6 V, except ELCO and TANTAL: 0.2 V with no offset in C, D and ESR (in circuit the polarity is
+unknown; the health check keeps the 0.5 V offset). This check runs in PREC only, and the
+[Circuit setting](#circuit-setting) can switch it off. In C the steps must agree on both C and D (a junction
 adds loss before C moves). C checks every part type (not in ESR or HEALTH);
 L checks once AUTO has found the band. LEVEL and OFFSET show the choice, and MEASURING... stays on until it is done
 (about 1-3 s). Lifting the probes, or shorting them, goes back to the normal settings, and in C and L a
@@ -119,7 +121,7 @@ is manual.
 <p align="center"><sub>R on AUTO, then MANUAL after RANGE presses. Hold RANGE to go back to AUTO.</sub></p>
 
 <p align="center">
-  <img src=".github/assets/fork/02-c-esr.png" alt="C:[ESR] with part type ELCO: 100 kHz, 0.3 V, offset 0.5 V" width="260">
+  <img src=".github/assets/fork/02-c-esr.png" alt="C:[ESR] with part type ELCO" width="260">
 </p>
 
 <details>
@@ -131,8 +133,8 @@ above it (RANGE brings the item's settings back).
 
 | Reading | Part types |
 |---|---|
-| `[C]`, `C:[PHASE]`, `C:[Q]`, `C:[X]` | **ELCO** (electrolytic: 120 Hz, 0.3 V, offset 0.5 V, series) · **TANTAL** (same) · **CERAMIC** · **FILM** |
-| `C:[ESR]` | **ELCO** (100 kHz, 0.3 V, offset 0.5 V, series) · **TANTAL** (same) · **FILM** (100 kHz, 0.6 V, series) |
+| `[C]`, `C:[PHASE]`, `C:[Q]`, `C:[X]` | **ELCO** (electrolytic: 120 Hz, 0.2 V, offset 0.5 V, series) · **TANTAL** (same) · **CERAMIC** · **FILM** |
+| `C:[ESR]` | **ELCO** (100 kHz, 0.2 V, offset 0.5 V, series) · **TANTAL** (same) · **FILM** (100 kHz, 0.6 V, series) |
 | `C:[D]` | **ELCO** (120 Hz) · **TANTAL** · **CERAMIC** · **FILM** (both 1 kHz, 0.6 V) |
 | `C:[HEALTH]` | ELCO · TANTAL · X7R · C0G · PP FILM · PET FILM |
 | L | 0-100u (100 kHz) · 0.1-10m (10 kHz) · 10m-1 (1 kHz) · 1+ (100 Hz) (henries, 0.6 V) |
@@ -271,7 +273,7 @@ circuits. The check runs up to 1 µF, where WIMA publishes a 10 kHz limit.
 - $\color{#FF6B6B}{\mathbf{BAD}}$: more than twice the limit. The part is very likely worn or damaged, though its own datasheet still
   has the final word.
 
-All checks run at a low test voltage (0.3-0.6 V) and room temperature. A fault that only appears near the
+All checks run at a low test voltage (0.2-0.6 V) and room temperature. A fault that only appears near the
 rated voltage or when hot can pass. A GOOD result means nothing wrong was found, not a guarantee.
 
 </details>
@@ -362,24 +364,66 @@ Settings → page 2 → **Sorting** (or HOLD in the checker) has three rows: **W
 
 </details>
 
-## AVG mode
+## FAST and PREC
 
-A steady value from a continuous average of the readings. The longer the part stays on, the steadier the value
-gets, and it starts over by itself when you change parts. **SPEED** steps SLOW → AVG → FAST; AVG takes
-MEDIUM's place.
+Two speeds. **SPEED** switches between them.
+
+- **FAST:** a new reading about four times a second, as in zombu4's version. Nothing is checked or searched for
+  first, so it is the quick look.
+- **PREC** (precision): one running average of every measurement since the part went on. The longer the part
+  stays on, the steadier the value, and the digits appear as it settles. It starts over by itself on a new part.
+
+<p align="center">
+  <img src=".github/assets/fork/26-fast.png" alt="FAST: R 2.967 kohm" width="260">
+  <img src=".github/assets/fork/26b-prec.png" alt="PREC: R 2.968 kohm" width="260">
+</p>
 
 <details>
 <summary>More detail</summary>
 
-SPEED steps SLOW → AVG → FAST. AVG takes the place of zombu4's MEDIUM.
+PREC replaces zombu4's SLOW and my earlier AVG. A saved SLOW or AVG, and USB speed 0, now mean PREC.
 
-- The display updates 4 times a second, but what it shows is a running average of **every measurement
-  since the part went on**, so it settles closer to the true value the longer the part stays on.
-- It averages the raw impedance and works out C, L, R, D, Q and θ from that, so all readings agree.
-- It starts over by itself on a new part, lifted probes, overload, any setting change, the meter's own
-  range or band switches, and HOLD.
-- It skips the first quarter second after contact, and a brief wobble of the clips on the same part
-  doesn't restart it.
+- The display updates 4 times a second, but what PREC shows is a running average of **every measurement
+  since the part went on**. It averages the raw impedance and works out C, L, R, D, Q and θ from that, so all
+  readings agree. After 1024 readings the average halves, so it still follows a slow drift.
+- A reading that is far off the others (judged by the median of the recent ones) is thrown out; three
+  agreeing outliers in a row count as a new part.
+- It starts over on a new part, lifted probes, overload, any setting change, the meter's own range or band
+  switches, and HOLD. It skips the first quarter second after contact, and a brief wobble of the clips on the
+  same part doesn't restart it.
+- **Digits:** R, C, L, |Z| and X show at most 4 digits, and in PREC only as many as the average has settled to
+  (a digit shows once its uncertainty is under half a count). A quiet part reaches 4 digits within seconds.
+- The level check, the automatic frequency of CERAMIC and FILM, and the L band search run in PREC only. FAST
+  measures with the settings as they are (range and AUTO R / C / L still work).
+- Measured on one meter, with a 3 kΩ resistor at 1 kHz and 0.6 V: FAST readings varied by 0.002 %, so the
+  4th digit stayed put; PREC's steps were several times smaller.
+
+</details>
+
+## Circuit setting
+
+Settings → page 3 → **Circuit**: **AUTO**, **IN** or **OUT**. It tells the meter whether the part sits in a
+circuit.
+
+- **AUTO:** the meter finds out by itself, with the level check (see [part types](#part-types)).
+- **IN** (part on a board): every measurement uses 0.2 V and no DC offset, ELCO and TANTAL too, and there
+  is no level check. The low level keeps diodes and transistors in the circuit from switching on.
+- **OUT** (loose part): the part type's own level (0.6 V, ELCO and TANTAL 0.2 V with the 0.5 V offset), no level check.
+
+A small green **IN** or **OUT** tag shows beside the AUTO / MANUAL tag above RANGE. Settings you make by hand
+(MANUAL) always win. This is not the series / parallel setting under the SPEED key.
+
+<p align="center">
+  <img src=".github/assets/fork/27-circuit-settings.png" alt="Settings: Circuit IN" width="260">
+  <img src=".github/assets/fork/28-circuit-in.png" alt="Measure screen with the IN tag and 0.2 V" width="260">
+</p>
+
+<details>
+<summary>More detail</summary>
+
+- IN and OUT apply to every part type and to R, Z, C, L, D, ESR and the health check. The checker screen
+  applies the setting when you pick its TYPE again.
+- The setting is stored with the other settings.
 
 </details>
 
@@ -459,17 +503,16 @@ Long-press **FREQ** to set a custom frequency from 20 Hz to 200 kHz.
   accuracy table in its manual) doesn't reach that fifth digit: on the factory screen it was mostly noise
   that kept changing. The readings sent over USB keep the full 19,999 counts.
 - Capacitance stays in µF up to 9999 µF; values below 1 Ω show in mΩ.
-- `----` when nothing is connected (no part, no reading, or out of range) and, in C, `SHORT` for shorted
-  probes, instead of `0L`.
-- At SLOW and FAST, the shown value only changes once the reading moves by 1.5 counts of the last digit
-  (at once for a new part), so the last digit doesn't flicker. At AVG every new value shows, since the
-  running average settles on its own.
+- `OL` when nothing is connected or the value is beyond the range, and in C and L `SHORT` for shorted
+  probes, instead of `0L`. `----` shows only for about a second after a change, until the first reading.
+- Every reading shows as measured; there is no value hold. In PREC the digits grow as the average settles
+  (see [FAST and PREC](#fast-and-prec)).
 - **Orange digits** mean the reading is outside the manual's accuracy table for that range and frequency.
 
 ## Calibration
 
 Settings → **Cal. Kelvin clips** or **Cal. probes** runs a short or an open calibration over all 15 points (100 Hz, 120 Hz, 1 kHz,
-10 kHz and 100 kHz, each at 0.1, 0.3 and 0.6 V). Calibrate with the leads you measure with, laid out the way
+10 kHz and 100 kHz, each at 0.1, 0.2 and 0.6 V; the 0.2 V points are new in 1.02.14, so calibrate again after updating from an older version). Calibrate with the leads you measure with, laid out the way
 you use them, and don't touch them while it runs.
 
 - **Short:** clip both Kelvin clips onto a short piece of thick bare wire, side by side where a part's leads
@@ -532,10 +575,10 @@ does.
 | <img src=".github/assets/fork/key-func.png" alt="Function key (AUTO, R, C, L, Z)" height="44" align="absmiddle"> | next function | - |
 | <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> | next reading | - |
 | **FREQ** | next frequency | custom frequency |
-| **LEVEL** | next test level | - |
+| **LEVEL** | next test level (0.1, 0.2, 0.6 V) | - |
 | **OFFSET** | next DC offset | checker: clear the counters |
 | **RANGE** | next part type or range (MANUAL) | back to AUTO; health check: open its window |
-| **SPEED** | SLOW → AVG → FAST | series / parallel / auto |
+| **SPEED** | FAST ↔ PREC | series / parallel / auto |
 | **HOLD** | hold the reading; in the checker: Sorting screen | checker |
 | **OK** | open / set | settings |
 | **▲ ▼** | change a value, move in a menu | - |
@@ -545,23 +588,6 @@ does.
 The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tools that drew the screens are in `tools/redraw/`.
 
 </details>
-
-## Versions
-
-- **1.02.11** (2026-12-10): In C the level check compares C and D, not just the impedance. CERAMIC and FILM move to a higher frequency when a resistor in parallel dominates the reading (D x frequency). ELCO and TANTAL measure without the 0.5 V offset in C and D (ESR, HEALTH and the checker keep it).
-- **1.02.10** (2026-12-10): The level check skips readings below about 50 pF (lifted probes read a few pF from the hand nearby, and the check ran on thin air). A diode or transistor in parallel can only lower the impedance, so a few-pF reading is never a junction effect.
-- **1.02.9** (2026-12-10): C and L level check: a short (probes together) counts as no part and resets it, and a clearly different part (3x impedance) starts it again; before, open probes reading their own few pF counted as the part, and the real one was never checked.
-- **1.02.8** (2026-12-10): Fixes for the C level check: a ceramic whose 0.6 V reading looked like a few pF skipped the check; now 0.1 V is always tried, and only when both read 100 kΩ or more does it stay. In C, lifted probes at 100 kHz (reading a few pF at an impossible phase) now count as lifted, so CERAMIC goes back to 1 kHz instead of getting stuck at 100 kHz.
-- **1.02.7** (2026-12-10): The automatic test level (0.6 V checked against 0.1 V and 0.3 V) now also runs in C, L and Z, not just R. ELCO and TANTAL are checked with the DC offset off. In C, CERAMIC and FILM pick their frequency after the level is chosen, and lifting the probes goes back to the part type's own settings.
-- **1.02.6** (2026-12-10): AUTO or MANUAL: a small tag above RANGE shows which; setting RANGE, FREQ, LEVEL or OFFSET yourself turns on MANUAL, and then nothing changes by itself (no range lock, level check, automatic frequency or band, no return to AUTO when the probes are lifted); hold RANGE (or press the Func key) for AUTO again. AUTO is no longer a RANGE choice; R and Z on AUTO show the range in use. R level check only below 100 kΩ (a 200 kΩ resistor read 400-650 kΩ at 0.1 V, so the check kept switching levels and starting over). The splash picture uses 10 colours instead of 16 (flash space).
-- **1.02.5** (2026-12-10): Fixes: using the checker (compare screen) could change the ELCO grade of C:HEALTH (Standard / Low ESR) or show garbage in its window (the two shared one memory word). In R, open probes reading as inductive (100 Hz, 100 kΩ range) now count as lifted, so the range, frequency and level reset. The screen saver no longer wakes on a new part (keys only, as in 1.02.3).
-- **1.02.4** (2026-12-10): R: automatic test level for in-circuit resistors (0.6 V, checked against 0.1 V, then 0.3 V; a level set by hand is kept until the probes are lifted). The screen saver also wakes when a new part's reading settles.
-- **1.02.3** (2026-12-03): Screen saver (Settings page 2: OFF, 1min, 5min or 10min, only times shorter than Off Time): a black screen with "Reactance" moving around; any key brings the screen back (that key does nothing else). System moved to a page 3 of its own.
-- **1.02.2** (2026-12-03): Pointy probes: the reading is now corrected with the probes' calibration as a full vector. Before, the meter's factory references were adjusted with the probes' open calibration, which broke them at 10 kHz and 100 kHz, and the meter fell back to subtracting only the size of the short: small inductors read too low, or 0.0 at 10 kHz. The references now always use the Kelvin calibration.
-- **1.02.1** (2026-12-03): Calibration: separate calibrations for Kelvin clips and pointy probes (Cal. Kelvin clips / Cal. probes; Settings → Probes asks before switching) on a new full calibration screen; Full or Quick (▲ / ▼); each point averages until it is steady (at most 180 readings in Full, 7 in Quick) instead of taking 3 (short) or 7 (open), on a fixed range; the open calibration no longer fails with probe leads (lead capacitance up to 200 pF is used). The splash screen's small text lines use the menu font. Settings: Probes and the two calibrations first, Sorting moves to page 2; HOLD in the checker opens and closes the Sorting screen. From now on versions go 1.02.1, 1.02.2, ...
-- **1.02** (2026-12-03): Health check, TANTAL: loss limits raised a little (0.10 up to 68 µF, 0.15 up to 220 µF), so no tantalum within its datasheet is called BAD. AVG: the display no longer holds the last digit, so the running average settles on its own.
-- **1.01** (2026-12-03): Health check, ELCO: choose Standard or Low ESR. Standard (the default) judges ESR against typical values for ordinary electrolytics (Peak Atlas table), so a good ordinary part is no longer called BAD.
-- **1.00** (2026-12-03): first release.
 
 ## Installing and building
 
@@ -574,57 +600,28 @@ shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own co
 
 - Every file I changed or added says so in its first line, as the license asks. To see every change,
   compare this repository with zombu4's on GitHub.
-- USB: speed 1 is AVG, and the Sorting warn type has a third value, 2 = BOTH ([PROTOCOL.md](PROTOCOL.md)).
+- USB: speed 1 is PREC (speed 0 also means PREC; 2 is FAST), and the Sorting warn type has a third value, 2 = BOTH ([PROTOCOL.md](PROTOCOL.md)).
   I haven't tested the FNIRSI Companion app with this version.
-- A few of zombu4's emulator tests now fail because the screens changed: `tests/test_own_func.py` f21, f27,
-  f29 and f31, and `tests/test_own_dset.py` d06. New tests: `test_own_view.py`, `test_own_freq.py`,
-  `test_own_avg.py`, `test_own_hys.py`, `test_own_rlbl.py`, `test_own_warn.py`.
-- The tools that drew the pictures, fonts and splash screen are in `tools/redraw/`, with the fonts (Chakra
+- A few emulator tests are out of date because the screens changed: `tests/test_own_func.py` f21, f27, f29
+  and f31, `tests/test_own_dset.py` d06, `tests/test_own_cal.py` c19, and some health-check limit checks in
+  `tests/test_own_view.py`. New tests: `test_own_view.py`, `test_own_freq.py`, `test_own_prec.py`,
+  `test_own_circuit.py`, `test_own_rlbl.py`, `test_own_warn.py`.
+- The tools that drew the pictures and fonts are in `tools/redraw/`, with the fonts (Chakra
   Petch and Share Tech Mono, SIL Open Font License). `tools/redraw/vendor_fonts.json` isn't included:
   `vfonts.py --save` makes it from your own vendor build.
-- The version is in two places: the splash (`tools/redraw/gen_splash.py`) and the System page text in
-  `firmware/src/rodata_03.s`. The USB INFO text stays `LC1020E V1.1 OWN`, the FNIRSI version it's based on.
-- The application flash is nearly full: about 1 KB is left.
+- The version is in two places: the System page text in `firmware/src/rodata_03.s` and the line near the top
+  of this README (the meter has no splash screen any more). The USB INFO text stays `LC1020E V1.1 OWN`, the FNIRSI version it's based on.
+- The application flash is nearly full: about 2.7 KB is left.
 
 </details>
 
 <br>
 
-<p align="center">
-  <img src=".github/assets/fork/zombu4-banner.png" alt="zombu4's original README. Everything below is zombu4's, unchanged, and describes their original firmware." width="100%">
-</p>
-
-*Its install and build steps apply to my version too.*
-
-# FNIRSI LC1020E firmware rewrite
-
-Replacement firmware for the **FNIRSI LC1020E** LCR meter in **Thumb-2 assembly**:
-a new measurement core, calibration and display, a two-part bootloader that an interrupted update
-cannot break, and full control over USB.
-
-<p align="center">
-  <img src=".github/assets/screen-measure.png" alt="Measure screen: the main reading and the secondary reading" width="320">
-  <img src=".github/assets/screen-compare.png" alt="Compare screen: nominal value, tolerance, verdict and counters" width="320">
-  <img src=".github/assets/screen-settings.png" alt="Settings menu: sorting, brightness, volume, off time, calibration" width="320">
-</p>
-<p align="center"><sub>Screenshots taken over USB from a meter running this firmware.</sub></p>
-
-## What's new compared to the vendor firmware
-
-| | |
-|---|---|
-| **Measurement** | New core: whole signal periods, DFT with a noise estimate, complex averaging, settle times, saturation detection |
-| **60 Hz** | A test frequency next to 100 Hz, 120 Hz, 1 kHz, 10 kHz and 100 kHz |
-| **Honest readings** | OL outside the manual's measurement range, amber digits outside its accuracy table, no impossible negative values |
-| **AUTO** | R / C / L and series / parallel chosen with hysteresis, so the display does not flip back and forth |
-| **Calibration** | New open / short sweep with complex compensation, adaptive averaging per point, plus a separate gain calibration area |
-| **Compare mode** | HI / IN / LO judged once per part, asymmetric and IEC-letter tolerances, a secondary limit, counters |
-| **Settings** | Kept in two copies, so a power cut during a save never loses them or the calibration |
-| **Updates** | Copy a `.uf2` file to the meter's USB drive; an interrupted update leaves the meter in update mode |
-| **USB control** | Every key, setting and reading, screenshots, backups and updates over USB ([PROTOCOL.md](PROTOCOL.md)) |
-| **Everyday use** | English only, Off Time and low-battery power-off, a crystal-fault message instead of silent restarts |
-
-Everything in detail: [FEATURES.md](FEATURES.md).
+> [!NOTE]
+> **Everything below comes from [zombu4's README](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite#readme)**,
+> with small changes: the companion app, the install steps, building, testing and the repository layout. The
+> same steps apply to my version. Their README also shows the factory-firmware comparison and the full feature
+> list. Thank you, zombu4.
 
 ## Companion app
 
