@@ -12,8 +12,8 @@
 @   the 0x78 bytes 0x200010C0.. (it zero-fills them);
 @ - begin: the running word 0x200050E4 != 0 seen while idle: point 0 is set;
 @ - a point p (frequency index p / 3, level index p mod 3, the vendor's order 100, 120, 1000,
-@   10000, 100000 Hz at 0.1 / 0.3 / 0.6 V): the frequency and level words, fn_08009f10, then every
-@   window meas.s publishes (MF_PSEQ + 1) is one window of the point. Each published window holds
+@   10000, 100000 Hz at 0.1 / 0.2 / 0.6 V; 0.3 V in the middle before v1.02.14): the frequency
+@   and level words, fn_08009f10, then every window meas.s publishes (MF_PSEQ + 1) is one window of the point. Each published window holds
 @   only acquisitions after the last change and its settle time (meas.s, S1.4), so none is
 @   discarded for settling;
 @ - a no-reading or overload window (theta -400 or |Z| 1e10) or a non-finite one is never used
@@ -1581,10 +1581,10 @@ cal_font_f1:
 @ the frequency words of the points by frequency index (app_02.s 760-806)
 cal_freqs:
 	.word	100, 120, 1000, 10000, 100000
-@ the level words by level index: 0.1, 0.3, 0.6 V (0x3DCCCCCD, 0x3E99999A, 0x3F19999A, the
-@ literals of fn_0800bd5c)
+@ the level words by level index: 0.1, 0.2, 0.6 V (0x3DCCCCCD, 0x3E4CCCCD, 0x3F19999A; the
+@ literals of fn_0800bd5c had 0.3 V in the middle, 0.2 V since v1.02.14: fn_080090a4 slot 1)
 cal_levels:
-	.word	0x3DCCCCCD, 0x3E99999A, 0x3F19999A
+	.word	0x3DCCCCCD, 0x3E4CCCCD, 0x3F19999A
 @ cal_rk - the limits of cal_ores for n = 2..9 windows (cal_rkn computes the rest): x / (n (n - 1)),
 @   x the 0.999 quantile of F(2, m), m = 2n - 2, x = (m / 2) (1e-3^(-2 / m) - 1) (P(F(2, m) > x) =
 @   (1 + 2x / m)^(-m / 2)), so x / (n (n - 1)) = (1000^(1 / (n - 1)) - 1) / n
@@ -1614,7 +1614,7 @@ cal_cmax:
 @   the same level at 1 kHz, the same level at 10 kHz, the other 1 kHz levels ascending
 cal_fsrc:
 	.byte	6, 9, 7, 8		@ 0.1 V
-	.byte	7, 10, 6, 8		@ 0.3 V
+	.byte	7, 10, 6, 8		@ 0.2 V
 	.byte	8, 11, 6, 7		@ 0.6 V
 @ the names of the 15 points (second line of the progress text): frequency in Hz, k for 1000, then
 @ the level in V; each at most 73 pixels wide in F1 (cal.s header, revision 10 item 6)
@@ -1625,19 +1625,19 @@ cal_names:
 cal_why:
 	.word	why_none, why_stall, why_time, why_open, why_check, why_spread, why_abort
 nm_p00:	.asciz	"100 0.1V"
-nm_p01:	.asciz	"100 0.3V"
+nm_p01:	.asciz	"100 0.2V"
 nm_p02:	.asciz	"100 0.6V"
 nm_p03:	.asciz	"120 0.1V"
-nm_p04:	.asciz	"120 0.3V"
+nm_p04:	.asciz	"120 0.2V"
 nm_p05:	.asciz	"120 0.6V"
 nm_p06:	.asciz	"1k 0.1V"
-nm_p07:	.asciz	"1k 0.3V"
+nm_p07:	.asciz	"1k 0.2V"
 nm_p08:	.asciz	"1k 0.6V"
 nm_p09:	.asciz	"10k 0.1V"
-nm_p10:	.asciz	"10k 0.3V"
+nm_p10:	.asciz	"10k 0.2V"
 nm_p11:	.asciz	"10k 0.6V"
 nm_p12:	.asciz	"100k 0.1V"
-nm_p13:	.asciz	"100k 0.3V"
+nm_p13:	.asciz	"100k 0.2V"
 nm_p14:	.asciz	"100k 0.6V"
 why_none:	.asciz	""
 why_stall:	.asciz	"no signal"

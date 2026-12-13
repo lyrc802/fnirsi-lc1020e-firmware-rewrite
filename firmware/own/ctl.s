@@ -2267,10 +2267,11 @@ rx_poll:
 @ ============================================================================
 	.section .rodata.own.ctl,"a",%progbits
 	.p2align 2
-@ level floats 0.1, 0.3, 0.6 V (fn_0800d940 mode 1 values, fn_0800b4c8 default 0x3f19999a)
+@ level floats 0.1, 0.2, 0.6 V (fn_0800d940 mode 1 values, fn_0800b4c8 default 0x3f19999a; the middle
+@ one 0.2 V since v1.02.14, was 0.3 V)
 	.global	tab_level
 tab_level:
-	.word	0x3DCCCCCD, 0x3E99999A, 0x3F19999A
+	.word	0x3DCCCCCD, 0x3E4CCCCD, 0x3F19999A
 @ bias floats 0.0, 0.5 V (fn_0800d940 mode 2)
 	.global	tab_bias
 tab_bias:

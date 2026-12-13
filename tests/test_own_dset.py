@@ -194,7 +194,7 @@ STACK_DEPENDENT = {0x40012C04: 'TIM1 CTRL2 from stack halfwords 6, 7', 0x40012C2
 KEY_BIT = {0x0004: 2, 0x0008: 3, 0x0010: 4, 0x0020: 5, 0x0040: 6, 0x0080: 7, 0x0100: 8, 0x0200: 9,
            0x0400: 10, 0x0800: 11, 0x1000: 12, 0x2000: 13}
 LONG = 1100                                     # ctl.inc LONG_MS
-LEVELS = (0x3DCCCCCD, 0x3E99999A, 0x3F19999A)   # ctl.s tab_level
+LEVELS = (0x3DCCCCCD, 0x3E4CCCCD, 0x3F19999A)   # ctl.s tab_level (0.2 V since v1.02.14)
 BIASES = (0x00000000, 0x3F000000)               # ctl.s tab_bias
 FREQS = (100, 120, 1000, 10000, 100000, 60)     # ctl.s tab_freq (index 5 = 60 Hz, the key cycle's
                                                 # sixth value, S2.12)
@@ -790,7 +790,7 @@ def d01d_lcr_frequency():
 
 @case
 def d01e_lcr_level():
-    """LCR_SET level with bias 0 (all three values) and with bias 0.5 V (0.1 / 0.3; 0.6 is refused,
+    """LCR_SET level with bias 0 (all three values) and with bias 0.5 V (0.1 / 0.2; 0.6 is refused,
     d02)."""
     runs = 0
     for b, want, name in ((BIASES[0], LEVELS, 'level, bias 0'), (BIASES[1], LEVELS[:2], 'level, bias 0.5')):
@@ -803,8 +803,8 @@ def d01e_lcr_level():
 
 @case
 def d01f_lcr_bias():
-    """LCR_SET bias from every level: 0 -> 0.5 V at 0.1 / 0.3 / 0.6 V (0.6 V becomes 0.3 V, the key
-    path's fn_0800d940 mode 2), 0.5 -> 0 V at 0.1 / 0.3 V."""
+    """LCR_SET bias from every level: 0 -> 0.5 V at 0.1 / 0.2 / 0.6 V (0.6 V becomes 0.2 V, the key
+    path's fn_0800d940 mode 2), 0.5 -> 0 V at 0.1 / 0.2 V."""
     runs = 0
     for lvl in LEVELS:
         for b0 in BIASES:

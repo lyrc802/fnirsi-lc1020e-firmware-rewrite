@@ -58,8 +58,9 @@
         .equ    V_PROBES,       0x2000117C      @ ours: 1 = Pointy probes, any other value Kelvin clips
                                                 @ (v1.02.1; a block word no V1.1 code reads, 0 on the
                                                 @ meter before; save.s prb_*: the other set)
-        .equ    V_SBEEP,        0x20001180      @ ours, flags: bit 0 Settle beep ON, bit 1 Screen saver
-                                                @ ON (v1.02.3); a block word no V1.1 code reads, saved
+        .equ    V_SBEEP,        0x20001180      @ ours, flags: bit 0 Settle beep ON, bits 1..2 Screen saver
+                                                @ (v1.02.3), bits 3..4 Circuit 0 AUTO / 1 IN / 2 OUT (3 reads
+                                                @ as AUTO; v1.02.14); a block word no V1.1 code reads, saved
                                                 @ with the block
         .equ    V_NOMINAL,      0x20001184      @ float, default 1000
         .equ    V_TOLERANCE,    0x20001188      @ float percent, default 5, at most 99.9
@@ -620,9 +621,10 @@
         .equ    SVR_SIZE,       0x10            @ gap below O_OCAL)
         .equ    OWN_SVR,        OWN_RAM + O_SVR
         .equ    O_MAN,          0x4C40          @ view.s: manual means manual (v1.02.6; from the unused
-        .equ    MAN_SIZE,       0x28            @ gap below O_OCAL): MN_ON, the snapshot, the AUTO / MANUAL tag
+        .equ    MAN_SIZE,       0x34            @ gap below O_OCAL): MN_ON, the snapshot, the AUTO / MANUAL tag,
+                                                @ the Circuit tag and the Circuit setting applied (v1.02.14)
         .equ    OWN_MAN,        OWN_RAM + O_MAN
-        .equ    O_PREC,         0x4C70          @ meas.s / cal.s: Hampel rings and the PREC standard error
+        .equ    O_PREC,         0x4C80          @ meas.s / cal.s: Hampel rings and the PREC standard error
         .equ    PREC_SIZE,      0xB0            @ (v1.02.13; from the unused gap below O_OCAL)
         .equ    OWN_PREC,       OWN_RAM + O_PREC
         .equ    PR_Z,           0x00            @ ring of the last 9 accepted Zm (re, im) of meas.s

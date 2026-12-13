@@ -944,7 +944,7 @@ def s24_invalid_loaded_words_repaired_in_ram():
             struct.pack_into('<I', b, off, v & 0xFFFFFFFF)
         return bytes(b)
     f2u = lambda x: struct.unpack('<I', struct.pack('<f', x))[0]
-    L01, L03, L06, B05 = 0x3DCCCCCD, 0x3E99999A, 0x3F19999A, 0x3F000000
+    L01, L02, L03, L06, B05 = 0x3DCCCCCD, 0x3E4CCCCD, 0x3E99999A, 0x3F19999A, 0x3F000000   # L03: saved before v1.02.14
     cases = [
         # (words written into the copy, expected RAM words)
         ({0xBC8: 60, 0xBBC: 0x3F000000, 0xBC0: 0x3E000000, 0xBCC: 7, 0xBD0: 9, 0xBD8: 3, 0xBFC: 0,
@@ -952,15 +952,19 @@ def s24_invalid_loaded_words_repaired_in_ram():
          {0xBC8: 100, 0xBBC: L06, 0xBC0: 0, 0xBCC: 0, 0xBD0: 0, 0xBD8: 0, 0xBFC: 1, 0xC08: 0x447A0000,
           0xC0C: 0x40A00000}),
         ({0xBC8: 50, 0xBBC: L06, 0xBC0: B05, 0xBFC: 4, 0xC08: f2u(-5.0), 0xC0C: f2u(100.0)},
-         {0xBC8: 1000, 0xBBC: L03, 0xBC0: B05, 0xBFC: 1, 0xC08: 0x447A0000, 0xC0C: 0x40A00000}),
+         {0xBC8: 1000, 0xBBC: L02, 0xBC0: B05, 0xBFC: 1, 0xC08: 0x447A0000, 0xC0C: 0x40A00000}),
         ({0xBC8: 100000, 0xBBC: L01, 0xBC0: B05, 0xBCC: 4, 0xBD0: 4, 0xBD8: 2, 0xBFC: 3,
           0xC08: 0x7F800000, 0xC0C: f2u(99.9)},
          {0xBC8: 100000, 0xBBC: L01, 0xBC0: B05, 0xBCC: 4, 0xBD0: 4, 0xBD8: 2, 0xBFC: 3,
           0xC08: 0x447A0000, 0xC0C: f2u(99.9)}),
         ({0xBC8: 120, 0xC08: 0x7FC00000, 0xC0C: 0},
          {0xBC8: 120, 0xC08: 0x447A0000, 0xC0C: 0}),
+        ({0xBC8: 120, 0xBBC: L03, 0xBC0: B05}, {0xBC8: 120, 0xBBC: L02, 0xBC0: B05}),   # old 0.3 V -> 0.2 V
+        ({0xBC8: 1000, 0xBBC: L02, 0xBC0: 0}, {0xBC8: 1000, 0xBBC: L02, 0xBC0: 0}),      # 0.2 V kept
+        ({0xBD4: 0}, {0xBD4: 1}), ({0xBD4: 2}, {0xBD4: 2}),     # speed: 0 (SLOW before v1.02.13) -> PREC, FAST kept
     ]
     for k, (words, want) in enumerate(cases):
+        want = {0xBD4: 1, **want}               # speed: block(3)'s word is no 1 / 2: PREC (v1.02.13)
         blk = with_words(words)
         a, b = copy_image(blk, 5), copy_image(blk, 5)
         rig = Rig(a, b)

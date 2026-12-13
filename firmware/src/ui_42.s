@@ -706,13 +706,21 @@ fn_0800d940:
 .L0800da4c:
 	.word	0x2000057c
 .L0800da50:
+.ifdef OWN
+	.word	0x3e4ccccd		@ 0x0800DA50: the middle level 0.2 V (v1.02.14, was 0.3 V)
+.else
 	.word	0x3e99999a
+.endif
 .L0800da54:
 	.word	0x3dcccccd
 .L0800da58:
 	.word	0x000186a0
 .L0800da5c:
+.ifdef OWN
+	.word	0x3e19999a		@ 0x0800DA5C: 0.15 V, the step's split between 0.1 and 0.2 V
+.else				@ (v1.02.14; at 0.2 V the 0.2 level would step as 0.1)
 	.word	0x3e4ccccd
+.endif
 .L0800da60:
 	.word	0x3f19999a
 .L0800da64:

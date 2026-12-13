@@ -88,10 +88,11 @@ gate_ranges:
 @ load_freqs - the five frequencies a loaded block may hold (load_fix, S2.11)
 load_freqs:
 	.word	100, 120, 1000, 10000, 100000
-@ load_levels - load_fix's floats: the levels 0.1, 0.3, 0.6 (fn_0800d940 mode 1), the default
-@   nominal 1000.0, the tolerance limit 99.9 and the default tolerance 5.0 (fn_0800b4c8)
+@ load_levels - load_fix's floats: the levels 0.1, 0.2, 0.6 (fn_0800d940 mode 1, our 0.2 V), the
+@   default nominal 1000.0, the tolerance limit 99.9, the default tolerance 5.0 (fn_0800b4c8) and the
+@   old middle level 0.3 (before v1.02.14)
 load_levels:
-	.word	0x3DCCCCCD, 0x3E99999A, 0x3F19999A, 0x447A0000, 0x42C7CCCD, 0x40A00000
+	.word	0x3DCCCCCD, 0x3E4CCCCD, 0x3F19999A, 0x447A0000, 0x42C7CCCD, 0x40A00000, 0x3E99999A
 
 	.section .text.own.save,"ax",%progbits
 	.p2align 2
@@ -738,8 +739,8 @@ stage_word:
 @   to flash at load; the calibration tables are not examined):
 @   frequency 0x20001144: 100, 120, 1000, 10000, 100000; 60 (never saved by our firmware, D60-a)
 @     becomes 100, any other value 1000;
-@   level 0x20001138: the floats 0.1, 0.3, 0.6, else 0.6; bias 0x2000113C: 0.0 or 0.5, else 0.0;
-@     bias 0.5 with level 0.6 (the meter's keys never make it, fn_0800d940 mode 2): level 0.3;
+@   level 0x20001138: the floats 0.1, 0.2, 0.6; 0.3 (saved before v1.02.14) -> 0.2; else 0.6; bias 0x2000113C: 0.0 or 0.5, else 0.0;
+@     bias 0.5 with level 0.6 (the meter's keys never make it, fn_0800d940 mode 2): level 0.2;
 @   Func 0x20001148 0..4 and range 0x2000114C 0..4, else 0; speed 0x20001150 1 or 2, else 1
 @     (PREC; 0 was SLOW before v1.02.13); circuit 0x20001154 0..2, else 0;
 @   compare quantity 0x20001178 1..3, else 1;
@@ -782,7 +783,11 @@ load_fix:
 	ldr	r3, [r2, #8]
 	cmp	r1, r3
 	beq	.Llf_bias
-	str	r3, [r0, #V_LEVEL - V_BLOCK]	@ the default 0.6
+	ldr	r12, [r2, #24]		@ the old 0.3 (v1.02.14): 0.2
+	cmp	r1, r12
+	it	eq
+	ldreq	r3, [r2, #4]
+	str	r3, [r0, #V_LEVEL - V_BLOCK]	@ else the default 0.6
 .Llf_bias:
 	ldr	r1, [r0, #V_BIAS - V_BLOCK]
 	cmp	r1, #0
@@ -797,7 +802,7 @@ load_fix:
 	ldr	r3, [r2, #8]		@ 0.6
 	cmp	r1, r3
 	bne	.Llf_ints
-	ldr	r3, [r2, #4]		@ 0.3, as the bias key sets it
+	ldr	r3, [r2, #4]		@ 0.2, as the bias key sets it
 	str	r3, [r0, #V_LEVEL - V_BLOCK]
 .Llf_ints:
 	ldr	r1, [r0, #V_FUNC - V_BLOCK]

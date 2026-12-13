@@ -206,7 +206,7 @@
 	.equ	N_TG,		7		@ tan_cg points
 	.equ	LB_TOP,		0x1000		@ vw_label: y from the top, centred in x
 	.equ	LV1,		0x3DCCCCCD	@ 0.1 V
-	.equ	LV3,		0x3E99999A	@ 0.3 V
+	.equ	LV2,		0x3E4CCCCD	@ 0.2 V (v1.02.14, was 0.3 V)
 	.equ	LV6,		0x3F19999A	@ 0.6 V
 	.equ	B5,		0x3F000000	@ bias 0.5 V
 	.equ	CA,		0		@ circuit auto
@@ -718,8 +718,10 @@ own_vw_step:
 	movs	r1, #0
 	str	r1, [r4, #VW_CMPGO]
 	bl	vw_manual		@ a setting changed by hand since our last pass: MANUAL
+	bl	vw_ctag			@ IN / OUT beside it (v1.02.14)
 	bl	vw_enter		@ a list not entered yet (start-up: VW_OLDL 0, or a mode changed
 					@ another way): its first item, C: ELCO (owner, 2026-12-01)
+	bl	vw_circ			@ the Circuit setting changed: the item's settings again
 	bl	vw_finder		@ Func AUTO: R / C / L by the part (owner 2026-12-02)
 	bl	vw_slow			@ FAST (v1.02.13): no level check, auto frequency, L band hunt
 	cbz	r0, .Ls_fast1
@@ -765,6 +767,10 @@ vw_slow:
 	.equ	MN_PIC,		0x20		@ the tag's picture object
 	.equ	MN_TAG,		0x24		@ the picture in it (vw_apic / vw_mpic)
 	.equ	VW_MPIC,	OWN_MAN + MN_PIC - OWN_PICK	@ (as a vw_obj offset)
+	.equ	MN_CPIC,	0x28		@ the Circuit tag's picture object (vw_ctag, v1.02.14)
+	.equ	MN_CSH,		0x2C		@ what it shows: mode | MANUAL << 2 | 8 (0: nothing yet)
+	.equ	MN_CIRC,	0x30		@ the Circuit bits of the settings in force (vw_cput)
+	.equ	VW_CPIC,	OWN_MAN + MN_CPIC - OWN_PICK
 	.thumb_func
 	.type	vw_msnap, %function
 vw_msnap:
@@ -829,25 +835,10 @@ vw_manual:
 .Lmn_set:
 	str	r1, [r4, #MN_ON]
 .Lmn_out:				@ the small AUTO / MANUAL tag above the RANGE title (owner
-	mov	r0, #VW_MPIC		@   2026-12-10; the RANGE field itself never says either)
-	bl	vw_obj
-	movs	r4, r0
-	bne	.Lmn_vis
-	ldr	r0, =V_ROOT
-	ldr	r0, [r0]
-	cbz	r0, .Lmn_ret
-	bl	fn_0802122c		@ a picture object on the root
+	movw	r0, #VW_MPIC		@   2026-12-10; the RANGE field itself never says either)
+	bl	vw_mkpic
 	movs	r4, r0
 	beq	.Lmn_ret
-	ldr	r1, =OWN_MAN
-	str	r4, [r1, #MN_PIC]
-	movs	r2, #0
-	str	r2, [r1, #MN_TAG]	@ no picture in it yet
-	movs	r1, #5			@ bottom middle: over the RANGE column (x 240-320), its bottom
-	movs	r2, #120		@   3 px above the bottom bar
-	mvn	r3, #48			@ y -49
-	bl	fn_08023170
-.Lmn_vis:
 	mov	r0, r4
 	bl	vw_show			@ (the compare screen hides it)
 	ldr	r2, =OWN_MAN
@@ -864,6 +855,207 @@ vw_manual:
 	bl	fn_08021c14
 .Lmn_ret:
 	pop	{r4, pc}
+
+@ vw_mkpic - r0 = vw_obj offset of a tag's picture object (VW_MPIC, VW_CPIC): r0 = the object; made
+@   on the root when gone (bottom middle, x 120, y -49: over the RANGE column x 240-320, its bottom
+@   3 px above the bottom bar), the word after its own (the picture shown) then 0; 0: no root.
+@   The object centers itself again when its picture changes. Changes r0..r3, r12.
+	.thumb_func
+	.type	vw_mkpic, %function
+vw_mkpic:
+	push	{r4, r5, r6, lr}
+	mov	r5, r0
+	bl	vw_obj
+	movs	r4, r0
+	bne	.Lmk_out
+	ldr	r0, =V_ROOT
+	ldr	r0, [r0]
+	cbz	r0, .Lmk_out
+	bl	fn_0802122c		@ a picture object on the root
+	movs	r4, r0
+	beq	.Lmk_out
+	ldr	r1, =OWN_PICK
+	add	r1, r1, r5
+	movs	r2, #0
+	strd	r4, r2, [r1]		@ no picture in it yet
+	movs	r1, #5
+	movs	r2, #120
+	mvn	r3, #48
+	bl	fn_08023170
+.Lmk_out:
+	mov	r0, r4
+	pop	{r4, r5, r6, pc}
+
+@ vw_ctag - the Circuit tag (v1.02.14): IN / OUT beside the AUTO / MANUAL tag, the pair centered
+@   over the RANGE column (TG_GAP px apart); none in AUTO. Placed again only when the mode or the
+@   other tag changes (MN_CSH). Changes r0..r3, r12.
+	.equ	TG_GAP,		3
+	.thumb_func
+	.type	vw_ctag, %function
+vw_ctag:
+	push	{r4, r5, r6, lr}
+	ldr	r6, =OWN_MAN
+	ldr	r0, [r6, #MN_TAG]
+	cmp	r0, #0			@ the AUTO / MANUAL tag not drawn
+	beq	.Lct_out
+	movw	r0, #VW_CPIC
+	bl	vw_mkpic
+	movs	r4, r0
+	beq	.Lct_out
+	bl	own_circ
+	mov	r5, r0			@ r5 = 0 AUTO, 1 IN, 2 OUT
+	ldr	r1, [r6, #MN_ON]
+	orr	r0, r0, r1, lsl #2
+	orr	r0, r0, #8
+	ldr	r1, [r6, #MN_CSH]
+	cmp	r0, r1
+	beq	.Lct_vis
+	str	r0, [r6, #MN_CSH]
+	movs	r2, #120		@ r2 = x of the AUTO / MANUAL tag: alone 120
+	cbz	r5, .Lct_m
+	ldr	r1, =vw_inpic
+	cmp	r5, #1
+	it	ne
+	ldrne	r1, =vw_outpic
+	ldr	r0, [r1]
+	ubfx	r5, r0, #10, #11	@ r5 = its width
+	mov	r0, r4
+	bl	fn_08021c14
+	ldr	r0, [r6, #MN_TAG]
+	ldr	r0, [r0]
+	ubfx	r0, r0, #10, #11	@ the other tag's width
+	adds	r0, r0, #TG_GAP
+	movs	r2, #120
+	add	r2, r2, r0, lsr #1	@ this one: 120 + (its width + gap) / 2
+	movs	r1, #5
+	mvn	r3, #48
+	mov	r0, r4
+	bl	fn_08023170
+	adds	r5, r5, #TG_GAP
+	movs	r2, #120
+	sub	r2, r2, r5, lsr #1	@ the other: 120 - (this width + gap) / 2
+.Lct_m:
+	ldr	r0, [r6, #MN_PIC]
+	movs	r1, #5
+	mvn	r3, #48
+	bl	fn_08023170
+.Lct_vis:
+	mov	r0, r4
+	bl	own_circ
+	cbz	r0, .Lct_hide
+	mov	r0, r4
+	bl	vw_show			@ (the compare screen hides it)
+	b	.Lct_out
+.Lct_hide:
+	mov	r0, r4
+	bl	vw_hide
+.Lct_out:
+	pop	{r4, r5, r6, pc}
+
+@ own_circ - r0 = the Circuit setting (V_SBEEP bits 3..4; v1.02.14): 0 AUTO, 1 IN, 2 OUT (3 reads as
+@   AUTO). Changes r0.
+	.global	own_circ
+	.thumb_func
+	.type	own_circ, %function
+own_circ:
+	ldr	r0, =V_SBEEP
+	ldr	r0, [r0]
+	ubfx	r0, r0, #3, #2
+	cmp	r0, #3
+	it	eq
+	moveq	r0, #0
+	bx	lr
+
+@ vw_circ - the Circuit setting changed since the settings in force were made (MN_CIRC: the
+@   Settings menu): in AUTO the item's settings again as vw_goauto makes them (R / Z: as a lift;
+@   HEALTH reopens its window); MANUAL keeps the hand settings. Changes r0..r3, r12.
+	.thumb_func
+	.type	vw_circ, %function
+vw_circ:
+	ldr	r1, =V_SBEEP
+	ldr	r1, [r1]
+	ubfx	r1, r1, #3, #2
+	ldr	r2, =OWN_MAN
+	ldr	r0, [r2, #MN_CIRC]
+	cmp	r0, r1
+	it	eq
+	bxeq	lr
+	str	r1, [r2, #MN_CIRC]
+	ldr	r0, [r2, #MN_ON]
+	cmp	r0, #0
+	it	ne
+	bxne	lr
+	movs	r0, #1
+	str	r0, [r2, #MN_ON]
+	b	vw_goauto
+
+@ vw_cval - r0 = item: r0 = its level, r1 = its offset under the Circuit setting (v1.02.14): IN 0.2 V
+@   and none, OUT ELCO / TANTAL with 0.5 V (never reverse-biased), AUTO the item's own.
+@   vw_cval3: r0 = level, r1 = offset, r2 = name (or 0) instead. Changes r0..r3.
+	.thumb_func
+	.type	vw_cval, %function
+vw_cval:
+	ldr	r1, [r0, #IT_BIAS]
+	ldr	r2, [r0, #IT_NAME]
+	ldr	r0, [r0, #IT_LEVEL]
+vw_cval3:
+	ldr	r3, =V_SBEEP
+	ldr	r3, [r3]
+	ubfx	r3, r3, #3, #2
+	cmp	r3, #1
+	itt	eq
+	ldreq	r0, =LV2
+	moveq	r1, #0
+	cmp	r3, #2
+	it	ne
+	bxne	lr
+	ldr	r3, =vn_elco
+	cmp	r2, r3
+	itt	ne
+	ldrne	r3, =vn_tant
+	cmpne	r2, r3
+	it	eq
+	moveq	r1, #B5
+	bx	lr
+
+@ vw_cput - r0 = level, r1 = offset into the settings; the Circuit bits they were made for
+@   (MN_CIRC, vw_circ). Changes r0..r2.
+	.thumb_func
+	.type	vw_cput, %function
+vw_cput:
+	ldr	r2, =V_LEVEL
+	str	r0, [r2]
+	ldr	r2, =V_BIAS
+	str	r1, [r2]
+	ldr	r0, =V_SBEEP
+	ldr	r0, [r0]
+	ubfx	r0, r0, #3, #2
+	ldr	r2, =OWN_MAN
+	str	r0, [r2, #MN_CIRC]
+	bx	lr
+
+@ vw_same - r0 = item: eq when the frequency, level and offset in force are its own (vw_cval).
+@   Changes r0..r3.
+	.thumb_func
+	.type	vw_same, %function
+vw_same:
+	push	{r4, lr}
+	ldr	r1, =V_FREQ
+	ldr	r1, [r1]
+	ldr	r2, [r0, #IT_FREQ]
+	cmp	r1, r2
+	bne	.Lsm_out
+	bl	vw_cval
+	ldr	r2, =V_LEVEL
+	ldr	r3, [r2]
+	cmp	r3, r0
+	bne	.Lsm_out
+	ldr	r3, [r2, #V_BIAS - V_LEVEL]
+	cmp	r3, r1
+.Lsm_out:
+	pop	{r4, pc}
+
+	.ltorg
 
 @ vw_rnext - r0 = +1 / -1: RANGE (or UP / DOWN on it) with no part list (R, Z, Func AUTO): in AUTO
 @   the range in use is kept, now by hand; in MANUAL the next / previous of 100 ohm .. 100 kohm
@@ -1213,9 +1405,12 @@ vw_rfind:
 	str	r0, [r4, #VW_LCK]	@ the level check anew
 	ldr	r1, =V_RANGE
 	str	r0, [r1]
-	ldr	r0, =LV6		@ R and Z: 0.6 V again
-	ldr	r1, =V_LEVEL
-	str	r0, [r1]
+	ldr	r0, =LV6		@ R and Z: 0.6 V again (IN: 0.2 V)
+	ldr	r1, =V_BIAS
+	ldr	r1, [r1]
+	movs	r2, #0
+	bl	vw_cval3
+	bl	vw_cput
 	movw	r0, #1000
 	bl	vw_rzfreq		@ (Z: its own frequency)
 	bl	vw_rset
@@ -1340,9 +1535,9 @@ vw_lcwait:
 @   (catch VW_LFN). Step 1, the item's level and offset (R / Z: 0.6 V, none): |Z| (vw_rlz), then
 @   0.1 V, no offset; step 2 from 100 kohm at both levels -> step 1's settings (0.1 V too weak),
 @   else within vw_k002 (Func R) / vw_k01 (C, L, Z: ceramics and ferrites change with the drive
-@   level) of step 1 -> step 1's settings, else 0.3 V, no offset; step 3 within of 0.1 V's -> 0.3 V,
+@   level) of step 1 -> step 1's settings, else 0.2 V, no offset; step 3 within of 0.1 V's -> 0.2 V,
 @   else 0.1 V; done (VW_LCK 4). Each change: VW_LCT, vw_busy's catch cleared, restart, redraw.
-@   ELCO / TANTAL: 0.3 V + 0.5 V offset, then 0.1 V / 0.3 V with none (a tantalum never sees
+@   ELCO / TANTAL: 0.2 V + 0.5 V offset, then 0.1 V / 0.2 V with none (a tantalum never sees
 @   0.6 V without its offset). Changes r0..r3, r12, s0..s4.
 	.thumb_func
 	.type	vw_lchk, %function
@@ -1353,6 +1548,12 @@ vw_lchk:
 	subs	r0, r0, #1
 	cmp	r0, #2
 	bhi	.Llc_out		@ none or done
+	bl	own_circ		@ Circuit IN / OUT (v1.02.14): no level check, done
+	cbz	r0, .Llc_auto
+	movs	r0, #4
+	str	r0, [r4, #VW_LCK]
+	b	.Llc_out
+.Llc_auto:
 	add	r0, r4, #VW_LFN
 	bl	vw_stable
 	cmp	r0, #0
@@ -1448,7 +1649,7 @@ vw_lchk:
 .Llc_res:
 	cbnz	r0, .Llc_st3
 	bls	.Llc_one		@ step 2, 0.1 V agrees: step 1's settings
-	vstr	s0, [r4, #VW_RLZ]	@ it does not: 0.3 V, compared with 0.1 V's
+	vstr	s0, [r4, #VW_RLZ]	@ it does not: 0.2 V, compared with 0.1 V's
 	ldr	r3, =V_RES_C		@ C and D at this level too (Func C compares them)
 	ldr	r12, [r3]
 	str	r12, [r4, #VW_HCM]
@@ -1456,11 +1657,11 @@ vw_lchk:
 	ldr	r12, [r3]
 	str	r12, [r4, #VW_HD]
 	movs	r1, #3
-.Llc_03:
-	ldr	r0, =LV3
+.Llc_02:
+	ldr	r0, =LV2
 	b	.Llc_none
 .Llc_st3:
-	bls	.Llc_03			@ step 3: agrees with 0.1 V -> 0.3 V, else 0.1 V
+	bls	.Llc_02			@ step 3: agrees with 0.1 V -> 0.2 V, else 0.1 V
 .Llc_01:
 	ldr	r0, =LV1
 .Llc_none:
@@ -1745,7 +1946,7 @@ vw_step:
 	bl	own_vw_paint
 	pop	{r4, r5, r6, pc}
 
-@ vw_apply - r0 = item: frequency (F_AUTOF: the start, VW_AFSET), level, bias, circuit mode,
+@ vw_apply - r0 = item: frequency (F_AUTOF: the start, VW_AFSET), level, bias (vw_cval), circuit mode,
 @   range AUTO; one measurement restart; the cursor row redrawn.
 	.thumb_func
 	.type	vw_apply, %function
@@ -1759,12 +1960,9 @@ vw_apply:
 	str	r1, [r2, #VW_AFSET]	@ (F_AUTOF: the start; auto frequency from here)
 	movs	r1, #0
 	str	r1, [r2, #VW_LCK]	@ C / L: the level check anew (vw_lcfind)
-	ldr	r1, [r4, #IT_LEVEL]
-	ldr	r2, =V_LEVEL
-	str	r1, [r2]
-	ldr	r1, [r4, #IT_BIAS]
-	ldr	r2, =V_BIAS
-	str	r1, [r2]
+	mov	r0, r4
+	bl	vw_cval			@ level and offset under the Circuit setting
+	bl	vw_cput
 	ldr	r0, [r4, #IT_CIRC]	@ (series only where a part type needs it, owner 2026-12-01)
 	bl	ds_circuit		@ the word and its icon
 	movs	r1, #0
@@ -1871,7 +2069,7 @@ vw_sec_next:
 	bl	ds_secondary
 	bl	vw_item			@ its list (vl_health), item 0
 	cbz	r0, .Lsn_out
-	bl	vw_apply		@ 100 kHz, 0.3 V, bias 0.5 V, series
+	bl	vw_apply		@ 100 kHz, 0.2 V, bias 0.5 V, series
 	bl	vw_win_open		@ C and voltage asked
 .Lsn_out:
 	bl	vw_enter		@ a new list: its first item (C: ELCO)
@@ -2062,7 +2260,7 @@ own_vw_paint:
 @   holds the checker's CNT; its letter hidden), the row-2 letter shown, the Func label the vendor's text (fn_0800f294's table 0x20000258 by language
 @   and Func) in white.
 .Lq_two:
-	movs	r0, #9			@ none of our screen-1 labels over the checker
+	movs	r0, #10			@ none of our screen-1 labels over the checker
 	bl	vw_labels_hide
 	ldr	r6, =V_GLY
 	movs	r9, #0
@@ -2772,7 +2970,7 @@ vw_labels_hide:
 .Llh_out:
 	pop	{r4, pc}
 	.p2align 2
-vw_lbls:	.hword	VW_PG1, VW_PG2, VW_PGL, VW_INFO1, VW_INFO2, VW_HSET, VW_HINT, VW_BUSY, VW_MPIC
+vw_lbls:	.hword	VW_PG1, VW_PG2, VW_PGL, VW_INFO1, VW_INFO2, VW_HSET, VW_HINT, VW_BUSY, VW_MPIC, VW_CPIC
 vw_lbls_end:
 
 @ own_vw_root - in place of fn_0800ca2c's fn_08023678 (ui_41.s 0x0800CA66, the measure screen's new
@@ -5037,24 +5235,24 @@ vw_utoa:
 @ no AUTO item (owner 2026-12-10: AUTO is long RANGE, not a RANGE choice)
 vi_find:	item	vt_auto, 1000, LV6, 0, CA, 0	@ Func AUTO (the finder): 1 kHz, 0.6 V, no bias
 vl_c:	.word	4
-	item	vn_elco, 120, LV3, 0, CS, 0	@ no offset (owner 2026-12-10: in circuit, polarity unknown)
-	item	vn_tant, 120, LV3, 0, CS, 0		@ tantalum: as ELCO (owner 2026-12-02)
+	item	vn_elco, 120, LV2, 0, CS, 0	@ no offset (owner 2026-12-10: in circuit, polarity unknown)
+	item	vn_tant, 120, LV2, 0, CS, 0		@ tantalum: as ELCO (owner 2026-12-02)
 	item	vn_ceramic, 1000, LV6, 0, CA, F_AUTOF	@ start at 1 kHz (owner)
 	item	vn_film, 1000, LV6, 0, CA, F_AUTOF
 vl_esr:	.word	3
-	item	vn_elco, 100000, LV3, B5, CS, 0
-	item	vn_tant, 100000, LV3, B5, CS, 0
+	item	vn_elco, 100000, LV2, 0, CS, 0	@ no offset (v1.02.14: Circuit OUT adds it, vw_cval)
+	item	vn_tant, 100000, LV2, 0, CS, 0
 	item	vn_film, 100000, LV6, 0, CS, 0
 vl_health:	.word	6			@ C:HEALTH: the type (HT_*); RANGE the next + its window
-	item	vn_elco, 100000, LV3, B5, CS, F_HEALTH
-	item	vn_tant, 120, LV3, B5, CS, F_HEALTH
+	item	vn_elco, 100000, LV2, B5, CS, F_HEALTH
+	item	vn_tant, 120, LV2, B5, CS, F_HEALTH
 	item	vn_x7r, 1000, LV6, 0, CA, F_HEALTH
 	item	vn_c0g, 1000, LV6, 0, CA, F_HEALTH
 	item	vn_pp, 1000, LV6, 0, CA, F_HEALTH
 	item	vn_pet, 1000, LV6, 0, CA, F_HEALTH
 vl_d:	.word	4
-	item	vn_elco, 120, LV3, 0, CS, 0
-	item	vn_tant, 120, LV3, 0, CS, 0
+	item	vn_elco, 120, LV2, 0, CS, 0
+	item	vn_tant, 120, LV2, 0, CS, 0
 	item	vn_ceramic, 1000, LV6, 0, CA, 0	@ as FILM, by name (owner 2026-12-03)
 	item	vn_film, 1000, LV6, 0, CA, 0
 vl_l:	.word	5			@ AUTO: a rough reading at 10 kHz, then the band (vw_lfind)
@@ -5128,6 +5326,10 @@ vw_mpic:	.word	0x0100B408, 112, vw_mpic_px	@ cf 8, 45 x 8 \ the tags (tools/redr
 vw_apic:	.word	0x01007408, 80, vw_apic_px	@ cf 8, 29 x 8 /  gen_manual.py)
 vw_mpic_px:	.incbin	"assets/own/pic/tag_manual.bin"
 vw_apic_px:	.incbin	"assets/own/pic/tag_auto.bin"
+vw_inpic:	.word	0x01002408, 40, vw_inpic_px	@ cf 8, 9 x 8 \ the Circuit tags (v1.02.14,
+vw_outpic:	.word	0x01005808, 64, vw_outpic_px	@ cf 8, 22 x 8 / gen_manual.py)
+vw_inpic_px:	.incbin	"assets/own/pic/tag_in.bin"
+vw_outpic_px:	.incbin	"assets/own/pic/tag_out.bin"
 vw_mtab:	.word	V_FUNC, OWN_PICK + VW_LIST, OWN_PICK + VW_CH, V_RANGE, V_FREQ, V_LEVEL, V_BIAS
 vw_kstray:	.float	-80.0		@ vw_hstray: theta below this is a pure capacitance
 vw_k01:		.float	0.1		@ vw_hplan: the leak step from 0.1 uF
@@ -5223,6 +5425,7 @@ esr_tab:
 	.float	0.0465565, 0.10067, 0.207155, 0.416098, 0.843583, 1.63147, 3.08091, 5.85633, 10.6447, 18.8987, 33.6816, 57.538, 96.0406	@ 450 V
 
 vt_func:	.ascii	"ARCLZ"
+	.global	vt_auto
 vt_auto:	.asciz	"AUTO"
 vt_tw:		.asciz	"#EEF6FF "	@ LVGL colour command: text white ...
 vt_tend:	.asciz	"#]"		@ ... until here, then the closing bracket
@@ -5762,18 +5965,8 @@ ck_from_item:
 	ldr	r1, =V_TOLERANCE
 	str	r0, [r1]
 .Lfi_set:
-	ldr	r0, =V_FREQ
-	ldr	r1, [r0]
-	ldr	r2, [r5, #IT_FREQ]
-	cmp	r1, r2
-	bne	.Lfi_apply
-	ldr	r1, [r0, #V_LEVEL - V_FREQ]
-	ldr	r2, [r5, #IT_LEVEL]
-	cmp	r1, r2
-	bne	.Lfi_apply
-	ldr	r1, [r0, #V_BIAS - V_FREQ]
-	ldr	r2, [r5, #IT_BIAS]
-	cmp	r1, r2
+	mov	r0, r5
+	bl	vw_same
 	beq	.Lfi_out
 .Lfi_apply:
 	mov	r0, r5
@@ -5790,8 +5983,9 @@ ck_imap:	.word	vn_elco, 1, vn_tant, 2, vn_ceramic, 3, vn_x7r, 3, vn_c0g, 3
 	.thumb_func
 	.type	ck_tname, %function
 ck_tname:
+	push	{r4, r5, r6, lr}
 	ldr	r1, =V_FUNC
-	ldr	r1, [r1]
+	ldr	r5, [r1]			@ r5 = Func
 	ldr	r2, =OWN_PICK
 	ldrb	r0, [r2, #VW_CKT]
 	subs	r0, r0, #1
@@ -5799,38 +5993,26 @@ ck_tname:
 	bhs	.Ltn_func
 	ldr	r2, =ck_types
 	movs	r3, #CK_TSIZE
-	mla	r2, r0, r3, r2
-	ldr	r3, [r2, #IT_SIZE]
-	cmp	r3, r1
+	mla	r4, r0, r3, r2
+	ldr	r3, [r4, #IT_SIZE]
+	cmp	r3, r5
 	bne	.Ltn_func
-	ldr	r0, =V_FREQ			@ frequency, level, bias still the type's: its name
-	ldr	r1, [r0]
-	ldr	r3, [r2, #IT_FREQ]
-	cmp	r1, r3
-	bne	.Ltn_man
-	ldr	r1, [r0, #V_LEVEL - V_FREQ]
-	ldr	r3, [r2, #IT_LEVEL]
-	cmp	r1, r3
-	bne	.Ltn_man
-	ldr	r1, [r0, #V_BIAS - V_FREQ]
-	ldr	r3, [r2, #IT_BIAS]
-	cmp	r1, r3
-	bne	.Ltn_man
-	ldr	r0, [r2, #IT_NAME]
-	bx	lr
-.Ltn_man:
-	ldr	r0, =vt_manual
-	bx	lr
+	mov	r0, r4				@ frequency, level, bias still the type's: its name
+	bl	vw_same
+	ite	eq
+	ldreq	r0, [r4, #IT_NAME]
+	ldrne	r0, =vt_manual
+	pop	{r4, r5, r6, pc}
 .Ltn_func:
 	ldr	r0, =vn_res
-	cmp	r1, #1
+	cmp	r5, #1
 	beq	.Ltn_out
 	ldr	r0, =vn_ind
-	cmp	r1, #3
+	cmp	r5, #3
 	beq	.Ltn_out
 	ldr	r0, =s_dash
 .Ltn_out:
-	bx	lr
+	pop	{r4, r5, r6, pc}
 
 @ ck_nomj - the nominal (V_NOMINAL, clamped) in the checker's format: r0 = j, its decade in ck_p10
 @   (10^(j - 6) <= v; 3..14), r1 = the integer digits (1..3; the point after them), r2 = the 4 digits
@@ -6207,9 +6389,9 @@ ck_copy:
 	.section .rodata.own.check,"a",%progbits
 	.p2align 2
 ck_types:					@ item (view.s), Func, tolerance
-	item	vn_elco, 120, LV3, B5, CS, 0
+	item	vn_elco, 120, LV2, B5, CS, 0
 	.word	2, 0x41A00000			@ C, 20 %
-	item	vn_tant, 120, LV3, B5, CS, 0
+	item	vn_tant, 120, LV2, B5, CS, 0
 	.word	2, 0x41200000			@ C, 10 %
 	item	vn_ceramic, 1000, LV6, 0, CA, 0
 	.word	2, 0x41200000			@ C, 10 %

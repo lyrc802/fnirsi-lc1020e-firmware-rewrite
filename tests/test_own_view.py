@@ -4,7 +4,7 @@
 Checks, in a stopped own_rig (test_own_measure), calling the functions of the built image:
   - the RANGE part lists vl_c / vl_esr / vl_d / vl_l: names of the font 0x0802ce5c only and at most
     70 px wide (the RANGE field), frequency / level / bias / circuit values of the meter's lists,
-    bias only with level 0.3 V or below, AUTO with F_ONLYR last in the C lists (which start with ELCO); vl_l's AUTO first, at 10 kHz;
+    bias only with level 0.2 V or below, AUTO with F_ONLYR last in the C lists (which start with ELCO); vl_l's AUTO first, at 10 kHz;
   - the display texts (MF_DISP 1, as own_dfmt_* format a row): C in units of 1 .. 999 (uF up to 9999),
     4 digits; D 3 decimals; Q 1 decimal below 100, none from 100; theta 0.1 degree; R 4 digits; a whole
     number gets a blank after it (fmt_pad). USB texts (MF_DISP 0) keep 19,999 counts;
@@ -106,7 +106,7 @@ def width(t):
     return sum((struct.unpack('<I', GLY[GID[c] * 8:GID[c] * 8 + 4])[0] >> 20) / 16 for c in t)
 
 
-LEVELS = {0x3E99999A: 0.3, 0x3F19999A: 0.6}
+LEVELS = {0x3E4CCCCD: 0.2, 0x3F19999A: 0.6}
 for name in ('vl_c', 'vl_esr', 'vl_d', 'vl_l', 'vl_health'):
     a = rig.s[name]
     n = iw(a)
@@ -129,7 +129,7 @@ for name in ('vl_c', 'vl_esr', 'vl_d', 'vl_l', 'vl_health'):
         check(hz in (100, 120, 1000, 10000, 100000) or (hz == 0 and fl & 2), '%s[%d] Hz %d' % (name, i, hz))
         check(lv in LEVELS, '%s[%d] level %#x' % (name, i, lv))
         check(bs in (0, 0x3F000000), '%s[%d] bias %#x' % (name, i, bs))
-        check(bs == 0 or LEVELS.get(lv) == 0.3, '%s[%d] bias with level %#x' % (name, i, lv))
+        check(bs == 0 or LEVELS.get(lv) == 0.2, '%s[%d] bias with level %#x' % (name, i, lv))
         check(ci in (0, 1, 2), '%s[%d] circuit %d' % (name, i, ci))
 check(width('MANUAL') <= 70, 'MANUAL width')
 for k in range(6):                        # the window titles: 300 px window, 10 px margins

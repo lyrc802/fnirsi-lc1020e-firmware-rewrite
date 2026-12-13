@@ -2907,7 +2907,7 @@ txt_freq_list:
 	.asciz	"60Hz"
 txt_level_list:
 	.asciz	"0.1V"
-	.asciz	"0.3V"
+	.asciz	"0.2V"
 	.asciz	"0.6V"
 txt_bias_list:
 	.asciz	"0V"

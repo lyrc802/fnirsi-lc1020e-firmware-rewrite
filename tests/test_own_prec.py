@@ -25,7 +25,7 @@ from unicorn.arm_const import UC_ARM_REG_S0, UC_ARM_REG_S1
 V_N = 0x200011F4          # accepted count of the open window (meas_add)
 V_R = 0x200050B8          # R (series) of the last publish
 V_SPEED = 0x20001150
-OWN_PREC = 0x20018000 + 0x4C70
+OWN_PREC = 0x20018000 + 0x4C80
 PR_Z, PR_SER = OWN_PREC, OWN_PREC + 0xA0
 RG_CNT, RG_HEAD = 0x48, 0x4C
 SCRATCH = OWN_PREC + 0xA8  # unused bytes of the area: a candidate value

@@ -251,6 +251,8 @@ PATCHES = [
     (0x0800D3B0, 4, 'literal own_r2_img for d_0803d2fc (fn_0800d294 case 0, R of row 2)'),
     (0x0800F8FC, 0x108, 'bl own_cmp_show, b.n, nop.n, the kept .L0800f94a b.n (compare block)'),
     (0x0800D97A, 4, 'b.w own_freq_step for ldr r1 / movs r5'),
+    (0x0800DA50, 4, 'level literal 0.2 V for 0.3 V (v1.02.14)'),
+    (0x0800DA5C, 4, 'level step split 0.15 V for 0.2 V (v1.02.14)'),
     (0x0800A036, 4, 'b.w own_open_lim for ldr r0 / cmp r1, #0x64 (custom frequency)'),
     (0x0800DAAE, 4, 'bl own_freq_label for bl fn_080228d0 (custom frequency)'),
     (0x08040F1C, 616, 'picture data of the speed-1 icon d_08041184: PREC for MEDIUM (assets/own/pic/08041184.bin)'),

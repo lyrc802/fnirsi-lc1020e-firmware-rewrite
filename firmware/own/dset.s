@@ -153,7 +153,7 @@ ds_run:
 @     change after its save would be lost); the screen word 0x20001168 not 1..3 (screen 0: the
 @     chooser's root object is another one, ui_42.s fn_0800d8f0); LCR_SET and HOLD in screen 3;
 @     LCR_SET level 0.6 V while the bias bits are 0x3DCCCCCD or more (signed, the key path's own
-@     compare ui_42.s .L0800d9f6: 0.3 V -> 0.1 V there, 0.6 V is never reached); LCR_SET Func
+@     compare ui_42.s .L0800d9f6: 0.2 V -> 0.1 V there, 0.6 V is never reached); LCR_SET Func
 @     0 or 4 in screen 2 (the key path forces Func 1 there, app_01.s 565-575);
 @   - S_SAFETY: a calibration runs (cal.s cal_busy: 0x200050E4 != 0 or a sweep of cal.s in
 @     progress, as key_refused); SCREEN from screen 3 with the dialog of menu item 6 open
@@ -474,7 +474,7 @@ ds_cursor:
 	b.w	fn_0800da6c		@ the cursor labels and values redrawn
 
 @ ds_bias - cursor 2, bias 0x2000113C = r0 (0 or 0x3F000000); with 0.5 V and the level bits
-@   above 0x3F000000 (signed, ui_42.s .L0800da1c): level = 0x3E99999A (0.3 V); fn_08009f10,
+@   above 0x3F000000 (signed, ui_42.s .L0800da1c): level = 0x3E4CCCCD (0.2 V, v1.02.14); fn_08009f10,
 @   fn_0800da6c (tail call; app_01.s 704 + fn_0800d940 mode 2). Stack: 8 bytes.
 	.thumb_func
 	.type	ds_bias, %function
@@ -488,7 +488,7 @@ ds_bias:
 	ldr	r1, [r4, #B_LEVEL]	@ 0.5 V: the level bits
 	cmp	r1, #0x3F000000		@ above 0.5 V (signed)?
 	ble	.Ldb_restart		@ no: the level stays
-	ldr	r1, =0x3E99999A		@ yes: 0.3 V
+	ldr	r1, =0x3E4CCCCD		@ yes: 0.2 V
 	str	r1, [r4, #B_LEVEL]	@ stored
 .Ldb_restart:
 	bl	fn_08009f10		@ the measurement restart

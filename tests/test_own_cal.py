@@ -68,13 +68,13 @@ V_CAL_STEP, V_CAL_STATUS = 0x200050E8, 0x200050EC
 V_STAT_TXT, V_TYPE_TXT, V_STAT_NAMES, V_TYPE_NAMES, V_LANGUAGE = 0x20005960, 0x20005958, 0x200000FC, 0x2000009C, 0x2000115C
 F_P400 = 0x43C80000
 FREQS = (100, 120, 1000, 10000, 100000)
-LEVELS = (0x3DCCCCCD, 0x3E99999A, 0x3F19999A)
-NAMES = ['%s %sV' % (fs, lv) for fs in ('100', '120', '1k', '10k', '100k') for lv in ('0.1', '0.3', '0.6')]
+LEVELS = (0x3DCCCCCD, 0x3E4CCCCD, 0x3F19999A)
+NAMES = ['%s %sV' % (fs, lv) for fs in ('100', '120', '1k', '10k', '100k') for lv in ('0.1', '0.2', '0.6')]
 TIM1_CTRL1 = 0x40012C00
 V_RANGE = 0x2000114C
-# the settings before a sweep in the cases that check the restore (D10): 1 kHz, 0.3 V, speed 1, bias 0.5 V,
+# the settings before a sweep in the cases that check the restore (D10): 1 kHz, 0.2 V, speed 1, bias 0.5 V,
 # and a pattern in 0x200010C0..0x20001137 (the vendor start zero-fills it)
-PRE = {'0x%08x' % V_FREQ: 1000, '0x%08x' % V_LEVEL: 0x3E99999A, '0x%08x' % V_SPEED: 1, '0x%08x' % V_BIAS: 0x3F000000}
+PRE = {'0x%08x' % V_FREQ: 1000, '0x%08x' % V_LEVEL: 0x3E4CCCCD, '0x%08x' % V_SPEED: 1, '0x%08x' % V_BIAS: 0x3F000000}
 REL_PATTERN = bytes((7 * k + 3) & 0xFF for k in range(0x78))
 
 
@@ -419,7 +419,7 @@ def check_sweep_result(rig, typ, before, what, since=0.0, cap=CA_MAX):
 
 def check_restored(rig, what, typ=0):
     """Frequency, level, speed, bias, type and 0x200010C0.. as before the sweep."""
-    check(rig.rd(V_FREQ) == 1000 and rig.rd(V_LEVEL) == 0x3E99999A and rig.rd(V_SPEED) == 1
+    check(rig.rd(V_FREQ) == 1000 and rig.rd(V_LEVEL) == 0x3E4CCCCD and rig.rd(V_SPEED) == 1
           and rig.rd(V_BIAS) == 0x3F000000, '%s: settings %d / %08X / %d / %08X not restored' % (
               what, rig.rd(V_FREQ), rig.rd(V_LEVEL), rig.rd(V_SPEED), rig.rd(V_BIAS)))
     check(rig.rd(V_CAL_TYPE) == typ, '%s: type %d, wanted %d' % (what, rig.rd(V_CAL_TYPE), typ))
@@ -452,7 +452,7 @@ def wait_answer(rig, seq, name, seconds):
 @case
 def c01_short_sweep_host():
     """c1 / c4 (with the false-window unit, c12): a short sweep started
-    by CALIBRATE from 1 kHz / 0.3 V / speed 1 / bias 0.5 V. Every stored entry is the median window of its point
+    by CALIBRATE from 1 kHz / 0.2 V / speed 1 / bias 0.5 V. Every stored entry is the median window of its point
     (theta of that window) and no window holds an acquisition from before the point's restart; no store before
     the end; the answer status 0 with calibration status 2, 8 bytes, no failed point; the step word rises
     through 3 (p + 1) to 45 and the CALIBRATION events follow it; one SAVE_RESULT; the progress text "n/15" with

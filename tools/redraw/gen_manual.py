@@ -1,17 +1,18 @@
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
-"""The small AUTO / MANUAL tags above the RANGE title (owner 2026-12-10): Chakra Petch SemiBold,
+"""The small AUTO / MANUAL tags above the RANGE title (owner 2026-12-10) and the Circuit tags IN / OUT beside them (v1.02.14): Chakra Petch SemiBold,
 about 8 px cap height, 4 colours (cf 8: one colour at 4 opacities). AUTO sky blue, MANUAL orange.
 
 Run in the clone's firmware/ folder: ../venv/bin/python -I <this> [--sheet out.png]
 Writes assets/own/pic/tag_<word>.bin (palette + pixels); prints the descriptor words for own/view.s
-(vw_apic, vw_mpic)."""
+(vw_apic, vw_mpic, vw_inpic, vw_outpic)."""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PIL import Image, ImageDraw
 import gen_pics as g
 
 CAP, SS = 8, 8
-TAGS = {'auto': ('AUTO', (0x5C, 0xB8, 0xFF)), 'manual': ('MANUAL', (0xF5, 0xB5, 0x44))}
+TAGS = {'auto': ('AUTO', (0x5C, 0xB8, 0xFF)), 'manual': ('MANUAL', (0xF5, 0xB5, 0x44)),
+        'in': ('IN', (0x7C, 0xD9, 0x92)), 'out': ('OUT', (0x7C, 0xD9, 0x92))}   # Circuit IN / OUT green (v1.02.14)
 
 
 def tag(word):

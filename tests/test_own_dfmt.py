@@ -23,7 +23,7 @@ V_FUNC, V_TICK, V_ZABS, V_THETA = 0x20001148, 0x20000480, 0x200050C4, 0x200050CC
 VW_BCHG = 0x2001C800 + 0x1A0      # OWN_PICK + view.s VW_BCHG
 CHG_QUIET_MS = 1500
 V_SPEED = 0x20001150               # 1 PREC, 2 FAST (0: calibration only)
-PR_SER = 0x20018000 + 0x4C70 + 0xA0  # OWN_PREC + PR_SER: PREC's relative standard error (float)
+PR_SER = 0x20018000 + 0x4C80 + 0xA0  # OWN_PREC + PR_SER: PREC's relative standard error (float)
 CASES = []
 
 

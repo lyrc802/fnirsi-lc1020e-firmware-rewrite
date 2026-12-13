@@ -539,7 +539,7 @@ def f26_hold():
     check({k: rig.rd(a) for k, a in M.WORDS.items()} == words, 'output words changed under hold')
     check(mf(rig, 'HOLDP') == 1, 'hold not latched')
     ends = []
-    changes = [('frequency', V_FREQ, 10000), ('level', V_LEVEL, 0x3E99999A), ('bias', V_BIAS, 0x3F000000),
+    changes = [('frequency', V_FREQ, 10000), ('level', V_LEVEL, 0x3E4CCCCD), ('bias', V_BIAS, 0x3F000000),
                ('range', V_RANGE, 1), ('speed', V_SPEED, 2), ('circuit', V_CIRCUIT, 1)]
     for name, addr, v in changes:
         if rig.rd(V_HOLD) == 0:
