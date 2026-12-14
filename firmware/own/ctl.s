@@ -1300,7 +1300,8 @@ job_press:
 @     key 8 on item 5 was refused, kept: the only programs with OP_SCREEN, CALIBRATE's, press
 @     with the guard off, and the way out of the menu is the same); screen 0 or another: status
 @     3. At most PS_MAX presses.
-@   OP_PRESS: done when the word at PS_ARG equals the target; else key a, or with a key b:
+@   OP_PRESS: done when the word at PS_ARG equals the target (the menu item word 0x200011A8: its menu
+@     position, lang.s menu_pos, equals the target's); else key a, or with a key b:
 @     key a to raise, key b to lower the value, swapped when a press left the value unchanged
 @     or moved it away. PS_MAX presses, then status 3.
 @   OP_KEY: one press of key a (hold PS_ARG ms, or by the kind), then next.
@@ -1402,6 +1403,17 @@ job_step:
 	ldr	r1, [r5, #PS_ARG]	@ address of the word
 	ldr	r6, [r1]		@ r6 = value now
 	ldr	r7, [r5, #PS_TARGET]	@ r7 = target
+	movw	r0, #0x11A8
+	movt	r0, #0x2000
+	cmp	r1, r0
+	bne	.Lj_pval		@ not the settings menu item word 0x200011A8
+	mov	r0, r6
+	bl	menu_pos
+	mov	r6, r0			@ the menu: positions, not item numbers (lang.s menu_pos,
+	mov	r0, r7			@ v1.02.20: page 1 = items 9, 12, 5, ... in screen order)
+	bl	menu_pos
+	mov	r7, r0
+.Lj_pval:
 	ldr	r0, [r4, #CT_J_PRESSED]
 	cmp	r0, #0
 	beq	.Lj_eval

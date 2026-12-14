@@ -157,7 +157,14 @@ class CalProbe:
 
 
 def cal_rig(source, block=None, usb=False, keys_at_start=0, panel=False):
+    """own_rig plus the CalProbe. The block's bias word, when not 0, is set again in RAM after the start: since
+    1.02.17 the load sets it to 0 (save.s load_fix, BIAS opt-in), so this stands for an offset turned on by
+    hand, which a sweep must restore (check_restored)."""
     rig = own_rig(source, block=block, usb=usb, keys_at_start=keys_at_start, panel=panel)
+    if block is not None:
+        bias = struct.unpack_from('<I', block, V_BIAS - V_BLOCK)[0]
+        if bias:
+            rig.wr(V_BIAS, bias)
     rig.cal = CalProbe(rig)
     return rig
 
@@ -456,7 +463,7 @@ def c01_short_sweep_host():
     (theta of that window) and no window holds an acquisition from before the point's restart; no store before
     the end; the answer status 0 with calibration status 2, 8 bytes, no failed point; the step word rises
     through 3 (p + 1) to 45 and the CALIBRATION events follow it; one SAVE_RESULT; the progress text "n/15" with
-    the frequency and level, the finish text the vendor's status-2 text; D10: the settings restored before the
+    the frequency and level, the finish text "Short saved" (cal.s txt_sshort, our text for the vendor's status-2 text); D10: the settings restored before the
     save (copy A holds the RAM block); the factory table and the m15 watch."""
     rig = cal_rig(short_src(), block=pre_block(), usb=True)
     rig.run(1.0)
@@ -478,9 +485,7 @@ def c01_short_sweep_host():
     check(rig.rd(V_CAL_STATUS) == 2, 'c1: status %d at the end of cal_finish' % rig.rd(V_CAL_STATUS))
     rig.run(0.05)
     check(rig.rd(V_DIALOG) != 0, 'c1: the dialog closed within 0.05 s of the end of cal_finish')
-    lang = rig.rd(V_LANGUAGE)
-    fin = cstr(rig, rig.rd(V_STAT_NAMES + 4 * (4 * lang + 2)))
-    check(obj_text(rig, V_STAT_TXT) == fin, 'c1: finish text %r, vendor %r' % (obj_text(rig, V_STAT_TXT), fin))
+    check(obj_text(rig, V_STAT_TXT) == b'Short saved', 'c1: finish text %r' % obj_text(rig, V_STAT_TXT))
     st, d = wait_answer(rig, seq, 'CALIBRATE', host_timeout(C['CALIBRATE']))
     check(st == S_OK and len(d) == 8, 'c1: answer status %d, %d bytes %s' % (st, len(d), d.hex()))
     check(d[0] == 2 and d[1] == 0 and d[6] == 0xFF and d[7] == R_NONE, 'c1: answer %s' % d.hex())

@@ -832,7 +832,8 @@ h_hold:
 
 @ add_menu - r0 = menu item: step "menu item 0x200011A8 to r0" (screen 3, no dialog: key 0x20
 @   = fn_0800f294(0, +1), key 2 = fn_0800f294(0, -1), 0x080099D2..0x08009A9E; in our build
-@   own_menu, lang.s, which steps through the visible items 0, 2, 3, 4, 5, 6), r1 = kind.
+@   own_menu, lang.s, which steps through the rows in om_item order; OP_PRESS compares menu
+@   positions there, ctl.s), r1 = kind.
 @   The only caller passes item 5 (h_calibrate); item 1 is never shown, so no command targets it.
 	.thumb_func
 	.type	add_menu, %function

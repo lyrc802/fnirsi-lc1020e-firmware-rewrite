@@ -1701,23 +1701,27 @@ def hunt_input(src, what):
 
 def hunting(func):
     """S1.8 "No reading" (hunting longer than 2 s gives the no-reading set) with the I gain hunting at open
-    terminals, Func `func` (word 0x20001148 from the settings), 1 kHz, speed 0 (T_win 1 s), range AUTO,
+    terminals, Func `func` (word 0x20001148 from the settings), 1 kHz, speed 0 (loads as PREC since 1.02.13), range AUTO,
     source HuntNoise without a component.
     Input checked first: hunt_input; then from the run, after M18_T0: c5 and c8 unchanged (c8 = 3, the
     codes hunt_input assumes); every used acquisition's I noise-limited (float64 |X_I|^2 < 64 * 8^2 *
     max(sigma^2, 1/12), dft64 of the captured buffer: below the stay-resolved threshold of meas_win); c6
     changes at least 8 times, at least 6 of them with a used acquisition since the change before (a
     window started, then cut by an own range step: in-band runs between the steps).
-    Expected, from M18_T0 to M18_END: the no-reading set published (is_set at the store of 1 to
-    0x20001200) at least every M18_GAP seconds = the 2 s of S1.8 + 0.5 s (the steps that establish the
+    Expected, from M18_T0 to M18_END: open shown (the no-reading set, is_set at the store of 1 to 0x20001200, or
+    a |Z| above 5 pF's impedance, vw_is_open) at least every M18_GAP seconds = the 2 s of S1.8 + 0.5 s (the steps that establish the
     hunting at its start, one display update); no output word NaN; every publish finite or the set."""
     blk = block_with(**{'0x%08x' % T.V_FUNC: func, '0x%08x' % V_FREQ: 1000, '0x%08x' % V_SPEED: 0})
     src = HuntNoise()
     frac = hunt_input(src, 'm18 Func %d' % func)
     rig = own_rig(src, block=blk, keep_auto=True)
     if func == 3:                                 # L AUTO measures at 10 kHz (view.s), where this input does
-        rig.run(1.0)                              # not hold the hunting (upstream neither): FREQ 1 kHz by hand
-        rig.wr(V_FREQ, 1000)
+        rig.run(1.0)                              # not hold the hunting (upstream neither): FREQ 1 kHz by hand,
+        for _ in range(6):                        # by the FREQ key (key 0x2000: the generator follows; the
+            if rig.rd(V_FREQ) == 1000:            # word written alone left it at 10 kHz, V ~ 0 at 1 kHz)
+                break
+            tap(rig, 0x2000)
+        check(rig.rd(V_FREQ) == 1000, 'm18 Func 3: FREQ %d after the key' % rig.rd(V_FREQ))
     log_codes(rig)
     check(rig.rd(T.V_FUNC) == func, 'm18 Func %d: Func word %d after the start' % (func, rig.rd(T.V_FUNC)))
     rig.run(M18_END - rig.m.now())
@@ -1734,14 +1738,17 @@ def hunting(func):
     check(len(c6) >= 8 and cut >= 6, 'm18 Func %d input: c6 changes %d, with a used acquisition before %d'
           % (func, len(c6), cut))
     pubs = [p for p in rig.probe.pubs if p['t'] > M18_T0]
-    sets = [p['t'] for p in pubs if is_set(p)]
+    # open shown: the no-reading set, or a reading the view takes for open probes (|Z| above the impedance of 5 pF,
+    # view.s vw_is_open): since PREC / FAST (0.25 s windows, 1.02.13) the windows close before the hunting cuts them
+    # twice, so the set of S1.8 comes only when publishing stalls (m22a's case); the screen shows open either way
+    sets = [p['t'] for p in pubs if is_set(p) or u32f(p['Z']) > 3.183e10 / 1000]
     times = [M18_T0] + sets + [rig.m.now()]
     gaps = [b - a for a, b in zip(times, times[1:])]
     NOTES.append('m18 Func %d: %d publishes (%d the set), longest gap between sets %.2f s, c6 changes %d (%d '
                  'cut a window), input lo c6 2 / 3 %.2f / %.2f, hi %.2f / %.2f out of band'
                  % (func, len(pubs), len(sets), max(gaps), len(c6), cut, frac['lo', 2], frac['lo', 3],
                     frac['hi', 2], frac['hi', 3]))
-    check(max(gaps) <= M18_GAP, 'm18 Func %d: no no-reading set for %.2f s (publishes %d after %.1f s, %d sets, '
+    check(max(gaps) <= M18_GAP, 'm18 Func %d: open not shown for %.2f s (publishes %d after %.1f s, %d sets, '
           'MO_SEQ %d, 0x2000120C %d, MO_FL 0x%X)' % (func, max(gaps), len(pubs), M18_T0, len(sets), mo(rig, 'SEQ'),
                                                      rig.rd(V_NRCNT), mo(rig, 'FL')))
     for p in pubs:
@@ -2218,7 +2225,7 @@ def m22b_class_cuts_no_reading():
 def p01_profile():
     """Main-loop pass time (mean over 2 s, hook at 0x080281C8) per frequency (100 Hz, 1 kHz, 100 kHz) in our
     build and in the vendor build (both in the emulator); windows per second at speed 0 / 1 / 2 (1 kHz):
-    1 / 4 / 4 (speed 1 = AVG), the gap between two windows within T_win - 11 ms .. T_win + 11 ms + 2 acquisition
+    4 / 4 / 4 (0 loads as PREC = 1, 2 FAST; from 2 s), the gap between two windows within T_win - 11 ms .. T_win + 11 ms + 2 acquisition
     intervals (a window that follows a close is timed from it, meas_add; the tick word moves in steps
     of 10 ms; the closing acquisition comes at most one interval after T_win); the accepted count per
     window reported with the vendor's 0x200011F0."""
@@ -2241,10 +2248,11 @@ def p01_profile():
                 rig.watch.check(what='p01 %d Hz' % f)
         out.append('%d Hz %s / %s' % (f, row[0], row[1]))
     NOTES.append('p01 main-loop pass, own / V1.1: ' + ', '.join(out))
-    for speed, twin in ((0, 1.0), (1, 0.25), (2, 0.25)):     # speed 1 AVG closes like FAST
+    for speed, twin in ((0, 0.25), (1, 0.25), (2, 0.25)):    # 0 loads as PREC (1, since 1.02.13), 2 FAST
         rig = own_rig(DutSource('R', 1000.0), speed=speed)
         rig.run(4.0)
-        ts = [p['t'] for p in rig.probe.normal(1.0)]
+        ts = [p['t'] for p in rig.probe.normal(2.0)]           # after the R / Z range lock (AUTO -> the range
+                                                               # in use at about 1.5 s, manual-mode: one reset)
         gaps = [b - a for a, b in zip(ts, ts[1:])]
         lim = twin + 0.011 + 2 * rig.probe.acq_interval()
         check(len(gaps) >= 2 and all(twin - 0.011 <= g <= lim for g in gaps), 'p01 speed %d: gaps %r (limit %.4f)'

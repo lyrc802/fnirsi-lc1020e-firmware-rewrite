@@ -356,6 +356,22 @@ om_item:
 					@ | Volume, Off Time, Sorting, Settle beep, Screen saver | Keys, System
 om_pos:
 	.byte	7, 0, 4, 5, 6, 2, 11, 10, 8, 0, 3, 9, 1	@ items 0..12 (item 1, Language: position 0)
+	.p2align 1
+
+@ menu_pos - r0 = menu item (word 0x200011A8) -> r0 = its position in the settings menu (om_pos; an item
+@   above 12 reads as 0, as own_menu). For the job's menu walk (ctl.s OP_PRESS on 0x200011A8, v1.02.20): the
+@   item numbers are not in screen order (page 1 = items 9, 12, 5, ...). Changes r1.
+	.global	menu_pos
+	.thumb_func
+	.type	menu_pos, %function
+menu_pos:
+	cmp	r0, #12
+	it	hi
+	movhi	r0, #0
+	ldr	r1, =om_pos
+	ldrb	r0, [r1, r0]
+	bx	lr
+	.ltorg
 	.p2align 2
 om_saver:
 	.word	own_s_off, own_s_1min, own_s_5min, own_s_10min
