@@ -2100,6 +2100,37 @@ def runs3(flags):
 
 
 @case
+def m23_vi_in_step_after_restarts():
+    """The V and I DMA channels (DMA1 ch1 / ch8, continuous capture) stay in step through restarts (v1.02.24).
+    Until 1.02.23 meas_arm switched them off one after the other: a conversion end between the two stores left
+    ch8 one item behind ch1 for the whole run (theta one sample off: 360 / 128 degrees at 1 kHz, 45 at 100 kHz;
+    3 of 14 restarts at 1 kHz). A short (0.05 ohm + 780 nH, 0.94 counts per volt, as test_own_cal short_src) at
+    1 kHz / 0.1 V (true theta 5.598) and at 100 kHz / 0.1 V (84.2), each restarted 20 times by a change of frequency
+    and level as a calibration step does, with a different delay each time: after every restart ch1 and ch8 TXNUM
+    are equal (the model's conversions are 1 / (n f) apart, so a skew shows as a difference of 1) and the last
+    window's theta is within 1 degree (1 kHz) / 10 degrees (100 kHz) of the true value."""
+    z = lambda f: complex(0.05, 2 * math.pi * f * 780e-9)
+    bad = []
+    for f, lv_from, rng, tol, true in ((1000, (120, 0x3F19999A), 1, 1.0, 5.598), (100000, (10000, 0x3F19999A), 1, 10.0, 84.2)):
+        rig = own_rig(DutSource(z=z, counts_per_volt=0.94), freq=f, level=0x3DCCCCCD, range=rng)
+        rig.run(2.5)
+        d = rig.meas.dma
+        for k in range(20):
+            rig.wr(V_FREQ, lv_from[0])
+            rig.wr(V_LEVEL, lv_from[1])
+            rig.run(1.9 + 0.00131 * k)
+            rig.wr(V_FREQ, f)
+            rig.wr(V_LEVEL, 0x3DCCCCCD)
+            rig.run(2.4 + 0.00277 * k)
+            p = [q for q in rig.probe.pubs if not is_set(q)][-1]
+            th = u32f(p['TH'])
+            if d[0][0].txnum != d[0][7].txnum or abs(th - true) > tol:
+                bad.append((f, k, round(th, 2), d[0][0].txnum, d[0][7].txnum))
+    assert not bad, 'm23: V / I not in step after %d of 40 restarts: (f, restart, theta, TXNUM ch1, ch8) %r' % (len(bad), bad[:6])
+    return True
+
+
+@case
 def m22a_marginal_open_100k():
     """The meter's stall at calibration point 13 (OpenTone, 100 kHz, 0.3 V, speed 0, range AUTO): the I channel's
     single-acquisition S/N lies on both sides of the class thresholds 12 / 8, so meas_win's rule "three in a row of

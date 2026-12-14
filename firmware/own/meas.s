@@ -634,8 +634,9 @@ meas_reset:
 @ meas_arm - step 4 of S1.4, continuous capture (v1.02.20, C1, owner 2026-12-14; before: one 128-sample
 @   shot per acquisition, started by the request byte through fn_080085d0). With interrupts masked:
 @   the request byte 0x200011C4 = 0 (the DAC interrupt leaves the channels alone), DMA1 ch1 (V), ch8 (I)
-@   and DMA2 ch5 (ADC3) off, each set circular (DMA_CIRC) with 256 halfwords into CAP_V / CAP_I / CAP_3,
-@   their flags cleared, G_exp = G, then ch1 and ch8 on together in the quiet part of a TIM1 period
+@   off (G_exp = G first; ch1 and ch8 as one pair, fix.s tq_pair, so no conversion end falls between them: that would leave
+@   ch8 one item behind ch1, theta one sample off; ch5 alone), each set circular (DMA_CIRC) with 256 halfwords into CAP_V / CAP_I / CAP_3,
+@   their flags cleared, then ch1 and ch8 on together in the quiet part of a TIM1 period
 @   (fix.s tq_pair: not proven = G + 1, so step 1 starts again), ch5 on; t_arm = tick. TIM1 triggers a
 @   conversion every sample period, so the DMA fills half after half without a gap, each half 128
 @   samples = exactly k signal periods (S1.1), V and I in step for as long as the capture runs.
@@ -649,6 +650,16 @@ meas_arm:
 	cpsid	i
 	movs	r0, #0
 	strb	r0, [r5, #VB_C4]	@ no re-arm request
+	ldr	r0, [r4, #MO_G]
+	str	r0, [r4, #MO_GEXP]	@ G_exp = G (tq_pair adds 1 when a pair is not proven, off or on)
+	ldr	r0, =DMA1_CH1
+	ldr	r1, [r0]
+	bic	r1, r1, #DMA_CHEN
+	ldr	r2, =DMA1_CH8
+	ldr	r3, [r2]
+	bic	r3, r3, #DMA_CHEN
+	bl	tq_pair			@ V and I off together (1.02.24: one after the other, a conversion
+					@   end between the two left ch8 one item behind ch1 for the whole run)
 	ldr	r0, =DMA1_CH1
 	ldr	r1, =CAP_V
 	bl	cap_setup
@@ -663,8 +674,6 @@ meas_arm:
 	str	r1, [r0, #4]		@ DMA1 INTCLR: ch1, ch8 flags
 	mov	r1, #CAP_CLR2
 	str	r1, [r0, #0x404]	@ DMA2 INTCLR: ch5 flags
-	ldr	r0, [r4, #MO_G]
-	str	r0, [r4, #MO_GEXP]	@ G_exp = G (tq_pair adds 1 when the pair is not proven)
 	ldr	r0, =DMA1_CH1
 	ldr	r1, [r0]
 	orr	r1, r1, #DMA_CHEN
