@@ -1054,15 +1054,24 @@ def c19_menu_and_host_run_the_same_sweep():
         sets = []
         for p in range(15):
             wins, _ = windows_of(rig, p)
-            zb, tb, used = expect_point(wins, 0)
-            w = [u for u in used if u['Z'] == zb and u['TH'] == tb][0]
-            g = [x for x in gens if x[0] <= w['t']][-1]
-            check(g[4] == w['codes'], 'c19 %s point %d: codes %r in RAM, %r at the GPIO' % (how, p, w['codes'], g[4]))
-            s = model_set(src, g[1], g[2], g[3], FREQS[p // 3], w['codes'])
-            z, t = u32f(zb), u32f(tb)
+            (z, t), _, used = expect_point(wins, 0)          # the mean of the windows the point used
+            # the point stores the mean of its windows (adaptive since v1.02.1), so no single window equals it: the
+            # mean lies inside the envelope of the model sets of the windows (up to 6, spread over the point), which
+            # all share the front end
+            check(all(u['codes'] == used[-1]['codes'] for u in used), 'c19 %s point %d: the windows differ in codes' % (how, p))
+            w = used[-1]
+            envs = []
+            for u in [used[i * (len(used) - 1) // 5] for i in range(6)] if len(used) > 6 else used:
+                g = [x for x in gens if x[0] <= u['t']][-1]
+                check(g[4] == u['codes'], 'c19 %s point %d: codes %r in RAM, %r at the GPIO' % (how, p, u['codes'], g[4]))
+                envs.append(model_set(src, g[1], g[2], g[3], FREQS[p // 3], u['codes']))
+            s = (min(e[0] for e in envs), max(e[1] for e in envs), min(e[2] for e in envs), max(e[3] for e in envs))
             check(s[0] * (1 - 1e-5) <= z <= s[1] * (1 + 1e-5) and s[2] - 1e-3 <= t <= s[3] + 1e-3,
-                  'c19 %s point %d: stored %.7g / %.5f outside the model set %.7g .. %.7g / %.5f .. %.5f (codes %r)'
-                  % (how, p, z, t, s[0], s[1], s[2], s[3], w['codes']))
+                  'c19 %s point %d: stored %.7g / %.5f outside the model sets %.7g .. %.7g / %.5f .. %.5f (codes %r); '
+                  'the %d windows: |Z| %.7g .. %.7g, theta %.4f .. %.4f' % (
+                      how, p, z, t, s[0], s[1], s[2], s[3], w['codes'], len(used),
+                      min(u32f(u['Z']) for u in used), max(u32f(u['Z']) for u in used),
+                      min(u32f(u['TH']) for u in used), max(u32f(u['TH']) for u in used)))
             sets.append((z, t, s, w['codes']))
         res[how] = (after, rec, sets)
         rig.watch.check(what='c19 %s' % how)

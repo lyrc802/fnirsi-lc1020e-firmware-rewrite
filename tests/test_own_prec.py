@@ -206,7 +206,8 @@ pubs = [p for p in rig.probe.normal(t_sw)]
 # halving at 1024 makes a later drop, so the search goes forward)
 k = next((i for i in range(len(pubs) - 1) if pubs[i]['tick'] > tick_sw and pubs[i + 1]['n'] > pubs[i]['n']), 0)
 base = pubs[k]
-check(pubs and any(p['n'] < 150 for p in pubs[:3]), 'PREC hold-off: no restart after the change %r' % [p['n'] for p in pubs[:4]])
+# (v1.02.20: continuous capture, about twice the acquisitions per second; a running average would be above 1000)
+check(pubs and any(p['n'] < 400 for p in pubs[:3]), 'PREC hold-off: no restart after the change %r' % [p['n'] for p in pubs[:4]])
 check(tick_sw + 250 <= base['tfirst'] <= tick_sw + 1000,
       'PREC hold-off: the average starts at tick %d, the change at %d (want +250..+1000)' % (base['tfirst'], tick_sw))
 print('PREC hold-off: change at tick %d, average from tick %d (+%d ms), N %r'

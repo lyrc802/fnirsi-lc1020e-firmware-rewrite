@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, a precision mode, and a new look.
 
-**Current version: 1.02.22.** Every change is in the commit history.
+**Current version: 1.02.23.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -593,10 +593,8 @@ shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own co
   compare this repository with zombu4's on GitHub.
 - USB: speed 1 is PREC (speed 0 also means PREC; 2 is FAST), and the Sorting warn type has a third value, 2 = BOTH ([PROTOCOL.md](PROTOCOL.md)).
   I haven't tested the FNIRSI Companion app with this version.
-- A few emulator tests are out of date because the screens changed: `tests/test_own_func.py` f21, f27, f29
-  and f31, `tests/test_own_dset.py` d06, `tests/test_own_cal.py` c19, and some health-check limit checks in
-  `tests/test_own_view.py`. New tests: `test_own_view.py`, `test_own_freq.py`, `test_own_prec.py`,
-  `test_own_circuit.py`, `test_own_rlbl.py`, `test_own_warn.py`.
+- New tests: `test_own_view.py`, `test_own_freq.py`, `test_own_prec.py`, `test_own_level.py`, `test_own_rlbl.py`,
+  `test_own_warn.py`.
 - The tools that drew the pictures and fonts are in `tools/redraw/`, with the fonts (Chakra
   Petch and Share Tech Mono, SIL Open Font License). `tools/redraw/vendor_fonts.json` isn't included:
   `vfonts.py --save` makes it from your own vendor build.

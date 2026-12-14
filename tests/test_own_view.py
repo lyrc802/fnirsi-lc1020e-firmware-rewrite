@@ -76,6 +76,12 @@ def rdw(a):
     return struct.unpack('<I', bytes(uc.mem_read(a, 4)))[0]
 
 
+V_SBEEP, SB_MAINS50 = 0x20001180, 0x20
+# The checks below were written for 120 Hz; since v1.02.18 the default (60 Hz mains) is 100 Hz, so they run
+# with the 50 Hz mains setting; the default is checked at the end ("mains 60 Hz").
+wr(V_SBEEP, rdw(V_SBEEP) | SB_MAINS50)
+
+
 def cstr(a, n=16):
     return bytes(uc.mem_read(a, n)).split(b'\0')[0].decode('latin-1')
 
@@ -180,7 +186,7 @@ def zmodel(c, v):
     return z * (v / 100) ** 0.5 if v > 100 else z
 
 
-VW_HGR = 0x1EC
+VW_HGR = 0x100                                  # (0x1EC is the checker's block since v1.02.x)
 KSTD = [234, 200, 165, 140, 113, 101, 94, 87, 80, 73, 66, 66, 66, 66]    # Standard: ESR = k / C
 PEAK = {10: [20, 16, 14, 11, 9.3, 7.7, 6.3], 22: [9, 7.5, 6.2, 5.1, 4.2, 3.5, 2.9],     # Peak Atlas typical
         47: [4.2, 3.5, 2.9, 2.4, 2.0, 1.6, 1.4], 100: [2.0, 1.6, 1.4, 1.1, .93, .77, .63],   # ESR, 10 16 25 35
@@ -266,7 +272,7 @@ for t, c, u, v, esr, d, cm, want in [
         (3, 100, 2, 50, 0, 0.0004, 0.092, (None, 8, -8, 2)),
         (4, 1, 0, 400, 0, 0.0003, float('nan'), (None, 6, -100, 3))]:
     hset(t, c, u, v)
-    wr(OWN_PICK + 0x1EC, 1)                        # Low ESR (zmodel)
+    wr(OWN_PICK + VW_HGR, 1)                        # Low ESR (zmodel)
     wr(OWN_PICK + VW_HESR, f2u(esr))
     wr(OWN_PICK + VW_HD, f2u(d))
     wr(OWN_PICK + VW_HCM, f2u(cm))
@@ -276,7 +282,7 @@ for t, c, u, v, esr, d, cm, want in [
     ver = rdw(OWN_PICK + VW_HVER)
     ok = (want[0] is None or t != 0 or abs(pe - want[0]) <= 3) and abs(pd - want[1]) <= 1 and pc == want[2] and ver == want[3]
     check(ok, 'judge type %d C %g D %g ESR %g: ESR %d%% D %d%% C %d%% class %d, want %r' % (t, cm, d, esr, pe, pd, pc, ver, want))
-wr(OWN_PICK + 0x1EC, 0)
+wr(OWN_PICK + VW_HGR, 0)
 # Standard: 100 uF 25 V, k 140 -> limit 1.40 ohm: 1.0 GOOD, 2.5 CHECK, 3.0 BAD (Low ESR would say BAD at 1.0)
 for esr, pe, ver in [(1.0, 71, 1), (2.5, 179, 2), (3.0, 214, 3)]:
     hset(0, 100, 0, 25)
@@ -336,5 +342,20 @@ for f, want in ((60, 100), (100, 100), (120, 120), (1000, 1000), (10000, 10000),
     call('stage_freq_fix')
     check(rdw(STAGE_FREQ) == want, 'stage_freq_fix(%d) -> %d, expected %d' % (f, rdw(STAGE_FREQ), want))
 
+# mains 60 Hz (the default): 100 Hz instead of 120 Hz; D at 100 Hz is judged against limit / 1.2
+wr(V_SBEEP, rdw(V_SBEEP) & ~SB_MAINS50)
+for c, f in [(10000.0, 100), (1e6, 100), (100.0, 1000)]:
+    got = call('vw_band', s0=c)[0]
+    check(got == f, 'mains 60 Hz band %g nF: %d, want %d' % (c, got, f))
+for t, c, u, v, want in [(0, 82, 0, 200, 0.150), (0, 100, 0, 16, 0.160), (1, 33, 0, 10, 0.10), (2, 10, 0, 6.3, 0.10),
+                         (3, 100, 2, 50, 0.005)]:
+    hset(t, c, u, v)
+    got = u2f(call('vw_dlimit')[1])
+    w = want / 1.2 if t in (0, 1, 2) else want        # ELCO / TANTAL / X7R: D at 100 Hz; the others keep theirs
+    check(abs(got - w) < 1e-5, 'mains 60 Hz D limit type %d: %.4f, want %.4f' % (t, got, w))
+hset(4, 22, 0, 16)
+got = call('vw_hfreq0')[0]
+check(got == 100, 'mains 60 Hz first frequency type 4: %d, want 100' % got)
+wr(V_SBEEP, rdw(V_SBEEP) | SB_MAINS50)
 print('%d checks, %d failed' % (checks, fails))
 sys.exit(1 if fails else 0)

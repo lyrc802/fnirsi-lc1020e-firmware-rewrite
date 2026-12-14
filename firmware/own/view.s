@@ -1644,167 +1644,21 @@ vw_lcwait:
 	cmp	r0, #0
 	bx	lr
 
-@ vw_lchk - the level check (owner 2026-12-10: in circuit, 0.6 V turns on junctions in parallel;
-@   R reads low, a ceramic reads pF) at a publish of the same part (VW_LCK 1..3), once settled
-@   (catch VW_LFN). Step 1, the item's level and offset (R / Z: 0.6 V, none): |Z| (vw_rlz), then
-@   0.1 V, no offset; step 2 from 100 kohm at both levels -> step 1's settings (0.1 V too weak),
-@   else within vw_k002 (Func R) / vw_k01 (C, L, Z: ceramics and ferrites change with the drive
-@   level) of step 1 -> step 1's settings, else 0.2 V, no offset; step 3 within of 0.1 V's -> 0.2 V,
-@   else 0.1 V; done (VW_LCK 4). Each change: VW_LCT, vw_busy's catch cleared, restart, redraw.
-@   ELCO / TANTAL: 0.2 V + 0.5 V offset, then 0.1 V / 0.2 V with none (a tantalum never sees
-@   0.6 V without its offset). Changes r0..r3, r12, s0..s4.
+@ vw_lchk - what is left of the level check (owner 2026-12-10; its steps were removed with the Circuit IN / OUT
+@   setting, v1.02.15, and deleted in v1.02.23): a part's publish (VW_LCK 1..3) ends it at once (VW_LCK 4, done),
+@   which is what vw_lcfind's start and vw_autofreq (CERAMIC / FILM auto frequency waits for 4) look at.
+@   Changes r0, r1.
 	.thumb_func
 	.type	vw_lchk, %function
 vw_lchk:
-	push	{r4, r5, r6, lr}
-	ldr	r4, =OWN_PICK
-	ldr	r0, [r4, #VW_LCK]
+	ldr	r1, =OWN_PICK
+	ldr	r0, [r1, #VW_LCK]
 	subs	r0, r0, #1
 	cmp	r0, #2
-	bhi	.Llc_out		@ none or done
-	movs	r0, #4			@ no level check any more (v1.02.15: Circuit IN / OUT only): done
-	str	r0, [r4, #VW_LCK]
-	b	.Llc_out
-.Llc_auto:
-	add	r0, r4, #VW_LFN
-	bl	vw_stable
-	cmp	r0, #0
-	beq	.Llc_out
-	ldr	r5, =LV6		@ r5, r6 = step 1's level and offset
-	movs	r6, #0
-	bl	vw_item
-	cbz	r0, .Llc_z
-	ldr	r5, [r0, #IT_LEVEL]
-	ldr	r6, [r0, #IT_BIAS]
-.Llc_z:
-	bl	vw_rlz			@ s0 = |Z| at this level
-	ldr	r2, [r4, #VW_LCK]
-	movs	r1, #4
-	cmp	r2, #1
-	bne	.Llc_cmp
-	ldr	r0, =V_FREQ		@ step 1: |Z| of less than 50 pF -> done (lifted pointy probes
-	ldr	r0, [r0]		@   read 1..26 pF at 1 kHz, 5..200 Mohm, with the hand near:
-	vmov	s2, r0			@   meter 2026-12-10; a junction can only lower |Z|)
-	vcvt.f32.u32	s2, s2
-	ldr	r0, =vw_kzair
-	vldr	s3, [r0]
-	vdiv.f32	s3, s3, s2
-	vcmpe.f32	s0, s3
-	vmrs	APSR_nzcv, fpscr
-	bge	.Llc_one
-	vstr	s0, [r4, #VW_RLZ]	@ step 1's |Z|, now 0.1 V
-	ldr	r3, =V_RES_C		@ C and D at this level too (Func C compares them)
-	ldr	r12, [r3]
-	str	r12, [r4, #VW_HCM]
-	ldr	r3, =V_D
-	ldr	r12, [r3]
-	str	r12, [r4, #VW_HD]
-	movs	r1, #2
-	b	.Llc_01
-.Llc_cmp:
-	vldr	s1, [r4, #VW_RLZ]	@ at the level before
-	cmp	r2, #2
-	bne	.Llc_tol
-	ldr	r0, =vw_krhigh		@ step 2: both from 100 kohm -> step 1's settings (0.1 V
-	vldr	s4, [r0]		@   reads noise there: 198 kohm read 400..650 k; a 0.6 V
-	vcmpe.f32	s0, s4		@   junction reading can look high too: a ceramic's pF)
-	vmrs	APSR_nzcv, fpscr
-	blt	.Llc_tol
-	vcmpe.f32	s1, s4
-	vmrs	APSR_nzcv, fpscr
-	bge	.Llc_one
-.Llc_tol:
-	sub	r0, r2, #2		@ 0 step 2, 1 step 3 (no flags: cbnz below)
-	ldr	r3, =V_FUNC
-	ldr	r3, [r3]
-	cmp	r3, #2
-	bne	.Llc_ztol
-	ldr	r3, =V_RES_C		@ Func C (owner 2026-12-10): C within vw_k01 and D within
-	vldr	s4, [r3]		@   0.25 x D + vw_k002 (a junction adds loss before C moves)
-	vldr	s5, [r4, #VW_HCM]
-	vsub.f32	s2, s4, s5
-	vabs.f32	s2, s2
-	vabs.f32	s3, s5
-	ldr	r3, =vw_k01
-	vldr	s6, [r3]
-	vmul.f32	s3, s3, s6
-	vcmpe.f32	s2, s3
-	vmrs	APSR_nzcv, fpscr
-	bgt	.Llc_res		@ C differs (hi)
-	ldr	r3, =V_D
-	vldr	s4, [r3]
-	vabs.f32	s4, s4
-	vldr	s5, [r4, #VW_HD]
-	vabs.f32	s5, s5
-	vsub.f32	s2, s4, s5
-	vabs.f32	s2, s2
-	vmov.f32	s6, #0.25
-	vmul.f32	s3, s5, s6
-	ldr	r3, =vw_k002
-	vldr	s6, [r3]
-	vadd.f32	s3, s3, s6
-	b	.Llc_cmpf
-.Llc_ztol:
-	vsub.f32	s2, s0, s1
-	vabs.f32	s2, s2
-	ldr	r12, =V_FUNC
-	ldr	r12, [r12]
-	ldr	r3, =vw_k002
-	cmp	r12, #1
-	it	ne
-	ldrne	r3, =vw_k01
-	vldr	s3, [r3]
-	vmul.f32	s3, s3, s1
-.Llc_cmpf:
-	vcmpe.f32	s2, s3
-	vmrs	APSR_nzcv, fpscr	@ ls: agree
-.Llc_res:
-	cbnz	r0, .Llc_st3
-	bls	.Llc_one		@ step 2, 0.1 V agrees: step 1's settings
-	vstr	s0, [r4, #VW_RLZ]	@ it does not: 0.2 V, compared with 0.1 V's
-	ldr	r3, =V_RES_C		@ C and D at this level too (Func C compares them)
-	ldr	r12, [r3]
-	str	r12, [r4, #VW_HCM]
-	ldr	r3, =V_D
-	ldr	r12, [r3]
-	str	r12, [r4, #VW_HD]
-	movs	r1, #3
-.Llc_02:
-	ldr	r0, =LV2
-	b	.Llc_none
-.Llc_st3:
-	bls	.Llc_02			@ step 3: agrees with 0.1 V -> 0.2 V, else 0.1 V
-.Llc_01:
-	ldr	r0, =LV1
-.Llc_none:
-	movs	r6, #0			@ no offset
-	b	.Llc_set
-.Llc_one:
-	mov	r0, r5
-.Llc_set:				@ r0 = level, r6 = offset, r1 = the next step: set, restarted if changed
-	str	r1, [r4, #VW_LCK]
-	ldr	r2, =V_LEVEL
-	ldr	r3, =V_BIAS
-	ldr	r12, [r2]
-	cmp	r0, r12
-	bne	.Llc_chg
-	ldr	r12, [r3]
-	cmp	r6, r12
-	beq	.Llc_out
-.Llc_chg:
-	str	r0, [r2]
-	str	r6, [r3]
-	ldr	r0, =V_TICK
-	ldr	r0, [r0]
-	str	r0, [r4, #VW_LCT]
-	movs	r0, #0			@ MEASURING settles anew at this level
-	str	r0, [r4, #VW_BN]
-	str	r0, [r4, #VW_BT]
-	bl	fn_08009f10		@ the measurement restart
-	bl	fn_0800da6c		@ the cursor labels and values redrawn
-	b	.Llc_out
-.Llc_out:
-	pop	{r4, r5, r6, pc}
+	itt	ls
+	movls	r0, #4
+	strls	r0, [r1, #VW_LCK]	@ none (0) or done (4) stays
+	bx	lr
 
 @ vw_lcfind - the level check in C (the [C] Q PHASE X and D lists, every part type; not ESR /
 @   HEALTH) and L (a band item, once AUTO found it), not in MANUAL: a part's first publish starts
@@ -5486,7 +5340,6 @@ vw_lbands:	.float	100.0, 10000.0, 1.0e6	@ uH: upper ends of the bands vl_l 1..3
 vw_kropen:	.float	-45.0		@ vw_is_open, Func R: -|theta| below this is no resistor
 vw_kcopen:	.float	-100.0		@ (right after vw_kropen) Func C: no passive part
 vw_fup:		.word	1000, 10000, 100000	@ vw_autofreq: the parallel-R steps up
-vw_kzair:	.float	3.183e9		@ 1 / (2 pi 50 pF): vw_lchk, no check above this |Z| x f
 vw_krhigh:	.float	100000.0	@ vw_rfind: from this R, 100 Hz
 vw_mpic:	.word	0x0100B408, 112, vw_mpic_px	@ cf 8, 45 x 8 \ the tags (tools/redraw/
 vw_apic:	.word	0x01007408, 80, vw_apic_px	@ cf 8, 29 x 8 /  gen_manual.py)

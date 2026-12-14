@@ -280,6 +280,14 @@ def cover(rig, g):
 
 # ---------------------------------------------------------------- f21 signs (formatter part)
 
+def same_number(shown, ref, rel=2e-3):
+    """True when the display text `shown` and the formatter text `ref` are the same number (or the same OL)."""
+    try:
+        return abs(float(shown) - float(ref)) <= rel * abs(float(ref)) + 1e-12
+    except ValueError:
+        return shown == ref
+
+
 @case
 def f21_signs():
     """m21 (S2.2; revision 14 rule 1, which corrects revision 13's "every negative
@@ -363,7 +371,8 @@ def f21_signs():
     d = hr.ask_ok('MEASURE', size=M.T.MEASURE_SIZE)
     check(d[40] == 0, 'MEASURE series / parallel %d (input: |Z| about 100 ohm is series, S2.6)' % d[40])
     text = d[16:24].split(b'\x00')[0]
-    check(d[8] == 1 and rows0 and text == rows0[-1], 'MEASURE main row %d text %r, display %r' % (d[8], text, rows0[-1:]))
+    # the display keeps 4 digits (0.000), the USB text 19,999 counts (0.0000): the display is a prefix of it (v1.02.x)
+    check(d[8] == 1 and rows0 and text.startswith(rows0[-1]), 'MEASURE main row %d text %r, display %r' % (d[8], text, rows0[-1:]))
     value = struct.unpack_from('<f', d, 9)[0]
     check(text == b'0.0000' and value < 0 and list(d[13:16]) == [1, 4, 0],
           'negative R: text %r, value %r, unit / decimals / validity %r (expected 0.0000, the signed value, '
@@ -613,8 +622,8 @@ def f27_compare():
     rig = own_rig(TDut(zt, counts_per_volt=4095 / 3.3), usb=True)
     texts = entry_hook(rig, 'fn_080228d0')
     # the LED and beeper calls of cmp.s only (the vendor's key beep fn_08008120 also reaches
-    # fn_0800c6ec): kept when the return address lies in cmp_led, cmp_alarm or own_cmp_step
-    rngs = [M.func_ranges(rig.s)[n] for n in ('cmp_led', 'cmp_alarm', 'own_cmp_step')]
+    # fn_0800c6ec): kept when the return address lies in cmp_led, cmp_alarm, own_beep_ms or own_cmp_step
+    rngs = [M.func_ranges(rig.s)[n] for n in ('cmp_led', 'cmp_alarm', 'own_cmp_step', 'own_beep_ms')]   # (own_beep falls into own_beep_ms)
     regs = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_LR)
     leds_all = entry_hook(rig, 'fn_08008350', regs=regs)
     beeps_all = entry_hook(rig, 'fn_0800c6ec', regs=regs)
@@ -840,9 +849,12 @@ def f29_sixty_hertz():
             fcall(rig, 'fn_0800d940', step & 0xFFFFFFFF)
             check(rig.rd(V_FREQ) == w and len(f10) == n0 + 1, 'key step %d from %d: %d (fn_08009f10 %d)'
                   % (step, f, rig.rd(V_FREQ), len(f10) - n0))
-    rig.wr(V_FREQ, 50)
-    fcall(rig, 'fn_0800d940', 1)
-    check(rig.rd(V_FREQ) == 50, 'unknown word changed to %d' % rig.rd(V_FREQ))
+    # a frequency outside the list (a custom one, meas.s own_freq_step) steps to the next one above / below, around;
+    # step 0 leaves it
+    for f0, step, w in ((50, 0, 50), (50, 1, 60), (50, -1, 100000), (150000, 1, 60)):
+        rig.wr(V_FREQ, f0)
+        fcall(rig, 'fn_0800d940', step & 0xFFFFFFFF)
+        check(rig.rd(V_FREQ) == w, 'frequency %d, step %d: %d, want %d' % (f0, step, rig.rd(V_FREQ), w))
     rig.watch.check(what='f29')
     vr = VRig(DutSource('R', 1000.0))
     vr.wr(V_FREQ, 60)
@@ -1067,7 +1079,9 @@ def f31_low_frequency_ol_and_call_sites():
                     check(t == '0L  ' and rowmark == 0, 'f31 %d Hz |Z| %g: row %d selector %d %r, MF_ROW %d (expected '
                           'OL, unmarked)' % (f, z, row, sel, t, rowmark))
                 else:
-                    check(t == ref[(row, sel)], 'f31 %d Hz |Z| %g: row %d selector %d %r, expected %r' % (
+                    # (the display keeps 4 digits and drops decimals of a large Q, the formatter has 19,999 counts:
+                    # '1.000' for '1.0000', '100 ' for '100.00': the same number within the display's rounding)
+                    check(same_number(t, ref[(row, sel)]), 'f31 %d Hz |Z| %g: row %d selector %d %r, expected %r' % (
                         f, z, row, sel, t, ref[(row, sel)]))
         for m, s in pairs:
             d, bm, bs = record(m, s)
@@ -1076,7 +1090,7 @@ def f31_low_frequency_ol_and_call_sites():
                       'f31 %d Hz |Z| %g: record main %d %r secondary %d %r markers %d (expected OL, unit 0, '
                       'validity 1)' % (f, z, m, bm, s, bs, d[64]))
             else:
-                check(bm[0] == shown[(0, m)] and bs[0] == shown[(1, s)] and bm[2] == int(bm[0] == '0L  ')
+                check(same_number(shown[(0, m)], bm[0]) and same_number(shown[(1, s)], bs[0]) and bm[2] == int(bm[0] == '0L  ')
                       and bs[2] == int(bs[0] == '0L  '), 'f31 %d Hz |Z| %g: record main %d %r secondary %d %r, '
                       'display %r / %r' % (f, z, m, bm, s, bs, shown[(0, m)], shown[(1, s)]))
     # (b) rule 1 at the call sites
@@ -1097,10 +1111,10 @@ def f31_low_frequency_ol_and_call_sites():
                 rig.wr(V_MAIN_ROW, bytes([1]))                # main R: the revision 15 rule off
             t, _ = draw(row, sel)
             shown[(row, sel)] = t
-            check(t == w_, 'f31 0x200011EC = %d: row %d selector %d %r, expected %r' % (sp, row, sel, t, w_))
+            check(same_number(t, w_), 'f31 0x200011EC = %d: row %d selector %d %r, expected %r' % (sp, row, sel, t, w_))
         for m, s in ((1, 0), (2, 1), (3, 1), (1, 2), (1, 3)):
             d, bm, bs = record(m, s)
-            check(bm[0] == shown[(0, m)] and bm[2] == int(bm[0] == ol_t) and bs[0] == shown[(1, s)]
+            check(same_number(shown[(0, m)], bm[0]) and bm[2] == int(bm[0] == ol_t) and same_number(shown[(1, s)], bs[0])
                   and bs[2] == int(bs[0] == ol_t), 'f31 0x200011EC = %d: record main %d %r secondary %d %r, display '
                   '%r / %r' % (sp, m, bm, s, bs, shown[(0, m)], shown[(1, s)]))
             check(struct.unpack_from('<f', d, 9)[0] == u32f(f2u(neg[mains[m][1]])) and d[40] == sp,
@@ -1108,7 +1122,7 @@ def f31_low_frequency_ol_and_call_sites():
         wf(rig, V_Z, -5.0)                                    # row 4: the |Z| word itself, below 0
         t, _ = draw(0, 4)
         d, bm, _ = record(4, 1)
-        check(t == zero_r and bm[0] == zero_r and bm[2] == 0, 'f31 0x200011EC = %d: |Z| -5 shown %r, record %r '
+        check(same_number(t, zero_r) and bm[0] == zero_r and bm[2] == 0, 'f31 0x200011EC = %d: |Z| -5 shown %r, record %r '
               '(expected 0.0000: own_fmt_z, not R)' % (sp, t, bm))
     # (c) revision 15: D and Q beside a C or L shown as 0
     wf(rig, V_Z, 1000.0)
@@ -1125,17 +1139,17 @@ def f31_low_frequency_ol_and_call_sites():
         for m, w, v, wmain in cases:
             wf(rig, w, v)
             tm, _ = draw(0, m)
-            check(wmain is None and tm not in ('0.0', ol_t) or tm == wmain,
+            check(wmain is None and tm not in ('0.0', ol_t) or wmain is not None and same_number(tm, wmain),
                   'f31 c 0x200011EC = %d: main %d value %g shown %r, expected %r (input check)' % (sp, m, v, tm, wmain))
             zero = m in (2, 3) and tm == '0.0'
             wd, wq = ('0L  ', '0.0000') if zero else ('0.5000', '1.5000')
             td, _ = draw(1, 2)
             tq, _ = draw(1, 3)
-            check(td == wd and tq == wq, 'f31 c 0x200011EC = %d: main %d %r: D %r Q %r, expected %r %r' % (
+            check(same_number(td, wd) and same_number(tq, wq), 'f31 c 0x200011EC = %d: main %d %r: D %r Q %r, expected %r %r' % (
                 sp, m, tm, td, tq, wd, wq))
             for s, ws in ((2, wd), (3, wq)):
                 d, bm, bs = record(m, s)
-                check(bm[0] == tm and bs[0] == ws and bs[2] == int(ws == ol_t),
+                check(same_number(tm, bm[0]) and same_number(ws, bs[0]) and bs[2] == int(ws == ol_t),
                       'f31 c 0x200011EC = %d: record main %d %r secondary %d %r, expected %r / %r' % (
                           sp, m, bm, s, bs, tm, ws))
             n_c += 1
