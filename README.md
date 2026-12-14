@@ -588,7 +588,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Installing and building
 
-Install and build as in [zombu4's instructions](#zombu4s-instructions-not-mine) at the bottom of this page; `make -C firmware own` builds this version. There's no
+Install as in [zombu4's instructions](#installing-zombu4s-instructions) at the bottom of this page; `make -C firmware own` builds this version. There's no
 ready-made firmware file to download: a build contains data from FNIRSI's own firmware, which can't be
 shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own copy of the vendor's update file.
 
@@ -616,41 +616,25 @@ shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own co
 
 ---
 
-# zombu4's instructions (not mine)
+# Installing: zombu4's instructions
 
 > [!IMPORTANT]
-> **Everything below this line was written by [zombu4](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite#readme),
-> not by me.** It is their installation, build and test instructions for their firmware, kept here because the
-> same steps install and build my version. I only changed a few lines where my version differs, such as the
-> build command. For anything unclear, or a problem with these steps, read
-> [their README](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite#readme) and
-> [GUIDE.md](GUIDE.md), and please don't report problems with my version to them. Thank you, zombu4.
-
----
-
-## Companion app
-
-[**FNIRSI Companion**](https://github.com/zombu4/fnirsi-companion) is a desktop program for Windows,
-macOS and Linux that works with this firmware: live readings, compare mode, the meter's settings,
-calibration, backups and updates.
-
-## Installing
+> **The installation steps are zombu4's, not mine.** I don't repeat them here: they are in
+> [GUIDE.md](GUIDE.md) (zombu4's guide, kept unchanged in this repository) and in
+> [zombu4's README](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite#readme), which also has the
+> [FNIRSI Companion](https://github.com/zombu4/fnirsi-companion) desktop app for readings, settings, calibration
+> and updates. The same steps install my version. Please don't report problems with them to zombu4 if the
+> problem is in my version. Thank you, zombu4.
 
 > [!WARNING]
 > The vendor firmware locks the flash. Unlocking it **erases the whole chip**, including the meter's
-> calibration. Back it up first, exactly as the guide describes, and read the guide's warnings before
-> you start.
+> calibration. Back it up first, exactly as the guide describes, and read the guide's warnings before you start.
 
-The first installation needs an SWD probe. [GUIDE.md](GUIDE.md) walks through it, with the output to
-expect at every step:
-
-1. Wire the probe and back up the flash (sections 3 to 6).
-2. Remove the read protection and write the backup back (sections 7 to 9).
-3. Install the two-part bootloader and this firmware (sections 10 and 11).
-
-After that, updates need no probe and no key press:
+The first installation needs an SWD probe. After that, updates need no probe and no key press:
 
     python3 -I tools/lc1020e.py update APP_OWN.uf2 --yes
+
+# This repository
 
 ## Building
 
