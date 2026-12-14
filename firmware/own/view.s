@@ -349,12 +349,11 @@ own_vw_key:
 	beq	.Lk_long		@ long RANGE: AUTO (on HEALTH the health window again)
 	b	.Lk_m2
 .Lk_m3:
-	cmp	r6, #KEY_0800		@ long LEVEL (v1.02.15): Circuit IN <-> OUT
+	cmp	r6, #KEY_0800		@ long LEVEL: nothing (v1.02.17; it toggled IN / OUT in 1.02.15 / 16)
 	bne	.Lk_m2
 	cmp	r5, #KEY_CODE_HELD
 	bne	.Lk_m2
-	bl	vw_ctoggle
-	mov	r0, #KEY_0800		@ the held key repeats: once, its release eaten
+	mov	r0, #KEY_0800		@ the held key repeats and its release: eaten
 	str	r0, [r4, #VW_FKEY]
 	b	.Lk_eat
 .Lk_m2:
@@ -537,13 +536,18 @@ vw_win_key:
 	movne	r1, #5			@ the last field: 5 the voltage / case, else 4 the unit,
 	moveq	r1, #4
 	ldr	r2, [r4, #VW_CH]
-	cmp	r2, #HT_ELCO
-	it	eq
-	moveq	r1, #6			@ ELCO: 6 the grade
+	cmp	r2, #HT_TANT
+	it	ls
+	movls	r1, #7			@ ELCO / TANTAL: 7 the Bias (v1.02.17; ELCO 6 the grade)
 	ldr	r0, [r4, #VW_HCUR]
 	cmp	r0, r1
 	it	lo
 	addlo	r0, r0, #1
+	cmp	r0, #6
+	bne	.Lw_cur
+	cmp	r2, #HT_ELCO
+	it	ne
+	movne	r0, #7			@ TANTAL: no grade, 5 -> 7
 	b	.Lw_cur
 .Lw_left:
 	cmp	r6, #KEY_0010
@@ -551,6 +555,12 @@ vw_win_key:
 	cmp	r0, #0
 	it	hi
 	subhi	r0, r0, #1
+	cmp	r0, #6
+	bne	.Lw_cur
+	ldr	r2, [r4, #VW_CH]
+	cmp	r2, #HT_ELCO
+	it	ne
+	movne	r0, #5			@ TANTAL: 7 -> 5
 .Lw_cur:
 	str	r0, [r4, #VW_HCUR]
 	b	.Lw_draw
@@ -577,6 +587,14 @@ vw_win_key:
 	str	r0, [r4, #VW_HU]
 	b	.Lw_draw
 .Lw_volt:
+	cmp	r0, #7
+	bne	.Lw_v6
+	ldr	r2, =OWN_MAN		@ the Bias: OFF <-> ON
+	ldr	r0, [r2, #MN_HB]
+	eor	r0, r0, #1
+	str	r0, [r2, #MN_HB]
+	b	.Lw_draw
+.Lw_v6:
 	cmp	r0, #6
 	bne	.Lw_v5
 	ldr	r0, [r4, #VW_HGR]	@ the grade: Standard / Low ESR
@@ -728,10 +746,10 @@ own_vw_step:
 	movs	r1, #0
 	str	r1, [r4, #VW_CMPGO]
 	bl	vw_manual		@ a setting changed by hand since our last pass: MANUAL
-	bl	vw_ctag			@ IN / OUT beside it (v1.02.14)
 	bl	vw_enter		@ a list not entered yet (start-up: VW_OLDL 0, or a mode changed
 					@ another way): its first item, C: ELCO (owner, 2026-12-01)
-	bl	vw_circ			@ the Circuit setting changed: the item's settings again
+	bl	vw_bauto		@ the offset: off when the part comes off; the health check's (v1.02.17)
+	bl	vw_bred			@ the OFFSET value white on red while an offset is on
 	bl	vw_finder		@ Func AUTO: R / C / L by the part (owner 2026-12-02)
 	bl	vw_slow			@ FAST (v1.02.13): no level check, auto frequency, L band hunt
 	cbz	r0, .Ls_fast1
@@ -777,9 +795,11 @@ vw_slow:
 	.equ	MN_PIC,		0x20		@ the tag's picture object
 	.equ	MN_TAG,		0x24		@ the picture in it (vw_apic / vw_mpic)
 	.equ	VW_MPIC,	OWN_MAN + MN_PIC - OWN_PICK	@ (as a vw_obj offset)
-	.equ	MN_CPIC,	0x28		@ the Circuit tag's picture object (vw_ctag, v1.02.14)
-	.equ	MN_CSH,		0x2C		@ what it shows: mode | MANUAL << 2 | 8 (0: nothing yet)
-	.equ	MN_CIRC,	0x30		@ the Circuit bits of the settings in force (vw_cput)
+	.equ	MN_CPIC,	0x28		@ the OFFSET value label made red (vw_bred, v1.02.17; 0x2C free)
+	.equ	MN_BPART,	0x30		@ 1: a part seen with the offset on (vw_bauto)
+	.equ	MN_BSEQ,	0x34		@ the publish vw_bauto saw last (MF_PSEQ)
+	.equ	MN_HB,		0x38		@ health window: Bias 0 OFF, 1 ON (ELCO / TANTAL; until power-off)
+	.equ	MN_WL3,		0x3C		@ health window: its Bias line (label)
 	.equ	VW_CPIC,	OWN_MAN + MN_CPIC - OWN_PICK
 	.thumb_func
 	.type	vw_msnap, %function
@@ -866,7 +886,7 @@ vw_manual:
 .Lmn_ret:
 	pop	{r4, pc}
 
-@ vw_mkpic - r0 = vw_obj offset of a tag's picture object (VW_MPIC, VW_CPIC): r0 = the object; made
+@ vw_mkpic - r0 = vw_obj offset of a tag's picture object (VW_MPIC): r0 = the object; made
 @   on the root when gone (bottom middle, x 120, y -49: over the RANGE column x 240-320, its bottom
 @   3 px above the bottom bar), the word after its own (the picture shown) then 0; 0: no root.
 @   The object centers itself again when its picture changes. Changes r0..r3, r12.
@@ -896,137 +916,168 @@ vw_mkpic:
 	mov	r0, r4
 	pop	{r4, r5, r6, pc}
 
-@ vw_ctag - the Circuit tag (v1.02.15): "IN CIRCUIT" / "OUT OF CIRCUIT" in the upper right corner, below the
-@   battery (top right of the root, x -6, y TG_Y), always one of the two. Placed again only when its picture
-@   changes (MN_CSH = 1 IN, 2 OUT; 0 on a new object). Changes r0..r3, r12.
-	.equ	TG_Y,		32
+@ vw_bred - the OFFSET value in white on red while an offset is on (v1.02.17, owner 2026-12-14: DC on the
+@   part, red clip +): the vendor's value label (V_OFFVAL, ui_41.s) gets an opaque red background (radius 3,
+@   padding 2), a clear one again at 0. MN_CPIC = the label made red (0: none; cleared with the root,
+@   own_vw_root vw_lbls). Changes r0..r3, r12.
+	.equ	V_OFFVAL,	0x20005A00	@ the OFFSET field's value label (0x200059F8[2])
 	.thumb_func
-	.type	vw_ctag, %function
-vw_ctag:
+	.type	vw_bred, %function
+vw_bred:
 	push	{r4, r5, r6, lr}
 	ldr	r6, =OWN_MAN
-	ldr	r0, [r6, #MN_TAG]
-	cmp	r0, #0			@ the AUTO / MANUAL tag not drawn
-	beq	.Lct_out
-	movw	r0, #VW_CPIC
-	bl	vw_mkpic
-	movs	r4, r0
-	beq	.Lct_out
-	bl	own_circ
-	adds	r5, r0, #1		@ r5 = 1 IN, 2 OUT
-	ldr	r1, [r6, #MN_CSH]
+	ldr	r0, =V_OFFVAL
+	ldr	r4, [r0]
+	cbz	r4, .Lbr_out
+	ldr	r0, =V_BIAS
+	ldr	r0, [r0]
+	cmp	r0, #0
+	ite	ne
+	movne	r5, r4
+	moveq	r5, #0
+	ldr	r1, [r6, #MN_CPIC]
 	cmp	r1, r5
-	beq	.Lct_vis
-	str	r5, [r6, #MN_CSH]
-	ldr	r1, =vw_inpic
-	cmp	r5, #1
-	it	ne
-	ldrne	r1, =vw_outpic
+	beq	.Lbr_out		@ as it is drawn
+	str	r5, [r6, #MN_CPIC]
 	mov	r0, r4
-	bl	fn_08021c14		@ its picture
+	cmp	r5, #0
+	ite	ne
+	movne	r1, #0xFF
+	moveq	r1, #0
+	movs	r2, #0
+	bl	fn_08026592		@ background opacity: opaque / none
+	cbz	r5, .Lbr_out
+	movs	r0, #0xD8		@ red
+	movs	r1, #0x20
+	movs	r2, #0x20
+	bl	rgb_to_565_0801d792
+	uxth	r1, r0
 	mov	r0, r4
-	movs	r1, #3			@ top right of the root
-	mvn	r2, #5			@ x -6
-	movs	r3, #TG_Y
-	bl	fn_08023170
-.Lct_vis:
+	movs	r2, #0
+	bl	fn_0802657a
 	mov	r0, r4
-	bl	vw_show			@ (the compare screen hides it)
-.Lct_out:
+	movs	r1, #3
+	movs	r2, #0
+	bl	fn_08026680		@ radius 3
+	mov	r0, r4
+	movs	r1, #2
+	movs	r2, #0
+	bl	fn_0802662a		@ padding 2
+.Lbr_out:
 	pop	{r4, r5, r6, pc}
 
-@ own_circ - r0 = the Circuit setting (V_SBEEP bits 3..4; v1.02.15): 0 IN (bits 0, 1, 3: a saved AUTO of
-@   1.02.14 and older too), 1 OUT (bits 2). Changes r0.
-	.global	own_circ
+@ vw_bauto - the offset (V_BIAS) by itself (v1.02.17; one measuring mode, owner 2026-12-14): an offset is
+@   only ever set by hand (OFFSET key) or by the health check (vw_hbias). An offset set by hand goes back
+@   to 0 when the part comes off: a publish of a part (MN_BPART), then a publish of open probes (vw_is_open),
+@   also in MANUAL (the one automatic change MANUAL allows). The health check with its Bias ON sets its own
+@   (B5 while the check runs). Each change: measurement restart, the values redrawn. Changes r0..r3, r12, s0..s2.
 	.thumb_func
-	.type	own_circ, %function
-own_circ:
-	ldr	r0, =V_SBEEP
+	.type	vw_bauto, %function
+vw_bauto:
+	push	{r4, lr}
+	ldr	r4, =OWN_MAN
+	bl	vw_hbias
+	cbz	r0, .Lba_hand
+	ldr	r2, =V_BIAS
+	ldr	r3, [r2]
+	cmp	r3, r1
+	beq	.Lba_out		@ as the check wants it
+	str	r1, [r2]
+	cbz	r1, .Lba_restart
+	ldr	r2, =V_LEVEL		@ with the offset: at most 0.2 V (as the vendor's OFFSET key, ds_bias)
+	ldr	r3, [r2]
+	ldr	r1, =LV2
+	cmp	r3, r1
+	it	gt
+	strgt	r1, [r2]
+	b	.Lba_restart
+.Lba_hand:
+	ldr	r0, =V_BIAS
 	ldr	r0, [r0]
-	ubfx	r0, r0, #3, #2
-	cmp	r0, #2
-	ite	eq
-	moveq	r0, #1
-	movne	r0, #0
-	bx	lr
-
-@ vw_ctoggle - long LEVEL (v1.02.15): Circuit IN <-> OUT (the same setting as Settings page 3), MANUAL off so
-@   that vw_circ applies the item's settings again. Changes r0..r2.
-	.thumb_func
-	.type	vw_ctoggle, %function
-vw_ctoggle:
-	push	{lr}
-	bl	own_circ
-	cmp	r0, #0
-	ite	eq
-	moveq	r0, #2			@ IN -> OUT (bits 2)
-	movne	r0, #1			@ OUT -> IN (bits 1)
-	ldr	r1, =V_SBEEP
-	ldr	r2, [r1]
-	bfi	r2, r0, #3, #2
-	str	r2, [r1]
-	ldr	r2, =OWN_MAN
-	movs	r0, #0
-	str	r0, [r2, #MN_ON]
-	pop	{pc}
-
-@ vw_circ - the Circuit setting changed since the settings in force were made (MN_CIRC: the
-@   Settings menu, long LEVEL): when not MANUAL the item's settings again as vw_goauto makes them (R / Z: as a
-@   lift; HEALTH reopens its window); MANUAL keeps the hand settings (long LEVEL clears MANUAL first). Changes r0..r3, r12.
-	.thumb_func
-	.type	vw_circ, %function
-vw_circ:
-	ldr	r1, =V_SBEEP
-	ldr	r1, [r1]
-	ubfx	r1, r1, #3, #2
-	cmp	r1, #2			@ 1 IN, 2 OUT (0: none made yet, so the start applies the item)
-	ite	eq
-	moveq	r1, #2
-	movne	r1, #1
-	ldr	r2, =OWN_MAN
-	ldr	r0, [r2, #MN_CIRC]
+	cbnz	r0, .Lba_on
+	str	r0, [r4, #MN_BPART]	@ no offset: no part seen with it
+	b	.Lba_out
+.Lba_on:
+	ldr	r0, =OWN_FUNC
+	ldr	r0, [r0, #MF_PSEQ]
+	ldr	r1, [r4, #MN_BSEQ]
 	cmp	r0, r1
-	it	eq
-	bxeq	lr
-	str	r1, [r2, #MN_CIRC]
-	ldr	r0, [r2, #MN_ON]
-	cmp	r0, #0
-	it	ne
-	bxne	lr
+	beq	.Lba_out		@ no new publish
+	str	r0, [r4, #MN_BSEQ]
+	ldr	r0, =V_HOLD
+	ldr	r0, [r0]
+	cbnz	r0, .Lba_out		@ HOLD: the reading is not the probes'
+	bl	vw_is_open
+	cbnz	r0, .Lba_open
 	movs	r0, #1
-	str	r0, [r2, #MN_ON]
-	b	vw_goauto
+	str	r0, [r4, #MN_BPART]	@ a part on the probes
+	b	.Lba_out
+.Lba_open:
+	ldr	r0, [r4, #MN_BPART]
+	cbz	r0, .Lba_out		@ open, no part yet: the offset stays
+	movs	r0, #0
+	str	r0, [r4, #MN_BPART]
+	ldr	r1, =V_BIAS
+	str	r0, [r1]		@ the part came off: no offset
+.Lba_restart:
+	bl	fn_08009f10		@ the measurement restart
+	bl	fn_0800da6c		@ the cursor labels and values redrawn
+.Lba_out:
+	pop	{r4, pc}
 
-@ vw_cval - r0 = item: r0 = its level, r1 = its offset under the Circuit setting (v1.02.15): IN 0.2 V
-@   and none, OUT the item's own, ELCO / TANTAL with 0.5 V (polarity matters).
-@   vw_cval3: r0 = level, r1 = offset, r2 = name (or 0) instead. Changes r0..r3.
+@ vw_hbias - r0 = 1 when the health check sets the offset: a C:HEALTH ELCO / TANTAL item in force with Bias ON
+@   in its window (MN_HB: "Bias OFF / ON" and a red RED box, vw_redbox); r1 = the offset it wants: B5 while the check runs (VW_HON, not done: VW_HPH 0..2,
+@   the window closed) at 1 kHz or below (C / D, leak; never with the 100 kHz ESR step), else 0 (the result shown, the window open). r0 = 0: the hand rules. Changes r0..r3, r12.
+	.thumb_func
+	.type	vw_hbias, %function
+vw_hbias:
+	push	{r4, lr}
+	ldr	r0, =OWN_MAN
+	ldr	r0, [r0, #MN_HB]
+	cbz	r0, .Lhb_no
+	bl	vw_item
+	cbz	r0, .Lhb_no
+	ldr	r0, [r0, #IT_FLAGS]
+	tst	r0, #F_HEALTH
+	beq	.Lhb_no
+	ldr	r4, =OWN_PICK
+	ldr	r0, [r4, #VW_CH]
+	cmp	r0, #HT_TANT
+	bhi	.Lhb_no			@ ELCO / TANTAL only
+	movs	r0, #VW_WIN
+	bl	vw_obj
+	cbnz	r0, .Lhb_zero		@ the input window open
+	ldr	r0, [r4, #VW_HON]
+	cbz	r0, .Lhb_zero		@ not started
+	ldr	r0, [r4, #VW_HPH]
+	cmp	r0, #3
+	beq	.Lhb_zero		@ done: its result shown
+	ldr	r0, =V_FREQ
+	ldr	r0, [r0]
+	cmp	r0, #1000
+	bhi	.Lhb_zero		@ ESR at 100 kHz: none (meter 2026-12-14: 0.5 V at 100 kHz on a
+	ldr	r1, =B5			@   big capacitor restarted the meter twice, a power dip)
+	movs	r0, #1
+	pop	{r4, pc}
+.Lhb_zero:
+	movs	r1, #0
+	movs	r0, #1
+	pop	{r4, pc}
+.Lhb_no:
+	movs	r0, #0
+	pop	{r4, pc}
+
+@ vw_cval - r0 = level, r1 = offset every item starts with (v1.02.17, one measuring mode): 0.2 V and
+@   none, for every item (0.28 V peak: below a silicon junction, inside a tantalum's reverse limit).
+@   The items' own level and offset words are no longer used. Changes r0, r1.
 	.thumb_func
 	.type	vw_cval, %function
 vw_cval:
-	ldr	r1, [r0, #IT_BIAS]
-	ldr	r2, [r0, #IT_NAME]
-	ldr	r0, [r0, #IT_LEVEL]
-vw_cval3:
-	ldr	r3, =V_SBEEP
-	ldr	r3, [r3]
-	ubfx	r3, r3, #3, #2
-	cmp	r3, #2
-	beq	.Lcv_out
-	ldr	r0, =LV2		@ IN (also a saved AUTO): 0.2 V, no offset
+	ldr	r0, =LV2
 	movs	r1, #0
 	bx	lr
-.Lcv_out:
-	ldr	r3, =vn_elco
-	cmp	r2, r3
-	itt	ne
-	ldrne	r3, =vn_tant
-	cmpne	r2, r3
-	it	eq
-	moveq	r1, #B5
-	bx	lr
 
-@ vw_cput - r0 = level, r1 = offset into the settings; the Circuit mode they were made for
-@   (MN_CIRC 1 IN / 2 OUT, vw_circ). Changes r0..r2.
+@ vw_cput - r0 = level, r1 = offset into the settings. Changes r2.
 	.thumb_func
 	.type	vw_cput, %function
 vw_cput:
@@ -1034,15 +1085,6 @@ vw_cput:
 	str	r0, [r2]
 	ldr	r2, =V_BIAS
 	str	r1, [r2]
-	ldr	r0, =V_SBEEP
-	ldr	r0, [r0]
-	ubfx	r0, r0, #3, #2
-	cmp	r0, #2			@ 1 IN, 2 OUT (as vw_circ)
-	ite	eq
-	moveq	r0, #2
-	movne	r0, #1
-	ldr	r2, =OWN_MAN
-	str	r0, [r2, #MN_CIRC]
 	bx	lr
 
 @ vw_same - r0 = item: eq when the frequency, level and offset in force are its own (vw_cval).
@@ -1416,11 +1458,7 @@ vw_rfind:
 	str	r0, [r4, #VW_LCK]	@ the level check anew
 	ldr	r1, =V_RANGE
 	str	r0, [r1]
-	ldr	r0, =LV6		@ R and Z: 0.6 V again (IN: 0.2 V)
-	ldr	r1, =V_BIAS
-	ldr	r1, [r1]
-	movs	r2, #0
-	bl	vw_cval3
+	bl	vw_cval		@ R and Z: 0.2 V, no offset again
 	bl	vw_cput
 	movw	r0, #1000
 	bl	vw_rzfreq		@ (Z: its own frequency)
@@ -4220,7 +4258,8 @@ vw_win_open:
 .Lwo_make:
 	movs	r0, #0
 	str	r0, [r4, #VW_HCUR]
-	movs	r0, #126
+	bl	vw_hbline		@ r0 = 26: ELCO / TANTAL have the Bias line (v1.02.17)
+	adds	r0, r0, #126
 	bl	vw_panel		@ the window
 	movs	r5, r0
 	beq	.Lwo_out
@@ -4243,9 +4282,24 @@ vw_win_open:
 	movs	r2, #60
 	bl	vw_wlabel
 	str	r0, [r4, #VW_WL2]
+	ldr	r1, =OWN_MAN
+	movs	r0, #0
+	str	r0, [r1, #MN_WL3]	@ (a window gone with a screen rebuild left its word)
+	bl	vw_hbline
+	cbz	r0, .Lwo_hint
+	mov	r0, r5
+	ldr	r1, =vt_empty
+	movs	r2, #86
+	bl	vw_wlabel
+	ldr	r1, =OWN_MAN
+	str	r0, [r1, #MN_WL3]
+	mov	r0, r5
+	bl	vw_redbox		@ RED on red: the clip the offset makes + (owner 2026-12-14)
+.Lwo_hint:
+	bl	vw_hbline
+	add	r2, r0, #92
 	mov	r0, r5
 	ldr	r1, =vt_whint
-	movs	r2, #92
 	bl	vw_wlabel
 	cbz	r0, .Lwo_draw
 	mov	r6, r0
@@ -4261,6 +4315,64 @@ vw_win_open:
 	bl	vw_win_draw
 .Lwo_out:
 	pop	{r4, r5, r6, pc}
+
+@ vw_redbox - r0 = window: a red box (52 x 24, radius 4) with RED in white, right of the Bias line
+@   (x 130, y 84), then "= +" (owner 2026-12-14: RED = +). Children of the window: gone with it.
+@   Changes r0..r3, r12.
+	.thumb_func
+	.type	vw_redbox, %function
+vw_redbox:
+	push	{r4, r5, r6, lr}
+	mov	r5, r0
+	ldr	r1, =vt_eqplus
+	movs	r2, #190
+	movs	r3, #86
+	bl	vw_wlabelxy		@ "= +" right of the box
+	mov	r0, r5
+	bl	fn_08023678
+	movs	r4, r0
+	beq	.Lrb_out
+	movs	r1, #52
+	movs	r2, #24
+	movs	r3, #0
+	bl	fn_080263a8
+	mov	r0, r4
+	movs	r1, #1			@ top left of the window
+	movs	r2, #130
+	movs	r3, #84
+	bl	fn_08023170
+	mov	r0, r4
+	movs	r1, #0xD8		@ red
+	movs	r2, #0x20
+	movs	r3, #0x20
+	bl	ky_flat
+	movs	r1, #4
+	movs	r2, #0
+	bl	fn_08026680		@ radius 4
+	mov	r0, r4
+	ldr	r1, =vt_red
+	movs	r2, #0
+	movs	r3, #0
+	bl	vw_wlabelxy		@ white
+	cbz	r0, .Lrb_out
+	movs	r1, #9			@ centred in the box
+	movs	r2, #0
+	movs	r3, #0
+	bl	fn_08023170
+.Lrb_out:
+	pop	{r4, r5, r6, pc}
+
+@ vw_hbline - r0 = 26 when the type VW_CH has the Bias line (ELCO, TANTAL; v1.02.17), else 0. Changes r0.
+	.thumb_func
+	.type	vw_hbline, %function
+vw_hbline:
+	ldr	r0, =OWN_PICK
+	ldr	r0, [r0, #VW_CH]
+	cmp	r0, #HT_TANT
+	ite	ls
+	movls	r0, #26
+	movhi	r0, #0
+	bx	lr
 
 @ vw_panel - r0 = height: a black window WIN_W wide with a yellow border, in the centre of the
 @   screen (a base object on the root) -> r0 (or 0). Changes r0..r3, r12.
@@ -4371,6 +4483,15 @@ vw_win_draw:
 	push	{r4, r5, r6, r7, r8, lr}
 	ldr	r4, =OWN_PICK
 	ldr	r5, [r4, #VW_HCUR]
+	ldr	r0, =OWN_MAN		@ the Bias line (ELCO / TANTAL, v1.02.17): "Bias OFF (red = +)", the
+	ldr	r1, [r0, #MN_HB]	@   value in [ ] under the cursor (field 7)
+	cmp	r5, #7
+	it	eq
+	addeq	r1, r1, #2
+	ldr	r2, =vw_hbtxt
+	ldr	r1, [r2, r1, lsl #2]
+	ldr	r0, [r0, #MN_WL3]
+	bl	vw_set_text
 	add	r6, r4, #VW_TXT1
 	mov	r0, r6
 	ldr	r1, =vt_wcap
@@ -4495,6 +4616,8 @@ vw_win_close:
 	str	r0, [r4, #VW_WL1]
 	str	r0, [r4, #VW_WL2]
 	str	r0, [r4, #VW_FED]
+	ldr	r1, =OWN_MAN
+	str	r0, [r1, #MN_WL3]
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
@@ -5249,12 +5372,12 @@ vl_c:	.word	4
 	item	vn_ceramic, 1000, LV6, 0, CA, F_AUTOF	@ start at 1 kHz (owner)
 	item	vn_film, 1000, LV6, 0, CA, F_AUTOF
 vl_esr:	.word	3
-	item	vn_elco, 100000, LV2, 0, CS, 0	@ no offset (v1.02.14: Circuit OUT adds it, vw_cval)
+	item	vn_elco, 100000, LV2, 0, CS, 0	@ (level / offset words unused since v1.02.17: vw_cval)
 	item	vn_tant, 100000, LV2, 0, CS, 0
 	item	vn_film, 100000, LV6, 0, CS, 0
 vl_health:	.word	6			@ C:HEALTH: the type (HT_*); RANGE the next + its window
-	item	vn_elco, 100000, LV2, B5, CS, F_HEALTH
-	item	vn_tant, 120, LV2, B5, CS, F_HEALTH
+	item	vn_elco, 100000, LV2, 0, CS, F_HEALTH	@ no offset: Bias ON in the window (vw_hbias)
+	item	vn_tant, 120, LV2, 0, CS, F_HEALTH
 	item	vn_x7r, 1000, LV6, 0, CA, F_HEALTH
 	item	vn_c0g, 1000, LV6, 0, CA, F_HEALTH
 	item	vn_pp, 1000, LV6, 0, CA, F_HEALTH
@@ -5335,10 +5458,7 @@ vw_mpic:	.word	0x0100B408, 112, vw_mpic_px	@ cf 8, 45 x 8 \ the tags (tools/redr
 vw_apic:	.word	0x01007408, 80, vw_apic_px	@ cf 8, 29 x 8 /  gen_manual.py)
 vw_mpic_px:	.incbin	"assets/own/pic/tag_manual.bin"
 vw_apic_px:	.incbin	"assets/own/pic/tag_auto.bin"
-vw_inpic:	.word	0x0120FC08, 160, vw_inpic_px	@ cf 8, 63 x 9 \ the Circuit tags (v1.02.15,
-vw_outpic:	.word	0x01217C08, 232, vw_outpic_px	@ cf 8, 95 x 9 / gen_manual.py)
-vw_inpic_px:	.incbin	"assets/own/pic/tag_in.bin"
-vw_outpic_px:	.incbin	"assets/own/pic/tag_out.bin"
+vw_hbtxt:	.word	vt_hb0, vt_hb1, vt_hb0c, vt_hb1c	@ the health window's Bias line (vw_win_draw)
 vw_mtab:	.word	V_FUNC, OWN_PICK + VW_LIST, OWN_PICK + VW_CH, V_RANGE, V_FREQ, V_LEVEL, V_BIAS
 vw_kstray:	.float	-80.0		@ vw_hstray: theta below this is a pure capacitance
 vw_k01:		.float	0.1		@ vw_hplan: the leak step from 0.1 uF
@@ -5492,6 +5612,12 @@ vt_uf:		.asciz	"uF"
 vt_v:		.asciz	"V"
 vt_est:		.asciz	" est."
 vt_whint:	.asciz	"OK start, long OK cancel"
+vt_hb0:		.asciz	"Bias OFF"		@ the red RED box beside it: vw_redbox
+vt_hb1:		.asciz	"Bias ON"
+vt_hb0c:	.asciz	"Bias [OFF]"
+vt_hb1c:	.asciz	"Bias [ON]"
+vt_red:		.asciz	"RED"
+vt_eqplus:	.asciz	"= +"
 vt_wcap:	.asciz	"Capacitance  "
 vt_wcase:	.asciz	"Case size  "
 vt_cs0:		.asciz	"unknown"	@ vw_cases (VW_HCASE): the EIA case by its length

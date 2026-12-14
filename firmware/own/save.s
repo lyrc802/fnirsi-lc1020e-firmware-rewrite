@@ -739,8 +739,9 @@ stage_word:
 @   to flash at load; the calibration tables are not examined):
 @   frequency 0x20001144: 100, 120, 1000, 10000, 100000; 60 (never saved by our firmware, D60-a)
 @     becomes 100, any other value 1000;
-@   level 0x20001138: the floats 0.1, 0.2, 0.6; 0.3 (saved before v1.02.14) -> 0.2; else 0.6; bias 0x2000113C: 0.0 or 0.5, else 0.0;
-@     bias 0.5 with level 0.6 (the meter's keys never make it, fn_0800d940 mode 2): level 0.2;
+@   level 0x20001138: the floats 0.1, 0.2, 0.6; 0.3 (saved before v1.02.14) -> 0.2; else 0.6; bias 0x2000113C: always 0.0
+@     (v1.02.17: an offset is set by hand for one part, never kept); V_SBEEP bits 3..4 (the Circuit setting of
+@     1.02.14..16) cleared;
 @   Func 0x20001148 0..4 and range 0x2000114C 0..4, else 0; speed 0x20001150 1 or 2, else 1
 @     (PREC; 0 was SLOW before v1.02.13); circuit 0x20001154 0..2, else 0;
 @   compare quantity 0x20001178 1..3, else 1;
@@ -789,21 +790,11 @@ load_fix:
 	ldreq	r3, [r2, #4]
 	str	r3, [r0, #V_LEVEL - V_BLOCK]	@ else the default 0.6
 .Llf_bias:
-	ldr	r1, [r0, #V_BIAS - V_BLOCK]
-	cmp	r1, #0
-	beq	.Llf_ints
-	cmp	r1, #0x3F000000		@ 0.5
-	beq	.Llf_bias5
-	movs	r1, #0
-	str	r1, [r0, #V_BIAS - V_BLOCK]
-	b	.Llf_ints
-.Llf_bias5:
-	ldr	r1, [r0, #V_LEVEL - V_BLOCK]
-	ldr	r3, [r2, #8]		@ 0.6
-	cmp	r1, r3
-	bne	.Llf_ints
-	ldr	r3, [r2, #4]		@ 0.2, as the bias key sets it
-	str	r3, [r0, #V_LEVEL - V_BLOCK]
+	movs	r1, #0			@ v1.02.17: never an offset at power-on (it is set by hand
+	str	r1, [r0, #V_BIAS - V_BLOCK]	@   for one part, owner 2026-12-14)
+	ldr	r1, [r0, #V_SBEEP - V_BLOCK]
+	bic	r1, r1, #0x18		@ bits 3..4: the Circuit setting of 1.02.14..16, unused now
+	str	r1, [r0, #V_SBEEP - V_BLOCK]
 .Llf_ints:
 	ldr	r1, [r0, #V_FUNC - V_BLOCK]
 	cmp	r1, #4

@@ -621,8 +621,8 @@
         .equ    SVR_SIZE,       0x10            @ gap below O_OCAL)
         .equ    OWN_SVR,        OWN_RAM + O_SVR
         .equ    O_MAN,          0x4C40          @ view.s: manual means manual (v1.02.6; from the unused
-        .equ    MAN_SIZE,       0x34            @ gap below O_OCAL): MN_ON, the snapshot, the AUTO / MANUAL tag,
-                                                @ the Circuit tag and the Circuit setting applied (v1.02.14)
+        .equ    MAN_SIZE,       0x40            @ gap below O_OCAL): MN_ON, the snapshot, the AUTO / MANUAL tag,
+                                                @ the OFFSET value made red, the offset's auto-off, the health window's Bias (v1.02.17)
         .equ    OWN_MAN,        OWN_RAM + O_MAN
         .equ    O_PREC,         0x4C80          @ meas.s / cal.s: Hampel rings and the PREC standard error
         .equ    PREC_SIZE,      0xB0            @ (v1.02.13; from the unused gap below O_OCAL)
