@@ -1035,7 +1035,7 @@ vw_bauto:
 
 @ vw_hbias - r0 = 1 when the health check sets the offset: a C:HEALTH ELCO / TANTAL item in force with Bias ON
 @   in its window (MN_HB: "DC offset OFF / ON"); r1 = the offset it wants: B5 while the check runs (VW_HON, not done: VW_HPH 0..2,
-@   the window closed) at 1 kHz or below (C / D, leak; never with the 100 kHz ESR step), else 0 (the result shown, the window open). r0 = 0: the hand rules. Changes r0..r3, r12.
+@   the window closed) at every step (C / D, leak, the 100 kHz ESR step), else 0 (the result shown, the window open). r0 = 0: the hand rules. Changes r0..r3, r12.
 	.thumb_func
 	.type	vw_hbias, %function
 vw_hbias:
@@ -1060,11 +1060,8 @@ vw_hbias:
 	ldr	r0, [r4, #VW_HPH]
 	cmp	r0, #3
 	beq	.Lhb_zero		@ done: its result shown
-	ldr	r0, =V_FREQ
-	ldr	r0, [r0]
-	cmp	r0, #1000
-	bhi	.Lhb_zero		@ ESR at 100 kHz: none (meter 2026-12-14: 0.5 V at 100 kHz on a
-	ldr	r1, =B5			@   big capacitor restarted the meter twice, a power dip)
+	ldr	r1, =B5			@ at every step, the 100 kHz ESR step too (owner 2026-12-14; 1.02.18..1.02.21
+					@   limited it to 1 kHz after two restarts with a big capacitor, cause not proven)
 	movs	r0, #1
 	pop	{r4, pc}
 .Lhb_zero:
