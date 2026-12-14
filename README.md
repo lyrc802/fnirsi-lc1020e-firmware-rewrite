@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, a precision mode, and a new look.
 
-**Current version: 1.02.14.** Every change is in the commit history.
+**Current version: 1.02.15.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -34,7 +34,7 @@ Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNI
 - **[Capacitor health check](#capacitor-health-check):** GOOD, CHECK or BAD for a capacitor, with the reasons.
 - **[Checker](#checker):** sort parts against a value and tolerance you set on the screen.
 - **[FAST and PREC](#fast-and-prec):** two speeds: quick readings, or a precise value that gets steadier the longer the part stays on.
-- **[Circuit setting](#circuit-setting):** tell the meter whether the part is in a circuit (IN), loose (OUT) or let it decide (AUTO).
+- **[Circuit setting](#circuit-setting):** IN circuit (safe 0.2 V, no polarity to worry about) or OUT of circuit (the best settings for a loose part); hold LEVEL to switch.
 - **[MEASURING and settle beep](#measuring-and-settle-beep):** see, or hear, when a reading is ready.
 - **[Screen saver](#screen-saver):** a dark screen after 1, 5 or 10 minutes without a key press.
 - **[Custom frequency](#custom-frequency):** measure at any frequency from 20 Hz to 200 kHz.
@@ -91,24 +91,15 @@ the band by itself.
 In **R** and **Z**, RANGE picks the resistor range (100Ω, 1KΩ, 10KΩ, 100KΩ). On AUTO the meter finds the right
 range by itself, and the field shows the range it is using.
 
-In **R, Z, C and L** the meter also picks the test level for in-circuit readings. 0.6 V can switch on diodes and
-transistors that sit in parallel with the part, so a resistor reads low and a ceramic capacitor can read picofarads
-instead of microfarads. Once the part is on the probes, the meter measures at the normal level and again at 0.1 V
-with no DC offset (if both read 100 kΩ or more, 0.1 V is too weak to trust, so it stays). If the two agree (R within
-2 %, C, L and Z within 10 %, since ceramics and ferrite cores really change a little with the level), it goes back
-to the normal level; if not, it tries 0.2 V with no offset and keeps 0.2 V if that matches 0.1 V, otherwise 0.1 V.
-The normal level is 0.6 V, except ELCO and TANTAL: 0.2 V with no offset in C, D and ESR (in circuit the polarity is
-unknown; the health check keeps the 0.5 V offset). This check runs in PREC only, and the
-[Circuit setting](#circuit-setting) can switch it off. In C the steps must agree on both C and D (a junction
-adds loss before C moves). C checks every part type (not in ESR or HEALTH);
-L checks once AUTO has found the band. LEVEL and OFFSET show the choice, and MEASURING... stays on until it is done
-(about 1-3 s). Lifting the probes, or shorting them, goes back to the normal settings, and in C and L a
-clearly different part (impedance 3 times off) starts the check again. This only catches parallel paths that change
-with the voltage; a plain resistor in parallel reads the same at every level.
+**Test level.** The normal test level is 0.6 V. 0.6 V can switch on diodes and transistors that sit in parallel
+with the part, so a resistor in a circuit reads low and a ceramic capacitor can read picofarads instead of
+microfarads. The [Circuit setting](#circuit-setting) handles that: **IN** (the default) measures every part at
+0.2 V with no DC offset, **OUT** uses the part type's own settings (0.6 V, and ELCO / TANTAL with the 0.5 V offset).
+Hold **LEVEL** to switch between them.
 
 **AUTO or MANUAL.** A small tag above the RANGE title shows which one is on. Each Func starts on **AUTO**. As soon
 as you set RANGE, FREQ, LEVEL or OFFSET yourself, it says **MANUAL**, and the meter stops changing anything by
-itself: no range lock, no level check, no automatic frequency or band, and lifting the probes or changing the part
+itself: no range lock, no automatic frequency or band, and lifting the probes or changing the part
 no longer resets anything. **Hold RANGE** to go back to AUTO (or press the Func key). AUTO is not one of the RANGE
 choices any more: in R and Z the first RANGE press keeps the range in use and makes it manual, the next ones step
 through the four ranges. In C, picking a part type with RANGE stays on AUTO (it is a preset); in L, picking a band
@@ -385,7 +376,7 @@ PREC replaces zombu4's SLOW and my earlier AVG. A saved SLOW or AVG, and USB spe
 
 - The display updates 4 times a second, but what PREC shows is a running average of **every measurement
   since the part went on**. It averages the raw impedance and works out C, L, R, D, Q and θ from that, so all
-  readings agree. After 1024 readings the average halves, so it still follows a slow drift.
+  readings agree. About every 30 to 60 seconds (at 120 Hz; shorter at higher frequencies) the average halves its weight, so it still follows a slow drift.
 - A reading that is far off the others (judged by the median of the recent ones) is thrown out; three
   agreeing outliers in a row count as a new part.
 - It starts over on a new part, lifted probes, overload, any setting change, the meter's own range or band
@@ -393,8 +384,10 @@ PREC replaces zombu4's SLOW and my earlier AVG. A saved SLOW or AVG, and USB spe
   same part doesn't restart it.
 - **Digits:** R, C, L, |Z| and X show at most 4 digits, and in PREC only as many as the average has settled to
   (a digit shows once its uncertainty is under half a count). A quiet part reaches 4 digits within seconds.
-- The level check, the automatic frequency of CERAMIC and FILM, and the L band search run in PREC only. FAST
-  measures with the settings as they are (range and AUTO R / C / L still work).
+- The automatic frequency of CERAMIC and FILM and the L band search run in PREC only. FAST measures with
+  the settings as they are (range and AUTO R / C / L still work).
+- **Steady last digit:** in PREC the last digit only changes once the value has moved three quarters of a count,
+  so a value sitting between two numbers doesn't flip back and forth. FAST shows every reading as it is.
 - Measured on one meter, with a 3 kΩ resistor at 1 kHz and 0.6 V: FAST readings varied by 0.002 %, so the
   4th digit stayed put; PREC's steps were several times smaller.
 
@@ -402,28 +395,32 @@ PREC replaces zombu4's SLOW and my earlier AVG. A saved SLOW or AVG, and USB spe
 
 ## Circuit setting
 
-Settings → page 3 → **Circuit**: **AUTO**, **IN** or **OUT**. It tells the meter whether the part sits in a
-circuit.
+Is the part on a circuit board, or loose? **Hold LEVEL** (or Settings → page 3 → **Circuit**) to switch between
+**IN** and **OUT**. A tag in the upper right corner, below the battery, shows which one is on.
 
-- **AUTO:** the meter finds out by itself, with the level check (see [part types](#part-types)).
-- **IN** (part on a board): every measurement uses 0.2 V and no DC offset, ELCO and TANTAL too, and there
-  is no level check. The low level keeps diodes and transistors in the circuit from switching on.
-- **OUT** (loose part): the part type's own level (0.6 V, ELCO and TANTAL 0.2 V with the 0.5 V offset), no level check.
-
-A small green **IN** or **OUT** tag shows beside the AUTO / MANUAL tag above RANGE. Settings you make by hand
-(MANUAL) always win. This is not the series / parallel setting under the SPEED key.
+- **IN CIRCUIT** (the default): every measurement uses 0.2 V and no DC offset, ELCO and TANTAL too. The low level
+  keeps diodes and transistors on the board from switching on, and polarity doesn't matter.
+- **OUT OF CIRCUIT:** the part type's own settings: 0.6 V, and ELCO and TANTAL at 0.2 V **with a 0.5 V DC offset**.
+  The offset gives the quietest reading, but **it is a DC voltage: connect polarized capacitors the right way
+  around** (on mine the red clip is the + side; check yours with a multimeter before relying on it).
 
 <p align="center">
   <img src=".github/assets/fork/27-circuit-settings.png" alt="Settings: Circuit IN" width="260">
-  <img src=".github/assets/fork/28-circuit-in.png" alt="Measure screen with the IN tag and 0.2 V" width="260">
+  <img src=".github/assets/fork/28-circuit-in.png" alt="Measure screen with the IN CIRCUIT tag and 0.2 V" width="260">
 </p>
 
 <details>
 <summary>More detail</summary>
 
-- IN and OUT apply to every part type and to R, Z, C, L, D, ESR and the health check. The checker screen
-  applies the setting when you pick its TYPE again.
-- The setting is stored with the other settings.
+- Why two modes and no automatic one: out of circuit, an electrolytic with the offset read 934.5 µF and was
+  steady; with no offset it read about 0.2 % higher and noisier; connected backwards with the 0.5 V offset it read
+  0.2 % higher too, and needed minutes to settle back. A tantalum should never be reversed on purpose. So the safe
+  low level is the default, and OUT is for when you know the polarity.
+- Changing the setting applies the part type's settings again (and turns MANUAL off). IN and OUT apply to every
+  part type and to R, Z, C, L, D, ESR and the health check. The health check's limits assume the offset, so use
+  OUT for it on a loose capacitor. The checker screen applies the setting when you pick its TYPE again.
+- The setting is stored with the other settings. A setting saved by 1.02.14 or older as AUTO loads as IN.
+- This is not the series / parallel setting under the SPEED key.
 
 </details>
 
@@ -505,8 +502,8 @@ Long-press **FREQ** to set a custom frequency from 20 Hz to 200 kHz.
 - Capacitance stays in µF up to 9999 µF; values below 1 Ω show in mΩ.
 - `OL` when nothing is connected or the value is beyond the range, and in C and L `SHORT` for shorted
   probes, instead of `0L`. `----` shows only for about a second after a change, until the first reading.
-- Every reading shows as measured; there is no value hold. In PREC the digits grow as the average settles
-  (see [FAST and PREC](#fast-and-prec)).
+- FAST shows every reading as measured. In PREC the digits grow as the average settles and the last digit
+  holds until the value has moved three quarters of a count (see [FAST and PREC](#fast-and-prec)).
 - **Orange digits** mean the reading is outside the manual's accuracy table for that range and frequency.
 
 ## Calibration
@@ -575,7 +572,7 @@ does.
 | <img src=".github/assets/fork/key-func.png" alt="Function key (AUTO, R, C, L, Z)" height="44" align="absmiddle"> | next function | - |
 | <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> | next reading | - |
 | **FREQ** | next frequency | custom frequency |
-| **LEVEL** | next test level (0.1, 0.2, 0.6 V) | - |
+| **LEVEL** | next test level (0.1, 0.2, 0.6 V) | in circuit / out of circuit |
 | **OFFSET** | next DC offset | checker: clear the counters |
 | **RANGE** | next part type or range (MANUAL) | back to AUTO; health check: open its window |
 | **SPEED** | FAST ↔ PREC | series / parallel / auto |
@@ -591,7 +588,7 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ## Installing and building
 
-Install and build as in zombu4's instructions below; `make -C firmware own` builds this version. There's no
+Install and build as in [zombu4's instructions](#zombu4s-instructions-not-mine) at the bottom of this page; `make -C firmware own` builds this version. There's no
 ready-made firmware file to download: a build contains data from FNIRSI's own firmware, which can't be
 shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own copy of the vendor's update file.
 
@@ -617,11 +614,19 @@ shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own co
 
 <br>
 
-> [!NOTE]
-> **Everything below comes from [zombu4's README](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite#readme)**,
-> with small changes: the companion app, the install steps, building, testing and the repository layout. The
-> same steps apply to my version. Their README also shows the factory-firmware comparison and the full feature
-> list. Thank you, zombu4.
+---
+
+# zombu4's instructions (not mine)
+
+> [!IMPORTANT]
+> **Everything below this line was written by [zombu4](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite#readme),
+> not by me.** It is their installation, build and test instructions for their firmware, kept here because the
+> same steps install and build my version. I only changed a few lines where my version differs, such as the
+> build command. For anything unclear, or a problem with these steps, read
+> [their README](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite#readme) and
+> [GUIDE.md](GUIDE.md), and please don't report problems with my version to them. Thank you, zombu4.
+
+---
 
 ## Companion app
 
