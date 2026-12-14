@@ -59,9 +59,11 @@
                                                 @ (v1.02.1; a block word no V1.1 code reads, 0 on the
                                                 @ meter before; save.s prb_*: the other set)
         .equ    V_SBEEP,        0x20001180      @ ours, flags: bit 0 Settle beep ON, bits 1..2 Screen saver
-                                                @ (v1.02.3), bits 3..4 Circuit: 2 OUT, else IN (0 was AUTO
-                                                @ until v1.02.14; v1.02.15); a block word no V1.1 code reads, saved
+                                                @ (v1.02.3), bits 3..4 unused (the Circuit setting of 1.02.14..16,
+                                                @ cleared at load since 1.02.17), bit 5 Mains 50 Hz (SB_MAINS50,
+                                                @ v1.02.18; 0 = 60 Hz); a block word no V1.1 code reads, saved
                                                 @ with the block
+        .equ    SB_MAINS50,     0x20            @ V_SBEEP: mains 50 Hz (the low test frequency 120 Hz, else 100 Hz)
         .equ    V_NOMINAL,      0x20001184      @ float, default 1000
         .equ    V_TOLERANCE,    0x20001188      @ float percent, default 5, at most 99.9
         .equ    V_PREV_SCREEN,  0x200011BC      @ screen before the settings screen

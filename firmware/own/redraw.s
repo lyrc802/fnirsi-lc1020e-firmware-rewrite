@@ -5,7 +5,7 @@
 	.thumb
 	.section .rodata.own.redraw,"a",%progbits
 	.global	own_s_settings, own_s_level, own_s_offset, own_s_reset, own_s_cancel, own_s_keys, own_s_type
-	.global	own_s_sbeep, own_s_on, own_s_off, own_s_probes, own_s_kelvin, own_s_pointy, own_s_calk, own_s_calp, own_s_saver, own_s_1min, own_s_5min, own_s_10min
+	.global	own_s_sbeep, own_s_on, own_s_off, own_s_probes, own_s_kelvin, own_s_pointy, own_s_calk, own_s_calp, own_s_saver, own_s_mains, own_s_60hz, own_s_50hz, own_s_1min, own_s_5min, own_s_10min
 own_s_settings:	.asciz	"SETTINGS"
 own_s_level:	.asciz	"LEVEL"
 own_s_offset:	.asciz	"OFFSET"
@@ -22,6 +22,9 @@ own_s_pointy:	.asciz	"Pointy"
 own_s_calk:	.asciz	"Cal. Kelvin clips"
 own_s_calp:	.asciz	"Cal. probes"
 own_s_saver:	.asciz	"Screen saver"
+own_s_mains:	.asciz	"Mains"
+own_s_60hz:	.asciz	"60 Hz"
+own_s_50hz:	.asciz	"50 Hz"
 own_s_1min:	.asciz	"1min"
 own_s_5min:	.asciz	"5min"
 own_s_10min:	.asciz	"10min"

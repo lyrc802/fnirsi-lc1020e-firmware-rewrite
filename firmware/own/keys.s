@@ -9,7 +9,8 @@
 @ own_keys_key - the settings screen's key handler (screen state 3): app_01.s calls it in place of
 @   fn_08009974 (.ifdef OWN). With the panel open it takes every key event; closed, OK (event 1,
 @   mask 8) on item 7 with no dialog opens it; OK / LEFT / RIGHT on item 8 (Settle beep) switch
-@   V_SBEEP bit 0 (item 11, Screen saver: its timer, sv_step), on item 9 (Probes, v1.02.1) Kelvin <-> Pointy (save.s own_probes_swap: the
+@   V_SBEEP bit 0 (item 11, Screen saver: its timer, sv_step; item 12, Mains: LEFT / OK / RIGHT switch
+@   60 Hz <-> 50 Hz, V_SBEEP SB_MAINS50, v1.02.18), on item 9 (Probes, v1.02.1) Kelvin <-> Pointy (save.s own_probes_swap: the
 @   calibration sets change places, then a save), and draw the rows again (own_menu); RIGHT on items 0, 5, 6, 7 is turned into
 @   OK (K_MASK := 8) first; anything else goes on to fn_08009974.
 @ own_saver - pwr_step (power.s) every pass, r0 = idle ms (no key, no USB answer): with Screen
@@ -129,6 +130,8 @@ own_keys_key:
 	ldr	r2, [r3, #K_MENU]	@ Settle beep (item 8, bit 0): OK / LEFT / RIGHT switch OFF <-> ON;
 	cmp	r2, #9			@ Screen saver (item 11): its timer
 	beq	.Lk_probes
+	cmp	r2, #12
+	beq	.Lk_mains
 	cmp	r2, #11
 	bne	.Lk_sb8
 	cmp	r0, #0x10		@ Screen saver: LEFT the timer down, OK / RIGHT up (sv_step)
@@ -136,6 +139,12 @@ own_keys_key:
 	moveq	r1, #-1
 	movne	r1, #1
 	bl	sv_step
+	b	.Lk_rows
+.Lk_mains:				@ Mains (item 12, v1.02.18): 60 Hz <-> 50 Hz (LEFT, RIGHT and OK all switch)
+	ldr	r1, =V_SBEEP
+	ldr	r2, [r1]
+	eor	r2, r2, #SB_MAINS50
+	str	r2, [r1]
 	b	.Lk_rows
 .Lk_sb8:
 	movs	r0, #1
@@ -671,8 +680,7 @@ rb_paint0:
 	b.w	fn_08026694			@ text
 
 @ ky_flat - r0 = object, r1..r3 = r, g, b: background that colour, no border, radius 0, padding 0,
-@   no scroll bar. Keeps r0. (Also view.s vw_redbox.)
-	.global	ky_flat
+@   no scroll bar. Keeps r0.
 	.thumb_func
 	.type	ky_flat, %function
 ky_flat:

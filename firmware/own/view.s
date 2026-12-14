@@ -83,7 +83,7 @@
 	.equ	VW_WIN,		0x3C		@ input window
 	.equ	VW_WL1,		0x40		@ its C line
 	.equ	VW_WL2,		0x44		@ its voltage line
-	.equ	VW_HCUR,	0x48		@ its cursor: 0..3 the digits, 4 the unit, 5 the voltage, 6 the grade
+	.equ	VW_HCUR,	0x48		@ its cursor: 0..3 the digits, 4 the unit, 5 the voltage, 6 the grade, 7 the DC offset
 	.equ	VW_HON,		0x4C		@ health verdict shown
 	.equ	VW_CMPGO,	0x50		@ long OK in the Sorting dialog: compare screen next (1); HOLD
 					@ there: at once (VW_NOW); HOLD on the checker: settings + Sorting
@@ -709,7 +709,8 @@ own_vw_step:
 	beq	.Ls_cg_now		@ HOLD in the Sorting dialog: ds_screen closes it
 	ldr	r1, =V_DIALOG
 	ldr	r1, [r1]
-	cbnz	r1, .Ls_out		@ the dialog still open
+	cmp	r1, #0
+	bne	.Ls_out			@ the dialog still open
 .Ls_cg_now:
 	movs	r1, #0
 	str	r1, [r4, #VW_CMPGO]
@@ -750,6 +751,7 @@ own_vw_step:
 					@ another way): its first item, C: ELCO (owner, 2026-12-01)
 	bl	vw_bauto		@ the offset: off when the part comes off; the health check's (v1.02.17)
 	bl	vw_bred			@ the OFFSET value white on red while an offset is on
+	bl	vw_mains		@ the Mains setting changed: 100 <-> 120 Hz (v1.02.18)
 	bl	vw_finder		@ Func AUTO: R / C / L by the part (owner 2026-12-02)
 	bl	vw_slow			@ FAST (v1.02.13): no level check, auto frequency, L band hunt
 	cbz	r0, .Ls_fast1
@@ -798,8 +800,8 @@ vw_slow:
 	.equ	MN_CPIC,	0x28		@ the OFFSET value label made red (vw_bred, v1.02.17; 0x2C free)
 	.equ	MN_BPART,	0x30		@ 1: a part seen with the offset on (vw_bauto)
 	.equ	MN_BSEQ,	0x34		@ the publish vw_bauto saw last (MF_PSEQ)
-	.equ	MN_HB,		0x38		@ health window: Bias 0 OFF, 1 ON (ELCO / TANTAL; until power-off)
-	.equ	MN_WL3,		0x3C		@ health window: its Bias line (label)
+	.equ	MN_HB,		0x38		@ health window: DC offset 0 OFF, 1 ON (ELCO / TANTAL; until power-off)
+	.equ	MN_WL3,		0x3C		@ health window: its DC offset line (label)
 	.equ	VW_CPIC,	OWN_MAN + MN_CPIC - OWN_PICK
 	.thumb_func
 	.type	vw_msnap, %function
@@ -1026,7 +1028,7 @@ vw_bauto:
 	pop	{r4, pc}
 
 @ vw_hbias - r0 = 1 when the health check sets the offset: a C:HEALTH ELCO / TANTAL item in force with Bias ON
-@   in its window (MN_HB: "Bias OFF / ON" and a red RED box, vw_redbox); r1 = the offset it wants: B5 while the check runs (VW_HON, not done: VW_HPH 0..2,
+@   in its window (MN_HB: "DC offset OFF / ON"); r1 = the offset it wants: B5 while the check runs (VW_HON, not done: VW_HPH 0..2,
 @   the window closed) at 1 kHz or below (C / D, leak; never with the 100 kHz ESR step), else 0 (the result shown, the window open). r0 = 0: the hand rules. Changes r0..r3, r12.
 	.thumb_func
 	.type	vw_hbias, %function
@@ -1077,6 +1079,65 @@ vw_cval:
 	movs	r1, #0
 	bx	lr
 
+@ own_lowf - r0 = the low test frequency of the mains setting (v1.02.18, owner 2026-12-14): 100 Hz on
+@   60 Hz mains (default: 120 Hz is its 2nd harmonic), 120 Hz on 50 Hz mains (V_SBEEP SB_MAINS50).
+@   own_lowf_pop: the same, returning with pop {r4, pc}. Changes r0, r12.
+	.global	own_lowf
+	.thumb_func
+	.type	own_lowf, %function
+own_lowf:
+	ldr	r12, =V_SBEEP
+	ldr	r12, [r12]
+	tst	r12, #SB_MAINS50
+	ite	eq
+	moveq	r0, #100
+	movne	r0, #120
+	bx	lr
+own_lowf_pop:
+	bl	own_lowf
+	pop	{r4, pc}
+
+@ vw_ifreq - r0 = item: r0 = its frequency, 120 Hz items at own_lowf. Changes r0, r12.
+	.thumb_func
+	.type	vw_ifreq, %function
+vw_ifreq:
+	ldr	r0, [r0, #IT_FREQ]
+	cmp	r0, #120
+	it	ne
+	bxne	lr
+	b	own_lowf
+
+@ vw_mains - the mains setting changed (Settings): a 120 Hz item in force (not HEALTH, not MANUAL) at
+@   the other low frequency moves to own_lowf. Changes r0..r3, r12.
+	.thumb_func
+	.type	vw_mains, %function
+vw_mains:
+	push	{r4, lr}
+	ldr	r0, =OWN_MAN
+	ldr	r0, [r0, #MN_ON]
+	cbnz	r0, .Lmi_out
+	bl	vw_item
+	cbz	r0, .Lmi_out
+	ldr	r1, [r0, #IT_FLAGS]
+	tst	r1, #F_HEALTH
+	bne	.Lmi_out
+	bl	vw_ifreq
+	cmp	r0, #120
+	it	ne
+	cmpne	r0, #100
+	bne	.Lmi_out		@ no low-frequency item
+	ldr	r1, =V_FREQ
+	ldr	r1, [r1]
+	cmp	r1, r0
+	beq	.Lmi_out
+	cmp	r1, #100		@ only from the other low frequency (a part's own auto
+	it	ne			@   frequency or the custom one stays)
+	cmpne	r1, #120
+	bne	.Lmi_out
+	bl	vw_setfreq
+.Lmi_out:
+	pop	{r4, pc}
+
 @ vw_cput - r0 = level, r1 = offset into the settings. Changes r2.
 	.thumb_func
 	.type	vw_cput, %function
@@ -1093,10 +1154,11 @@ vw_cput:
 	.type	vw_same, %function
 vw_same:
 	push	{r4, lr}
+	mov	r4, r0
+	bl	vw_ifreq
 	ldr	r1, =V_FREQ
 	ldr	r1, [r1]
-	ldr	r2, [r0, #IT_FREQ]
-	cmp	r1, r2
+	cmp	r1, r0
 	bne	.Lsm_out
 	bl	vw_cval
 	ldr	r2, =V_LEVEL
@@ -1856,7 +1918,7 @@ vw_rzfreq:
 	bx	lr
 
 @ vw_band - s0 = C, nF -> r0 = the frequency for it: 100 kHz below 1 nF (owner 2026-12-02: was
-@   10 kHz for 0.1..1 nF), 1 kHz below 10 uF, 120 Hz from there. Changes r0..r2, s1.
+@   10 kHz for 0.1..1 nF), 1 kHz below 10 uF, from there own_lowf (100 Hz, 120 Hz on 50 Hz mains). Changes r0..r2, s1.
 	.thumb_func
 	.type	vw_band, %function
 vw_band:
@@ -1871,7 +1933,7 @@ vw_band:
 	ldr	r2, [r1]
 	cmp	r2, #0
 	bne	.Lbd_loop
-	movs	r0, #120		@ above the last limit
+	b	own_lowf		@ above the last limit: 100 / 120 Hz by the mains (v1.02.18)
 .Lbd_out:
 	bx	lr
 	.p2align 2
@@ -2000,7 +2062,8 @@ vw_step:
 vw_apply:
 	push	{r4, lr}
 	mov	r4, r0
-	ldr	r1, [r4, #IT_FREQ]
+	bl	vw_ifreq		@ (120 Hz items: the mains setting's low frequency)
+	mov	r1, r0
 	ldr	r2, =V_FREQ
 	str	r1, [r2]
 	ldr	r2, =OWN_PICK
@@ -2741,9 +2804,9 @@ vw_hvl:
 	cmp	r5, #HC_LEAK
 	bne	.Lvl_out
 	vldr	s2, [r4, #VW_HDL]
-	vsub.f32	s0, s2, s0	@ C / D at 1 kHz, leak at 120 Hz: D(120) - D(1k)
-	cmp	r6, #120
-	bne	.Lvl_out
+	vsub.f32	s0, s2, s0	@ C / D at 1 kHz, leak at the low f: D(low) - D(1k)
+	cmp	r6, #1000
+	beq	.Lvl_out
 	vneg.f32	s0, s0		@ C / D at 120 Hz, leak at 1 kHz
 .Lvl_out:
 	pop	{r4, r5, r6, pc}
@@ -2896,6 +2959,14 @@ vw_pages:
 .Lpg_dv:
 	ldr	r1, =vt_vlab		@ "D 0.034, max 0.150"
 	ldr	r1, [r1, r5, lsl #2]
+	cmp	r5, #3			@ the leak: "100 Hz rise " on 60 Hz mains (v1.02.18)
+	bne	.Lpg_vl
+	ldr	r12, =V_SBEEP
+	ldr	r12, [r12]
+	tst	r12, #SB_MAINS50
+	it	eq
+	ldreq	r1, =vt_vl3b
+.Lpg_vl:
 	bl	vw_cat
 	movs	r6, #0			@ r6: the value (0), the limit (1)
 .Lpg_dvl:
@@ -3141,7 +3212,7 @@ vw_hfreq0:
 	moveq	r0, #HS_CD
 	pop	{r4, lr}
 @ vw_sfreq - r0 = step (HS_*) -> r0 = its frequency: ESR 100 kHz; 10 kHz; C / D: ELCO / TANTAL
-@   120 Hz, the others vw_band of the C set; leak: 120 Hz, or 1 kHz when C / D is at 120 Hz.
+@   own_lowf, the others vw_band of the C set; leak: own_lowf, or 1 kHz when C / D is at the low one.
 @   Changes r0..r3, r12, s0..s1.
 	.thumb_func
 	.type	vw_sfreq, %function
@@ -3157,10 +3228,9 @@ vw_sfreq:
 	bl	vw_cfreq
 	cmp	r4, #HS_LEAK
 	bne	.Lsf_out
-	cmp	r0, #120
-	ite	eq
-	moveq	r0, #1000
-	movne	r0, #120
+	cmp	r0, #1000
+	beq	own_lowf_pop		@ C / D at 1 kHz: the leak at the low frequency
+	mov	r0, #1000		@ C / D at the low frequency: the leak at 1 kHz
 .Lsf_out:
 	pop	{r4, pc}
 
@@ -3180,8 +3250,8 @@ vw_cfreq:
 	bl	vw_band
 	pop	{r4, pc}
 .Lcf_120:
-	movs	r0, #120
-	pop	{r4, pc}
+	pop	{r4, lr}
+	b	own_lowf		@ ELCO / TANTAL: 100 Hz (120 Hz on 50 Hz mains, v1.02.18)
 
 @ vw_hplan - VW_HPLAN: the steps of the type VW_CH (HTY_X) for the C set: ESR at 100 kHz; C and D;
 @   leak (120 Hz against the C / D step, C 100 nF and up); D at 10 kHz (C / D at 1 kHz, C up to
@@ -3444,9 +3514,9 @@ vw_hjudge:
 	vmov.f32	s1, s0
 	vldr	s2, [r4, #VW_HD]
 	vldr	s3, [r4, #VW_HDL]
-	vsub.f32	s0, s3, s2	@ C / D at 1 kHz, the leak step at 120 Hz: D(120) - D(1k)
-	cmp	r6, #120
-	bne	.Lj_leak
+	vsub.f32	s0, s3, s2	@ C / D at 1 kHz, the leak step at the low f: D(low) - D(1k)
+	cmp	r6, #1000
+	beq	.Lj_leak
 	vneg.f32	s0, s0		@ C / D at 120 Hz, the leak step at 1 kHz
 .Lj_leak:
 	movs	r6, #HC_LEAK
@@ -3639,11 +3709,14 @@ vw_hcuf:
 
 @ vw_dlimit - s0 = the D (tan delta) limit of the type VW_CH at vw_volts[VW_HV] and the C set:
 @   vw_dtab (thousandths); ELCO + 0.02 per 1000 uF above 1000 uF; X7R 0.10 at 10 V or below
-@   with 1 uF or more; TANTAL by C (vw_ttab). Changes r0..r3, r12, s0..s3.
+@   with 1 uF or more; TANTAL by C (vw_ttab). The limits are at 120 Hz: with the C / D step at 100 Hz
+@   (vw_cfreq) the limit / 1.2. Changes r0..r3, r12, s0..s3.
 	.thumb_func
 	.type	vw_dlimit, %function
 vw_dlimit:
-	push	{r4, lr}
+	push	{r4, r5, r6, lr}
+	bl	vw_cfreq
+	mov	r5, r0			@ r5 = the C / D frequency
 	ldr	r4, =OWN_PICK
 	bl	vw_hcuf			@ s0 = C, uF
 	ldr	r0, [r4, #VW_CH]
@@ -3693,7 +3766,13 @@ vw_dlimit:
 	ldr	r3, =vw_kmil
 	vldr	s1, [r3]
 	vmul.f32	s0, s2, s1
-	pop	{r4, pc}
+	cmp	r5, #100
+	bne	.Ldl_ret
+	ldr	r3, =0x3F555555		@ C / D at 100 Hz (60 Hz mains, v1.02.18): the limit / 1.2, as D x 1.2
+	vmov	s1, r3			@   against the 120 Hz datasheet limit (D = 2 pi f ESR C)
+	vmul.f32	s0, s0, s1
+.Ldl_ret:
+	pop	{r4, r5, r6, pc}
 
 @ vw_finder - Func AUTO is a finder (owner 2026-12-02): once its class (MF_AUTO 1 R, 2 C, 3 L) has
 @   held over a settled reading (vw_stable, catch VW_FN), Func is set to it (ds_func) as the Func
@@ -4258,7 +4337,7 @@ vw_win_open:
 .Lwo_make:
 	movs	r0, #0
 	str	r0, [r4, #VW_HCUR]
-	bl	vw_hbline		@ r0 = 26: ELCO / TANTAL have the Bias line (v1.02.17)
+	bl	vw_hbline		@ r0 = 26: ELCO / TANTAL have the DC offset line (v1.02.17)
 	adds	r0, r0, #126
 	bl	vw_panel		@ the window
 	movs	r5, r0
@@ -4293,8 +4372,6 @@ vw_win_open:
 	bl	vw_wlabel
 	ldr	r1, =OWN_MAN
 	str	r0, [r1, #MN_WL3]
-	mov	r0, r5
-	bl	vw_redbox		@ RED on red: the clip the offset makes + (owner 2026-12-14)
 .Lwo_hint:
 	bl	vw_hbline
 	add	r2, r0, #92
@@ -4316,53 +4393,7 @@ vw_win_open:
 .Lwo_out:
 	pop	{r4, r5, r6, pc}
 
-@ vw_redbox - r0 = window: a red box (52 x 24, radius 4) with RED in white, right of the Bias line
-@   (x 130, y 84), then "= +" (owner 2026-12-14: RED = +). Children of the window: gone with it.
-@   Changes r0..r3, r12.
-	.thumb_func
-	.type	vw_redbox, %function
-vw_redbox:
-	push	{r4, r5, r6, lr}
-	mov	r5, r0
-	ldr	r1, =vt_eqplus
-	movs	r2, #190
-	movs	r3, #86
-	bl	vw_wlabelxy		@ "= +" right of the box
-	mov	r0, r5
-	bl	fn_08023678
-	movs	r4, r0
-	beq	.Lrb_out
-	movs	r1, #52
-	movs	r2, #24
-	movs	r3, #0
-	bl	fn_080263a8
-	mov	r0, r4
-	movs	r1, #1			@ top left of the window
-	movs	r2, #130
-	movs	r3, #84
-	bl	fn_08023170
-	mov	r0, r4
-	movs	r1, #0xD8		@ red
-	movs	r2, #0x20
-	movs	r3, #0x20
-	bl	ky_flat
-	movs	r1, #4
-	movs	r2, #0
-	bl	fn_08026680		@ radius 4
-	mov	r0, r4
-	ldr	r1, =vt_red
-	movs	r2, #0
-	movs	r3, #0
-	bl	vw_wlabelxy		@ white
-	cbz	r0, .Lrb_out
-	movs	r1, #9			@ centred in the box
-	movs	r2, #0
-	movs	r3, #0
-	bl	fn_08023170
-.Lrb_out:
-	pop	{r4, r5, r6, pc}
-
-@ vw_hbline - r0 = 26 when the type VW_CH has the Bias line (ELCO, TANTAL; v1.02.17), else 0. Changes r0.
+@ vw_hbline - r0 = 26 when the type VW_CH has the DC offset line (ELCO, TANTAL; v1.02.17), else 0. Changes r0.
 	.thumb_func
 	.type	vw_hbline, %function
 vw_hbline:
@@ -4483,7 +4514,7 @@ vw_win_draw:
 	push	{r4, r5, r6, r7, r8, lr}
 	ldr	r4, =OWN_PICK
 	ldr	r5, [r4, #VW_HCUR]
-	ldr	r0, =OWN_MAN		@ the Bias line (ELCO / TANTAL, v1.02.17): "Bias OFF (red = +)", the
+	ldr	r0, =OWN_MAN		@ the DC offset line (ELCO / TANTAL, v1.02.17): "DC offset OFF", the
 	ldr	r1, [r0, #MN_HB]	@   value in [ ] under the cursor (field 7)
 	cmp	r5, #7
 	it	eq
@@ -5458,7 +5489,7 @@ vw_mpic:	.word	0x0100B408, 112, vw_mpic_px	@ cf 8, 45 x 8 \ the tags (tools/redr
 vw_apic:	.word	0x01007408, 80, vw_apic_px	@ cf 8, 29 x 8 /  gen_manual.py)
 vw_mpic_px:	.incbin	"assets/own/pic/tag_manual.bin"
 vw_apic_px:	.incbin	"assets/own/pic/tag_auto.bin"
-vw_hbtxt:	.word	vt_hb0, vt_hb1, vt_hb0c, vt_hb1c	@ the health window's Bias line (vw_win_draw)
+vw_hbtxt:	.word	vt_hb0, vt_hb1, vt_hb0c, vt_hb1c	@ the health window's DC offset line (vw_win_draw)
 vw_mtab:	.word	V_FUNC, OWN_PICK + VW_LIST, OWN_PICK + VW_CH, V_RANGE, V_FREQ, V_LEVEL, V_BIAS
 vw_kstray:	.float	-80.0		@ vw_hstray: theta below this is a pure capacitance
 vw_k01:		.float	0.1		@ vw_hplan: the leak step from 0.1 uF
@@ -5612,12 +5643,10 @@ vt_uf:		.asciz	"uF"
 vt_v:		.asciz	"V"
 vt_est:		.asciz	" est."
 vt_whint:	.asciz	"OK start, long OK cancel"
-vt_hb0:		.asciz	"Bias OFF"		@ the red RED box beside it: vw_redbox
-vt_hb1:		.asciz	"Bias ON"
-vt_hb0c:	.asciz	"Bias [OFF]"
-vt_hb1c:	.asciz	"Bias [ON]"
-vt_red:		.asciz	"RED"
-vt_eqplus:	.asciz	"= +"
+vt_hb0:		.asciz	"DC offset OFF"		@ (owner 2026-12-14: "DC offset", ON or OFF)
+vt_hb1:		.asciz	"DC offset ON"
+vt_hb0c:	.asciz	"DC offset [OFF]"
+vt_hb1c:	.asciz	"DC offset [ON]"
 vt_wcap:	.asciz	"Capacitance  "
 vt_wcase:	.asciz	"Case size  "
 vt_cs0:		.asciz	"unknown"	@ vw_cases (VW_HCASE): the EIA case by its length
@@ -5643,6 +5672,7 @@ vt_wok:		.asciz	"OK"
 vt_whigh:	.asciz	"HIGH"
 vt_wlow:	.asciz	"LOW"
 vt_vl3:		.asciz	"120 Hz rise "
+vt_vl3b:	.asciz	"100 Hz rise "
 vt_vl4:		.asciz	"10 kHz D "
 vt_cc1:		.asciz	"#4ADE80 "	@ colour commands: the vw_hcol colours
 vt_cc2:		.asciz	"#F5B544 "
