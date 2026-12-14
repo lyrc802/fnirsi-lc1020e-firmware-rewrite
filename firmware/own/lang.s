@@ -30,10 +30,11 @@
 @   fn_080265be / fn_0802662a (P, 0, 0), fn_08026380(P, 0).
 @   Then for i = 0..4: fn_08023050(row i, 1) and fn_08023520(value object i) (all five rows
 @   stay objects: fn_0800e6c8 calls fn_08023050 on each).
-@   Rows (v1.02.1, owner 2026-12-03): page 1 (positions 0..4) = items 9 (Probes), 5 (Cal. Kelvin
-@   clips), 10 (Cal. probes, ours), 2, 3; page 2 (positions 5..9) = items 4 (Off Time), 0
-@   (Sorting), 8 (Settle beep), 11 (Screen saver), 7 (Keys); page 3 (positions 10, 11) = items 12
-@   (Circuit: IN / OUT, v1.02.15) and 6 (System, last) (om_item / om_pos). A new menu with item 0
+@   Rows (v1.02.1, owner 2026-12-03; Circuit moved up v1.02.16): page 1 (positions 0..4) = items 9
+@   (Probes), 12 (Circuit: IN / OUT, ours), 5 (Cal. Kelvin clips), 10 (Cal. probes, ours), 2
+@   (Brightness); page 2 (positions 5..9) = items 3 (Volume), 4 (Off Time), 0 (Sorting), 8
+@   (Settle beep), 11 (Screen saver); page 3 (positions 10, 11) = items 7 (Keys) and 6 (System,
+@   last) (om_item / om_pos). A new menu with item 0
 @   (the vendor's entry value) starts on Probes. After the calibration
 @   dialog of item 10 (PC_RET) the menu shows item 10 again. Per row r with item n:
 @   fn_080228d0(label r, word 0x20000054[9 language + n]; items 5, 9, 10: own_s_calk /
@@ -58,8 +59,8 @@
 	.equ	MENU_LABELS,	0x14		@ value objects (fn_0800f294: r6, r9, r8)
 	.equ	MENU_VALUES,	0x28
 	.equ	MENU_LAST,	11		@ last position (item 7 Keys, own/keys.s; items 8 Settle beep, 9 Probes, 10 Cal. probes, 11 Screen saver, 12 Circuit, ours)
-	.equ	MENU_PAGE2,	5		@ first position of page 2 (Off Time, Sorting, Settle beep, Screen saver, Keys)
-	.equ	MENU_PAGE3,	10		@ page 3: Circuit, System
+	.equ	MENU_PAGE2,	5		@ first position of page 2 (Volume, Off Time, Sorting, Settle beep, Screen saver)
+	.equ	MENU_PAGE3,	10		@ page 3: Keys, System
 	.equ	V_UI_WORDS,	0x2000000C	@ +8: word 0x20000014, parent of the rows
 	.equ	T_MENU_TXT,	0x20000054	@ menu labels, 9 pointers per language
 	.equ	T_OFF_TXT,	0x20000174	@ off time texts, 4 pointers per language
@@ -195,7 +196,7 @@ own_menu:
 	movs	r4, #0			@ r4 = row
 .Lom_row:
 	ldr	r8, =om_item		@ r8 = item of the row: page 1 rows 0..4 = positions 0..4,
-	cmp	r7, #MENU_PAGE2		@ page 2 rows 0..4 = positions 5..9, page 3 row 0 = 10
+	cmp	r7, #MENU_PAGE2		@ page 2 rows 0..4 = positions 5..9, page 3 rows 0..1 = positions 10, 11
 	it	ge
 	addge	r8, r8, #MENU_PAGE2
 	cmp	r7, #MENU_PAGE3
@@ -348,10 +349,10 @@ own_menu:
 	.ltorg
 @ the menu order (owner 2026-12-02: System stays last): position -> vendor item, item -> position
 om_item:
-	.byte	9, 5, 10, 2, 3, 4, 0, 8, 11, 7, 12, 6	@ Probes, Cal. Kelvin clips, Cal. probes, Brightness,
-					@ Volume | Off Time, Sorting, Settle beep, Screen saver, Keys | Circuit, System
+	.byte	9, 12, 5, 10, 2, 3, 4, 0, 8, 11, 7, 6	@ Probes, Circuit, Cal. Kelvin clips, Cal. probes, Brightness
+					@ | Volume, Off Time, Sorting, Settle beep, Screen saver | Keys, System
 om_pos:
-	.byte	6, 0, 3, 4, 5, 1, 11, 9, 7, 0, 2, 8, 10	@ items 0..12 (item 1, Language: position 0)
+	.byte	7, 0, 4, 5, 6, 2, 11, 10, 8, 0, 3, 9, 1	@ items 0..12 (item 1, Language: position 0)
 	.p2align 2
 om_saver:
 	.word	own_s_off, own_s_1min, own_s_5min, own_s_10min

@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, a precision mode, and a new look.
 
-**Current version: 1.02.15.** Every change is in the commit history.
+**Current version: 1.02.16.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -395,7 +395,7 @@ PREC replaces zombu4's SLOW and my earlier AVG. A saved SLOW or AVG, and USB spe
 
 ## Circuit setting
 
-Is the part on a circuit board, or loose? **Hold LEVEL** (or Settings → page 3 → **Circuit**) to switch between
+Is the part on a circuit board, or loose? **Hold LEVEL** (or Settings → page 1, second row → **Circuit**) to switch between
 **IN** and **OUT**. A tag in the upper right corner, below the battery, shows which one is on.
 
 - **IN CIRCUIT** (the default): every measurement uses 0.2 V and no DC offset, ELCO and TANTAL too. The low level

@@ -5,7 +5,7 @@ Usage (from the repository root, after `make -C firmware own`):
     PYTHONPATH=tests venv/bin/python tests/test_own_circuit.py [case-name-prefix ...]
 
 Specification: firmware/own/view.s (own_circ, vw_cval, vw_cput, vw_circ, vw_ctag, vw_lchk), lang.s
-(item 12 on page 3), keys.s (.Lk_circ). V_SBEEP bits 3..4: 2 = OUT, anything else (1, and a saved 0 AUTO) = IN.
+(item 12 on page 1, row 2), keys.s (.Lk_circ). V_SBEEP bits 3..4: 2 = OUT, anything else (1, and a saved 0 AUTO) = IN.
   IN: 0.2 V and no offset for every item, no level check (VW_LCK 4 at once).
   OUT: the item's level; ELCO / TANTAL with 0.5 V offset; no level check.
   A change while not MANUAL applies the item again; MANUAL keeps the hand settings; long LEVEL (KEY 0x0800)
@@ -135,7 +135,7 @@ def c03_manual_keeps():
 
 @case
 def c04_menu_keys():
-    """Settings: item 12 "Circuit" on page 3 above System; LEFT / RIGHT / OK each toggle IN <-> OUT."""
+    """Settings: item 12 "Circuit" on page 1, second row (below Probes); LEFT / RIGHT / OK each toggle IN <-> OUT."""
     import test_own_control as T
     rig = T.Ctl().up()
     rig.run(1.0)
@@ -150,16 +150,16 @@ def c04_menu_keys():
     check(rig.rd(V_MENU) == 12, 'item 12 not reached: item %d' % rig.rd(V_MENU))
     lbl = lambda i: rig.rd(rig.rd(MENU_ROWS + 0x14 + 4 * i) + 0x24)
     txt = lambda a: bytes(rig.m.uc.mem_read(a, 16)).split(b'\0')[0]
-    check(txt(lbl(0)) == b'Circuit', 'page 3 row 0: %r' % txt(lbl(0)))
+    check(txt(lbl(1)) == b'Circuit', 'page 1 row 1: %r' % txt(lbl(1)))
     shown = [not rig.rd(rig.rd(MENU_ROWS + 4 * i) + 0x1C) & 1 for i in range(5)]
-    check(shown == [True, True, False, False, False], 'page 3 rows shown %r' % shown)
+    check(shown == [True] * 5, 'page 1 rows shown %r' % shown)
     seq = []
     for key in (0x0004, 0x0004, 0x0004, 0x0010, 0x0008):
         rig.press(key)
         rig.run(0.6)
         seq.append(rig.rd(V_SBEEP) >> 3 & 3)
     check(seq == [2, 1, 2, 1, 2], 'Circuit steps %r, want [2, 1, 2, 1, 2]' % seq)
-    print('menu: page 3 %r, steps %r' % ([txt(lbl(i)) for i in range(2)], seq))
+    print('menu: page 1 %r, steps %r' % ([txt(lbl(i)) for i in range(5)], seq))
     return True
 
 
