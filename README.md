@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, a precision mode, and a new look.
 
-**Current version: 1.02.16.** Every change is in the commit history.
+**Current version: 1.02.22.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 
 > [!IMPORTANT]
@@ -34,7 +34,8 @@ Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNI
 - **[Capacitor health check](#capacitor-health-check):** GOOD, CHECK or BAD for a capacitor, with the reasons.
 - **[Checker](#checker):** sort parts against a value and tolerance you set on the screen.
 - **[FAST and PREC](#fast-and-prec):** two speeds: quick readings, or a precise value that gets steadier the longer the part stays on.
-- **[Circuit setting](#circuit-setting):** IN circuit (safe 0.2 V, no polarity to worry about) or OUT of circuit (the best settings for a loose part); hold LEVEL to switch.
+- **[Test level and DC offset](#test-level-and-dc-offset):** one safe way of measuring: 0.2 V and no DC offset, so a part on a circuit board reads right and polarity doesn't matter. The OFFSET key turns the offset on when you want it.
+- **[Mains setting](#mains-setting):** 60 Hz or 50 Hz mains, so the low test frequency (100 or 120 Hz) is not a harmonic of the hum.
 - **[MEASURING and settle beep](#measuring-and-settle-beep):** see, or hear, when a reading is ready.
 - **[Screen saver](#screen-saver):** a dark screen after 1, 5 or 10 minutes without a key press.
 - **[Custom frequency](#custom-frequency):** measure at any frequency from 20 Hz to 200 kHz.
@@ -82,7 +83,7 @@ ESR shows as Rp when the meter uses the parallel model.
 ## Part types
 
 In **C**, the **RANGE** key picks the kind of capacitor: electrolytic (ELCO), tantalum, ceramic or film. The
-meter then sets the right test frequency, level and DC offset for it. Ceramic and film even pick their
+meter then sets the right test frequency for it. Ceramic and film even pick their
 frequency from the value they measure.
 
 In **L**, RANGE picks an inductance band (µH to H, each with its own test frequency). On AUTO the meter finds
@@ -91,11 +92,8 @@ the band by itself.
 In **R** and **Z**, RANGE picks the resistor range (100Ω, 1KΩ, 10KΩ, 100KΩ). On AUTO the meter finds the right
 range by itself, and the field shows the range it is using.
 
-**Test level.** The normal test level is 0.6 V. 0.6 V can switch on diodes and transistors that sit in parallel
-with the part, so a resistor in a circuit reads low and a ceramic capacitor can read picofarads instead of
-microfarads. The [Circuit setting](#circuit-setting) handles that: **IN** (the default) measures every part at
-0.2 V with no DC offset, **OUT** uses the part type's own settings (0.6 V, and ELCO / TANTAL with the 0.5 V offset).
-Hold **LEVEL** to switch between them.
+**Test level.** Every part is measured at 0.2 V with no DC offset: a level that is too high can switch on diodes
+and transistors that sit in parallel with the part. See [Test level and DC offset](#test-level-and-dc-offset).
 
 **AUTO or MANUAL.** A small tag above the RANGE title shows which one is on. Each Func starts on **AUTO**. As soon
 as you set RANGE, FREQ, LEVEL or OFFSET yourself, it says **MANUAL**, and the meter stops changing anything by
@@ -118,22 +116,21 @@ is manual.
 <details>
 <summary>More detail</summary>
 
-In C, RANGE picks the kind of capacitor, and in L an inductance band; that sets frequency, level, DC offset
-and circuit. The RANGE field always shows the item; changing one of those by hand turns on the small MANUAL tag
+In C, RANGE picks the kind of capacitor, and in L an inductance band; that sets the test frequency
+and the circuit (series or parallel). The RANGE field always shows the item; changing one of those by hand turns on the small MANUAL tag
 above it (RANGE brings the item's settings back).
 
 | Reading | Part types |
 |---|---|
-| `[C]`, `C:[PHASE]`, `C:[Q]`, `C:[X]` | **ELCO** (electrolytic: 120 Hz, 0.2 V, offset 0.5 V, series) · **TANTAL** (same) · **CERAMIC** · **FILM** |
-| `C:[ESR]` | **ELCO** (100 kHz, 0.2 V, offset 0.5 V, series) · **TANTAL** (same) · **FILM** (100 kHz, 0.6 V, series) |
-| `C:[D]` | **ELCO** (120 Hz) · **TANTAL** · **CERAMIC** · **FILM** (both 1 kHz, 0.6 V) |
+| `[C]`, `C:[PHASE]`, `C:[Q]`, `C:[X]` | **ELCO** (electrolytic: 100 / 120 Hz, series) · **TANTAL** (same) · **CERAMIC** · **FILM** |
+| `C:[ESR]` | **ELCO** (100 kHz, series) · **TANTAL** (same) · **FILM** (100 kHz, series) |
+| `C:[D]` | **ELCO** (100 / 120 Hz) · **TANTAL** · **CERAMIC** · **FILM** (both 1 kHz) |
 | `C:[HEALTH]` | ELCO · TANTAL · X7R · C0G · PP FILM · PET FILM |
-| L | 0-100u (100 kHz) · 0.1-10m (10 kHz) · 10m-1 (1 kHz) · 1+ (100 Hz) (henries, 0.6 V) |
+| L | 0-100u (100 kHz) · 0.1-10m (10 kHz) · 10m-1 (1 kHz) · 1+ (100 Hz) (henries) |
 
-- C starts on ELCO. Only ELCO and TANTAL get the DC offset and the series circuit; the others use 0.6 V, no
-  offset and automatic circuit.
+- C starts on ELCO. Only ELCO and TANTAL get the series circuit; the others use the automatic circuit.
 - **CERAMIC and FILM pick their own frequency:** they start at 1 kHz, and once the reading settles they move
-  to 100 kHz below 1 nF, 1 kHz below 10 µF, or 120 Hz above. Setting FREQ by hand turns this off (MANUAL)
+  to 100 kHz below 1 nF, 1 kHz below 10 µF, or the low frequency (100 / 120 Hz, see [Mains setting](#mains-setting)) above. Setting FREQ by hand turns this off (MANUAL)
   until you hold or press RANGE.
 - **L on AUTO finds the band:** a rough reading at 10 kHz, then the band for that inductance. Taking the part
   off goes back to AUTO (not in MANUAL).
@@ -149,7 +146,7 @@ Clip on any part with the meter on AUTO, and it works out whether it's a resisto
 switches to it. For a capacitor, it reminds you that RANGE sets the type.
 
 <p align="center">
-  <img src=".github/assets/fork/11a-auto-waiting.png" alt="AUTO waiting for a part: 1 kHz, 0.6 V" width="260">
+  <img src=".github/assets/fork/11a-auto-waiting.png" alt="AUTO waiting for a part, 1 kHz" width="260">
   <img src=".github/assets/fork/11-auto-finder.png" alt="A capacitor found: switched to C, hint CAPACITOR - RANGE sets type" width="260">
 </p>
 <p align="center"><sub>AUTO waiting for a part, then a capacitor found and the meter switched to C.</sub></p>
@@ -157,7 +154,7 @@ switches to it. For a capacitor, it reminds you that RANGE sets the type.
 <details>
 <summary>More detail</summary>
 
-AUTO measures at 1 kHz, 0.6 V, no offset. Once it's sure what the part is, it switches:
+AUTO measures at 1 kHz, 0.2 V, no offset. Once it's sure what the part is, it switches:
 
 - resistor → **R** (with the range lock),
 - inductor → **L**, with its band found,
@@ -196,15 +193,17 @@ It works with electrolytic, tantalum, ceramic (X7R and C0G) and film (PP and PET
      sold as low-ESR / low-impedance, such as those in switching power supplies). If you don't know,
      leave it on Standard.
 2. **Measure.** Clip the part on. For **ELCO** and **TANTAL**, connect the part's **+** lead to the **red**
-   clip and the **−** lead (the stripe) to black. The meter puts a small DC offset (0.5 V) across the part
-   while measuring, which is how these capacitors are tested properly. Reversed, the readings are less
-   accurate, mostly the loss (D) and ESR. A short test at that low voltage is unlikely to harm the part.
-   The meter runs the steps for that type and waits for each reading to
+   clip and the **−** lead (the stripe) to black. The window has a **DC offset OFF / ON** line (UP / DOWN
+   toggles it, OFF is the default). OFF measures at 0.2 V with no DC voltage, so polarity doesn't matter. ON puts
+   a small DC offset (0.5 V) across the part during the check, which is how these capacitors are tested
+   properly and gives the quietest reading on a big electrolytic. With it ON, the **red clip is +**: reversed,
+   the readings are less accurate, mostly the loss (D) and ESR. A short test at that low voltage is unlikely to
+   harm the part. The meter runs the steps for that type and waits for each reading to
    settle, showing the limits it will judge by:
 
    | Type | Steps |
    |---|---|
-   | ELCO, TANTAL | ESR at 100 kHz, then C and D at 120 Hz |
+   | ELCO, TANTAL | ESR at 100 kHz, then C and D at 100 Hz (120 Hz on 50 Hz mains) |
    | X7R | C and D, then leakage |
    | C0G | C and D |
    | PP / PET film | C and D, leakage, then D at 10 kHz |
@@ -264,7 +263,7 @@ circuits. The check runs up to 1 µF, where WIMA publishes a 10 kHz limit.
 - $\color{#FF6B6B}{\mathbf{BAD}}$: more than twice the limit. The part is very likely worn or damaged, though its own datasheet still
   has the final word.
 
-All checks run at a low test voltage (0.2-0.6 V) and room temperature. A fault that only appears near the
+All checks run at a low test voltage (0.2 V, plus the optional 0.5 V offset) and room temperature. A fault that only appears near the
 rated voltage or when hot can pass. A GOOD result means nothing wrong was found, not a guarantee.
 
 </details>
@@ -393,36 +392,31 @@ PREC replaces zombu4's SLOW and my earlier AVG. A saved SLOW or AVG, and USB spe
 
 </details>
 
-## Circuit setting
+## Test level and DC offset
 
-Is the part on a circuit board, or loose? **Hold LEVEL** (or Settings → page 1, second row → **Circuit**) to switch between
-**IN** and **OUT**. A tag in the upper right corner, below the battery, shows which one is on.
+The meter measures every part the same way: **0.2 V and no DC offset**. That level is under the roughly 0.5 V it takes
+to switch on a silicon junction, so a resistor or capacitor on a circuit board reads right (a higher level can make a
+resistor read low, or a ceramic capacitor read picofarads instead of microfarads), and a polarized capacitor is safe
+whichever way round it is clipped. **LEVEL** still steps through 0.1, 0.2 and 0.6 V when you want another level
+(that turns on the small MANUAL tag).
 
-- **IN CIRCUIT** (the default): every measurement uses 0.2 V and no DC offset, ELCO and TANTAL too. The low level
-  keeps diodes and transistors on the board from switching on, and polarity doesn't matter.
-- **OUT OF CIRCUIT:** the part type's own settings: 0.6 V, and ELCO and TANTAL at 0.2 V **with a 0.5 V DC offset**.
-  The offset gives the quietest reading, but **it is a DC voltage: connect polarized capacitors the right way
-  around** (on mine the red clip is the + side; check yours with a multimeter before relying on it).
+- **OFFSET** turns the 0.5 V DC offset on and off. While it is on, the OFFSET value shows white on red. It helps with
+  large electrolytic capacitors: the reading is quieter. **The offset is a DC voltage: the red clip is +.** Connect a
+  polarized capacitor with its + lead on the red clip.
+- The offset **goes off by itself** when you lift the part, so it can't stay on for the next one. (It stays on while a
+  big capacitor is still charging.) The offset is always off after a restart.
+- The capacitor health check has its own **DC offset OFF / ON** line for ELCO and TANTAL (see
+  [Capacitor health check](#capacitor-health-check)).
+- Earlier versions had an IN / OUT of circuit setting (long press of LEVEL). It is gone: IN is now the only way of measuring.
+  This is not the series / parallel setting under the SPEED key.
 
-<p align="center">
-  <img src=".github/assets/fork/27-circuit-settings.png" alt="Settings: Circuit IN" width="260">
-  <img src=".github/assets/fork/28-circuit-in.png" alt="Measure screen with the IN CIRCUIT tag and 0.2 V" width="260">
-</p>
+## Mains setting
 
-<details>
-<summary>More detail</summary>
-
-- Why two modes and no automatic one: out of circuit, an electrolytic with the offset read 934.5 µF and was
-  steady; with no offset it read about 0.2 % higher and noisier; connected backwards with the 0.5 V offset it read
-  0.2 % higher too, and needed minutes to settle back. A tantalum should never be reversed on purpose. So the safe
-  low level is the default, and OUT is for when you know the polarity.
-- Changing the setting applies the part type's settings again (and turns MANUAL off). IN and OUT apply to every
-  part type and to R, Z, C, L, D, ESR and the health check. The health check's limits assume the offset, so use
-  OUT for it on a loose capacitor. The checker screen applies the setting when you pick its TYPE again.
-- The setting is stored with the other settings. A setting saved by 1.02.14 or older as AUTO loads as IN.
-- This is not the series / parallel setting under the SPEED key.
-
-</details>
+**Settings → page 1, second row → Mains** (60 Hz is the default, 50 Hz for 50 Hz mains; LEFT / RIGHT / OK change it).
+The low test frequency of electrolytic and tantalum capacitors (C and D), of the health check, and of the automatic
+frequency for ceramic and film above 10 µF is **100 Hz on 60 Hz mains** and **120 Hz on 50 Hz mains**, so it is never
+a harmonic of the hum picked up by the probes. The health check's D limits are datasheet values at 120 Hz; at 100 Hz
+they are scaled to match.
 
 ## MEASURING and settle beep
 
@@ -509,7 +503,7 @@ Long-press **FREQ** to set a custom frequency from 20 Hz to 200 kHz.
 ## Calibration
 
 Settings → **Cal. Kelvin clips** or **Cal. probes** runs a short or an open calibration over all 15 points (100 Hz, 120 Hz, 1 kHz,
-10 kHz and 100 kHz, each at 0.1, 0.2 and 0.6 V; the 0.2 V points are new in 1.02.14, so calibrate again after updating from an older version). Calibrate with the leads you measure with, laid out the way
+10 kHz and 100 kHz, each at 0.1, 0.2 and 0.6 V; the 0.2 V points are new in 1.02.14, so calibrate again after updating from an older version). The open calibration can take 20 minutes or more in a room with a lot of mains hum: the 100 and 120 Hz points keep averaging until they are steady. Keep the clips apart and still, away from power cords, chargers and LED lamps, and run it on battery if you can. Calibrate with the leads you measure with, laid out the way
 you use them, and don't touch them while it runs.
 
 - **Short:** clip both Kelvin clips onto a short piece of thick bare wire, side by side where a part's leads
@@ -572,7 +566,7 @@ does.
 | <img src=".github/assets/fork/key-func.png" alt="Function key (AUTO, R, C, L, Z)" height="44" align="absmiddle"> | next function | - |
 | <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> | next reading | - |
 | **FREQ** | next frequency | custom frequency |
-| **LEVEL** | next test level (0.1, 0.2, 0.6 V) | in circuit / out of circuit |
+| **LEVEL** | next test level (0.1, 0.2, 0.6 V) | - |
 | **OFFSET** | next DC offset | checker: clear the counters |
 | **RANGE** | next part type or range (MANUAL) | back to AUTO; health check: open its window |
 | **SPEED** | FAST ↔ PREC | series / parallel / auto |
