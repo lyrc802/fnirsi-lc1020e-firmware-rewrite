@@ -56,8 +56,8 @@ import sys
 import zlib
 
 from unicorn import UC_HOOK_MEM_WRITE, UC_HOOK_CODE
-from unicorn.arm_const import (UC_ARM_REG_PC, UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R6,
-                               UC_ARM_REG_SP)
+from unicorn.arm_const import (UC_ARM_REG_PC, UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R3, UC_ARM_REG_R6, UC_ARM_REG_R7,
+                               UC_ARM_REG_R8, UC_ARM_REG_SP)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_own_control as T  # noqa: E402
@@ -346,7 +346,7 @@ def settings_item(rig, item):
     item 1, the vendor build shows it: the count of presses differs, the word is the same)."""
     tap(rig, KEY_OK, 1200)
     check(rig.rd(V_SCREEN) == 3, 'settings screen not reached: screen %d' % rig.rd(V_SCREEN))
-    for _ in range(8):
+    for _ in range(12):
         if rig.rd(V_MENU) == item:
             return
         tap(rig, KEY_DOWN)
@@ -440,6 +440,16 @@ class TableWatch:
             what, len(self.fac), ', '.join(sorted({self.kind(p, l) for _, p, l, _, _ in self.fac})), len(self.usr)))
 
 
+def cap_second_read(rig):
+    """The address after cap_take's second TXNUM read (ldr r3, [r2, #4]), after the copy."""
+    lo = rig.s['cap_take'] & ~1
+    code = rig.rd(lo, 0xC0)
+    for i in range(0, 0xC0, 2):
+        if code[i:i + 2] == bytes([0x53, 0x68]):
+            return lo + i + 2
+    raise AssertionError('second TXNUM read not found in cap_take')
+
+
 class Probe:
     """Publishes, acquisitions, additions, resets, re-arms (module docstring)."""
 
@@ -486,7 +496,8 @@ class Probe:
                     i=list(struct.unpack('<128h', rig.rd(V_BUF_I, 256))),
                     x=[mof(rig, 'X', j) for j in range(4)], sig=(mof(rig, 'SIG'), mof(rig, 'SIG', 1)),
                     s1=struct.unpack('<ii', rig.rd(OWN_MEAS + MO['S1'], 8)),
-                    codes=(rig.rd8(V_C5), rig.rd8(V_C6), rig.rd8(V_C8)), freq=rig.rd(V_FREQ)))
+                    codes=(rig.rd8(V_C5), rig.rd8(V_C6), rig.rd8(V_C8)), freq=rig.rd(V_FREQ),
+                    start=self.half_t))
             m.uc.hook_add(UC_HOOK_CODE, acq, begin=s['meas_win'] & ~1, end=s['meas_win'] & ~1)
 
             def add(uc, a, size, u):
@@ -498,6 +509,24 @@ class Probe:
                 self.cur.append(d)
                 self.adds.append(d)
             m.uc.hook_add(UC_HOOK_CODE, add, begin=s['meas_add'] & ~1, end=s['meas_add'] & ~1)
+
+            # the true start of each acquisition (continuous capture, v1.02.20): the model's sample time of
+            # every ADC1 item by its place in CAP_V (MeasurePath.idx), and at cap_take's copy (r8 = byte
+            # offset of the copied half) the time of the half's first item
+            self.itime, self.half_t = {}, None
+            mp, samples0 = rig.meas, rig.meas._adc_samples
+
+            def samples(i, times):
+                if i == 0 and mp.idx is not None:
+                    for j, t in zip(mp.idx, times):
+                        self.itime[j % 256] = t
+                return samples0(i, times)
+            mp._adc_samples = samples
+
+            def took(uc, a, size, u):
+                self.half_t = self.itime.get(uc.reg_read(UC_ARM_REG_R8) // 2)
+            at = cap_second_read(rig)
+            m.uc.hook_add(UC_HOOK_CODE, took, begin=at, end=at)
 
             def reset(uc, a, size, u):
                 self.cur = []
@@ -812,7 +841,7 @@ def m04_complex_estimate():
 @case
 def m05_outliers_and_part_change():
     """S1.3: one outlier acquisition at the complex distance of a 3x |Z| (2 |Z|: Z -> -Z for the samples of
-    exactly one acquisition, from its re-arm to the next; a 3x |Z| itself takes ADC2 out of band, p-p
+    exactly one acquisition, one captured half (Probe start); a 3x |Z| itself takes ADC2 out of band, p-p
     / 3 < 1500, and the ranging, not the outlier rule, discards it: measured 2026-11-22) is not added
     and the window publishes the part; 1.0 -> 1.2 kohm in the
     middle of a window: each publish is one part (within 0.2 %), none of one acquisition, the first
@@ -824,15 +853,18 @@ def m05_outliers_and_part_change():
     src = TDut(lambda f, t: -1000.0 if win.get('a', 9e9) <= t < win.get('b', 9e9) else 1000.0, noise_lsb=0.5)
     rig = own_rig(src)
     rig.run(1.5)
-    r0 = len(rig.probe.rearms)
-    rig.m.run_for(seconds=1.0, until=lambda mm: len(rig.probe.rearms) >= r0 + 5)
-    win['a'] = rig.probe.rearms[-1][0]
-    rig.m.run_for(seconds=1.0, until=lambda mm: len(rig.probe.rearms) >= r0 + 6)
-    win['b'] = rig.probe.rearms[-1][0]
-    rig.run(1.5)
+    it = rig.probe.itime
+    half = kbin(1000) / 1000.0
+    for _ in range(8):                          # cap_take may skip a half: the next one until one is used
+        hs = max(it[0], it[128]) + 40 * half    # a half start 40 halves ahead (the capture runs on its grid)
+        win['a'], win['b'] = hs - half / 256, hs + half - half / 256
+        rig.run(0.5)
+        hit = [a for a in rig.probe.acqs if a['start'] is not None and abs(a['start'] - hs) < half / 256]
+        if hit:
+            break
+    rig.run(1.0)
     big = [ad for ad in rig.probe.adds if abs(ad['z'] - 1000.0) > 500.0]
     check(not big, 'm05 outlier: added %r' % big)
-    hit = [a for a in rig.probe.acqs if a['g'] == rig.probe.rearms[r0 + 4][1]] if len(rig.probe.rearms) > r0 + 4 else []
     check(hit, 'm05 outlier: the outlier acquisition was never processed')
     for p in rig.probe.normal(win['a']):
         check(abs(u32f(p['Z']) / 1000.0 - 1) < 2e-3, 'm05 outlier: window |Z| %.3f' % u32f(p['Z']))
@@ -901,7 +933,7 @@ def m06_settle():
     """S1.4: a gain change (byte 0x200011C5 written) and a frequency change (word 0x20001144 written, as a
     key or a host command changes it), each placed 0, 3 and 9.9 ms after a SysTick (the tick word
     0x20000480 moves): the window is reset at once and the first acquisition used afterwards was started
-    (its re-arm) more than 10 ms (gain) / 30 ms (frequency) after the change. The writers of these words
+    (the first sample of its half, Probe start) more than 10 ms (gain) / 30 ms (frequency) after the change. The writers of these words
     (the ranging calls, the key handlers, dset.s) run in the main loop, never inside own_measure, so the
     test writes at the first main-loop point after the placed time (a code hook at 0x080281D8, the
     instruction after bl own_measure); the offset reached is reported."""
@@ -930,7 +962,7 @@ def m06_settle():
             n0 = len(rig.probe.acqs)
             wait_until(rig, lambda: len(rig.probe.acqs) > n0, 1.0, 'm06 %s: an acquisition after the change' % kind)
             a = rig.probe.acqs[n0]
-            tr = rig.probe.rearm_time(a['g'])
+            tr = a['start']
             check(tr is not None and tr - tw > need, 'm06 %s at +%.1f ms: first used acquisition started %.2f ms after'
                   % (kind, off * 1e3, (tr - tw) * 1e3 if tr is not None else -1))
             check(any(tw <= t <= a['t'] for t in rig.probe.changes), 'm06 %s: no change detected (meas_change)' % kind)
@@ -1404,8 +1436,7 @@ def m13_restart():
         used = [a for a in rig.probe.acqs if a['t'] > tr]
         check(used, 'm13: no acquisition after the restart')
         for a in used:
-            t_re = rig.probe.rearm_time(a['g'])
-            check(t_re is not None and t_re > tr, 'm13: an acquisition started before the restart was used')
+            check(a['start'] is not None and a['start'] > tr, 'm13: an acquisition started before the restart was used')
         check(any(t >= tr for t in rig.probe.resets), 'm13: no window reset')
         for p in rig.probe.pubs:
             if p['t'] > tr and p['adds']:
@@ -1437,130 +1468,74 @@ def step3_addr(rig):
 
 @case
 def m14_handshake():
-    """S1.4 handshake, traced by G (own_dma_rearm), meas_arm, meas_win and the DMA model: every used
-    acquisition was started by exactly one re-arm after our own last request, and
-    (a) a request byte 0x200011C4 = 1 forced at the start of the reads (meas_dft) at 10 kHz (a 400 us
-        acquisition, DAC period 100 us): at the step-3 check the new acquisition still runs (DMA1 ch1
-        TXNUM > 0): discarded (no meas_win); (b) the same at 100 kHz (160 us acquisition, 10 us DAC
-        period): completed at the check (TXNUM 0, flags set), discarded (G changed); (c) the byte forced
-        after a completed acquisition, before the next own_measure: G > G_exp, no meas_acq, a re-arm;
-        (d) fn_08009f10 between two calls (m13); (e) wrap: G = 0xFFFFFFFE written before a restart, (a)
-        and (c) repeated across 0xFFFFFFFF -> 0 with the same verdicts and acquisitions accepted after it;
-        (f) from reset: the first own_measure on screen 1 takes the restart path and sets the request
-        with G_exp = G + 1 before any acquisition is accepted."""
-    def used_after_own_request(rig, what):
+    """S1.4 with the continuous capture (v1.02.20, C1): meas_arm sets DMA1 ch1 / ch8 and DMA2 ch5 circular
+    (256 items into CAP_V / CAP_I / CAP_3), cap_take copies the latest complete half into the vendor
+    buffers. Every used acquisition (meas_win) comes a whole half (k / f) or more after the last start
+    (meas_arm; a change, meas_change, makes step 1 start anew), and
+    (a) the DMA reaching the copied half during the copy (the second TXNUM read moved into it): not used,
+        the next take follows without meas_acq;
+    (b) a request byte 0x200011C4 = 1 forced (a foreign re-arm through fn_080085d0): started anew, nothing
+        from before used, measuring goes on;
+    (c) G across 0xFFFFFFFF -> 0 (written before a restart, the Func key): measuring goes on;
+    (d) from reset: the first own_measure on screen 1 takes the restart path and starts the capture before
+        any acquisition is used."""
+    def after_start(rig, what):
         for a in rig.probe.acqs:
             arms = [t for t, g in rig.probe.arms if t < a['t']]
-            check(arms, '%s: an acquisition before any own request' % what)
-            res = [t for t, g in rig.probe.rearms if arms[-1] < t < a['t']]
-            check(len(res) == 1 and rig.probe.rearm_time(a['g']) == res[0],
-                  '%s: %d re-arms between our request and the use' % (what, len(res)))
+            check(arms, '%s: an acquisition before any start' % what)
+            half = kbin(a['freq']) / a['freq']
+            check(a['t'] - arms[-1] >= half, '%s: used %.6f s after the start (half %.6f s)' % (what, a['t'] - arms[-1], half))
 
-    def force_in_reads(rig, f, what):
-        st3 = step3_addr(rig)
-        state = dict(armed=False, forced=None, check=None)
-
-        def at_dft(uc, a, size, u):
-            if state['armed'] and state['forced'] is None:
-                rig.wr(V_C4, bytes([1]))
-                state['forced'] = (rig.m.now(), mo(rig, 'G'), len(rig.probe.acqs))
-        rig.m.uc.hook_add(UC_HOOK_CODE, at_dft, begin=rig.s['meas_dft'] & ~1, end=rig.s['meas_dft'] & ~1)
-
-        def at_st3(uc, a, size, u):
-            if state['forced'] is not None and state['check'] is None:
-                rig.meas.sync()
-                ch = rig.meas.dma[0][0]
-                state['check'] = (mo(rig, 'G'), ch.txnum, rig.meas.flags[0] & 0x20000002)
-        rig.m.uc.hook_add(UC_HOOK_CODE, at_st3, begin=st3, end=st3)
-        state['armed'] = True
-        wait_until(rig, lambda: state['check'] is not None, 1.0, '%s: forced request' % what)
-        tf, g0, n0 = state['forced']
-        g1, txn, flg = state['check']
-        rig.run(0.05)
-        check(g1 != g0, '%s: no re-arm during the reads' % what)
-        check(len(rig.probe.acqs) == n0 or rig.probe.acqs[n0]['g'] != g0, '%s: the acquisition was used' % what)
-        return txn, flg
-
-    # (a) 10 kHz
-    rig = own_rig(DutSource('R', 1000.0), freq=10000)
-    rig.run(1.0)
-    txn, flg = force_in_reads(rig, 10000, 'm14 (a)')
-    check(txn > 0, 'm14 (a): the re-armed acquisition was already complete at the check (TXNUM %d)' % txn)
-    used_after_own_request(rig, 'm14 (a)')
-    rig.watch.check(what='m14 (a)')
-    # (b) 100 kHz
-    rig = own_rig(DutSource('R', 1000.0), freq=100000)
-    rig.run(1.0)
-    txn, flg = force_in_reads(rig, 100000, 'm14 (b)')
-    check(txn == 0 and flg == 0x20000002, 'm14 (b): at the check TXNUM %d flags 0x%X (complete expected)' % (txn, flg))
-    used_after_own_request(rig, 'm14 (b)')
-    rig.watch.check(what='m14 (b)')
-
-    # (c) and (e) at 1 kHz
-    def force_between(rig, what):
-        # at the entry of own_measure (before its first instruction): our acquisition has completed and
-        # this call has not seen it yet (a main-loop pass takes about 0.14 ms at 1 kHz, measured, so the
-        # completion falls inside a pass and only this point lies between it and the call's step 1)
-        ret = rig.s['own_measure'] & ~1
-        state = dict(armed=False, done=None)
-
-        def after(uc, a, size, u):
-            if not state['armed'] or state['done'] is not None:
-                return
-            rig.meas.sync()
-            if rig.rd8(V_C4) == 0 and rig.meas.dma[0][0].txnum == 0 and mo(rig, 'G') == mo(rig, 'GEXP'):
-                rig.wr(V_C4, bytes([1]))
-                state['done'] = (rig.m.now(), len(rig.probe.acqs), len(rig.probe.arms), mo(rig, 'G'))
-        rig.m.uc.hook_add(UC_HOOK_CODE, after, begin=ret, end=ret)
-        state['armed'] = True
-        wait_until(rig, lambda: state['done'] is not None, 1.0, '%s: completed acquisition' % what)
-        t, na, nr, g = state['done']
-        wait_until(rig, lambda: len(rig.probe.arms) > nr, 0.5, '%s: re-arm' % what)
-        check(all(a['g'] != g for a in rig.probe.acqs[na:]), '%s: the stale acquisition was used' % what)
-        check(any(gg == (g + 1) & 0xFFFFFFFF for _, gg in rig.probe.rearms), '%s: the forced re-arm not seen' % what)
-
+    # (a) torn copy, 1 kHz
     rig = own_rig(DutSource('R', 1000.0))
     rig.run(1.0)
-    force_between(rig, 'm14 (c)')
-    rig.run(0.5)
-    used_after_own_request(rig, 'm14 (c)')
-    # (e) wrap: G written before a restart (the Func key: fn_08009f10); the restart path's request
-    # sets G_exp = G + 1 = 0xFFFFFFFF, or 0 when the re-arm of the restart's own C4 = 1 (fn_08007bdc,
-    # measure_32.s 240) is served before own_measure sees the restart (it counts G to 0xFFFFFFFF
-    # first; which one comes first depends on the length of the key handler's pass). Both cross the
-    # wrap 0xFFFFFFFF -> 0 at the next re-arms, which the checks after it require.
-    na = len(rig.probe.arms)
-    rig.wr(OWN_MEAS + MO['G'], 0xFFFFFFFE)
-    tap(rig, KEY_FUNC)
-    wrap_arms = [g for _, g in rig.probe.arms[na:na + 4]]
-    check(wrap_arms and wrap_arms[0] in (0xFFFFFFFE, 0xFFFFFFFF), 'm14 (e): the restart request at G %r'
-          % [hex(g) for g in wrap_arms])
-    NOTES.append('m14 (e): the restart request at G 0x%08X (G_exp 0x%08X)' % (wrap_arms[0], (wrap_arms[0] + 1) & 0xFFFFFFFF))
+    at = cap_second_read(rig)
+    st = dict(on=False, torn=None, seq=[])
+
+    def tear(uc, a, size, u):
+        if st['on'] and st['torn'] is None:
+            p0 = uc.reg_read(UC_ARM_REG_R7)
+            p2 = ((p0 | 127) + 2) & 255                  # two items into the copied half
+            uc.reg_write(UC_ARM_REG_R3, 256 - p2)
+            st['torn'] = rig.m.now()
+    rig.m.uc.hook_add(UC_HOOK_CODE, tear, begin=at, end=at)
+    for name in ('cap_take', 'meas_acq'):
+        rig.m.uc.hook_add(UC_HOOK_CODE, lambda uc, a, size, u, n=name: st['torn'] is not None and len(st['seq']) < 2
+                          and st['seq'].append(n), begin=rig.s[name] & ~1, end=rig.s[name] & ~1)
+    st['on'] = True
+    wait_until(rig, lambda: len(st['seq']) >= 2, 0.5, 'm14 (a): takes after the tear')
+    check(st['seq'][0] == 'cap_take', 'm14 (a): the torn half went to meas_acq (%r)' % st['seq'])
     n0 = len(rig.probe.acqs)
-    rig.run(0.5)
-    check(mo(rig, 'G') < 0x1000 and len(rig.probe.acqs) > n0 + 5, 'm14 (e): G 0x%08X, %d acquisitions after the wrap'
-          % (mo(rig, 'G'), len(rig.probe.acqs) - n0))
-    force_between(rig, 'm14 (e) (c)')
+    rig.run(0.3)
+    check(len(rig.probe.acqs) > n0 + 20, 'm14 (a): measuring stopped after the tear')
+    after_start(rig, 'm14 (a)')
+    rig.watch.check(what='m14 (a)')
+    # (b) a foreign request at 10 kHz and 1 kHz
+    for f in (10000, 1000):
+        rig = own_rig(DutSource('R', 1000.0), freq=f)
+        rig.run(0.8)
+        na, nq = len(rig.probe.arms), len(rig.probe.acqs)
+        rig.wr(V_C4, bytes([1]))
+        tf = rig.m.now()
+        rig.run(0.3)
+        check(len(rig.probe.arms) > na, 'm14 (b) %d Hz: no start after the forced request' % f)
+        ta = [t for t, g in rig.probe.arms[na:]][0]
+        check(all(a['t'] > ta for a in rig.probe.acqs[nq:]) or not [a for a in rig.probe.acqs[nq:] if a['t'] > tf],
+              'm14 (b) %d Hz: an acquisition between the request and the new start' % f)
+        check(len(rig.probe.acqs) > nq + 20, 'm14 (b) %d Hz: measuring stopped' % f)
+        after_start(rig, 'm14 (b) %d Hz' % f)
+        rig.watch.check(what='m14 (b) %d Hz' % f)
+    # (c) wrap
+    rig = own_rig(DutSource('R', 1000.0))
+    rig.run(0.8)
     rig.wr(OWN_MEAS + MO['G'], 0xFFFFFFFE)
     tap(rig, KEY_FUNC)
-    rig.run(0.1)
-    force_between(rig, 'm14 (e) (c) at the wrap')
     n1 = len(rig.probe.acqs)
-    rig.run(1.2)                                  # Func C starts on ELCO (120 Hz, bias 0.5 V): first window ~0.8 s
-    check(len(rig.probe.acqs) > n1 + 5 and rig.probe.normal(rig.m.now() - 1.3), 'm14 (e): measurement stopped after the wrap')
-    rig.watch.check(what='m14 (c) (e)')
-    # (e) with (a): 10 kHz across the wrap
-    rig = own_rig(DutSource('R', 1000.0), freq=10000)
-    rig.run(1.0)
-    rig.wr(OWN_MEAS + MO['G'], 0xFFFFFFFE)
-    tap(rig, KEY_FUNC)
-    rig.run(0.05)
-    txn, flg = force_in_reads(rig, 10000, 'm14 (e) (a)')
-    check(txn > 0, 'm14 (e) (a): TXNUM %d' % txn)
-    rig.run(0.5)
-    check(len(rig.probe.acqs) > 5 and mo(rig, 'G') < 0x1000, 'm14 (e) (a): G 0x%08X' % mo(rig, 'G'))
-    rig.watch.check(what='m14 (e) (a)')
-    # (f) from reset
+    rig.run(1.2)                                  # Func C starts on ELCO (100 Hz): first window ~0.8 s
+    check(len(rig.probe.acqs) > n1 + 5 and rig.probe.normal(rig.m.now() - 1.3), 'm14 (c): measurement stopped after the wrap')
+    after_start(rig, 'm14 (c)')
+    rig.watch.check(what='m14 (c)')
+    # (d) from reset
     blk = settings()
     rig = Ctl(a=copy_image(blk, 2), b=copy_image(blk, 1), usb=False, source=DutSource('R', 1000.0))
     rig.block, rig.vendor = blk, False
@@ -1575,12 +1550,11 @@ def m14_handshake():
     rig.m.uc.hook_add(UC_HOOK_CODE, entry, begin=om, end=om)
     rig.up()
     rig.run(0.5)
-    check(first and first[0][1] == 0, 'm14 (f): first call %r (marker 0 expected)' % first)
+    check(first and first[0][1] == 0, 'm14 (d): first call %r (marker 0 expected)' % first)
     check(rig.probe.arms and rig.probe.arms[0][0] >= first[0][0] and first[0][2] == 0,
-          'm14 (f): no own request in the first call')
-    check(not rig.probe.acqs or rig.probe.acqs[0]['t'] > rig.probe.arms[0][0], 'm14 (f): an acquisition before our first request')
-    used_after_own_request(rig, 'm14 (f)')
-    rig.watch.check(what='m14 (f)')
+          'm14 (d): no own start in the first call')
+    after_start(rig, 'm14 (d)')
+    rig.watch.check(what='m14 (d)')
     return True
 
 
@@ -1857,13 +1831,30 @@ OWN_FUNC = 0x20018000 + 0x5DE0
 MF_RHV, MF_RHI = 0x8C, 0x90
 
 
+def by_half(path, n, new, gen):
+    """The codes of one DMA fill of n items, half by half: gen(a, b) gives items a..b-1 of the fill, and new() runs
+    first wherever an item starts an acquisition (item number path.idx a multiple of 128: item 0 after an enable,
+    and each half of the continuous capture, v1.02.20). A DAT read (path.idx None): gen(0, n) alone."""
+    idx = path.idx
+    if idx is None:
+        return gen(0, n)
+    out, a = [], 0
+    for k in range(1, n + 1):
+        if k == n or idx[k] % 128 == 0:
+            if idx[a] % 128 == 0:
+                new()
+            out += gen(a, k)
+            a = k
+    return out
+
+
 class MeterNoise(OpenGauss):
     """Open terminals as the meter showed them at 10 kHz (2026-11-23, image a24406e, calibration point 9:
     OCAL_TRACE and six reads of 0x200011C4..0x200011E3): c6 alternating 2 <-> 3 every few acquisitions, I
     p-p 2424..3699 at c6 3 and 2040 at c6 2 in single acquisitions, settle and band discards in every
     trace entry. V the generator (DutSource), I = 2048 + Gaussian noise (OpenGauss's sequence) of RMS r *
-    G[c6] / G[2] * R[c8] / R[3], with r drawn anew for every acquisition (path.idx holds item 0: the first
-    item after the channel's enable) uniformly in [r_lo, r_hi] from random.Random(seed): broadband noise
+    G[c6] / G[2] * R[c8] / R[3], with r drawn anew for every acquisition (by_half: the first
+    item of each 128-item half) uniformly in [r_lo, r_hi] from random.Random(seed): broadband noise
     whose level changes between acquisitions, clipped to 0..4095."""
 
     def __init__(self, r_lo, r_hi, seed=5):
@@ -1881,11 +1872,13 @@ class MeterNoise(OpenGauss):
     def samples(self, path, adc, channel, times):
         if adc != 2:
             return DutSource.samples(self, path, adc, channel, times)
-        if path.idx is not None and 0 in path.idx:
-            self.r = self.rnd.uniform(self.r_lo, self.r_hi)
-        self.sigma23 = self.r
         c5, c6, c8 = path.front_end()
-        return self.i_codes(c6, c8, len(times))
+
+        def new():
+            self.r = self.rnd.uniform(self.r_lo, self.r_hi)
+            self.sigma23 = self.r
+        self.sigma23 = self.r
+        return by_half(path, len(times), new, lambda a, b: self.i_codes(c6, c8, b - a))
 
 
 def pp_of(codes):
@@ -2045,7 +2038,7 @@ class OpenTone(OpenGauss):
     306..468 counts, the largest other bins 22, 23, 38, 45, S/N of the class test 6.2, 9.4, 7.4, 8.9). V the generator
     (DutSource). I = 2048 + s (a Re(gn exp(j theta)) + sum of four tones at the bins 22, 23, 38, 45 + Gaussian noise of
     RMS g), gn the generator normalised to 1 (the stray-capacitance current, coherent: bin 16), s = G[c6] / G[2] *
-    R[c8] / R[3]; for every acquisition (path.idx holds item 0) a new amplitude a uniform in [a_lo, a_hi] and new tone
+    R[c8] / R[3]; for every acquisition (by_half) a new amplitude a uniform in [a_lo, a_hi] and new tone
     amplitudes uniform in [t_lo, t_hi] with new phases (random.Random(seed)); clipped to 0..4095. A model fitted to
     those reads (one interference level per acquisition), not the meter's noise statistics, which four buffers do
     not give."""
@@ -2084,14 +2077,14 @@ class OpenTone(OpenGauss):
     def samples(self, path, adc, channel, times):
         if adc != 2:
             return DutSource.samples(self, path, adc, channel, times)
-        if path.idx is not None and 0 in path.idx:
-            self.new()
         g = path.generator(times)
         amp = abs(g[0]) if g and abs(g[0]) > 0 else 0.0
         if amp == 0.0:
+            by_half(path, len(times), self.new, lambda a, b: [])
             return 2048
         c5, c6, c8 = path.front_end()
-        return self.codes(c6, c8, [x / amp for x in g], times)
+        gn = [x / amp for x in g]
+        return by_half(path, len(times), self.new, lambda a, b: self.codes(c6, c8, gn[a:b], times[a:b]))
 
 
 def runs3(flags):

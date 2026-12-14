@@ -341,6 +341,14 @@
         .equ    DMA2_CH5,       0x40020458
         .equ    DMA2_CH8,       0x40020494
         .equ    DMA_CHEN,       0x00000001
+        .equ    DMA_CIRC,       0x00000020      @ CHCFG circular mode (manual 8.5.4)
+@ Continuous capture (meas.s meas_arm / cap_take, v1.02.20, C1): DMA1 ch1 / ch8 and DMA2 ch5 circular, 256
+@ halfwords each (two halves of 128) into these buffers in the no-init RAM 0x2001E000..0x2001FFE7 (written
+@ by no start code, see the start-up diagnostics above; only the DMA writes them, never read before
+@ filled: cap_take copies a half only after its transfer flag).
+        .equ    CAP_V,          0x2001E000      @ ADC1 (V), 512 bytes
+        .equ    CAP_I,          0x2001E200      @ ADC2 (I), 512 bytes
+        .equ    CAP_3,          0x2001E400      @ ADC3, 512 bytes
 
 @ TIM1 (manual 11.4: CTRL1 +0x00, STS +0x10, CNT +0x24, AR +0x2C): its CC3 match (CCDAT3 = 1,
 @ meas.s own_tim1_setup) triggers every conversion of ADC1..3 (EXTRSEL TIM1_CC3). fix.s tq_pair
@@ -840,8 +848,8 @@
         .equ    CAO_SRANGE,     0x0C            @ range 0x2000114C before the sweep
         .equ    CAO_PSEQ,       0x10            @ MF_PSEQ (publishes of meas.s) as last seen
         .equ    CAO_TPT,        0x14            @ tick at the start of the point
-        .equ    CAO_G,          0x18            @ the re-arm generation MO_G as last seen
-        .equ    CAO_TG,         0x1C            @ tick when MO_G last changed (the stall test)
+        .equ    CAO_G,          0x18            @ MO_TARM (meas.s) as last seen
+        .equ    CAO_TG,         0x1C            @ tick when MO_TARM last changed (the stall test)
         .equ    CAO_FAILP,      0x20            @ point that failed, 0xFF none (CALIBRATE byte 6)
         .equ    CAO_WHY,        0x24            @ its reason CAL_R_* (CALIBRATE byte 7)
         .equ    CAO_REC,        0x28            @ 1 once CAO_SFREQ .. CAO_REL hold a recording
@@ -894,8 +902,12 @@
                                                 @ +1 more when tq_pair could not prove that V and I
                                                 @ start on the same conversion (the acquisition is
                                                 @ then not ours, own_measure re-arms); written only
-                                                @ by own_dma_rearm / tq_pair (fix.s) inside the
-                                                @ DMA2 channel 3 interrupt; meas.s only reads it
+                                                @ by own_dma_rearm / tq_pair (fix.s); meas.s only
+                                                @ reads it. With the continuous capture (v1.02.20)
+                                                @ it changes only at a (re)start, not per acquisition
+        .equ    MO_TARM,        0x08            @ tick at the start of the acquisition last taken or
+                                                @ armed (meas.s cap_take / meas_arm): moves with every
+                                                @ acquisition; cal.s reads it for its stall test
 
 @ save.s words (offsets in its area)
         .equ    SVO_FLAGS,      0x00            @ own_save_flags (SF_*)

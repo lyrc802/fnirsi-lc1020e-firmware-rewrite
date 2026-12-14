@@ -51,7 +51,8 @@
 @   the vendor's status text. No factory-table copy in any mode;
 @ - fails (status 3, the vendor's beeps fn_08008120 / fn_08011c68 / fn_08008120 (0x32), the
 @   settings back, nothing stored or saved, the point and reason in the dialog): no change of the
-@   re-arm generation MO_G for 1.5 s (stall, item 8), the point not accepted within CA_POINT_MS
+@   acquisition start MO_TARM for 1.5 s (stall, item 8; the re-arm generation MO_G before v1.02.20,
+@   which the continuous capture no longer moves per acquisition), the point not accepted within CA_POINT_MS
 @   (20 s [J]; M0-3's figure replaces it after the flash; the time does not run while meas.s
 @   holds publication for the S4.4 bias wait, MF_BIASP != 0, which the start's bias change to 0
 @   begins and BIAS_MAX_MS = 30 s bounds; an open point ends there instead, see above), an open
@@ -89,9 +90,9 @@
 	.equ	CA_REFN,	10		@ windows of a reference point (types 1..10, factory mode)
 	.equ	RNG_100,	1		@ range word 0x2000114C: 100 ohm, for a short sweep
 	.equ	RNG_100K,	4		@ 100 kohm, for an open sweep
-	.equ	CA_STALL_MS,	1500		@ no re-arm for this long: stall (1.5 s
+	.equ	CA_STALL_MS,	1500		@ no acquisition for this long: stall (1.5 s
 						@ [J], so that the stall is seen before meas.s publishes the
-						@ no-reading set after 2 s, whose re-arm changes MO_G again)
+						@ no-reading set after 2 s)
 	.equ	CA_POINT_MS,	250000		@ time limit of one point (CA_MAX windows of about 1 s
 						@ and margin); CAL_LIMIT_MS (ctl.inc) = 15 x this + 60 s
 	.equ	CA_BEEP,	0x32		@ argument of the vendor's beeps (fn_0800bb64, fn_0800bcd8)
@@ -172,11 +173,11 @@ cal_step:
 	b	.Lcs_ret
 .Lcs_stall:
 	ldr	r1, =OWN_MEAS
-	ldr	r0, [r1, #MO_G]
+	ldr	r0, [r1, #MO_TARM]
 	ldr	r1, [r4, #CAO_G]
 	cmp	r0, r1
 	beq	.Lcs_still
-	str	r0, [r4, #CAO_G]	@ a re-arm since the last pass
+	str	r0, [r4, #CAO_G]	@ an acquisition since the last pass
 	bl	now
 	str	r0, [r4, #CAO_TG]
 	b	.Lcs_pub
@@ -469,7 +470,7 @@ cal_point:
 	ldr	r0, [r1, #MF_PSEQ]
 	str	r0, [r4, #CAO_PSEQ]	@ windows published from now on belong to this point
 	ldr	r1, =OWN_MEAS
-	ldr	r0, [r1, #MO_G]
+	ldr	r0, [r1, #MO_TARM]
 	str	r0, [r4, #CAO_G]
 	bl	now
 	str	r0, [r4, #CAO_TPT]

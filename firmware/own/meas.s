@@ -76,7 +76,8 @@
 @ The state (OWN_MEAS, 0x100 bytes; own_start clears it to 0 at every start). Offsets:
 @   0x00 MO_G       re-arm generation (own.inc; written only by own_dma_rearm)
 @   0x04 MO_GEXP    the generation our own last request will produce (G + 1 when we set it)
-@   0x08 MO_TARM    tick word 0x20000480 when we last set the request byte
+@   0x08 MO_TARM    tick word 0x20000480 at the start of the acquisition last taken or armed (own.inc;
+@                   v1.02.20: cap_take dates the half it copies, meas_arm the capture start)
 @   0x0C MO_SETL    1 while a settle time is pending
 @   0x10 MO_TSET    tick from which an acquisition may be used (change tick + T + 10)
 @   0x14 MO_FREQ, 0x18 MO_LEVEL, 0x1C MO_BIAS, 0x20 MO_SPEED, 0x24 MO_SCREEN: the watched words
@@ -131,7 +132,6 @@
 
 @ ---- offsets in OWN_MEAS (MO_G in own.inc) ----
 	.equ	MO_GEXP,	0x04
-	.equ	MO_TARM,	0x08
 	.equ	MO_SETL,	0x0C
 	.equ	MO_TSET,	0x10
 	.equ	MO_FREQ,	0x14
@@ -253,6 +253,9 @@
 	.equ	DMA2_TXN5,	0x4002045C	@ TXNUM of DMA2 ch5
 	.equ	TC_DMA1,	0x20000002	@ TXCF1 (bit 1) | TXCF8 (bit 29), as fn_08007e24 tests
 	.equ	TC_DMA2,	0x00020000	@ TXCF5 (bit 17)
+	.equ	CAP_F1,		0x00000006	@ HTXF1 | TXCF1: a half of ch1 completed (cap_take)
+	.equ	CAP_CLR1,	0xF000000F	@ DMA1 INTCLR: all flags of ch1 and ch8
+	.equ	CAP_CLR2,	0x000F0000	@ DMA2 INTCLR: all flags of ch5
 	.equ	EXP_MASK,	0x7F800000	@ exponent field of a float: all ones = Inf or NaN
 	.equ	F_1E10,		0x501502F9	@ 1e10, the vendor's "0L" value (measure_33.s .L0800a7e4)
 	.equ	F_M400,		0xC3C80000	@ -400.0, its theta (.L0800a7e0)
@@ -329,30 +332,29 @@ own_measure:
 .Lom_step1:
 	ldrb	r0, [r5, #VB_C4]
 	cmp	r0, #0
-	bne	.Lom_mark		@ a re-arm is still requested: wait
+	bne	.Lom_arm		@ a re-arm was requested (vendor restart path, dset.s): the capture anew
 	ldr	r6, [r4, #MO_G]		@ r6 = G, read once for this step
 	ldr	r1, [r4, #MO_GEXP]
-	subs	r1, r6, r1		@ d = G - G_exp (signed, wrap-safe)
-	bmi	.Lom_mark		@ d < 0: our re-arm not served yet
-	bne	.Lom_arm		@ d > 0: a foreign re-arm after ours: not our acquisition
-	ldr	r0, =DMA1_TXN1
-	ldr	r1, [r0]		@ DMA1 ch1 TXNUM
-	ldr	r2, [r0, #0x8C]		@ DMA1 ch8 TXNUM (0x40020098)
-	orrs	r1, r1, r2
-	ldr	r2, =DMA2_TXN5
-	ldr	r2, [r2]		@ DMA2 ch5 TXNUM
-	orrs	r1, r1, r2
-	bne	.Lom_mark		@ still transferring
-	ldr	r0, =DMA1_STS
-	ldr	r1, [r0]		@ DMA1 INTSTS
-	ldr	r2, =TC_DMA1
+	cmp	r6, r1
+	bne	.Lom_arm		@ a re-arm since our start, or its V / I pair not proven: anew
+	ldr	r0, =DMA1_CH1
+	ldr	r1, [r0]
+	ldr	r2, [r0, #DMA1_CH8 - DMA1_CH1]
 	ands	r1, r1, r2
+	ldr	r2, =DMA2_CH5
+	ldr	r2, [r2]
+	ands	r1, r1, r2
+	and	r1, r1, #DMA_CIRC | DMA_CHEN
+	cmp	r1, #DMA_CIRC | DMA_CHEN
+	bne	.Lom_arm		@ a channel not running circular (set up again by the vendor)
+	ldr	r1, [r0, #12]		@ ch1 MADDR
+	ldr	r2, =CAP_V
 	cmp	r1, r2
-	bne	.Lom_mark		@ TXCF1 or TXCF8 not set
-	ldr	r1, [r0, #0x400]	@ DMA2 INTSTS
-	tst	r1, #TC_DMA2
-	beq	.Lom_mark		@ TXCF5 not set
+	bne	.Lom_arm
+	bl	cap_take		@ r0 = 1: a new half in the vendor buffers, MO_TARM its start
+	cbz	r0, .Lom_mark
 	bl	meas_acq		@ steps 2 and 3 and the window
+	b	.Lom_mark
 .Lom_arm:
 	bl	meas_arm		@ step 4
 .Lom_mark:
@@ -556,7 +558,8 @@ meas_codes:
 @   ocal_trace_change). The deadline is now + T + 10 (the tick moves in steps of 10 once per
 @   10 ms, so t_arm >= deadline means more than T ms really passed, S1.4). A deadline still
 @   pending (1..T_max + 10 ms ahead of now, the longest a deadline can be ahead; T_max from
-@   ocal_load, 26 with the defaults) that lies later is kept. Then the window is reset
+@   ocal_load, 26 with the defaults) that lies later is kept. G_exp - 1, so step 1 starts the continuous
+@   capture anew (v1.02.20: no half captured before the change is used). Then the window is reset
 @   (meas_reset, tail call). Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -595,7 +598,10 @@ meas_change:
 	subs	r2, r2, r0
 	it	mi
 	strmi	r0, [r1, #MF_PGATE]	@ later than the gate in force: the new gate
-	b	meas_reset
+	ldr	r0, [r4, #MO_GEXP]
+	subs	r0, r0, #1
+	str	r0, [r4, #MO_GEXP]	@ continuous capture (v1.02.20): G != G_exp, so step 1 starts it anew:
+	b	meas_reset		@   the halves captured before the change are never used
 
 @ ----------------------------------------------------------------------------
 @ meas_reset - the window starts again: MO_CLSN..MO_KAH cleared (counts, phase, start slots,
@@ -625,35 +631,150 @@ meas_reset:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ meas_arm - step 4 of S1.4: the transfer-complete flags of DMA1 ch1 / ch8 (INTCLR 0x40020004)
-@   and DMA2 ch5 (0x40020404) cleared, t_arm = tick, then with interrupts masked G_exp = G + 1
-@   and the request byte 0x200011C4 = 1 (so the generation the next re-arm produces is exactly
-@   the one expected), served at once by a call of the DMA2 ch3 handler fn_080085d0 (still
-@   masked; its V / I start pair is own_dma_enable's); PRIMASK restored afterwards. Changes r0..r2.
+@ meas_arm - step 4 of S1.4, continuous capture (v1.02.20, C1, owner 2026-12-14; before: one 128-sample
+@   shot per acquisition, started by the request byte through fn_080085d0). With interrupts masked:
+@   the request byte 0x200011C4 = 0 (the DAC interrupt leaves the channels alone), DMA1 ch1 (V), ch8 (I)
+@   and DMA2 ch5 (ADC3) off, each set circular (DMA_CIRC) with 256 halfwords into CAP_V / CAP_I / CAP_3,
+@   their flags cleared, G_exp = G, then ch1 and ch8 on together in the quiet part of a TIM1 period
+@   (fix.s tq_pair: not proven = G + 1, so step 1 starts again), ch5 on; t_arm = tick. TIM1 triggers a
+@   conversion every sample period, so the DMA fills half after half without a gap, each half 128
+@   samples = exactly k signal periods (S1.1), V and I in step for as long as the capture runs.
+@   Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	meas_arm, %function
 meas_arm:
+	push	{r6, lr}
+	mrs	r6, PRIMASK
+	cpsid	i
+	movs	r0, #0
+	strb	r0, [r5, #VB_C4]	@ no re-arm request
+	ldr	r0, =DMA1_CH1
+	ldr	r1, =CAP_V
+	bl	cap_setup
+	ldr	r0, =DMA1_CH8
+	ldr	r1, =CAP_I
+	bl	cap_setup
+	ldr	r0, =DMA2_CH5
+	ldr	r1, =CAP_3
+	bl	cap_setup
 	ldr	r0, =DMA1_STS
-	ldr	r1, =TC_DMA1
-	str	r1, [r0, #4]		@ DMA1 INTCLR: TXCF1, TXCF8
-	mov	r1, #TC_DMA2
-	str	r1, [r0, #0x404]	@ DMA2 INTCLR: TXCF5
+	ldr	r1, =CAP_CLR1
+	str	r1, [r0, #4]		@ DMA1 INTCLR: ch1, ch8 flags
+	mov	r1, #CAP_CLR2
+	str	r1, [r0, #0x404]	@ DMA2 INTCLR: ch5 flags
+	ldr	r0, [r4, #MO_G]
+	str	r0, [r4, #MO_GEXP]	@ G_exp = G (tq_pair adds 1 when the pair is not proven)
+	ldr	r0, =DMA1_CH1
+	ldr	r1, [r0]
+	orr	r1, r1, #DMA_CHEN
+	ldr	r2, =DMA1_CH8
+	ldr	r3, [r2]
+	orr	r3, r3, #DMA_CHEN
+	bl	tq_pair			@ V and I on together
+	ldr	r0, =DMA2_CH5
+	ldr	r1, [r0]
+	orr	r1, r1, #DMA_CHEN
+	str	r1, [r0]		@ ADC3 (only its p-p is used)
 	ldr	r1, =MS_TICK
 	ldr	r1, [r1]
-	str	r1, [r4, #MO_TARM]	@ t_arm
-	mrs	r2, PRIMASK
-	cpsid	i
-	ldr	r0, [r4, #MO_G]
-	adds	r0, r0, #1
-	str	r0, [r4, #MO_GEXP]	@ G_exp = G + 1
-	movs	r0, #1
-	strb	r0, [r5, #VB_C4]	@ request (as the vendor's restart path also sets it)
-	push	{r2, r3, r12, lr}
-	bl	fn_080085d0		@ served now, not at the next DAC period end (owner 2026-12-02:
-	pop	{r2, r3, r12, lr}	@ about 2x the acquisitions at 100 / 120 Hz); the start phase
-	msr	PRIMASK, r2		@ cancels (meas_add rotates by the reference channel)
+	str	r1, [r4, #MO_TARM]
+	msr	PRIMASK, r6
+	pop	{r6, pc}
+
+@ cap_setup - DMA channel block r0 (CHCFG +0, TXNUM +4, MADDR +12) off, then circular, 256 items, MADDR r1
+@   (a CHCFG / TXNUM / MADDR write is taken only with the channel off, manual 8.4.8). Changes r2.
+	.thumb_func
+	.type	cap_setup, %function
+cap_setup:
+	ldr	r2, [r0]
+	bic	r2, r2, #DMA_CHEN
+	str	r2, [r0]
+	orr	r2, r2, #DMA_CIRC
+	str	r2, [r0]
+	mov	r2, #256
+	str	r2, [r0, #4]
+	str	r1, [r0, #12]
 	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ cap_take - step 1 of the continuous capture: r0 = 1 when a half completed since the last take
+@   (HTXF1 / TXCF1 of DMA1, cleared here) was copied whole into the vendor buffers MS_BUF_V / I and
+@   0x20005C38 (meas_acq, the peak scans and meas_dft read them as before) and MO_TARM = its start;
+@   else r0 = 0. p = 256 - TXNUM of ch1 is the item being written, the other half the latest complete
+@   one; p within 2 items past a half boundary: wait (ch8 / ch5 may be an item behind; flags kept).
+@   The copy runs with interrupts masked; p read again after it: still in the same half = the copied
+@   half untouched, else discarded (torn). Start = tick - ceil((128 + p mod 128) (AR + 1) / 144000) ms
+@   (TIM1 AR + 1 ticks of 144 MHz per item; the 10-ms tick lags the time, so the start is never
+@   later than the real one: the settle rule of meas_acq stays on the safe side). Changes r0..r3, r12.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	cap_take, %function
+cap_take:
+	push	{r6, r7, r8, r9, r10, lr}
+	ldr	r0, =DMA1_STS
+	ldr	r1, [r0]
+	tst	r1, #CAP_F1
+	beq	.Lct_no			@ no half completed since the last take
+	ldr	r2, =DMA1_CH1
+	ldr	r7, [r2, #4]
+	rsb	r7, r7, #256
+	and	r7, r7, #255		@ r7 = p (TXNUM 256 right after the reload: 0)
+	and	r3, r7, #127
+	cmp	r3, #2
+	blo	.Lct_no			@ just past a boundary: next call
+	ldr	r1, =CAP_CLR1
+	str	r1, [r0, #4]
+	mov	r1, #CAP_CLR2
+	str	r1, [r0, #0x404]
+	and	r8, r7, #128
+	eor	r8, r8, #128
+	lsl	r8, r8, #1		@ r8 = byte offset of the complete half (0 or 256)
+	mrs	r6, PRIMASK
+	cpsid	i
+	ldr	r0, =CAP_V
+	add	r0, r0, r8
+	ldr	r1, =MS_BUF_V		@ V, I, ADC3 buffers 0x100 apart
+	movs	r10, #3
+.Lct_ch:
+	movs	r9, #16
+.Lct_cp:
+	ldmia	r0!, {r2, r3, r12, lr}
+	stmia	r1!, {r2, r3, r12, lr}
+	subs	r9, r9, #1
+	bne	.Lct_cp
+	add	r0, r0, #0x100		@ the same half of the next channel (buffers 0x200 apart)
+	subs	r10, r10, #1
+	bne	.Lct_ch
+	ldr	r2, =DMA1_CH1
+	ldr	r3, [r2, #4]
+	msr	PRIMASK, r6
+	rsb	r3, r3, #256
+	and	r3, r3, #255		@ p again
+	subs	r3, r3, r7		@ items since the first read (wrapped: large)
+	and	r0, r7, #127
+	rsb	r0, r0, #128		@ items left in the half being written at the first read
+	cmp	r3, r0
+	bhs	.Lct_no			@ the DMA reached the copied half: torn
+	and	r0, r7, #127
+	adds	r0, r0, #128		@ items since the copied half began
+	ldr	r1, =TIM1_BASE
+	ldr	r1, [r1, #TIM_AR]
+	adds	r1, r1, #1
+	mul	r0, r0, r1		@ timer ticks (at most 256 x 65536)
+	ldr	r1, =143999
+	adds	r0, r0, r1
+	ldr	r1, =144000
+	udiv	r0, r0, r1		@ ms, rounded up
+	ldr	r1, =MS_TICK
+	ldr	r1, [r1]
+	subs	r1, r1, r0
+	str	r1, [r4, #MO_TARM]	@ t_arm = the half's start
+	movs	r0, #1
+	pop	{r6, r7, r8, r9, r10, pc}
+.Lct_no:
+	movs	r0, #0
+	pop	{r6, r7, r8, r9, r10, pc}
 
 	.ltorg
 

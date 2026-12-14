@@ -213,6 +213,7 @@ own_dma_enable:
 @   pair saw the next match and was marked, no acquisition was used (diagnostic, 2026-11-24).
 @   Uses r0..r3, r12; r4..r8 saved.
 @ ----------------------------------------------------------------------------
+	.global	tq_pair
 	.thumb_func
 	.type	tq_pair, %function
 tq_pair:
