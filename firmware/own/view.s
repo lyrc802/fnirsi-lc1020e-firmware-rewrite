@@ -970,7 +970,8 @@ vw_bred:
 
 @ vw_bauto - the offset (V_BIAS) by itself (v1.02.17; one measuring mode, owner 2026-12-14): an offset is
 @   only ever set by hand (OFFSET key) or by the health check (vw_hbias). An offset set by hand goes back
-@   to 0 when the part comes off: a publish of a part (MN_BPART), then a publish of open probes (vw_is_open),
+@   to 0 when the part comes off: a publish of a part (MN_BPART), then a publish of open probes (vw_is_open; the overload /
+@   no-reading set counts as neither, v1.02.19),
 @   also in MANUAL (the one automatic change MANUAL allows). The health check with its Bias ON sets its own
 @   (B5 while the check runs). Each change: measurement restart, the values redrawn. Changes r0..r3, r12, s0..s2.
 	.thumb_func
@@ -1009,6 +1010,11 @@ vw_bauto:
 	ldr	r0, =V_HOLD
 	ldr	r0, [r0]
 	cbnz	r0, .Lba_out		@ HOLD: the reading is not the probes'
+	ldr	r0, =V_THETA
+	ldr	r0, [r0]
+	ldr	r1, =0xC3C80000		@ theta -400: the overload / no-reading set (v1.02.19): neither a
+	cmp	r0, r1			@   part nor lifted (0.5 V switched onto a large ELCO overloads while
+	beq	.Lba_out		@   it charges: it took the offset off, owner 2026-12-14)
 	bl	vw_is_open
 	cbnz	r0, .Lba_open
 	movs	r0, #1

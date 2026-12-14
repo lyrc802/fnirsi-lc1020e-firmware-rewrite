@@ -124,13 +124,20 @@ def dft64(x, k):
 
 
 def window_z(adds):
-    """K * sum(V u) / sum(I u) in float64 from the additions of one window (S1.3, u of the reference)."""
+    """K * sum(w V u) / sum(w I u) in float64 from the additions of one window (S1.3, u of the reference;
+    w the noise weight of meas_weight, v1.02.19: 1 / (sV / PV + sI / PI), s at least 1/12, P = |V u|^2,
+    |I u|^2 of the window's first addition)."""
     sv = si = 0j
+    pv = pi = None
     for a in adds:
         r = a['v'] if a['ref'] == 0 else a['i']
         u = 1 if abs(r) == 0 else r.conjugate() / abs(r)
-        sv += a['v'] * u
-        si += a['i'] * u
+        if pv is None:
+            pv, pi = abs(a['v'] * u) ** 2, abs(a['i'] * u) ** 2
+        rel = sum(max(sg, 1 / 12) / pw for sg, pw in zip(a['sig'], (pv, pi)) if pw > 0)
+        w = 1 / rel if rel > 0 else 1
+        sv += w * a['v'] * u
+        si += w * a['i'] * u
     return adds[-1]['k'] * sv / si
 
 
@@ -486,7 +493,8 @@ class Probe:
                 p = uc.reg_read(UC_ARM_REG_R0)
                 f = struct.unpack('<6f', rig.rd(p, 24))
                 d = dict(t=m.now(), v=complex(f[0], f[1]), i=complex(f[2], f[3]), z=complex(f[4], f[5]),
-                         ref=mo(rig, 'REF'), k=mof(rig, 'K'), cls=mo(rig, 'CLS'))
+                         ref=mo(rig, 'REF'), k=mof(rig, 'K'), cls=mo(rig, 'CLS'),
+                         sig=(mof(rig, 'SIG'), mof(rig, 'SIG', 1)))
                 self.cur.append(d)
                 self.adds.append(d)
             m.uc.hook_add(UC_HOOK_CODE, add, begin=s['meas_add'] & ~1, end=s['meas_add'] & ~1)

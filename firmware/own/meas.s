@@ -11,7 +11,7 @@
 @ - S1.2 one known DFT bin per channel (k = 1 below 10 kHz, 4 below 100 kHz, 16 above: the bin
 @   the TIM1 timing puts the signal in) and the noise power of the residual after removing the
 @   mean and the fitted bin-k sine;
-@ - S1.3 a complex window estimate: Zbar = K * sum(V u) / sum(I u) with u = conj(X_ref) / |X_ref|
+@ - S1.3 a complex window estimate: Zbar = K * sum(w V u) / sum(w I u) (w: noise weight, meas_weight, v1.02.19) with u = conj(X_ref) / |X_ref|
 @   of a reference channel chosen once per window, the median-of-3 start, the outlier and
 @   part-change rules for resolved acquisitions, no distance test for noise-limited ones, a window
 @   that closes at the first accepted acquisition at least T_win after its first one; a class
@@ -1857,7 +1857,8 @@ meas_xflip:
 
 @ ----------------------------------------------------------------------------
 @ meas_add - adds the slot r0 to the window (S1.3): u = conj(X_ref) / |X_ref| of the reference
-@   channel (1 when |X_ref| = 0), V' = V u and I' = I u into the four Kahan sums; in the resolved
+@   channel (1 when |X_ref| = 0), V' = V u and I' = I u, each x its noise weight (meas_weight, v1.02.19),
+@   into the four Kahan sums; in the resolved
 @   class Zm into the running mean and spread (Welford, complex distance); N + 1 (also to
 @   0x200011F4); the window's start tick: the tick of its first addition, or, for a window that
 @   follows a close directly (MO_FL anchor bit), the tick of that close (so the publish's display
@@ -1905,6 +1906,7 @@ meas_add:
 	vmls.f32	s6, s3, s1	@ I'r
 	vmul.f32	s7, s2, s1
 	vmla.f32	s7, s3, s0	@ I'i
+	bl	meas_weight		@ s4..s7 x w (v1.02.19)
 	sub	sp, sp, #16
 	vstmia	sp, {s4-s7}
 	add	r0, r4, #MO_SUM
@@ -2001,6 +2003,74 @@ meas_add:
 .Lad_open:
 	movs	r0, #0
 	pop	{r6, pc}
+
+@ meas_weight - for meas_add (s4..s7 = V'r, V'i, I'r, I'i of the slot): the noise weight (v1.02.19, C3,
+@   owner 2026-12-14): s4..s7 x w, w = 1 / (sV / PV + sI / PI), sV / sI the noise power of the acquisition
+@   processed (MO_SIG, at least 1/12 count^2: the quantization floor), PV / PI = |V'|^2 / |I'|^2 of the
+@   window's first addition (taken when MO_N = 0; OWN_PREC PR_PV / PR_PI): w is the inverse relative
+@   variance of Zm with the window's fixed scale, so it depends on the noise only, never on the
+@   acquisition's own (noisy) amplitude: no bias; Zbar = K sum w V' / sum w I'. A power of 0 leaves its
+@   term out; w not finite or not above 0: 1. (A held start or outlier slot gets the noise of the
+@   acquisition that adds it.) Changes r0, r1, s8..s14.
+	.thumb_func
+	.type	meas_weight, %function
+meas_weight:
+	ldr	r1, =OWN_PREC
+	ldr	r0, [r4, #MO_N]
+	cbnz	r0, .Lwt_w
+	vmul.f32	s8, s4, s4
+	vmla.f32	s8, s5, s5
+	vmul.f32	s9, s6, s6
+	vmla.f32	s9, s7, s7
+	vstr	s8, [r1, #PR_PV]
+	vstr	s9, [r1, #PR_PI]
+.Lwt_w:
+	ldr	r0, =0x3DAAAAAB		@ 1/12
+	vmov	s12, r0
+	movs	r0, #0
+	vmov	s13, r0			@ s13 = the relative variance
+	vldr	s10, [r4, #MO_SIG]
+	vldr	s8, [r1, #PR_PV]
+	vcmpe.f32	s10, s12
+	vmrs	APSR_nzcv, fpscr
+	it	lt
+	vmovlt.f32	s10, s12
+	vcmpe.f32	s8, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lwt_i
+	vdiv.f32	s14, s10, s8
+	vadd.f32	s13, s13, s14
+.Lwt_i:
+	vldr	s11, [r4, #MO_SIG + 4]
+	vldr	s9, [r1, #PR_PI]
+	vcmpe.f32	s11, s12
+	vmrs	APSR_nzcv, fpscr
+	it	lt
+	vmovlt.f32	s11, s12
+	vcmpe.f32	s9, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lwt_div
+	vdiv.f32	s14, s11, s9
+	vadd.f32	s13, s13, s14
+.Lwt_div:
+	vmov.f32	s14, #1.0
+	vcmpe.f32	s13, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lwt_one		@ no term: w = 1
+	vdiv.f32	s14, s14, s13	@ w
+	vmov	r0, s14
+	and	r0, r0, #0x7F800000
+	cmp	r0, #0x7F800000
+	bne	.Lwt_mul
+	vmov.f32	s14, #1.0	@ not finite: 1
+	b	.Lwt_mul
+.Lwt_one:
+.Lwt_mul:
+	vmul.f32	s4, s4, s14
+	vmul.f32	s5, s5, s14
+	vmul.f32	s6, s6, s14
+	vmul.f32	s7, s7, s14
+	bx	lr
 
 @ ----------------------------------------------------------------------------
 @ meas_cal - for meas_publish (r5 = V_BLOCK; s16..s18 = Re, Im, |Zbar|; s19..s21 = theta, cos,

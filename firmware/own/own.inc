@@ -636,6 +636,8 @@
         .equ    PR_SER,         0xA0            @ float: relative standard error of the last PREC publish
                                                 @   (0: none; fmt.s fmt_limits)
         .equ    PR_CSKIP,       0xA4            @ calibration windows skipped by the Hampel test (this sweep)
+        .equ    PR_PV,          0xA8            @ float: |V'|^2 of the window's first acquisition (meas_add weights, v1.02.19)
+        .equ    PR_PI,          0xAC            @ float: |I'|^2 of it
         .equ    O_OCAL,         0x4F00          @ ocal.s state, 0xCE0 bytes (revision 3:
                                                 @ state 0xA0 = 0x80 + the level-monitor snapshot,
                                                 @ raw record 0x40, trace 0x200, staging 0xA00):
