@@ -251,73 +251,196 @@ own_fmt_th:
 	b	fmt_core
 
 @ ----------------------------------------------------------------------------
-@ own_dfmt_* - the seven formatter calls of the two display rows (src/ui_41.s, .ifdef OWN): the
-@   own_fmt_* of the same name with MF_DISP 1 (the display digit rules: 4 digits, D / Q / theta
-@   decimals); the host (own/cmd.s fmt_fn) calls own_fmt_* directly. Row 0 (main) own_dfmt_rz (R /
-@   |Z| by r3), own_dfmt_c, own_dfmt_l; row 1 (secondary) own_dfmt_rs, own_dfmt_x, own_dfmt_dqs (D / Q
-@   by r3), own_dfmt_th. No value hold since v1.02.12 (owner 2026-12-13): every reading shows as it is.
-@ dfmt - r12 = the own_fmt_* to call with r0..r3 and s0 as given; MF_DISP 1 around it. AAPCS.
+@ own_dfmt_* - the seven formatter calls of the two display rows (src/ui_41.s, .ifdef OWN) come
+@   here; the host (own/cmd.s fmt_fn) keeps calling own_fmt_* with the raw value. Each loads the
+@   value as its own_fmt_* would, names the quantity and the row, and goes to dfmt_hys with the
+@   wrapper to call: row 0 (main) own_dfmt_rz (R / |Z| by r3), own_dfmt_c, own_dfmt_l; row 1
+@   (secondary) own_dfmt_rs, own_dfmt_x, own_dfmt_dqs (D / Q by r3), own_dfmt_th.
+@ dfmt_hys - the PREC display hold (v1.02.15; the 1.5-count hold for every speed was removed in
+@   1.02.12): s0 = value, r0..r2 the vendor interface, r3 = the own_fmt_* to call, r12 = quantity id
+@   1..8 + 0x100 for row 1. The new value is formatted first. At PREC, when the row showed the same
+@   quantity last, its text had digits (N > 0), the new text is as long as the shown one (the digits
+@   did not grow or shrink), the new value is finite with the same sign, and |new - shown| <
+@   0.75 |shown| / N (0.75 counts of the last digit shown), the shown value is formatted again, so
+@   the text stays; otherwise the new value. The row's state = quantity, value, N | length << 16
+@   (fmt_count, strlen of the text). AAPCS.
 @ ----------------------------------------------------------------------------
+	.equ	Q_R, 1
+	.equ	Q_Z, 2
+	.equ	Q_C, 3
+	.equ	Q_L, 4
+	.equ	Q_X, 5
+	.equ	Q_D, 6
+	.equ	Q_Q, 7
+	.equ	Q_TH, 8
+	.equ	ROW1, 0x100
+
 	.global	own_dfmt_rz
 	.thumb_func
 	.type	own_dfmt_rz, %function
 own_dfmt_rz:
-	ldr	r12, =own_fmt_rz
-	b	dfmt
+	vldr	s0, [r3]		@ the word the case chose
+	ldr	r12, =V_Z
+	cmp	r3, r12
+	ldr	r3, =own_fmt_r
+	mov	r12, #Q_R
+	bne	dfmt_hys		@ case 1: R
+	ldr	r3, =own_fmt_z
+	mov	r12, #Q_Z
+	b	dfmt_hys		@ case 4: |Z|
 
 	.global	own_dfmt_c
 	.thumb_func
 	.type	own_dfmt_c, %function
 own_dfmt_c:
-	ldr	r12, =own_fmt_c
-	b	dfmt
+	ldr	r3, =own_fmt_c
+	mov	r12, #Q_C
+	b	dfmt_hys
 
 	.global	own_dfmt_l
 	.thumb_func
 	.type	own_dfmt_l, %function
 own_dfmt_l:
-	ldr	r12, =own_fmt_l
-	b	dfmt
+	ldr	r3, =own_fmt_l
+	mov	r12, #Q_L
+	b	dfmt_hys
 
 	.global	own_dfmt_rs
 	.thumb_func
 	.type	own_dfmt_rs, %function
 own_dfmt_rs:
-	ldr	r12, =own_fmt_rs
-	b	dfmt
+	ldr	r3, =V_R
+	vldr	s0, [r3]		@ the signed R, as own_fmt_rs
+	ldr	r3, =own_fmt_r
+	movw	r12, #Q_R + ROW1
+	b	dfmt_hys
 
 	.global	own_dfmt_x
 	.thumb_func
 	.type	own_dfmt_x, %function
 own_dfmt_x:
-	ldr	r12, =own_fmt_x
-	b	dfmt
+	ldr	r3, =own_fmt_x
+	movw	r12, #Q_X + ROW1
+	b	dfmt_hys
 
 	.global	own_dfmt_dqs
 	.thumb_func
 	.type	own_dfmt_dqs, %function
 own_dfmt_dqs:
-	ldr	r12, =own_fmt_dqs
-	b	dfmt
+	vldr	s0, [r3]		@ the word the case chose
+	ldr	r12, =V_D
+	cmp	r3, r12
+	ldr	r3, =own_fmt_q
+	movw	r12, #Q_Q + ROW1
+	bne	dfmt_hys		@ case 3: Q
+	ldr	r3, =own_fmt_d
+	movw	r12, #Q_D + ROW1
+	b	dfmt_hys		@ case 2: D
 
 	.global	own_dfmt_th
 	.thumb_func
 	.type	own_dfmt_th, %function
 own_dfmt_th:
-	ldr	r12, =own_fmt_th
-					@ fall through to dfmt
+	ldr	r3, =own_fmt_th
+	movw	r12, #Q_TH + ROW1
+					@ fall through to dfmt_hys
 
 	.thumb_func
-	.type	dfmt, %function
-dfmt:
-	push	{r4, lr}		@ 8 bytes: the stack stays 8-aligned for fmt_core
-	ldr	r4, =OWN_FUNC
-	mov	lr, #1
-	str	lr, [r4, #MF_DISP]	@ the display digit rules for this call
-	blx	r12
+	.type	dfmt_hys, %function
+dfmt_hys:
+	push	{r4, r5, r6, r7, r8, r9, r10, lr}
+	vpush	{d8}			@ 40 bytes: the stack stays 8-aligned
+	mov	r4, r0
+	mov	r5, r1
+	mov	r6, r2
+	mov	r7, r3
+	ldr	r8, =OWN_FUNC + MF_HYS0
+	tst	r12, #ROW1
+	it	ne
+	addne	r8, r8, #MF_HYS1 - MF_HYS0
+	and	r9, r12, #0xFF		@ r9 = quantity id
+	vmov.f32	s16, s0		@ s16 = the value to format
+	bl	dh_fmt			@ the new value's text
+	bl	dh_nl
+	mov	r10, r0			@ r10 = N | length << 16 of it
+	ldr	r0, =V_SPEED
+	ldr	r0, [r0]
+	cmp	r0, #SPEED_PREC
+	bne	.Ldh_new		@ FAST: every value shows
+	ldr	r0, [r8, #HYS_ID]
+	cmp	r0, r9
+	bne	.Ldh_new		@ another quantity (or none) shown last
+	ldr	r1, [r8, #HYS_NL]
+	uxth	r0, r1			@ r0 = N of the text shown
+	cbz	r0, .Ldh_new		@ OL or a text of 0 shown: no hold
+	lsr	r2, r1, #16
+	cmp	r2, r10, lsr #16
+	bne	.Ldh_new		@ more or fewer characters: the digits changed, no hold
+	vmov	r3, s16
+	and	r2, r3, #0x7F800000
+	cmp	r2, #0x7F800000
+	beq	.Ldh_new		@ Inf or NaN: as it is (OL)
+	vldr	s1, [r8, #HYS_VAL]	@ s1 = the value shown
+	vmov	r2, s1
+	eors	r2, r2, r3
+	bmi	.Ldh_new		@ the sign changed
+	vsub.f32	s2, s16, s1
+	vabs.f32	s2, s2		@ |new - shown|
+	vabs.f32	s3, s1
+	vmov	s4, r0
+	vcvt.f32.u32	s4, s4
+	vdiv.f32	s3, s3, s4	@ one count
+	vmov.f32	s5, #0.75
+	vmul.f32	s3, s3, s5	@ 0.75 counts
+	vcmpe.f32	s2, s3
+	vmrs	APSR_nzcv, fpscr
+	bge	.Ldh_new		@ moved by 0.75 counts or more: the new value
+	vmov.f32	s16, s1		@ within: the value shown stays, its text again
+	bl	dh_fmt
+	b	.Ldh_out
+.Ldh_new:
+	str	r9, [r8, #HYS_ID]
+	vstr	s16, [r8, #HYS_VAL]
+	str	r10, [r8, #HYS_NL]
+.Ldh_out:
+	vpop	{d8}
+	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
+
+@ dh_fmt - dfmt_hys: the value s16 formatted by r7 into r4 / r5 / r6, MF_DISP 1 around it. AAPCS
+@   (8 bytes pushed: the stack stays 8-aligned for fmt_core).
+	.thumb_func
+	.type	dh_fmt, %function
+dh_fmt:
+	push	{r3, lr}
+	ldr	r0, =OWN_FUNC
+	movs	r1, #1
+	str	r1, [r0, #MF_DISP]	@ the display digit rules for this call
+	vmov.f32	s0, s16
+	mov	r0, r4
+	mov	r1, r5
+	mov	r2, r6
+	blx	r7			@ the wrapper: text, unit, index, MF_MARK
+	ldr	r0, =OWN_FUNC
 	movs	r1, #0
-	str	r1, [r4, #MF_DISP]
-	pop	{r4, pc}
+	str	r1, [r0, #MF_DISP]
+	pop	{r3, pc}
+
+@ dh_nl - dfmt_hys: r0 = N of the text r4 (fmt_count) | its length << 16.
+	.thumb_func
+	.type	dh_nl, %function
+dh_nl:
+	push	{r3, lr}
+	mov	r0, r4
+	bl	fmt_count
+	movs	r1, #0
+.Ldn_len:
+	ldrb	r2, [r4, r1]
+	cbz	r2, .Ldn_end
+	adds	r1, r1, #1
+	b	.Ldn_len
+.Ldn_end:
+	orr	r0, r0, r1, lsl #16
+	pop	{r3, pc}
 	.ltorg
 
 @ ----------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
-"""The small AUTO / MANUAL tags above the RANGE title (owner 2026-12-10) and the Circuit tags IN / OUT beside them (v1.02.14): Chakra Petch SemiBold,
-about 8 px cap height, 4 colours (cf 8: one colour at 4 opacities). AUTO sky blue, MANUAL orange.
+"""The small AUTO / MANUAL tags above the RANGE title (owner 2026-12-10) and the Circuit tags "IN CIRCUIT" / "OUT OF CIRCUIT" in the
+upper right corner (v1.02.15; IN / OUT beside the AUTO / MANUAL tag in 1.02.14): Chakra Petch SemiBold,
+8 px cap height (the Circuit tags 9 px), 4 colours (cf 8: one colour at 4 opacities). AUTO sky blue, MANUAL orange, Circuit green.
 
 Run in the clone's firmware/ folder: ../venv/bin/python -I <this> [--sheet out.png]
 Writes assets/own/pic/tag_<word>.bin (palette + pixels); prints the descriptor words for own/view.s
@@ -11,18 +12,18 @@ from PIL import Image, ImageDraw
 import gen_pics as g
 
 CAP, SS = 8, 8
-TAGS = {'auto': ('AUTO', (0x5C, 0xB8, 0xFF)), 'manual': ('MANUAL', (0xF5, 0xB5, 0x44)),
-        'in': ('IN', (0x7C, 0xD9, 0x92)), 'out': ('OUT', (0x7C, 0xD9, 0x92))}   # Circuit IN / OUT green (v1.02.14)
+TAGS = {'auto': ('AUTO', (0x5C, 0xB8, 0xFF), CAP), 'manual': ('MANUAL', (0xF5, 0xB5, 0x44), CAP),
+        'in': ('IN CIRCUIT', (0x7C, 0xD9, 0x92), 9), 'out': ('OUT OF CIRCUIT', (0x7C, 0xD9, 0x92), 9)}   # Circuit green (v1.02.15)
 
 
-def tag(word):
-    """The word drawn SS times larger, cut to its ink, scaled down to CAP rows: the alpha."""
-    f = g.font(g.SEMI, CAP * SS * 1.45)
-    big = Image.new('L', (CAP * SS * 12, CAP * SS * 3), 0)
+def tag(word, cap=CAP):
+    """The word drawn SS times larger, cut to its ink, scaled down to `cap` rows: the alpha."""
+    f = g.font(g.SEMI, cap * SS * 1.45)
+    big = Image.new('L', (cap * SS * 16, cap * SS * 3), 0)
     ImageDraw.Draw(big).text((SS, 0), word, font=f, fill=255)
     big = big.crop(big.getbbox())
-    w = round(big.width * CAP / big.height)
-    return big.resize((w, CAP), Image.LANCZOS)
+    w = round(big.width * cap / big.height)
+    return big.resize((w, cap), Image.LANCZOS)
 
 
 def encode(a, rgb):
@@ -41,8 +42,8 @@ def encode(a, rgb):
 
 def main():
     sheet = []
-    for key, (word, rgb) in TAGS.items():
-        a = tag(word)
+    for key, (word, rgb, cap) in TAGS.items():
+        a = tag(word, cap)
         b = encode(a, rgb)
         open('assets/own/pic/tag_%s.bin' % key, 'wb').write(b)
         w, h = a.size

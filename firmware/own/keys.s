@@ -9,8 +9,8 @@
 @ own_keys_key - the settings screen's key handler (screen state 3): app_01.s calls it in place of
 @   fn_08009974 (.ifdef OWN). With the panel open it takes every key event; closed, OK (event 1,
 @   mask 8) on item 7 with no dialog opens it; OK / LEFT / RIGHT on item 8 (Settle beep) switch
-@   V_SBEEP bit 0 (item 11, Screen saver: its timer, sv_step; item 12, Circuit: LEFT back, OK / RIGHT
-@   on through AUTO, IN, OUT in V_SBEEP bits 3..4, v1.02.14), on item 9 (Probes, v1.02.1) Kelvin <-> Pointy (save.s own_probes_swap: the
+@   V_SBEEP bit 0 (item 11, Screen saver: its timer, sv_step; item 12, Circuit: LEFT / OK / RIGHT
+@   toggle IN / OUT in V_SBEEP bits 3..4, v1.02.15), on item 9 (Probes, v1.02.1) Kelvin <-> Pointy (save.s own_probes_swap: the
 @   calibration sets change places, then a save), and draw the rows again (own_menu); RIGHT on items 0, 5, 6, 7 is turned into
 @   OK (K_MASK := 8) first; anything else goes on to fn_08009974.
 @ own_saver - pwr_step (power.s) every pass, r0 = idle ms (no key, no USB answer): with Screen
@@ -140,16 +140,12 @@ own_keys_key:
 	movne	r1, #1
 	bl	sv_step
 	b	.Lk_rows
-.Lk_circ:				@ Circuit (item 12, v1.02.14): AUTO -> IN -> OUT around
-	cmp	r0, #0x10
-	ite	eq
-	moveq	r2, #2			@ LEFT: back (+2 of 3)
-	movne	r2, #1
+.Lk_circ:				@ Circuit (item 12, v1.02.15): IN <-> OUT (LEFT, RIGHT and OK all toggle)
 	bl	own_circ
-	add	r0, r0, r2
-	cmp	r0, #3
-	it	hs
-	subhs	r0, r0, #3
+	cmp	r0, #0
+	ite	eq
+	moveq	r0, #2			@ IN -> OUT (bits 2)
+	movne	r0, #1			@ OUT -> IN (bits 1)
 	ldr	r1, =V_SBEEP
 	ldr	r2, [r1]
 	bfi	r2, r0, #3, #2
@@ -1262,7 +1258,7 @@ ky_rows:
 	.word	k_auto, s_part, s_none
 	.word	k_sec, s_mode, s_none
 	.word	k_freq, s_freq, l_freq
-	.word	k_level, s_level, s_none
+	.word	k_level, s_level, l_level
 	.word	k_offset, s_bias, l_bias
 	.word	k_range, s_range, l_range
 	.word	k_speed, s_speed, l_speed
@@ -1293,6 +1289,7 @@ s_mode:		.asciz	"next mode"
 s_freq:		.asciz	"next freq"
 l_freq:		.asciz	"custom f."
 s_level:	.asciz	"next level"
+l_level:	.asciz	"circuit"
 s_bias:		.asciz	"next bias"
 l_bias:		.asciz	"clear CNT"
 s_range:	.asciz	"part type"

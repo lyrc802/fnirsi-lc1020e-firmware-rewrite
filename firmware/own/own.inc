@@ -59,8 +59,8 @@
                                                 @ (v1.02.1; a block word no V1.1 code reads, 0 on the
                                                 @ meter before; save.s prb_*: the other set)
         .equ    V_SBEEP,        0x20001180      @ ours, flags: bit 0 Settle beep ON, bits 1..2 Screen saver
-                                                @ (v1.02.3), bits 3..4 Circuit 0 AUTO / 1 IN / 2 OUT (3 reads
-                                                @ as AUTO; v1.02.14); a block word no V1.1 code reads, saved
+                                                @ (v1.02.3), bits 3..4 Circuit: 2 OUT, else IN (0 was AUTO
+                                                @ until v1.02.14; v1.02.15); a block word no V1.1 code reads, saved
                                                 @ with the block
         .equ    V_NOMINAL,      0x20001184      @ float, default 1000
         .equ    V_TOLERANCE,    0x20001188      @ float percent, default 5, at most 99.9
@@ -795,8 +795,13 @@
                                                 @ the secondary key or LCR_SET secondary is handled
                                                 @ (own_auto_class keeps that secondary), else 0
         .equ    MF_RLBL,        0xA0            @ rlbl.s: the RANGE field text drawn last (0: none)
-                                                @ 0xA4..0xBB free (v1.02.12: was the value hold
-                                                @ of fmt.s, MF_HYS0 / MF_HYS1)
+        .equ    MF_HYS0,        0xA4            @ fmt.s own_dfmt_*: the PREC display hold (v1.02.15), row 0 (main):
+                                                @ +0 quantity id (0 none), +4 value shown (float),
+                                                @ +8 N of its text | its length << 16 (N 0: no hold)
+        .equ    MF_HYS1,        0xB0            @ fmt.s: the same for display row 1 (secondary)
+        .equ    HYS_ID,         0x00
+        .equ    HYS_VAL,        0x04
+        .equ    HYS_NL,         0x08
         .equ    MF_DISP,        0xBC            @ fmt.s: 1 while dfmt formats a display row (the
                                                 @ display digit rules: 4 digits, D / Q / theta decimals)
         .equ    MF_RMAXC,       0xC0            @ fmt.s: fmt_reduce's count limit for this call

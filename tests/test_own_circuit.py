@@ -1,15 +1,15 @@
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
-"""test_own_circuit.py - the Circuit setting AUTO / IN / OUT (v1.02.14), in the emulator.
+"""test_own_circuit.py - the Circuit setting IN / OUT (v1.02.15; AUTO and its level check removed), in the emulator.
 
 Usage (from the repository root, after `make -C firmware own`):
     PYTHONPATH=tests venv/bin/python tests/test_own_circuit.py [case-name-prefix ...]
 
 Specification: firmware/own/view.s (own_circ, vw_cval, vw_cput, vw_circ, vw_ctag, vw_lchk), lang.s
-(item 12 on page 3), keys.s (.Lk_circ). V_SBEEP bits 3..4: 0 AUTO, 1 IN, 2 OUT.
+(item 12 on page 3), keys.s (.Lk_circ). V_SBEEP bits 3..4: 2 = OUT, anything else (1, and a saved 0 AUTO) = IN.
   IN: 0.2 V and no offset for every item, no level check (VW_LCK 4 at once).
   OUT: the item's level; ELCO / TANTAL with 0.5 V offset; no level check.
-  AUTO: the item's own settings (C / D / ESR ELCO without offset) and the level check.
-  A change while not MANUAL applies the item again; MANUAL keeps the hand settings.
+  A change while not MANUAL applies the item again; MANUAL keeps the hand settings; long LEVEL (KEY 0x0800)
+  toggles IN <-> OUT and clears MANUAL. The tag (IN CIRCUIT / OUT OF CIRCUIT) is always shown, top right.
 """
 
 import struct
@@ -75,30 +75,30 @@ def rig_for(func, mode, src):
 
 @case
 def c01_c_elco_levels():
-    """Func C (ELCO first): AUTO 0.2 V no offset; IN 0.2 V no offset, level check done; OUT 0.2 V + 0.5 V;
-    back to AUTO: no offset again. The tag: none in AUTO, OUT beside AUTO, the pair apart and centered."""
+    """Func C (ELCO first): a saved AUTO (0) loads as IN: 0.2 V no offset; OUT 0.2 V + 0.5 V; back to IN.
+    The tag is always there, top right below the battery, and changes its picture."""
     rig = rig_for(2, 0, DutSource('C', 1e-7))
     rig.run(1.0)
     settle(rig)
-    check((rd(rig, V_LEVEL), rd(rig, V_BIAS)) == (LV2, 0), 'C AUTO: level %#x bias %#x' % (rd(rig, V_LEVEL), rd(rig, V_BIAS)))
-    for mode, want in ((1, (LV2, 0)), (2, (LV2, B5)), (0, (LV2, 0))):
+    check((rd(rig, V_LEVEL), rd(rig, V_BIAS)) == (LV2, 0), 'C saved AUTO: level %#x bias %#x' % (rd(rig, V_LEVEL), rd(rig, V_BIAS)))
+    shown = []
+    for mode, want in ((2, (LV2, B5)), (1, (LV2, 0)), (2, (LV2, B5))):
         setc(rig, mode)
         rig.run(1.0)
         settle(rig)
         got = (rd(rig, V_LEVEL), rd(rig, V_BIAS))
         check(got == want, 'C ELCO mode %d: level %#x bias %#x, want %#x %#x' % ((mode,) + got + want))
         check(rd(rig, MN_ON) == 0, 'C mode %d: MANUAL on' % mode)
-        if mode:
-            check(rd(rig, VW_LCK) in (0, 4), 'C mode %d: level check %d (none expected)' % (mode, rd(rig, VW_LCK)))
+        check(rd(rig, VW_LCK) in (0, 4), 'C mode %d: level check %d (none expected)' % (mode, rd(rig, VW_LCK)))
         c = rd(rig, MN_CPIC)
-        hidden = not c or rd(rig, c + 0x1C) & 1
-        check(hidden == (mode == 0), 'C mode %d: tag hidden %s' % (mode, hidden))
-        if mode == 2 and c:
-            a, b = coords(rig, rd(rig, MN_PIC)), coords(rig, c)
-            print('tags: AUTO %r, OUT %r' % (a, b))
-            check(a[2] < b[0] and a[0] >= 240 and b[2] < 320, 'tags overlap or leave the column: %r %r' % (a, b))
-            mid = (a[0] + b[2]) / 2
-            check(abs(mid - 280) <= 2, 'tag pair centered at %.1f, want 280' % mid)
+        check(c and not rd(rig, c + 0x1C) & 1, 'C mode %d: tag hidden' % mode)
+        if c:
+            x0, y0, x1, y1 = coords(rig, c)
+            shown.append((x0, y0, x1, y1))
+            check(x1 <= 316 and x0 >= 200 and 28 <= y0 and y1 <= 52, 'C mode %d: tag not top right: %r' % (mode, (x0, y0, x1, y1)))
+    print('tag (OUT, IN, OUT): %r' % shown)
+    if len(shown) == 3:
+        check(shown[1][2] - shown[1][0] < shown[0][2] - shown[0][0], 'IN CIRCUIT should be narrower than OUT OF CIRCUIT')
     return True
 
 
@@ -135,8 +135,7 @@ def c03_manual_keeps():
 
 @case
 def c04_menu_keys():
-    """Settings: item 12 "Circuit" on page 3 above System; RIGHT / OK step AUTO -> IN -> OUT -> AUTO,
-    LEFT back."""
+    """Settings: item 12 "Circuit" on page 3 above System; LEFT / RIGHT / OK each toggle IN <-> OUT."""
     import test_own_control as T
     rig = T.Ctl().up()
     rig.run(1.0)
@@ -159,8 +158,26 @@ def c04_menu_keys():
         rig.press(key)
         rig.run(0.6)
         seq.append(rig.rd(V_SBEEP) >> 3 & 3)
-    check(seq == [1, 2, 0, 2, 0], 'Circuit steps %r, want [1, 2, 0, 2, 0]' % seq)
+    check(seq == [2, 1, 2, 1, 2], 'Circuit steps %r, want [2, 1, 2, 1, 2]' % seq)
     print('menu: page 3 %r, steps %r' % ([txt(lbl(i)) for i in range(2)], seq))
+    return True
+
+
+@case
+def c05_long_level():
+    """Long LEVEL on the measure screen: IN -> OUT -> IN once per hold (the held key repeats: no flicker back),
+    MANUAL cleared so the item's settings come again."""
+    rig = rig_for(2, 1, DutSource('C', 1e-7))
+    rig.run(1.0)
+    settle(rig)
+    wr(rig, MN_ON, 1)                                # a hand setting is in force
+    steps = []
+    for _ in range(3):
+        rig.press(0x0800, 2500)                      # long LEVEL (a hold well past the repeat)
+        rig.run(1.0)
+        settle(rig)
+        steps.append((rd(rig, V_SBEEP) >> 3 & 3, rd(rig, V_BIAS), rd(rig, MN_ON)))
+    check(steps == [(2, B5, 0), (1, 0, 0), (2, B5, 0)], 'long LEVEL steps %r' % steps)
     return True
 
 

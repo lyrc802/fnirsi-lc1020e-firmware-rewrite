@@ -82,6 +82,41 @@ def d01_every_value_shows():
     return True
 
 
+HOLD_VALUES = (('own_dfmt_c', None, 47.123), ('own_dfmt_l', None, 47.1235), ('own_dfmt_x', None, 0.0015),
+               ('own_dfmt_rz', V_Z, 2345.6), ('own_dfmt_rz', V_R, 2345.6),
+               ('own_dfmt_dqs', V_D, 0.01234), ('own_dfmt_dqs', V_Q, 12.34), ('own_dfmt_rs', V_R, 234.4))
+
+
+@case
+def d05_prec_hold():
+    """PREC (v1.02.15): a move of 0.7 count either way keeps the shown text (0.75 counts hold); at FAST at
+    least one of the two moves shows another text (no hold); 1 count shows the new text at PREC too"""
+    for name, r3, v in HOLD_VALUES:        # values away from a decade, where a move changes the length
+        sign = 1 if v > 0 else -1
+        res = {}
+        for speed in (1, 2):
+            rig = base_rig()
+            reset(rig, speed=speed)
+            t0 = show(rig, name, v, r3)
+            c = count(t0, v)
+            outs = []
+            for d in (0.7, -0.7):
+                reset(rig, speed=speed)
+                show(rig, name, v, r3)
+                outs.append(show(rig, name, v + sign * d * c, r3))
+            res[speed] = (t0, outs, c)
+        t0, outs, c = res[1]
+        check(all(o == t0 for o in outs), '%s PREC: 0.7 count moved the text %r -> %r' % (name, t0, outs))
+        t0, outs, c = res[2]
+        check(any(o != t0 for o in outs), '%s FAST: 0.7 count moves never changed the text %r' % (name, outs))
+        rig = base_rig()
+        reset(rig, speed=1)
+        t0 = show(rig, name, v, r3)
+        moved = show(rig, name, v + sign * 1.0 * count(t0, v), r3)
+        check(moved != t0, '%s PREC: 1 count did not show %r' % (name, moved))
+    return True
+
+
 @case
 def d02_flag_cleared():
     """MF_DISP is 0 after every display call (the host calls get the plain rules)"""

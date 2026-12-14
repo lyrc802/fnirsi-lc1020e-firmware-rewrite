@@ -139,7 +139,7 @@
 	.equ	VW_FED,		0x168		@ 1: VW_WIN is the frequency editor (vw_fed_open)
 	.equ	VW_FVAL,	0x16C		@ the editor's value, Hz (6 digits)
 	.equ	VW_FCUR,	0x170		@ its cursor: digit 0..5 from the left
-	.equ	VW_FKEY,	0x174		@ 1: the long FREQ that opened it still held
+	.equ	VW_FKEY,	0x174		@ the mask of a long key still held (FREQ: the editor it opened; LEVEL: Circuit), 0 none
 	.equ	VW_BUSY,	0x178		@ label: MEASURING... (vw_busy)
 	.equ	VW_BPSEQ,	0x17C		@ vw_busy: the publish seen last
 	.equ	VW_BN,		0x180		@ vw_busy catch: N, |Z|, first tick (vw_stable)
@@ -287,7 +287,7 @@ own_vw_key:
 	bne	.Lk_pass
 	ldr	r0, [r4, #VW_FKEY]
 	cbz	r0, .Lk_nosw
-	cmp	r6, #KEY_2000		@ the long FREQ that opened the editor: its held events
+	cmp	r6, r0			@ the long FREQ / LEVEL that acted: its held events
 	bne	.Lk_fkend		@ and its release eaten
 	cmp	r5, #KEY_CODE_SHORT
 	beq	.Lk_fkend
@@ -339,14 +339,24 @@ own_vw_key:
 	cmp	r5, #KEY_CODE_HELD
 	bne	.Lk_m2
 	bl	vw_fed_open		@ long FREQ: the custom frequency (owner 2026-12-01)
-	movs	r0, #1
+	mov	r0, #KEY_2000
 	str	r0, [r4, #VW_FKEY]
 	b	.Lk_eat
 .Lk_m1:
 	cmp	r6, #KEY_0080
-	bne	.Lk_m2
+	bne	.Lk_m3
 	cmp	r5, #KEY_CODE_HELD
 	beq	.Lk_long		@ long RANGE: AUTO (on HEALTH the health window again)
+	b	.Lk_m2
+.Lk_m3:
+	cmp	r6, #KEY_0800		@ long LEVEL (v1.02.15): Circuit IN <-> OUT
+	bne	.Lk_m2
+	cmp	r5, #KEY_CODE_HELD
+	bne	.Lk_m2
+	bl	vw_ctoggle
+	mov	r0, #KEY_0800		@ the held key repeats: once, its release eaten
+	str	r0, [r4, #VW_FKEY]
+	b	.Lk_eat
 .Lk_m2:
 	cmp	r5, #KEY_CODE_SHORT
 	bne	.Lk_pass
@@ -886,10 +896,10 @@ vw_mkpic:
 	mov	r0, r4
 	pop	{r4, r5, r6, pc}
 
-@ vw_ctag - the Circuit tag (v1.02.14): IN / OUT beside the AUTO / MANUAL tag, the pair centered
-@   over the RANGE column (TG_GAP px apart); none in AUTO. Placed again only when the mode or the
-@   other tag changes (MN_CSH). Changes r0..r3, r12.
-	.equ	TG_GAP,		3
+@ vw_ctag - the Circuit tag (v1.02.15): "IN CIRCUIT" / "OUT OF CIRCUIT" in the upper right corner, below the
+@   battery (top right of the root, x -6, y TG_Y), always one of the two. Placed again only when its picture
+@   changes (MN_CSH = 1 IN, 2 OUT; 0 on a new object). Changes r0..r3, r12.
+	.equ	TG_Y,		32
 	.thumb_func
 	.type	vw_ctag, %function
 vw_ctag:
@@ -903,57 +913,30 @@ vw_ctag:
 	movs	r4, r0
 	beq	.Lct_out
 	bl	own_circ
-	mov	r5, r0			@ r5 = 0 AUTO, 1 IN, 2 OUT
-	ldr	r1, [r6, #MN_ON]
-	orr	r0, r0, r1, lsl #2
-	orr	r0, r0, #8
+	adds	r5, r0, #1		@ r5 = 1 IN, 2 OUT
 	ldr	r1, [r6, #MN_CSH]
-	cmp	r0, r1
+	cmp	r1, r5
 	beq	.Lct_vis
-	str	r0, [r6, #MN_CSH]
-	movs	r2, #120		@ r2 = x of the AUTO / MANUAL tag: alone 120
-	cbz	r5, .Lct_m
+	str	r5, [r6, #MN_CSH]
 	ldr	r1, =vw_inpic
 	cmp	r5, #1
 	it	ne
 	ldrne	r1, =vw_outpic
-	ldr	r0, [r1]
-	ubfx	r5, r0, #10, #11	@ r5 = its width
 	mov	r0, r4
-	bl	fn_08021c14
-	ldr	r0, [r6, #MN_TAG]
-	ldr	r0, [r0]
-	ubfx	r0, r0, #10, #11	@ the other tag's width
-	adds	r0, r0, #TG_GAP
-	movs	r2, #120
-	add	r2, r2, r0, lsr #1	@ this one: 120 + (its width + gap) / 2
-	movs	r1, #5
-	mvn	r3, #48
+	bl	fn_08021c14		@ its picture
 	mov	r0, r4
-	bl	fn_08023170
-	adds	r5, r5, #TG_GAP
-	movs	r2, #120
-	sub	r2, r2, r5, lsr #1	@ the other: 120 - (this width + gap) / 2
-.Lct_m:
-	ldr	r0, [r6, #MN_PIC]
-	movs	r1, #5
-	mvn	r3, #48
+	movs	r1, #3			@ top right of the root
+	mvn	r2, #5			@ x -6
+	movs	r3, #TG_Y
 	bl	fn_08023170
 .Lct_vis:
 	mov	r0, r4
-	bl	own_circ
-	cbz	r0, .Lct_hide
-	mov	r0, r4
 	bl	vw_show			@ (the compare screen hides it)
-	b	.Lct_out
-.Lct_hide:
-	mov	r0, r4
-	bl	vw_hide
 .Lct_out:
 	pop	{r4, r5, r6, pc}
 
-@ own_circ - r0 = the Circuit setting (V_SBEEP bits 3..4; v1.02.14): 0 AUTO, 1 IN, 2 OUT (3 reads as
-@   AUTO). Changes r0.
+@ own_circ - r0 = the Circuit setting (V_SBEEP bits 3..4; v1.02.15): 0 IN (bits 0, 1, 3: a saved AUTO of
+@   1.02.14 and older too), 1 OUT (bits 2). Changes r0.
 	.global	own_circ
 	.thumb_func
 	.type	own_circ, %function
@@ -961,20 +944,45 @@ own_circ:
 	ldr	r0, =V_SBEEP
 	ldr	r0, [r0]
 	ubfx	r0, r0, #3, #2
-	cmp	r0, #3
-	it	eq
-	moveq	r0, #0
+	cmp	r0, #2
+	ite	eq
+	moveq	r0, #1
+	movne	r0, #0
 	bx	lr
 
+@ vw_ctoggle - long LEVEL (v1.02.15): Circuit IN <-> OUT (the same setting as Settings page 3), MANUAL off so
+@   that vw_circ applies the item's settings again. Changes r0..r2.
+	.thumb_func
+	.type	vw_ctoggle, %function
+vw_ctoggle:
+	push	{lr}
+	bl	own_circ
+	cmp	r0, #0
+	ite	eq
+	moveq	r0, #2			@ IN -> OUT (bits 2)
+	movne	r0, #1			@ OUT -> IN (bits 1)
+	ldr	r1, =V_SBEEP
+	ldr	r2, [r1]
+	bfi	r2, r0, #3, #2
+	str	r2, [r1]
+	ldr	r2, =OWN_MAN
+	movs	r0, #0
+	str	r0, [r2, #MN_ON]
+	pop	{pc}
+
 @ vw_circ - the Circuit setting changed since the settings in force were made (MN_CIRC: the
-@   Settings menu): in AUTO the item's settings again as vw_goauto makes them (R / Z: as a lift;
-@   HEALTH reopens its window); MANUAL keeps the hand settings. Changes r0..r3, r12.
+@   Settings menu, long LEVEL): when not MANUAL the item's settings again as vw_goauto makes them (R / Z: as a
+@   lift; HEALTH reopens its window); MANUAL keeps the hand settings (long LEVEL clears MANUAL first). Changes r0..r3, r12.
 	.thumb_func
 	.type	vw_circ, %function
 vw_circ:
 	ldr	r1, =V_SBEEP
 	ldr	r1, [r1]
 	ubfx	r1, r1, #3, #2
+	cmp	r1, #2			@ 1 IN, 2 OUT (0: none made yet, so the start applies the item)
+	ite	eq
+	moveq	r1, #2
+	movne	r1, #1
 	ldr	r2, =OWN_MAN
 	ldr	r0, [r2, #MN_CIRC]
 	cmp	r0, r1
@@ -989,8 +997,8 @@ vw_circ:
 	str	r0, [r2, #MN_ON]
 	b	vw_goauto
 
-@ vw_cval - r0 = item: r0 = its level, r1 = its offset under the Circuit setting (v1.02.14): IN 0.2 V
-@   and none, OUT ELCO / TANTAL with 0.5 V (never reverse-biased), AUTO the item's own.
+@ vw_cval - r0 = item: r0 = its level, r1 = its offset under the Circuit setting (v1.02.15): IN 0.2 V
+@   and none, OUT the item's own, ELCO / TANTAL with 0.5 V (polarity matters).
 @   vw_cval3: r0 = level, r1 = offset, r2 = name (or 0) instead. Changes r0..r3.
 	.thumb_func
 	.type	vw_cval, %function
@@ -1002,13 +1010,12 @@ vw_cval3:
 	ldr	r3, =V_SBEEP
 	ldr	r3, [r3]
 	ubfx	r3, r3, #3, #2
-	cmp	r3, #1
-	itt	eq
-	ldreq	r0, =LV2
-	moveq	r1, #0
 	cmp	r3, #2
-	it	ne
-	bxne	lr
+	beq	.Lcv_out
+	ldr	r0, =LV2		@ IN (also a saved AUTO): 0.2 V, no offset
+	movs	r1, #0
+	bx	lr
+.Lcv_out:
 	ldr	r3, =vn_elco
 	cmp	r2, r3
 	itt	ne
@@ -1018,8 +1025,8 @@ vw_cval3:
 	moveq	r1, #B5
 	bx	lr
 
-@ vw_cput - r0 = level, r1 = offset into the settings; the Circuit bits they were made for
-@   (MN_CIRC, vw_circ). Changes r0..r2.
+@ vw_cput - r0 = level, r1 = offset into the settings; the Circuit mode they were made for
+@   (MN_CIRC 1 IN / 2 OUT, vw_circ). Changes r0..r2.
 	.thumb_func
 	.type	vw_cput, %function
 vw_cput:
@@ -1030,6 +1037,10 @@ vw_cput:
 	ldr	r0, =V_SBEEP
 	ldr	r0, [r0]
 	ubfx	r0, r0, #3, #2
+	cmp	r0, #2			@ 1 IN, 2 OUT (as vw_circ)
+	ite	eq
+	moveq	r0, #2
+	movne	r0, #1
 	ldr	r2, =OWN_MAN
 	str	r0, [r2, #MN_CIRC]
 	bx	lr
@@ -1548,9 +1559,7 @@ vw_lchk:
 	subs	r0, r0, #1
 	cmp	r0, #2
 	bhi	.Llc_out		@ none or done
-	bl	own_circ		@ Circuit IN / OUT (v1.02.14): no level check, done
-	cbz	r0, .Llc_auto
-	movs	r0, #4
+	movs	r0, #4			@ no level check any more (v1.02.15: Circuit IN / OUT only): done
 	str	r0, [r4, #VW_LCK]
 	b	.Llc_out
 .Llc_auto:
@@ -5326,8 +5335,8 @@ vw_mpic:	.word	0x0100B408, 112, vw_mpic_px	@ cf 8, 45 x 8 \ the tags (tools/redr
 vw_apic:	.word	0x01007408, 80, vw_apic_px	@ cf 8, 29 x 8 /  gen_manual.py)
 vw_mpic_px:	.incbin	"assets/own/pic/tag_manual.bin"
 vw_apic_px:	.incbin	"assets/own/pic/tag_auto.bin"
-vw_inpic:	.word	0x01002408, 40, vw_inpic_px	@ cf 8, 9 x 8 \ the Circuit tags (v1.02.14,
-vw_outpic:	.word	0x01005808, 64, vw_outpic_px	@ cf 8, 22 x 8 / gen_manual.py)
+vw_inpic:	.word	0x0120FC08, 160, vw_inpic_px	@ cf 8, 63 x 9 \ the Circuit tags (v1.02.15,
+vw_outpic:	.word	0x01217C08, 232, vw_outpic_px	@ cf 8, 95 x 9 / gen_manual.py)
 vw_inpic_px:	.incbin	"assets/own/pic/tag_in.bin"
 vw_outpic_px:	.incbin	"assets/own/pic/tag_out.bin"
 vw_mtab:	.word	V_FUNC, OWN_PICK + VW_LIST, OWN_PICK + VW_CH, V_RANGE, V_FREQ, V_LEVEL, V_BIAS

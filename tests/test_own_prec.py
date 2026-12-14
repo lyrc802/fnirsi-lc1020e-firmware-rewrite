@@ -2,8 +2,8 @@
 """test_own_prec.py - speed 1 = PREC (own/meas.s, v1.02.13; AVG before, MEDIUM in the vendor's), in the
 emulator:
   - the helpers: prec_push (a ring of 9), prec_hampel (median, MAD, the limit and its 1 % floor);
-  - PREC: a publish every ~0.25 s; the accepted count 0x200011F4 keeps growing, and halves at 1024
-    (so it stays between 512 and 1023 once there); a noisy 1 kohm reads within 2 ohm; PR_SER (the
+  - PREC: a publish every ~0.25 s; the accepted count 0x200011F4 keeps growing (about 140 acquisitions a second), and halves at
+    8192 (v1.02.15; 1024 before: a memory of only 4-7 s), checked by setting MO_N near the cap; a noisy 1 kohm reads within 2 ohm; PR_SER (the
     relative standard error for the display digits) is set; FAST: the count starts over at every
     publish, PR_SER 0;
   - PREC, part change 1 kohm -> 2 kohm: the count starts over, the reading follows; the running
@@ -140,6 +140,14 @@ for ring, cand in cases:
           'prec_hampel %r / %r: d2 %g L2 %g, want %g %g' % (ring[:2], cand, d2, l2, w2, wl))
     print('hampel n %d cand %s: %s (d2 %.4g, L2 %.4g)' % (len(ring), cand, 'in' if d2 <= l2 else 'out', d2, l2))
 
+# ---- PREC: the running sums halve at N = 8192 (MO_N is set just below it)
+MO_N = 0x20018000 + 0x5EE0 + 0x3C
+rig, pub = run(1, lambda f: 1000.0, 2.0)
+rig.wr(MO_N, 8190)
+rig.run(1.0)
+check(rd(rig, MO_N) < 8192 and rd(rig, MO_N) > 2000, 'PREC: MO_N after the cap %d (want halved: 2000..8191)' % rd(rig, MO_N))
+print('PREC halving: MO_N set to 8190 -> %d' % rd(rig, MO_N))
+
 # ---- PREC on a steady part, FAST for comparison (MANUAL)
 for speed in (1, 2):
     rig, pub = run(speed, lambda f: 1000.0, 7.0)
@@ -149,8 +157,8 @@ for speed in (1, 2):
     ns = [p[1] for p in late]
     ser = rd(rig, PR_SER, '<f')
     if speed == 1:
-        full = [n for n in ns if n >= 512]
-        check(full and max(ns) < 1024 and min(full) >= 512, 'PREC: count should halve at 1024 %r' % ns)
+        check(max(ns) > 600 and max(ns) < 8192 and all(b >= a for a, b in zip(ns, ns[1:])),
+              'PREC: the count should keep growing, no halving yet %r' % ns)
         check(0 < ser < 1e-3, 'PREC: PR_SER %g' % ser)
     else:
         check(max(ns) < 3 * min(ns) + 3, 'FAST: count should restart each publish %r' % ns)

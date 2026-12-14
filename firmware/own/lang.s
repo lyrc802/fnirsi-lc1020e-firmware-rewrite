@@ -33,7 +33,7 @@
 @   Rows (v1.02.1, owner 2026-12-03): page 1 (positions 0..4) = items 9 (Probes), 5 (Cal. Kelvin
 @   clips), 10 (Cal. probes, ours), 2, 3; page 2 (positions 5..9) = items 4 (Off Time), 0
 @   (Sorting), 8 (Settle beep), 11 (Screen saver), 7 (Keys); page 3 (positions 10, 11) = items 12
-@   (Circuit: AUTO / IN / OUT, v1.02.14) and 6 (System, last) (om_item / om_pos). A new menu with item 0
+@   (Circuit: IN / OUT, v1.02.15) and 6 (System, last) (om_item / om_pos). A new menu with item 0
 @   (the vendor's entry value) starts on Probes. After the calibration
 @   dialog of item 10 (PC_RET) the menu shows item 10 again. Per row r with item n:
 @   fn_080228d0(label r, word 0x20000054[9 language + n]; items 5, 9, 10: own_s_calk /
@@ -300,7 +300,7 @@ own_menu:
 	ldr	r11, [r1, r0, lsl #2]
 	b	.Lom_text
 .Lom_circ:
-	bl	own_circ		@ Circuit: AUTO / IN / OUT (view.s)
+	bl	own_circ		@ Circuit: IN / OUT (view.s)
 	ldr	r1, =om_circ
 	ldr	r11, [r1, r0, lsl #2]
 	b	.Lom_text
@@ -356,4 +356,4 @@ om_pos:
 om_saver:
 	.word	own_s_off, own_s_1min, own_s_5min, own_s_10min
 om_circ:
-	.word	vt_auto, own_s_in, own_s_out	@ (own_circ: 0..2)
+	.word	own_s_in, own_s_out		@ (own_circ: 0 IN, 1 OUT)

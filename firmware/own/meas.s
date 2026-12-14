@@ -1864,7 +1864,7 @@ meas_xflip:
 @   update, about 0.12 s of main-loop time in the emulator, does not lengthen the period); at
 @   N >= 3 and T_win (1000 ms for speed 0, calibration only, else 250 ms: FAST and PREC, the
 @   manual's 1 / 4 readings per second) since the start tick: meas_publish. Resolved class: Zm
-@   also into the Hampel ring (prec_push). At N = 1024 (only PREC's running sums get there) N,
+@   also into the Hampel ring (prec_push). At N = 8192 (only PREC's running sums get there) N,
 @   MO_M2, the sums and their Kahan terms halve (v1.02.13).
 @   Returns r0 = 1 when the window closed (published and reset), else 0.
 @   Changes r1..r3, r12, s0..s31.
@@ -1956,9 +1956,10 @@ meas_add:
 	bl	prec_push
 	ldr	r0, [r4, #MO_N]
 .Lad_time:
-	cmp	r0, #1024		@ PREC (v1.02.13): at N = 1024 the spread and the sums with
-	blo	.Lad_t			@ their Kahan terms halve with N, so the average follows a slow
-	lsrs	r0, r0, #1		@ drift and its weights stay bounded
+	cmp	r0, #8192		@ PREC (v1.02.13; 1024 until 1.02.14, v1.02.15: 8192 acquisitions,
+	blo	.Lad_t			@ about 140 a second = 30..60 s): the spread and the sums with
+	lsrs	r0, r0, #1		@ their Kahan terms halve with N, so the average follows a slow
+	@ drift and its weights stay bounded
 	str	r0, [r4, #MO_N]
 	add	r1, r4, #MO_M2		@ MO_M2, MO_SUM, MO_KAH: 9 words in a row
 	movs	r2, #9
