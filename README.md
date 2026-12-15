@@ -65,6 +65,8 @@ ESR, and so on.
 <details>
 <summary>More detail</summary>
 
+On MANUAL there is no range lock and no automatic frequency or band, and lifting the probes or changing the part no longer resets anything. AUTO is not one of the RANGE choices: in R and Z the first RANGE press keeps the range in use and makes it manual, the next ones step through the four ranges. In C, picking a part type stays on AUTO (it is a preset); in L, picking a band is manual.
+
 <img src=".github/assets/fork/key-func.png" alt="Function key (AUTO, R, C, L, Z)" height="44" align="absmiddle"> steps AUTO → R → C → L → Z and shows the main value alone. <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> then steps
 through the other readings of that function:
 
@@ -82,26 +84,16 @@ ESR shows as Rp when the meter uses the parallel model.
 
 ## Part types
 
-In **C**, the **RANGE** key picks the kind of capacitor: electrolytic (ELCO), tantalum, ceramic or film. The
-meter then sets the right test frequency for it. Ceramic and film even pick their
-frequency from the value they measure.
+**C**: the **RANGE** key picks the kind of capacitor: electrolytic (ELCO), tantalum, ceramic or film. The meter then sets the right test frequency for it. Ceramic and film even pick their frequency from the value they measure.
 
-In **L**, RANGE picks an inductance band (µH to H, each with its own test frequency). On AUTO the meter finds
-the band by itself.
+**L**: RANGE picks an inductance band (µH to H, each with its own test frequency). On AUTO the meter finds the band by itself.
 
-In **R** and **Z**, RANGE picks the resistor range (100Ω, 1KΩ, 10KΩ, 100KΩ). On AUTO the meter finds the right
-range by itself, and the field shows the range it is using.
+**R** and **Z**: RANGE picks the best resistor range (100Ω, 1KΩ, 10KΩ, 100KΩ). On AUTO the meter finds the right range by itself, and the field shows the range it is using.
 
 **Test level.** Every part is measured at 0.2 V with no DC offset: a level that is too high can switch on diodes
 and transistors that sit in parallel with the part. See [Test level and DC offset](#test-level-and-dc-offset).
 
-**AUTO or MANUAL.** A small tag above the RANGE title shows which one is on. Each Func starts on **AUTO**. As soon
-as you set RANGE, FREQ, LEVEL or OFFSET yourself, it says **MANUAL**, and the meter stops changing anything by
-itself: no range lock, no automatic frequency or band, and lifting the probes or changing the part
-no longer resets anything. **Hold RANGE** to go back to AUTO (or press the Func key). AUTO is not one of the RANGE
-choices any more: in R and Z the first RANGE press keeps the range in use and makes it manual, the next ones step
-through the four ranges. In C, picking a part type with RANGE stays on AUTO (it is a preset); in L, picking a band
-is manual.
+**AUTO or MANUAL.** A tag above RANGE shows AUTO or MANUAL. Each Func starts on AUTO; once you set RANGE, FREQ, LEVEL or OFFSET yourself it switches to MANUAL and the meter stops adjusting anything on its own. Hold RANGE (or press Func) to go back to AUTO.
 
 <p align="center">
   <img src=".github/assets/fork/24-range-auto.png" alt="R on AUTO: the tag AUTO above RANGE, the field shows the range in use, 100KΩ" width="260">
