@@ -1009,7 +1009,7 @@ own_cal_show:
 	.equ	SV_T,		0x8		@ tick of the last move
 	.equ	SV_EAT,		0xC		@ 1: key events eaten until no key is held
 	.equ	SV_MOVE_MS,	4000
-@ Screen saver timer (owner 2026-12-03): V_SBEEP bits 1..2 = level 0 OFF, 1 1min, 2 5min, 3 10min.
+@ Screen saver timer (owner 2026-12-03): V_SBEEP bits 1..2 = level 0 OFF, 1 5min, 2 10min, 3 20min.
 @ A level is allowed only when it is shorter than Off Time (NO: every level).
 @ sv_ok - r0 = level -> r0 = its ms when allowed, else 0 (level 0: 0). Uses r0..r2.
 	.thumb_func
@@ -1305,7 +1305,7 @@ pc_pointy:	.word	pc_qp, pc_mp
 cs_kelvin:	.word	cs_ak, cs_tk, cs_sk, cs_ok
 cs_probes:	.word	cs_ap, cs_tp, cs_sp, cs_op
 @ boxes: w, h, x, y; fill; edge; radius, border
-sv_ms:		.word	0, 60000, 300000, 600000	@ the timer levels, ms
+sv_ms:		.word	0, 300000, 600000, 1200000	@ the timer levels, ms
 sv_box:		.hword	320, 240, 0, 0
 		.byte	0, 0, 0, 0, 0, 0, 0, 0
 pc_panel:	.hword	288, 156, 16, 42

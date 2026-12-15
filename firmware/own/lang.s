@@ -296,7 +296,7 @@ own_menu:
 	ldreq	r11, =own_s_off
 	b	.Lom_text
 .Lom_saver:
-	bl	own_saver_lvl		@ Screen saver: OFF / 1min / 5min / 10min (keys.s)
+	bl	own_saver_lvl		@ Screen saver: OFF / 5min / 10min / 20min (keys.s)
 	ldr	r1, =om_saver
 	ldr	r11, [r1, r0, lsl #2]
 	b	.Lom_text
@@ -374,4 +374,4 @@ menu_pos:
 	.ltorg
 	.p2align 2
 om_saver:
-	.word	own_s_off, own_s_1min, own_s_5min, own_s_10min
+	.word	own_s_off, own_s_5min, own_s_10min, own_s_20min
