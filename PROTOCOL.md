@@ -1028,7 +1028,11 @@ u8, lock u8, frequency u32, level f32, bias f32, N u16, class u8 (0 noise-limite
 flags u8 (bit 0 a saturated acquisition since the previous close, bit 1 the overload set
 published since then, bit 2 (capability bit 28) the DAC table in use has entries clamped to
 0..4095), Z_nom re f32, im f32 (K sum V' / sum I', no gain, no compensation; NaN for
-sum I' = 0), A_V f32, A_I f32 (|sum V'| / (64 N), |sum I'| / (64 N): peak amplitude in counts),
+sum I' = 0), A_V f32, A_I f32 (|sum V'| / (64 N), |sum I'| / (64 N); since 1.02.19 the sums carry
+each acquisition's noise weight w (sum w V', sum w I', w about amplitude^2 / noise power), so these
+are not counts and grow faster than the amplitude: compare them only within one window, or read the
+peak amplitude in counts of the acquisition being processed as |X| / 64 from meas.s MO_X, RAM
+0x2001DFB4, Vr Vi Ir Ii f32),
 sigma^2 V f32, sigma^2 I f32 (noise power of the last acquisition), ADC1 max / min / midpoint u16,
 ADC2 max / min / midpoint u16 (of the last acquisition), test amplitude f32 (capability bit 28:
 the OCAL_LEVEL amplitude the DAC table in use was built with, 0 = the level; before bit 28: pad 4,
@@ -1066,7 +1070,8 @@ From the window MEASURE published last: A_V,ref = A_V |nu| / G[c5], A_I,ref = A_
 gain was not applied); V rms = kV A_V,ref, I rms = kV A_I,ref = V / |Z| (Z before the open / short
 compensation). V and I are NaN (0x7FC00000) without kV at the frequency or at a frequency outside
 the six; all four are NaN with no reading or the overload set (flag bit 2). The midpoints are
-counts only (no DC scale is claimed).
+counts only (no DC scale is claimed). Since 1.02.19 A_V and A_I carry the noise weight (16.3), so V
+rms and I rms are scaled by it as well; their ratio V / I = |Z| is unaffected.
 
 ### 16.6 OCAL_LEVEL (capability bit 28; zombu4's, ported in 1.02.29)
 
