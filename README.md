@@ -28,22 +28,16 @@ Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNI
 
 ## What's different from zombu4's version
 
-- **[One big reading](#one-big-reading):** one large value, and two keys to choose what it shows.
-- **[Part types](#part-types):** tell the meter what kind of capacitor it is, and it sets itself up.
-- **[AUTO finds the part](#auto-finds-the-part):** resistor, capacitor or inductor, recognized by itself.
-- **[Capacitor health check](#capacitor-health-check):** GOOD, CHECK or BAD for a capacitor, with the reasons.
-- **[Checker](#checker):** sort parts against a value and tolerance you set on the screen.
-- **[FAST and PREC](#fast-and-prec):** two speeds: quick readings, or a precise value that gets steadier the longer the part stays on.
-- **[Test level and DC offset](#test-level-and-dc-offset):** one safe way of measuring: 0.2 V and no DC offset, so a part on a circuit board reads right and polarity doesn't matter. The OFFSET key turns the offset on when you want it.
-- **[Mains setting](#mains-setting):** 60 Hz or 50 Hz mains, so the low test frequency (100 or 120 Hz) is not a harmonic of the hum.
-- **[MEASURING and settle beep](#measuring-and-settle-beep):** see, or hear, when a reading is ready.
-- **[Screen saver](#screen-saver):** a dark screen after 1, 5 or 10 minutes without a key press.
-- **[Custom frequency](#custom-frequency):** measure at any frequency from 20 Hz to 200 kHz.
-- **[Display](#display):** `OL`, `SHORT` and `----` instead of `0L`, and a few smaller changes.
-- **[Calibration](#calibration):** separate calibrations for Kelvin clips and pointy probes; Full or Quick; each point averages until it is steady and throws out stray spikes.
-- **[New look and key help](#new-look-and-key-help):** redrawn screens, and a help page for every key.
+- **[New look](#new-look):** [one big reading](#one-big-reading), cleaner [digits](#display), [redrawn screens and key help](#redrawn-screens-and-key-help), a [screen saver](#screen-saver).
+- **[Measuring](#measuring):** [part types](#part-types) that set the meter up, [AUTO](#auto-finds-the-part) that recognizes the part, [FAST and PREC](#fast-and-prec) speeds, one safe [0.2 V test level](#test-level-and-dc-offset), [60 / 50 Hz mains](#mains-setting), a [custom frequency](#custom-frequency), a [settle beep](#measuring-and-settle-beep).
+- **[Checking parts](#checking-parts):** a GOOD / CHECK / BAD [health check](#capacitor-health-check) for capacitors, and a [checker](#checker) for sorting parts.
+- **[Calibration](#calibration):** separate calibrations for Kelvin clips and pointy probes, each Full or Quick.
 
-## One big reading
+## New look
+
+What the screen shows, and how the keys work.
+
+### One big reading
 
 The measure screen shows one large value. The corner says what it is: `[C]` for capacitance, `C:[ESR]` for
 ESR, and so on.
@@ -82,7 +76,80 @@ ESR shows as Rp when the meter uses the parallel model.
 
 </details>
 
-## Part types
+### Display
+
+- **Fewer digits than the factory firmware, on purpose.** The factory firmware shows up to 19,999 counts
+  (4½ digits) and up to 4 decimals. This one shows 4 digits (9,999 counts) for R, C, L, |Z| and X,
+  3 decimals for D, 1 decimal for Q below 100 (none above) and 0.1° for θ. The meter's accuracy (see the
+  accuracy table in its manual) doesn't reach that fifth digit: on the factory screen it was mostly noise
+  that kept changing. The readings sent over USB keep the full 19,999 counts.
+- Capacitance stays in µF up to 9999 µF; values below 1 Ω show in mΩ.
+- `OL` when nothing is connected or the value is beyond the range, and in C and L `SHORT` for shorted
+  probes, instead of `0L`. `----` shows only for about a second after a change, until the first reading.
+- FAST shows every reading as measured. In PREC the digits grow as the average settles and the last digit
+  holds until the value has moved three quarters of a count (see [FAST and PREC](#fast-and-prec)).
+- **Orange digits** mean the reading is outside the manual's accuracy table for that range and frequency.
+
+### Redrawn screens and key help
+
+Redrawn screens, fonts and colors; none of FNIRSI's artwork is used. Settings → **Keys** shows what every key
+does.
+
+<p align="center">
+  <img src=".github/assets/fork/20-keys-1.png" alt="Keys help page 1" width="260">
+  <img src=".github/assets/fork/21-keys-2.png" alt="Keys help page 2" width="260">
+</p>
+
+<details>
+<summary>Keys, settings and the look</summary>
+
+| Key | Press | Hold |
+|---|---|---|
+| <img src=".github/assets/fork/key-func.png" alt="Function key (AUTO, R, C, L, Z)" height="44" align="absmiddle"> | next function | - |
+| <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> | next reading | - |
+| **FREQ** | next frequency | custom frequency |
+| **LEVEL** | next test level (0.1, 0.2, 0.6 V) | - |
+| **OFFSET** | next DC offset | checker: clear the counters |
+| **RANGE** | next part type or range (MANUAL) | back to AUTO; health check: open its window |
+| **SPEED** | FAST ↔ PREC | series / parallel / auto |
+| **HOLD** | hold the reading; in the checker: Sorting screen | checker |
+| **OK** | open / set | settings |
+| **▲ ▼** | change a value, move in a menu | - |
+| **◀ ▶** | next field, next health-check page | - |
+| **⏻** | - | power off |
+
+The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tools that drew the screens are in `tools/redraw/`.
+
+</details>
+
+### Screen saver
+
+Settings → page 2 → **Screen saver**: OFF, 1min, 5min or 10min. When no key has been pressed for that long, the
+screen goes black and "Reactance" moves to a new place every few seconds. Press any key to get the screen back;
+that press does nothing else.
+
+<p align="center">
+  <img src=".github/assets/fork/23-screen-saver.png" alt="Screen saver: Reactance on a black screen (drawn from the meter font; a USB screenshot wakes it)" width="260">
+  <img src=".github/assets/fork/19-settings-2.png" alt="Settings page 2: Screen saver 1min" width="260">
+</p>
+
+<details>
+<summary>More detail</summary>
+
+Only times shorter than **Off Time** are offered: with Off Time 5min the choices are OFF and 1min; with 15min,
+30min or NO, all of them. If Off Time is later set shorter than the screen saver time, the screen saver shows OFF.
+◀ steps back, OK and ▶ step forward. Measuring goes on under the screen saver, and a computer talking to the
+meter over USB keeps it away, as it keeps the meter from turning off. The setting is saved like the other settings.
+
+</details>
+
+## Measuring
+
+How the meter sets itself up and takes a reading.
+
+### Part types and AUTO
+
+#### Part types
 
 **C**: the **RANGE** key picks the kind of capacitor: electrolytic (ELCO), tantalum, ceramic or film. The meter then sets the right test frequency for it. Ceramic and film even pick their frequency from the value they measure.
 
@@ -132,7 +199,7 @@ above it (RANGE brings the item's settings back).
 
 </details>
 
-## AUTO finds the part
+#### AUTO finds the part
 
 Clip on any part with the meter on AUTO, and it works out whether it's a resistor, capacitor or inductor and
 switches to it. For a capacitor, it reminds you that RANGE sets the type.
@@ -157,7 +224,124 @@ Taking the part off returns to AUTO. Once you press <img src=".github/assets/for
 
 </details>
 
-## Capacitor health check
+### FAST and PREC
+
+Two speeds. **SPEED** switches between them.
+
+- **FAST:** a new reading about four times a second, as in zombu4's version. Nothing is checked or searched for
+  first, so it is the quick look.
+- **PREC** (precision): one running average of every measurement since the part went on. The longer the part
+  stays on, the steadier the value, and the digits appear as it settles. It starts over by itself on a new part.
+
+<p align="center">
+  <img src=".github/assets/fork/26-fast.png" alt="FAST: R 2.967 kohm" width="260">
+  <img src=".github/assets/fork/26b-prec.png" alt="PREC: R 2.968 kohm" width="260">
+</p>
+
+<details>
+<summary>More detail</summary>
+
+PREC replaces zombu4's SLOW and my earlier AVG. A saved SLOW or AVG, and USB speed 0, now mean PREC.
+
+- The display updates 4 times a second, but what PREC shows is a running average of **every measurement
+  since the part went on**. It averages the raw impedance and works out C, L, R, D, Q and θ from that, so all
+  readings agree. About every 30 to 60 seconds (at 120 Hz; shorter at higher frequencies) the average halves its weight, so it still follows a slow drift.
+- A reading that is far off the others (judged by the median of the recent ones) is thrown out; three
+  agreeing outliers in a row count as a new part.
+- It starts over on a new part, lifted probes, overload, any setting change, the meter's own range or band
+  switches, and HOLD. It skips the first quarter second after contact, and a brief wobble of the clips on the
+  same part doesn't restart it.
+- **Digits:** R, C, L, |Z| and X show at most 4 digits, and in PREC only as many as the average has settled to
+  (a digit shows once its uncertainty is under half a count). A quiet part reaches 4 digits within seconds.
+- The automatic frequency of CERAMIC and FILM and the L band search run in PREC only. FAST measures with
+  the settings as they are (range and AUTO R / C / L still work).
+- **Steady last digit:** in PREC the last digit only changes once the value has moved three quarters of a count,
+  so a value sitting between two numbers doesn't flip back and forth. FAST shows every reading as it is.
+- Measured on one meter, with a 3 kΩ resistor at 1 kHz and 0.6 V: FAST readings varied by 0.002 %, so the
+  4th digit stayed put; PREC's steps were several times smaller.
+
+</details>
+
+### Test level, DC offset and mains
+
+#### Test level and DC offset
+
+The meter measures every part the same way: **0.2 V and no DC offset**. That level is under the roughly 0.5 V it takes
+to switch on a silicon junction, so a resistor or capacitor on a circuit board reads right (a higher level can make a
+resistor read low, or a ceramic capacitor read picofarads instead of microfarads), and a polarized capacitor is safe
+whichever way round it is clipped. **LEVEL** still steps through 0.1, 0.2 and 0.6 V when you want another level
+(that turns on the small MANUAL tag).
+
+- **OFFSET** turns the 0.5 V DC offset on and off. While it is on, the OFFSET value shows white on red. It helps with
+  large electrolytic capacitors: the reading is quieter. **The offset is a DC voltage: the red clip is +.** Connect a
+  polarized capacitor with its + lead on the red clip.
+- The offset **goes off by itself** when you lift the part, so it can't stay on for the next one. (It stays on while a
+  big capacitor is still charging.) The offset is always off after a restart.
+- The capacitor health check has its own **DC offset OFF / ON** line for ELCO and TANTAL (see
+  [Capacitor health check](#capacitor-health-check)).
+- Earlier versions had an IN / OUT of circuit setting (long press of LEVEL). It is gone: IN is now the only way of measuring.
+  This is not the series / parallel setting under the SPEED key.
+
+#### Mains setting
+
+**Settings → page 1, second row → Mains** (60 Hz is the default, 50 Hz for 50 Hz mains; LEFT / RIGHT / OK change it).
+The low test frequency of electrolytic and tantalum capacitors (C and D), of the health check, and of the automatic
+frequency for ceramic and film above 10 µF is **100 Hz on 60 Hz mains** and **120 Hz on 50 Hz mains**, so it is never
+a harmonic of the hum picked up by the probes. The health check's D limits are datasheet values at 120 Hz; at 100 Hz
+they are scaled to match.
+
+### Custom frequency
+
+Long-press **FREQ** to set a custom frequency from 20 Hz to 200 kHz.
+
+<p align="center">
+  <img src=".github/assets/fork/13-custom-freq.png" alt="Custom frequency editor: 1325 Hz" width="260">
+  <img src=".github/assets/fork/14-custom-freq-set.png" alt="Measuring at 1325 Hz" width="260">
+</p>
+
+<details>
+<summary>More detail</summary>
+
+- **Long-press FREQ** to open the editor: six digits in Hz. ◀ ▶ pick a digit, ▲ ▼ change it, **OK sets it**, long OK
+  cancels. Anything from 20 Hz to 200 kHz.
+- The line below shows the frequency the meter can actually make (`= 1325.09 Hz`): within 0.2 % up to
+  10 kHz, 0.85 % up to 100 kHz, 1.7 % above. The calculations use that exact frequency.
+- The meter is calibrated at 100 Hz, 120 Hz, 1 kHz, 10 kHz and 100 kHz; a custom frequency between them
+  blends the two nearest calibrations. **Below 100 Hz and above 100 kHz there is no calibration:** the
+  meter reuses the 100 Hz or 100 kHz one, so readings there are less accurate, and more so the further out
+  you go.
+- It joins the FREQ key's list until power-off (a new one replaces it).
+- The accuracy table only covers the standard frequencies, so custom-frequency readings show in orange.
+
+</details>
+
+### MEASURING and settle beep
+
+*MEASURING...* shows under the value until the reading is ready. Turn on **Settle beep** in the settings, and
+the meter beeps once when it is.
+
+<p align="center">
+  <img src=".github/assets/fork/12-range-elco.png" alt="MEASURING... while the reading settles" width="260">
+  <img src=".github/assets/fork/19b-settle-beep.png" alt="Settings: Settle beep selected, ON" width="260">
+</p>
+
+<details>
+<summary>More detail</summary>
+
+*MEASURING...* shows from the moment a part goes on until the reading has settled and no automatic switch
+(frequency, band, range) is still to come. It starts again when you change a setting or swap the part.
+
+**Settle beep** (Settings → page 2, OFF / ON): one short beep when MEASURING ends, at the Volume setting.
+Once per part or setting change; a quick swap or re-clip beeps again. The health check uses its own
+verdict beeps instead.
+
+</details>
+
+## Checking parts
+
+Two tools for deciding whether a part is good.
+
+### Capacitor health check
 
 Is this capacitor still good? Choose `C:[HEALTH]`, enter what's printed on the capacitor, clip it on, and the
 meter answers **GOOD**, **CHECK** or **BAD**. It checks the capacitance, ESR and loss against datasheet limits
@@ -302,7 +486,7 @@ judge, and ceramics fail by cracking (short, leakage, lost capacitance), which t
 
 </details>
 
-## Checker
+### Checker
 
 For sorting a pile of parts. Hold **HOLD** to open the checker, pick the part type, and set the nominal value
 and tolerance right on the screen. The meter judges each part as IN, HI or LO and counts the good and bad
@@ -345,152 +529,6 @@ Settings → page 2 → **Sorting** (or HOLD in the checker) has three rows: **W
 </p>
 
 </details>
-
-## FAST and PREC
-
-Two speeds. **SPEED** switches between them.
-
-- **FAST:** a new reading about four times a second, as in zombu4's version. Nothing is checked or searched for
-  first, so it is the quick look.
-- **PREC** (precision): one running average of every measurement since the part went on. The longer the part
-  stays on, the steadier the value, and the digits appear as it settles. It starts over by itself on a new part.
-
-<p align="center">
-  <img src=".github/assets/fork/26-fast.png" alt="FAST: R 2.967 kohm" width="260">
-  <img src=".github/assets/fork/26b-prec.png" alt="PREC: R 2.968 kohm" width="260">
-</p>
-
-<details>
-<summary>More detail</summary>
-
-PREC replaces zombu4's SLOW and my earlier AVG. A saved SLOW or AVG, and USB speed 0, now mean PREC.
-
-- The display updates 4 times a second, but what PREC shows is a running average of **every measurement
-  since the part went on**. It averages the raw impedance and works out C, L, R, D, Q and θ from that, so all
-  readings agree. About every 30 to 60 seconds (at 120 Hz; shorter at higher frequencies) the average halves its weight, so it still follows a slow drift.
-- A reading that is far off the others (judged by the median of the recent ones) is thrown out; three
-  agreeing outliers in a row count as a new part.
-- It starts over on a new part, lifted probes, overload, any setting change, the meter's own range or band
-  switches, and HOLD. It skips the first quarter second after contact, and a brief wobble of the clips on the
-  same part doesn't restart it.
-- **Digits:** R, C, L, |Z| and X show at most 4 digits, and in PREC only as many as the average has settled to
-  (a digit shows once its uncertainty is under half a count). A quiet part reaches 4 digits within seconds.
-- The automatic frequency of CERAMIC and FILM and the L band search run in PREC only. FAST measures with
-  the settings as they are (range and AUTO R / C / L still work).
-- **Steady last digit:** in PREC the last digit only changes once the value has moved three quarters of a count,
-  so a value sitting between two numbers doesn't flip back and forth. FAST shows every reading as it is.
-- Measured on one meter, with a 3 kΩ resistor at 1 kHz and 0.6 V: FAST readings varied by 0.002 %, so the
-  4th digit stayed put; PREC's steps were several times smaller.
-
-</details>
-
-## Test level and DC offset
-
-The meter measures every part the same way: **0.2 V and no DC offset**. That level is under the roughly 0.5 V it takes
-to switch on a silicon junction, so a resistor or capacitor on a circuit board reads right (a higher level can make a
-resistor read low, or a ceramic capacitor read picofarads instead of microfarads), and a polarized capacitor is safe
-whichever way round it is clipped. **LEVEL** still steps through 0.1, 0.2 and 0.6 V when you want another level
-(that turns on the small MANUAL tag).
-
-- **OFFSET** turns the 0.5 V DC offset on and off. While it is on, the OFFSET value shows white on red. It helps with
-  large electrolytic capacitors: the reading is quieter. **The offset is a DC voltage: the red clip is +.** Connect a
-  polarized capacitor with its + lead on the red clip.
-- The offset **goes off by itself** when you lift the part, so it can't stay on for the next one. (It stays on while a
-  big capacitor is still charging.) The offset is always off after a restart.
-- The capacitor health check has its own **DC offset OFF / ON** line for ELCO and TANTAL (see
-  [Capacitor health check](#capacitor-health-check)).
-- Earlier versions had an IN / OUT of circuit setting (long press of LEVEL). It is gone: IN is now the only way of measuring.
-  This is not the series / parallel setting under the SPEED key.
-
-## Mains setting
-
-**Settings → page 1, second row → Mains** (60 Hz is the default, 50 Hz for 50 Hz mains; LEFT / RIGHT / OK change it).
-The low test frequency of electrolytic and tantalum capacitors (C and D), of the health check, and of the automatic
-frequency for ceramic and film above 10 µF is **100 Hz on 60 Hz mains** and **120 Hz on 50 Hz mains**, so it is never
-a harmonic of the hum picked up by the probes. The health check's D limits are datasheet values at 120 Hz; at 100 Hz
-they are scaled to match.
-
-## MEASURING and settle beep
-
-*MEASURING...* shows under the value until the reading is ready. Turn on **Settle beep** in the settings, and
-the meter beeps once when it is.
-
-<p align="center">
-  <img src=".github/assets/fork/12-range-elco.png" alt="MEASURING... while the reading settles" width="260">
-  <img src=".github/assets/fork/19b-settle-beep.png" alt="Settings: Settle beep selected, ON" width="260">
-</p>
-
-<details>
-<summary>More detail</summary>
-
-*MEASURING...* shows from the moment a part goes on until the reading has settled and no automatic switch
-(frequency, band, range) is still to come. It starts again when you change a setting or swap the part.
-
-**Settle beep** (Settings → page 2, OFF / ON): one short beep when MEASURING ends, at the Volume setting.
-Once per part or setting change; a quick swap or re-clip beeps again. The health check uses its own
-verdict beeps instead.
-
-</details>
-
-## Screen saver
-
-Settings → page 2 → **Screen saver**: OFF, 1min, 5min or 10min. When no key has been pressed for that long, the
-screen goes black and "Reactance" moves to a new place every few seconds. Press any key to get the screen back;
-that press does nothing else.
-
-<p align="center">
-  <img src=".github/assets/fork/23-screen-saver.png" alt="Screen saver: Reactance on a black screen (drawn from the meter font; a USB screenshot wakes it)" width="260">
-  <img src=".github/assets/fork/19-settings-2.png" alt="Settings page 2: Screen saver 1min" width="260">
-</p>
-
-<details>
-<summary>More detail</summary>
-
-Only times shorter than **Off Time** are offered: with Off Time 5min the choices are OFF and 1min; with 15min,
-30min or NO, all of them. If Off Time is later set shorter than the screen saver time, the screen saver shows OFF.
-◀ steps back, OK and ▶ step forward. Measuring goes on under the screen saver, and a computer talking to the
-meter over USB keeps it away, as it keeps the meter from turning off. The setting is saved like the other settings.
-
-</details>
-
-## Custom frequency
-
-Long-press **FREQ** to set a custom frequency from 20 Hz to 200 kHz.
-
-<p align="center">
-  <img src=".github/assets/fork/13-custom-freq.png" alt="Custom frequency editor: 1325 Hz" width="260">
-  <img src=".github/assets/fork/14-custom-freq-set.png" alt="Measuring at 1325 Hz" width="260">
-</p>
-
-<details>
-<summary>More detail</summary>
-
-- **Long-press FREQ** to open the editor: six digits in Hz. ◀ ▶ pick a digit, ▲ ▼ change it, **OK sets it**, long OK
-  cancels. Anything from 20 Hz to 200 kHz.
-- The line below shows the frequency the meter can actually make (`= 1325.09 Hz`): within 0.2 % up to
-  10 kHz, 0.85 % up to 100 kHz, 1.7 % above. The calculations use that exact frequency.
-- The meter is calibrated at 100 Hz, 120 Hz, 1 kHz, 10 kHz and 100 kHz; a custom frequency between them
-  blends the two nearest calibrations. **Below 100 Hz and above 100 kHz there is no calibration:** the
-  meter reuses the 100 Hz or 100 kHz one, so readings there are less accurate, and more so the further out
-  you go.
-- It joins the FREQ key's list until power-off (a new one replaces it).
-- The accuracy table only covers the standard frequencies, so custom-frequency readings show in orange.
-
-</details>
-
-## Display
-
-- **Fewer digits than the factory firmware, on purpose.** The factory firmware shows up to 19,999 counts
-  (4½ digits) and up to 4 decimals. This one shows 4 digits (9,999 counts) for R, C, L, |Z| and X,
-  3 decimals for D, 1 decimal for Q below 100 (none above) and 0.1° for θ. The meter's accuracy (see the
-  accuracy table in its manual) doesn't reach that fifth digit: on the factory screen it was mostly noise
-  that kept changing. The readings sent over USB keep the full 19,999 counts.
-- Capacitance stays in µF up to 9999 µF; values below 1 Ω show in mΩ.
-- `OL` when nothing is connected or the value is beyond the range, and in C and L `SHORT` for shorted
-  probes, instead of `0L`. `----` shows only for about a second after a change, until the first reading.
-- FAST shows every reading as measured. In PREC the digits grow as the average settles and the last digit
-  holds until the value has moved three quarters of a count (see [FAST and PREC](#fast-and-prec)).
-- **Orange digits** mean the reading is outside the manual's accuracy table for that range and frequency.
 
 ## Calibration
 
@@ -539,38 +577,6 @@ capacitance than Kelvin clips. An open point that looks like lead capacitance (u
 removed from every reading. A point that doesn't (a part left on the clips, a touching lead) is marked unused,
 and that point uses the short calibration only; the calibration never fails for it. At 100 Hz and 120 Hz an
 unused open point takes the capacitance measured at 1 kHz instead.
-
-## New look and key help
-
-Redrawn screens, fonts and colors; none of FNIRSI's artwork is used. Settings → **Keys** shows what every key
-does.
-
-<p align="center">
-  <img src=".github/assets/fork/20-keys-1.png" alt="Keys help page 1" width="260">
-  <img src=".github/assets/fork/21-keys-2.png" alt="Keys help page 2" width="260">
-</p>
-
-<details>
-<summary>Keys, settings and the look</summary>
-
-| Key | Press | Hold |
-|---|---|---|
-| <img src=".github/assets/fork/key-func.png" alt="Function key (AUTO, R, C, L, Z)" height="44" align="absmiddle"> | next function | - |
-| <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> | next reading | - |
-| **FREQ** | next frequency | custom frequency |
-| **LEVEL** | next test level (0.1, 0.2, 0.6 V) | - |
-| **OFFSET** | next DC offset | checker: clear the counters |
-| **RANGE** | next part type or range (MANUAL) | back to AUTO; health check: open its window |
-| **SPEED** | FAST ↔ PREC | series / parallel / auto |
-| **HOLD** | hold the reading; in the checker: Sorting screen | checker |
-| **OK** | open / set | settings |
-| **▲ ▼** | change a value, move in a menu | - |
-| **◀ ▶** | next field, next health-check page | - |
-| **⏻** | - | power off |
-
-The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tools that drew the screens are in `tools/redraw/`.
-
-</details>
 
 ## Installing and building
 
