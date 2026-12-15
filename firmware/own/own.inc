@@ -557,6 +557,7 @@
         .equ    C_OCAL_RAW,     0x35
         .equ    C_OCAL_TRACE,   0x36
         .equ    C_MONITOR,      0x37
+        .equ    C_OCAL_LEVEL,   0x38            @ DAC test amplitude while locked (capability 28)
         .equ    E_KEY,          0x90            @ events (type 4, while DTR is set)
         .equ    E_SCREEN,       0x91
         .equ    E_SETTING,      0x93
@@ -605,6 +606,8 @@
         .equ    CAP_BOOTDIAG,   1 << 27         @ start-up diagnostics (boot.s,
                                                 @ revision 17): INFO bytes 46..57 (the previous
                                                 @ start's progress word, this start's, RCC_CTRLSTS)
+        .equ    CAP_OLEVEL,     1 << 28         @ OCAL_LEVEL: the DAC test amplitude 0.05..2.34 V
+                                                @ while OCAL_LOCK holds (zombu4's, ported; ocal.s)
 
 @ ============================================================================
 @ Our RAM: 0x20018000..0x2001DFFF (24 KiB above the vendor stack top 0x200163A8, below the

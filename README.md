@@ -12,7 +12,7 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, a precision mode, and a new look.
 
-**Current version: 1.02.28.** Every change is in the commit history.
+**Current version: 1.02.29.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 It also has two later changes of zombu4's, carried over: [the same timing at every
 restart](#same-timing-at-every-restart-from-zombu4) (their commit 798d778, since 1.02.27) and [steadier gain
@@ -326,7 +326,8 @@ step, so a reading doesn't move by a few parts in 100,000 just because of a rest
   a timer that runs freely from power-on starts both together. On their meter: 6 ppm instead of 75.
 - Carried over as zombu4 wrote it, with one change of mine: the signal timer counts at half speed, the same
   rate as before, so every [custom frequency](#custom-frequency) keeps exactly the frequency it had.
-- zombu4's gain calibration (their newest change) is not in this version.
+- zombu4's gain calibration (their newest change) is not in this version. Only its USB test command
+  OCAL_LEVEL is (since 1.02.29): a test signal size for measuring the meter itself, nothing on the screen.
 
 </details>
 
