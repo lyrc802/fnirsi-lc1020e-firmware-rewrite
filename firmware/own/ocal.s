@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ ocal.s - the own calibration area 0x08062000..0x08065FFF: load, atomic write, rollback, value
 @ checks, the gain correction lookup (S4.3), the clip limits (S4.5), the settle times (S4.6),
 @ the code lock, the raw window record, the settle trace and the level-monitor values (S4.8),
@@ -1473,8 +1474,10 @@ ocal_mon_get:
 @ ============================================================================
 
 @ ----------------------------------------------------------------------------
-@ ocal_raw - at every window close (meas_publish entry, before the hold test): the OCAL_RAW
-@   record: window number MO_SEQ, codes, lock 0 / 1, frequency, level, bias, N, class, flags
+@ ocal_raw - at every window close (meas_publish entry, before the hold test), and for the
+@   overload record of a locked saturating cell every T_win (meas_acq, zombu4's revision 18a B4:
+@   N 0, so A_V, A_I and Z_nom NaN): the OCAL_RAW record: window number MO_SEQ, codes, lock 0 / 1,
+@   frequency, level, bias, N, class, flags
 @   (bit 0 a saturated acquisition since the previous close, bit 1 the overload set published
 @   since then; both then cleared), Z_nom = K sum V' / sum I' (NaN when sum I' = 0),
 @   A_V = |sum V'| / (64 N), A_I = |sum I'| / (64 N) (NaN for N = 0), the noise powers MO_SIG,
@@ -1591,8 +1594,8 @@ ocal_raw:
 @ ----------------------------------------------------------------------------
 @ ocal_sat_note - r0 = the saturation bits of an acquisition whose codes did not change
 @   (meas_acq): any bit set marks the next raw record (flags bit 0). Changes r1.
-@ ocal_ovl_note - the overload set was published (meas_acq): the next raw record's flags
-@   bit 1. Changes r0, r1.
+@ ocal_ovl_note - the overload set was published, or a locked overload record follows (meas_acq):
+@   the next raw record's flags bit 1. Changes r0, r1.
 @ ocal_restart_take - r0 = 1 once after a commit or rollback loaded a record (meas_watch then
 @   restarts the settle, kind 0), else 0; clears it. Changes r1.
 @ ----------------------------------------------------------------------------

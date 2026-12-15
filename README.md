@@ -12,10 +12,11 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, a precision mode, and a new look.
 
-**Current version: 1.02.27.** Every change is in the commit history.
+**Current version: 1.02.28.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
-Since 1.02.27 it also has one later change of zombu4's, carried over: [the same timing at every
-restart](#same-timing-at-every-restart-from-zombu4) (their commit 798d778).
+It also has two later changes of zombu4's, carried over: [the same timing at every
+restart](#same-timing-at-every-restart-from-zombu4) (their commit 798d778, since 1.02.27) and [steadier gain
+and range choice](#steadier-gain-and-range-choice-from-zombu4) (their commit 8c84749, since 1.02.28).
 
 > [!IMPORTANT]
 > **Made with Claude, and lightly tested.** I'm not a programmer: these changes were written with
@@ -31,7 +32,7 @@ restart](#same-timing-at-every-restart-from-zombu4) (their commit 798d778).
 ## What's different from zombu4's version
 
 - **[New look](#new-look):** [one big reading](#one-big-reading), cleaner [digits](#display), [redrawn screens and key help](#redrawn-screens-and-key-help), a [screen saver](#screen-saver).
-- **[Measuring](#measuring):** [part types](#part-types) that set the meter up, [AUTO](#auto-finds-the-part) that recognizes the part, [FAST and PREC](#fast-and-prec) speeds, one safe [0.2 V test level](#test-level-and-dc-offset), [60 / 50 Hz mains](#mains-setting), a [custom frequency](#custom-frequency), a [settle beep](#measuring-and-settle-beep), and zombu4's newer [same timing at every restart](#same-timing-at-every-restart-from-zombu4).
+- **[Measuring](#measuring):** [part types](#part-types) that set the meter up, [AUTO](#auto-finds-the-part) that recognizes the part, [FAST and PREC](#fast-and-prec) speeds, one safe [0.2 V test level](#test-level-and-dc-offset), [60 / 50 Hz mains](#mains-setting), a [custom frequency](#custom-frequency), a [settle beep](#measuring-and-settle-beep), and zombu4's newer [same timing at every restart](#same-timing-at-every-restart-from-zombu4) and [steadier gain and range choice](#steadier-gain-and-range-choice-from-zombu4).
 - **[Checking parts](#checking-parts):** a GOOD / CHECK / BAD [health check](#capacitor-health-check) for capacitors, and a modified [checker](#checker) for sorting parts.
 - **[Calibration](#calibration):** separate calibrations for Kelvin clips and pointy probes, each Full or Quick.
 
@@ -325,7 +326,37 @@ step, so a reading doesn't move by a few parts in 100,000 just because of a rest
   a timer that runs freely from power-on starts both together. On their meter: 6 ppm instead of 75.
 - Carried over as zombu4 wrote it, with one change of mine: the signal timer counts at half speed, the same
   rate as before, so every [custom frequency](#custom-frequency) keeps exactly the frequency it had.
-- zombu4's other newer changes (their auto-ranging and gain calibration) are not in this version.
+- zombu4's gain calibration (their newest change) is not in this version.
+
+</details>
+
+### Steadier gain and range choice (from zombu4)
+
+**This is zombu4's work**, from their newer version (commit
+[8c84749](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/8c84749)), carried over into
+mine. The meter picks its gain and range by fixed rules, so the same part lands on the same setting every
+time you connect it, and it doesn't flip back and forth between two settings:
+
+- it changes gain or range only once the signal has settled after the previous change;
+- where the next current range would be 10 times too much, it can take a 1.25 times step instead;
+- at 100 kHz, where the meter takes only 8 samples per wave, the signal size is corrected for that before
+  the gain is chosen.
+
+<details>
+<summary>More detail</summary>
+
+- zombu4's rules (their revision 18): a measurement taken before the settle time is over is never used to
+  change gain or range; from the highest gain of one range the meter can step to the lowest gain of the next
+  range (1.25 times) when the largest recent signal is at most 2800 counts, but not within 2 seconds after
+  it stepped the range down for a large signal; the "largest recent signal" now covers at least 24
+  measurements, so slow signals (60 Hz) are judged on enough of them.
+- My own ranging choices stay as they were: a gain step up is skipped when the signal's DC offset would
+  clip after it (see [OFFSET](#test-level-and-dc-offset)), the higher of two gains that both fit is taken,
+  and a setting picked by hand still stops every automatic change.
+- One change of mine: the sample-count correction is applied at every frequency with 16 or fewer samples per
+  wave (custom frequencies above 18 kHz too), each with its own factor, not only at 100 kHz.
+- Also from the same commit: a fix in the screen code, where 12 drawing routines stored a 16-bit value
+  with a random upper half.
 
 </details>
 

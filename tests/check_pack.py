@@ -288,6 +288,22 @@ PATCHES = [
     # TIM1 (with TIM8) started by a TIM5 update instead of by its CNTEN store in fn_08007bdc
     (0x080087DA, 2, 'movs r0, #0x08 for movs r0, #0 (fn_080087d4, T1SEL TIM8)'),
     (0x08007DE4, 4, 'bl own_gen_start for bl set_or_clear_bit_0_0800c404'),
+    # zombu4's revision 18c (B6, 8c84749, ported): the 16-bit style setters store the value zero-extended
+    # (uxth) instead of a word whose upper half is unwritten stack; each keeps its vendor length and its b.w
+    (0x0802657A, 20, 'mov.w / uxth.w / movs.w #0x20 / 2 nop.w (fn_0802657a)'),
+    (0x0802659C, 20, 'mov.w / uxth.w / movs.w #0x30 / 2 nop.w (fn_0802659c)'),
+    (0x080265DC, 20, 'mov.w / uxth.w / movs.w #0x47 / 2 nop.w (fn_080265dc)'),
+    (0x080265FE, 20, 'mov.w / uxth.w / movs.w #0x4d / 2 nop.w (fn_080265fe)'),
+    (0x08026694, 20, 'mov.w / uxth.w / movs.w #0x55 / 2 nop.w (fn_08026694)'),
+    (0x0802714A, 18, 'uxth.w / movs.w #0x52 / 2 nop.w / nop (fn_0802714a)'),
+    (0x08027170, 18, 'uxth.w / movs.w #0x20 / 2 nop.w / nop (fn_08027170)'),
+    (0x0802718E, 18, 'uxth.w / movs.w #0x30 / 2 nop.w / nop (fn_0802718e)'),
+    (0x080271DC, 18, 'uxth.w / movs.w #0x4d / 2 nop.w / nop (fn_080271dc)'),
+    (0x080271FA, 18, 'uxth.w / movs.w #0x36 / 2 nop.w / nop (fn_080271fa)'),
+    (0x08027392, 18, 'uxth.w / movs.w #0x44 / 2 nop.w / nop (fn_08027392)'),
+    (0x080273DE, 18, 'uxth.w / movs.w #0x55 / 2 nop.w / nop (fn_080273de)'),
+    (0x08026FCC, 4, 'str.w r0, [sp] (fn_08026f20, 18c critique S1)'),
+    (0x0802AB34, 4, 'str.w r0, [sp] (fn_0802aa00, 18c critique S1)'),
 ]
 # the speed icon pool words (V1.1 address, V1.1 target of our build): pointer words whose target
 # differs by design
@@ -310,6 +326,21 @@ PATCH_BYTES = {0x08009B08: b'(FACT)' + bytes(6), 0x0800D844: b'(FACT)' + bytes(6
                0x0800D406: struct.pack('<HH', 0xF200, 0x3348), 0x0800D432: struct.pack('<HH', 0xF200, 0x333C),
                # zombu4's revision 18f (ported): movs T1 r0, #0x08 (0x2000 | Rd << 8 | imm8)
                0x080087DA: struct.pack('<H', 0x2008)}
+# zombu4's revision 18c (B6, ported): mov.w r3, r2 (MOV register T3: 0xEA4F, Rd << 8 | Rm), uxth.w r2, r1
+# (UXTH T2: 0xFA1F, 0xF000 | Rd << 8 | 0x80 | Rm), movs.w r1, #key (MOV immediate T2, S = 1: 0xF05F, Rd << 8 |
+# imm8), nop.w (0xF3AF, 0x8000), nop (0xBF00)
+UXTH_R2_R1 = struct.pack('<HH', 0xFA1F, 0xF281)
+NOP_W = struct.pack('<HH', 0xF3AF, 0x8000)
+for _a, _key in ((0x0802657A, 0x20), (0x0802659C, 0x30), (0x080265DC, 0x47), (0x080265FE, 0x4D),
+                 (0x08026694, 0x55)):
+    PATCH_BYTES[_a] = (struct.pack('<HH', 0xEA4F, 0x0302) + UXTH_R2_R1 + struct.pack('<HH', 0xF05F, 0x0100 | _key)
+                       + NOP_W + NOP_W)
+for _a, _key in ((0x0802714A, 0x52), (0x08027170, 0x20), (0x0802718E, 0x30), (0x080271DC, 0x4D),
+                 (0x080271FA, 0x36), (0x08027392, 0x44), (0x080273DE, 0x55)):
+    PATCH_BYTES[_a] = UXTH_R2_R1 + struct.pack('<HH', 0xF05F, 0x0100 | _key) + NOP_W + NOP_W + struct.pack('<H', 0xBF00)
+# 18c critique S1: str.w r0, [sp] (STR immediate T3: 0xF8C0 | Rn, Rt << 12 | imm12; Rn sp 13, Rt r0, imm12 0)
+for _a in (0x08026FCC, 0x0802AB34):
+    PATCH_BYTES[_a] = struct.pack('<HH', 0xF8CD, 0x0000)
 
 # 4-aligned V1.1 words with a value in 0x0802B703..0x08051757 that are data, not addresses
 # (V1.1 address -> what)

@@ -857,7 +857,10 @@
                                                 @   word (---- / SHORT, no number), else 0; view.s: no part
         .equ    CHG_QUIET_MS,   1500            @ view.s vw_busy / fmt.s row_ol_word: the restart after
                                                 @ a setting change may publish open once (no reading yet)
-        .equ    MF_END,         0xE8
+        .equ    MF_A3T,         0xE8            @ meas.s (zombu4 revision 18, 8c84749): tick | 1 of the last
+                                                @   c8 step down by the vendor's ADC3 rule (fn_0800b000
+                                                @   0x0800B01C), 0 none; the x 1.25 step waits A3_LOCK after it
+        .equ    MF_END,         0xEC
         .if     MF_END > FUNC_SIZE
         .error  "own.inc: the OWN_FUNC words do not fit O_FUNC"
         .endif

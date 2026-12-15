@@ -50,7 +50,7 @@
 @ (meas_bias_wait). S4.7 needs no code: ADC1 IN3 / ADC2 IN4 are fast channels (user manual
 @ figure 9-3), so the 1.5-cycle sample time stays.
 @ The words of OWN_FUNC this file writes: MF_SP, MF_HOLDP, MF_HL, MF_PSEQ, MF_BIASP, MF_BMID,
-@ MF_BT0, MF_RHV, MF_RHI, MF_RHT, MF_RHN, MF_FPF / MF_FPP / MF_FPNK (own_fplan), and MF_AUTO = 0 at a setting change (own.inc).
+@ MF_BT0, MF_RHV, MF_RHI, MF_RHT, MF_RHN, MF_A3T, MF_FPF / MF_FPP / MF_FPNK (own_fplan), and MF_AUTO = 0 at a setting change (own.inc).
 @
 @ Vendor RAM words written here (each also written by fn_0800a068 in V1.1, same meaning unless
 @ stated otherwise): 0x20005090 / 94 (|Zm| / theta of the last
@@ -183,7 +183,14 @@
 						@   up to RH_LIM that may step is passed on as PP_LO - 1)
 	.equ	RH_T,		110		@ a history bucket closes after at least 110 tick ms (more
 						@   than 100 ms real: the tick moves in steps of 10, S1.4)
-	.equ	RH_N,		8		@   and at least 8 settled acquisitions
+	.equ	RH_N,		24		@   and at least 24 settled acquisitions (zombu4 revision 18a S-5,
+						@   8c84749: at 60 .. 120 Hz the bucket closes on this count)
+	.equ	RH_X,		2800		@ zombu4 revision 18 rule 3: the x 1.25 step (c8 < 3, c6 3) ->
+						@   (c8 + 1, c6 0) when H_I is at most this (lands at most 3500)
+	.equ	A3_LOCK,	2000		@ rule 5: tick ms after an ADC3 c8 step without a x 1.25 step
+	.equ	PP_K8,		16705		@ zombu4 revision 18b, extended: the p-p scale 2^14 / cos(pi / s)
+	.equ	PP_K16,		17734		@   for s = 128 / k samples per period: k 8 (s 16), k 16 (s 8,
+						@   zombu4's 100 kHz value; own_fplan's largest k)
 
 	.if	MO_FL + 4 > MEAS_SIZE
 	.error	"meas.s: the state does not fit O_MEAS"
@@ -791,8 +798,17 @@ cap_take:
 @ meas_acq - steps 2 and 3 for an acquisition that passed step 1; r6 = G as read in step 1.
 @   The peak scans fn_08007f84 (ADC3), fn_08007fd4 (ADC1, r0 = p-p), fn_08007f38 (ADC2), then
 @   saturation (ocal_clip: maximum >= CLIP hi or minimum <= CLIP lo, defaults 4095 / 0, S1.5, S4.5) with p-p 4095 for
-@   the saturated channel. While OCAL_LOCK holds the codes: meas_lockset (no ranging, so no band
+@   the saturated channel; before that, from k 8 of own_fplan (16 or fewer samples per period:
+@   zombu4's revision 18b at 100 kHz, extended to custom frequencies) both p-p values are scaled
+@   by 1 / cos(pi k / 128) (PP_K8 / PP_K16 over 2^14). While OCAL_LOCK holds the codes:
+@   meas_lockset (no ranging, so no band
 @   rule; the out-of-band run of MO_FL bits 3 / 4 ends; the p-p history not known, meas_rhclear).
+@   zombu4's deterministic ranging (revision 18, 8c84749, ported by lyrc802): rule 6, an
+@   acquisition taken before the settle deadline is not ranged and not counted in the out-of-band
+@   run; rule 3, at c6 3 in auto range with c8 < 3 the own x 1.25 step to (c8 + 1, c6 0) when H_I
+@   is at most RH_X 2800, ADC3 p-p at most 250, MF_A3T 0 or at least A3_LOCK tick ms old and
+@   fn_0800b20c would not change c5 (else I below 1500 held); rule 5, a c8 step down by the vendor
+@   ADC3 rule stores tick | 1 in MF_A3T; history buckets of RH_N 24.
 @   Else first the step-up rule (S1.6 revision 8): the p-p values into the history (meas_rhist);
 @   V below 1500 with c5 < 7, or I below 1500 with c6 < 7, while that channel's history maximum
 @   (the larger bucket) exceeds RH_LIM 1750, is passed on as 1500 (in band: the code is held, a
@@ -822,7 +838,9 @@ cap_take:
 @   hunting longer than 2 s gives the no-reading set, S1.8, also when in-band acquisitions come
 @   between the steps: the meter, 2026-11-22, c6 3 / 2 / 3 seconds apart at open terminals),
 @   then
-@   - saturated: one more overload acquisition; at the third in a row the window is reset and
+@   - saturated: one more overload acquisition; under OCAL_LOCK, from the third one in a row
+@     taken at or after the settle deadline, an OCAL_RAW overload record every T_win (zombu4's
+@     revision 18a B4, meas_twin; N 0); at the third in a row the window is reset and
 @     the overload set published (on the ranging path a saturated run is out of band, so its
 @     first two are band-discarded before: the set comes at its fifth acquisition; locked, at
 @     the third);
@@ -843,7 +861,24 @@ meas_acq:
 	mov	r8, r0
 	bl	ocal_clip		@ S4.5: r0 = bit 0 ADC1, bit 1 ADC2 saturated (CLIP limits;
 	mov	r9, r0			@ the defaults 0 / 4095 are the stage-1 test)
-	movw	r2, #4095
+	@ zombu4 revision 18b (8c84749), extended to every plan: with s = 128 / k samples per period
+	@ the sampled p-p of a sine is 2A cos d, d (the grid's offset from the crest) up to pi / s;
+	@ from k 8 (s 16 or fewer) both p-p values are scaled by 1 / cos(pi / s), so the limits
+	@ 1500 / 1750 / 2800 / 3600 bound 2A as at 32 or 128 samples per period. ADC3 (0x200011DE)
+	@ stays unscaled (the vendor ADC3 rule and rules 3 / 5 read that same word).
+	ldr	r0, [r5, #VB_FREQ]	@ 0x20001144, Hz
+	bl	own_fplan		@ r1 = k (the six from fplan_tab, a custom one from its cache)
+	cmp	r1, #8
+	blo	.Lac_sat		@ k 1 / 2 / 4: 32 or more samples per period, p-p as sampled
+	movw	r0, #PP_K8		@ k 8: 16 samples per period
+	it	ne
+	movwne	r0, #PP_K16		@ k 16: 8 samples per period (zombu4's 100 kHz)
+	mul	r7, r7, r0		@ V p-p x scale
+	lsrs	r7, r7, #14		@ at most 4432 (a halfword for MF_RHV)
+	mul	r8, r8, r0		@ I p-p x scale
+	lsr	r8, r8, #14
+.Lac_sat:
+	movw	r2, #4095		@ a saturated channel is set to 4095 after the scaling
 	tst	r9, #1
 	it	ne
 	movne	r7, r2			@ saturated V: "too big" for the ranging
@@ -861,14 +896,27 @@ meas_acq:
 	bl	meas_rhclear		@ locked: the p-p history is not known afterwards
 	b	.Lac_ranged
 .Lac_auto:
-	@ S1.6 revision 8, the step-up rule: this acquisition into the p-p history, then a channel
-	@ below RH_LIM whose code can step up by x 2: when the history maximum exceeds RH_LIM or
-	@ the look-ahead finds a clip, held (a p-p below PP_LO passed on as PP_LO, in band); else
-	@ stepped (a p-p of PP_LO or more passed on as PP_LO - 1: the higher of two gains that
-	@ both fit, owner 2026-12-02, so a part lands on the same gain at every contact)
+	@ S1.6 revision 8, the step-up rule: this acquisition into the p-p history, then (zombu4's
+	@ revision 18 rule 6) only a settled acquisition is ranged; a channel below RH_LIM whose
+	@ code can step up by x 2: when the history maximum exceeds RH_LIM or the look-ahead finds
+	@ a clip, held (a p-p below PP_LO passed on as PP_LO, in band); else stepped (a p-p of
+	@ PP_LO or more passed on as PP_LO - 1: the higher of two gains that both fit, owner
+	@ 2026-12-02, so a part lands on the same gain at every contact); at c6 3 in auto range
+	@ with c8 < 3 zombu4's rule 3 (the x 1.25 step to c8 + 1, c6 0) instead
 	mov	r0, r7
 	mov	r1, r8
-	bl	meas_rhist
+	bl	meas_rhist		@ into the current history bucket (counted only when settled)
+	ldr	r0, [r4, #MO_SETL]	@ rule 6: only a settled acquisition is ranged
+	cbz	r0, .Lac_v		@ no settle pending: settled
+	ldr	r0, [r4, #MO_TARM]	@ t_arm of this acquisition
+	ldr	r1, [r4, #MO_TSET]	@ the settle deadline
+	subs	r0, r0, r1		@ t_arm - deadline (signed, wrap-safe)
+	bpl	.Lac_v			@ started at or after the deadline
+	mov	r0, r9			@ the saturation bits
+	movs	r1, #0			@ not band-discarded
+	bl	meas_ocal_acq		@ settle trace (flags bit 0) and the saturation note
+	b	.Lac_ret		@ not ranged, MO_FL bits 3 / 4 kept, not used
+.Lac_v:
 	ldr	r3, =OWN_FUNC
 	movw	r2, #PP_LO
 	movw	r12, #RH_LIM
@@ -898,19 +946,73 @@ meas_acq:
 	it	lo
 	movlo	r7, r2			@ held: V in band for the ranging
 .Lac_hi:
-	cmp	r8, r12
-	bhs	.Lac_rule		@ I at RH_LIM or above
+	movw	r11, #PP_HI
+	cmp	r8, r11
+	bhi	.Lac_rule		@ I above the band: the vendor steps down
 	ldrb	r0, [r5, #VB_C6]
 	cmp	r0, #7
 	bhs	.Lac_i7
-	ldr	r0, [r3, #MF_RHI]
-	lsrs	r1, r0, #16
-	uxth	r0, r0
-	cmp	r0, r1
+	ldr	r1, [r3, #MF_RHI]
+	lsrs	r11, r1, #16		@ previous bucket
+	uxth	r1, r1			@ current bucket
+	cmp	r1, r11
 	it	lo
-	movlo	r0, r1			@ r0 = the history maximum of I
-	cmp	r0, r12
-	bhi	.Lac_ihold
+	movlo	r1, r11			@ r1 = H_I, the history maximum of I
+	cmp	r0, #3
+	bne	.Lac_ix2		@ not c6 3: a x 2 step
+	ldr	r0, [r5, #VB_RANGE]	@ 0x2000114C range: 0 auto
+	cmp	r0, #0
+	bne	.Lac_ix2		@ forced range: c6 3 -> 4 is x 2
+	ldrb	r0, [r5, #VB_C8]
+	cmp	r0, #3
+	bhs	.Lac_ix2		@ c8 3: no c8 + 1
+	@ zombu4's rule 3 (8c84749): the own x 1.25 step (c8, c6 3) -> (c8 + 1, c6 0)
+	movw	r11, #RH_X		@ 2800
+	cmp	r1, r11
+	bhi	.Lac_ihold		@ x 1.25 would land above 3500
+	ldrh	r0, [r5, #VB_PP3]	@ ADC3 p-p
+	cmp	r0, #A3_HI
+	bhi	.Lac_ihold		@ the ADC3 rule steps c8 down: not against it (18a S-1)
+	ldr	r0, [r3, #MF_A3T]	@ tick | 1 of the last ADC3 c8 step, 0 none
+	cbz	r0, .Lac_v1st		@ no ADC3 step recorded
+	ldr	r11, =MS_TICK
+	ldr	r11, [r11]		@ now
+	sub	r11, r11, r0		@ tick ms since it (unsigned)
+	movw	r0, #A3_LOCK		@ 2000
+	cmp	r11, r0
+	blo	.Lac_ihold		@ inside A3_LOCK: no x 1.25 step
+	movs	r0, #0
+	str	r0, [r3, #MF_A3T]	@ expired: the record cleared
+.Lac_v1st:
+	ldrb	r0, [r5, #VB_C5]	@ rule 3 waits while fn_0800b20c would change c5
+	cmp	r7, r2
+	bhs	.Lac_vtop		@ V (as passed on) not below the band
+	cmp	r0, #7
+	blo	.Lac_ihold		@ V below the band, c5 < 7 (or the x 2 step's 1499): c5 steps up first
+	b	.Lac_x125		@ V below the band at c5 7: no V step
+.Lac_vtop:
+	movw	r11, #PP_HI
+	cmp	r7, r11
+	bls	.Lac_x125		@ V in band
+	cmp	r0, #0
+	bne	.Lac_ihold		@ V above the band, c5 > 0: c5 steps down first
+.Lac_x125:
+	ldr	r1, [r4, #MO_FL]	@ rule 3: own step to (c8 + 1, c6 0)
+	bic	r1, r1, #FL_OOB
+	str	r1, [r4, #MO_FL]	@ an out-of-band run ends
+	movs	r0, #0
+	strb	r0, [r5, #VB_C6]	@ c6 0
+	bl	fn_0800af58		@ c6 0 from the byte (first, as .L0800b04a)
+	ldrb	r0, [r5, #VB_C8]	@ c8 (the setter keeps r4..r11)
+	adds	r0, r0, #1
+	strb	r0, [r5, #VB_C8]	@ c8 + 1
+	bl	fn_080093b8		@ the range, r0 = c8 + 1
+	b	.Lac_ranged		@ codes changed: rhscale (x 1.25), meas_cut, change kind 6
+.Lac_ix2:
+	cmp	r8, r12
+	bhs	.Lac_rule		@ I at RH_LIM or above: x 2 would not fit
+	cmp	r1, r12
+	bhi	.Lac_ihold		@ H_I above RH_LIM: held
 	ldrh	r0, [r5, #VB_MAXI]	@ the look-ahead, as V
 	ldrh	r1, [r5, #VB_MINI]
 	bl	meas_hroom
@@ -976,6 +1078,19 @@ meas_acq:
 	cbz	r0, .Lac_ranged
 	mov	r0, r8
 	bl	fn_0800b000		@ I gain and range
+	ldrb	r0, [r5, #VB_C8]	@ zombu4's rule 5: the ADC3 record (vendor-ranging path only)
+	cmp.w	r0, r10, lsr #16	@ c8 now against c8 before
+	bhs	.Lac_ranged		@ c8 not lowered
+	ldrh	r0, [r5, #VB_PP3]	@ ADC3 p-p
+	cmp	r0, #A3_HI
+	bls	.Lac_ranged		@ PP3 > 250 with c8 lower: the ADC3 branch did it (0x0800B01C runs first)
+	ldr	r0, [r5, #VB_RANGE]	@ 0x2000114C range
+	cbnz	r0, .Lac_ranged		@ a forced range store, not the ADC3 rule
+	ldr	r0, =MS_TICK
+	ldr	r0, [r0]		@ now
+	orr	r0, r0, #1		@ never 0 (0: none)
+	ldr	r1, =OWN_FUNC
+	str	r0, [r1, #MF_A3T]	@ the ADC3 c8 step's time: rule 3 waits A3_LOCK after it
 .Lac_ranged:
 	bl	meas_codes
 	cmp	r0, r10
@@ -1013,10 +1128,42 @@ meas_acq:
 	movhi	r0, #4			@ counted up to 4 (3 = publish once)
 	str	r0, [r4, #MO_OVL]
 	cmp	r0, #3
-	bne	.Lac_ret
-	bl	meas_reset
+	blo	.Lac_ret		@ the first and the second saturated one in a row
+	bhi	.Lac_ovrec		@ the fourth and later (MO_OVL stays 4)
+	bl	meas_reset		@ MO_TFIRST 0: no overload record in this run yet
 	bl	meas_pub_ovl		@ the overload set, once
-	bl	ocal_ovl_note		@ the next OCAL_RAW record: flags bit 1
+.Lac_ovrec:
+	bl	ocal_locked		@ zombu4's B4: under OCAL_LOCK an overload record every T_win
+	cbz	r0, .Lac_ovnote		@ not locked: no record
+	ldr	r0, [r4, #MO_SETL]	@ a settle time pending?
+	cbz	r0, .Lac_ovtw		@ no: settled
+	ldr	r0, [r4, #MO_TARM]	@ t_arm of this acquisition
+	ldr	r1, [r4, #MO_TSET]	@ the settle deadline
+	subs	r0, r0, r1		@ t_arm - deadline (signed, wrap-safe)
+	bmi	.Lac_ovnote		@ started inside the settle time: no record
+.Lac_ovtw:
+	ldr	r1, =MS_TICK
+	ldr	r1, [r1]		@ r1 = now
+	orr	r1, r1, #1		@ now | 1: the stored form, never 0 (0: none yet)
+	ldr	r0, [r4, #MO_TFIRST]	@ tick | 1 of the last overload record, 0 none
+	cbz	r0, .Lac_ovpub		@ the first record of this run: at once
+	subs	r0, r1, r0		@ tick ms since the last record (unsigned)
+	bl	meas_twin		@ r3 = T_win (changes r2, r3)
+	cmp	r0, r3
+	blo	.Lac_ret		@ less than T_win since it: no record yet
+.Lac_ovpub:
+	str	r1, [r4, #MO_TFIRST]	@ now | 1: the next record T_win later
+	bl	ocal_ovl_note		@ flags bit 1
+	ldr	r0, [r4, #MO_SEQ]
+	adds	r0, r0, #1
+	str	r0, [r4, #MO_SEQ]	@ a window number, as meas_publish
+	bl	ocal_raw		@ N 0: A_V, A_I NaN; sum I' 0: Z NaN
+	b	.Lac_ret
+.Lac_ovnote:
+	ldr	r0, [r4, #MO_OVL]	@ 3 .. 4
+	cmp	r0, #3
+	bne	.Lac_ret		@ the fourth and later: nothing
+	bl	ocal_ovl_note		@ the third, no record: the next OCAL_RAW record flags bit 1
 	b	.Lac_ret
 .Lac_unsat:
 	ldr	r0, [r4, #MO_OVL]
@@ -2120,11 +2267,7 @@ meas_add:
 	blo	.Lad_open
 	ldr	r2, [r4, #MO_TFIRST]
 	subs	r1, r1, r2		@ time since the first one
-	ldr	r2, [r5, #VB_SPEED]
-	movw	r3, #1000
-	cbz	r2, .Lad_win
-	movs	r3, #250		@ FAST, and PREC (speed 1, was MEDIUM 500 ms)
-.Lad_win:
+	bl	meas_twin		@ r3 = T_win (r0 = N and r1 kept)
 	cmp	r1, r3
 	blo	.Lad_open
 	bl	meas_publish
@@ -2250,6 +2393,21 @@ meas_cal:
 	movs	r0, #0
 .Lmc_ret:
 	pop	{r7, pc}
+
+@ ----------------------------------------------------------------------------
+@ meas_twin - r3 = T_win in tick ms by the speed word 0x20001150: 1000 for speed 0, 250 for
+@   FAST and PREC (speed 1, was MEDIUM 500 ms). Called by meas_add (the window close) and
+@   meas_acq (zombu4's revision 18a B4: the overload records under OCAL_LOCK). Changes r2, r3.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	meas_twin, %function
+meas_twin:
+	ldr	r2, [r5, #VB_SPEED]	@ speed 0 / 1 / 2
+	movw	r3, #1000		@ speed 0: 1 s
+	cbz	r2, .Ltw_out
+	movs	r3, #250		@ FAST and PREC: 0.25 s
+.Ltw_out:
+	bx	lr
 
 @ ----------------------------------------------------------------------------
 @ meas_publish - the window closes (S1.3 "Publish", S1.7, S1.8). MO_SEQ + 1. Under hold
