@@ -30,7 +30,7 @@ Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNI
 
 - **[New look](#new-look):** [one big reading](#one-big-reading), cleaner [digits](#display), [redrawn screens and key help](#redrawn-screens-and-key-help), a [screen saver](#screen-saver).
 - **[Measuring](#measuring):** [part types](#part-types) that set the meter up, [AUTO](#auto-finds-the-part) that recognizes the part, [FAST and PREC](#fast-and-prec) speeds, one safe [0.2 V test level](#test-level-and-dc-offset), [60 / 50 Hz mains](#mains-setting), a [custom frequency](#custom-frequency), a [settle beep](#measuring-and-settle-beep).
-- **[Checking parts](#checking-parts):** a GOOD / CHECK / BAD [health check](#capacitor-health-check) for capacitors, and a [checker](#checker) for sorting parts.
+- **[Checking parts](#checking-parts):** a GOOD / CHECK / BAD [health check](#capacitor-health-check) for capacitors, and a modified [checker](#checker) for sorting parts.
 - **[Calibration](#calibration):** separate calibrations for Kelvin clips and pointy probes, each Full or Quick.
 
 ## New look
@@ -59,7 +59,7 @@ ESR, and so on.
 <details>
 <summary>More detail</summary>
 
-On MANUAL there is no range lock and no automatic frequency or band, and lifting the probes or changing the part no longer resets anything. AUTO is not one of the RANGE choices: in R and Z the first RANGE press keeps the range in use and makes it manual, the next ones step through the four ranges. In C, picking a part type stays on AUTO (it is a preset); in L, picking a band is manual.
+On MANUAL there is no range lock and no automatic frequency or band, and lifting the probes or changing the part does not reset anything. AUTO is not one of the RANGE choices: in R and Z the first RANGE press keeps the range in use and makes it manual, the next ones step through the four ranges. In C, picking a part type stays on AUTO (it is a preset); in L, picking a band is manual.
 
 <img src=".github/assets/fork/key-func.png" alt="Function key (AUTO, R, C, L, Z)" height="44" align="absmiddle"> steps AUTO → R → C → L → Z and shows the main value alone. <img src=".github/assets/fork/key-sec.png" alt="Secondary key (X, D, Q, theta, ESR)" height="44" align="absmiddle"> then steps
 through the other readings of that function:
@@ -85,7 +85,7 @@ ESR shows as Rp when the meter uses the parallel model.
   that kept changing. The readings sent over USB keep the full 19,999 counts.
 - Capacitance stays in µF up to 9999 µF; values below 1 Ω show in mΩ.
 - `OL` when nothing is connected or the value is beyond the range, and in C and L `SHORT` for shorted
-  probes, instead of `0L`. `----` shows only for about a second after a change, until the first reading.
+  probes. `----` shows only for about a second after a change, until the first reading.
 - FAST shows every reading as measured. In PREC the digits grow as the average settles and the last digit
   holds until the value has moved three quarters of a count (see [FAST and PREC](#fast-and-prec)).
 - **Orange digits** mean the reading is outside the manual's accuracy table for that range and frequency.
@@ -241,7 +241,7 @@ Two speeds. **SPEED** switches between them.
 <details>
 <summary>More detail</summary>
 
-PREC replaces zombu4's SLOW and my earlier AVG. A saved SLOW or AVG, and USB speed 0, now mean PREC.
+PREC replaces zombu4's SLOW. A saved SLOW setting, and USB speed 0, mean PREC.
 
 - The display updates 4 times a second, but what PREC shows is a running average of **every measurement
   since the part went on**. It averages the raw impedance and works out C, L, R, D, Q and θ from that, so all
@@ -266,7 +266,7 @@ PREC replaces zombu4's SLOW and my earlier AVG. A saved SLOW or AVG, and USB spe
 
 #### Test level and DC offset
 
-The meter measures every part the same way: **0.2 V and no DC offset**. That level is under the roughly 0.5 V it takes
+The meter measures every part the same way: **0.2 V and no DC offset** (zombu4's version used 0.3 V). That level is under the roughly 0.5 V it takes
 to switch on a silicon junction, so a resistor or capacitor on a circuit board reads right (a higher level can make a
 resistor read low, or a ceramic capacitor read picofarads instead of microfarads), and a polarized capacitor is safe
 whichever way round it is clipped. **LEVEL** still steps through 0.1, 0.2 and 0.6 V when you want another level
@@ -279,20 +279,14 @@ whichever way round it is clipped. **LEVEL** still steps through 0.1, 0.2 and 0.
   big capacitor is still charging.) The offset is always off after a restart.
 - The capacitor health check has its own **DC offset OFF / ON** line for ELCO and TANTAL (see
   [Capacitor health check](#capacitor-health-check)).
-- Earlier versions had an IN / OUT of circuit setting (long press of LEVEL). It is gone: IN is now the only way of measuring.
-  This is not the series / parallel setting under the SPEED key.
 
 #### Mains setting
 
-**Settings → page 1, second row → Mains** (60 Hz is the default, 50 Hz for 50 Hz mains; LEFT / RIGHT / OK change it).
-The low test frequency of electrolytic and tantalum capacitors (C and D), of the health check, and of the automatic
-frequency for ceramic and film above 10 µF is **100 Hz on 60 Hz mains** and **120 Hz on 50 Hz mains**, so it is never
-a harmonic of the hum picked up by the probes. The health check's D limits are datasheet values at 120 Hz; at 100 Hz
-they are scaled to match.
+**Settings → page 1 → Mains**: 60 Hz (the default) or 50 Hz. Set it to your mains frequency. The meter then measures electrolytic and tantalum capacitors at 100 Hz on 60 Hz mains and at 120 Hz on 50 Hz mains, so the hum picked up from the mains doesn't land on the test frequency.
 
 ### Custom frequency
 
-Long-press **FREQ** to set a custom frequency from 20 Hz to 200 kHz.
+Long-press **FREQ** and type any test frequency from 20 Hz to 200 kHz. The meter measures right there, and blends its nearest calibrations for it.
 
 <p align="center">
   <img src=".github/assets/fork/13-custom-freq.png" alt="Custom frequency editor: 1325 Hz" width="260">
@@ -532,8 +526,28 @@ Settings → page 2 → **Sorting** (or HOLD in the checker) has three rows: **W
 
 ## Calibration
 
+Each kind of lead has its own calibration: **Kelvin clips** and **pointy probes**. Settings → **Cal. Kelvin clips** or **Cal. probes** runs a **Short** step (clips on a thick bare wire) and an **Open** step (clips apart, touching nothing).
+
+- **Full** (about 8 to 9 minutes a step): the steadiest result, best for Kelvin clips.
+- **Quick** (about 2 minutes a step): best for probe leads.
+
+Each point keeps averaging until its value is steady and throws out stray spikes. **Probes** (the first row of Settings) switches between the two calibrations.
+
+> **Twist the pointy probe leads.** The pointy probes that come with the meter are very noisy: they have no
+> extra guard wire, so untwisted leads pick up a lot of noise. For best results, twist the two leads together
+> as much as possible, so that the untwisted part near the tips is as short as possible. That cancels out
+> most of the noise. Twist them before you calibrate, and keep them that way when you measure.
+
+<p align="center">
+  <img src=".github/assets/fork/20-calibrate-probes.png" alt="The calibration screen for the pointy probes" width="260">
+  <img src=".github/assets/fork/20b-probes-question.png" alt="Switching Probes asks first" width="260">
+</p>
+
+<details>
+<summary>More detail</summary>
+
 Settings → **Cal. Kelvin clips** or **Cal. probes** runs a short or an open calibration over all 15 points (100 Hz, 120 Hz, 1 kHz,
-10 kHz and 100 kHz, each at 0.1, 0.2 and 0.6 V; the 0.2 V points are new in 1.02.14, so calibrate again after updating from an older version). The open calibration can take 20 minutes or more in a room with a lot of mains hum: the 100 and 120 Hz points keep averaging until they are steady. Keep the clips apart and still, away from power cords, chargers and LED lamps, and run it on battery if you can. Calibrate with the leads you measure with, laid out the way
+10 kHz and 100 kHz, each at 0.1, 0.2 and 0.6 V). The open calibration can take 20 minutes or more in a room with a lot of mains hum: the 100 and 120 Hz points keep averaging until they are steady. Keep the clips apart and still, away from power cords, chargers and LED lamps, and run it on battery if you can. Calibrate with the leads you measure with, laid out the way
 you use them, and don't touch them while it runs.
 
 - **Short:** clip both Kelvin clips onto a short piece of thick bare wire, side by side where a part's leads
@@ -545,16 +559,6 @@ calibration. Settings page 1 has an entry for each: **Cal. Kelvin clips** and **
 also makes those leads the ones in use. **Probes** (Kelvin / Pointy), the first row of Settings, switches leads
 without calibrating: it asks first ("Use pointy probes? Make sure the pointy probes are attached."), then
 switches to that calibration at once. The pointy set starts empty (no correction) until you calibrate it.
-
-> **Twist the pointy probe leads.** The pointy probes that come with the meter are very noisy: they have no
-> extra guard wire, so untwisted leads pick up a lot of noise. For best results, twist the two leads together
-> as much as possible, so that the untwisted part near the tips is as short as possible. That cancels out
-> most of the noise. Twist them before you calibrate, and keep them that way when you measure.
-
-<p align="center">
-  <img src=".github/assets/fork/20-calibrate-probes.png" alt="The calibration screen for the pointy probes" width="260">
-  <img src=".github/assets/fork/20b-probes-question.png" alt="Switching Probes asks first" width="260">
-</p>
 
 **The calibration screen** says which leads to attach, shows the step (Short / Open, ◀ / ▶), the mode (Full /
 Quick, ▲ / ▼), what the step needs, the live value, the point being measured with a progress bar, and
@@ -578,6 +582,8 @@ removed from every reading. A point that doesn't (a part left on the clips, a to
 and that point uses the short calibration only; the calibration never fails for it. At 100 Hz and 120 Hz an
 unused open point takes the capacitance measured at 1 kHz instead.
 
+</details>
+
 ## Installing and building
 
 Install as in [zombu4's instructions](#installing-zombu4s-instructions) at the bottom of this page; `make -C firmware own` builds this version. There's no
@@ -597,7 +603,7 @@ shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own co
   Petch and Share Tech Mono, SIL Open Font License). `tools/redraw/vendor_fonts.json` isn't included:
   `vfonts.py --save` makes it from your own vendor build.
 - The version is in two places: the System page text in `firmware/src/rodata_03.s` and the line near the top
-  of this README (the meter has no splash screen any more). The USB INFO text stays `LC1020E V1.1 OWN`, the FNIRSI version it's based on.
+  of this README. The USB INFO text stays `LC1020E V1.1 OWN`, the FNIRSI version it's based on.
 - The application flash is nearly full: about 2.7 KB is left.
 
 </details>
