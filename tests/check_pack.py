@@ -67,8 +67,10 @@ RAM_IMAGE_SIZE = 0x57C
 RAM_IMAGE_SHA256 = '1fda84d6edcc3e8f6535c6351bf73e576655cb3405b312ba23fd2e815185217d'
 FIRST_FREED = 0x0802AFD8
 
-# the 11 freed ranges (first, last), 20348 bytes (the CJK tails, then the vendor fonts whole: redraw)
+# the 12 freed ranges (first, last), 38252 bytes (the CJK tails, then the vendor fonts whole: redraw;
+# the start-up animation's pictures 0x0804499C..0x08048F8B: flash audit 2026-12-15)
 FREED = [(0x0802AFD8, 0x0802CE43), (0x0802CE78, 0x0802F0BF), (0x0802F0F4, 0x0802F5CF), (0x0803C410, 0x0803CBB3),
+         (0x0804499C, 0x08048F8B),
          (0x080510E0, 0x080510EB), (0x08051100, 0x0805110F), (0x08051268, 0x080512D7), (0x080512E8, 0x08051413),
          (0x0805144C, 0x080514BB), (0x080514DC, 0x080514EB), (0x08051500, 0x0805150F)]
 
@@ -218,6 +220,9 @@ PATCHES = [
     # F8 / F9: the battery icon tail call, the logo entry
     (0x0800C862, 4, 'b.w own_batt_icon for the tail b.w fn_0800c724 of fn_0800c848'),
     (0x0800CE54, 4, 'b.w own_logo at the entry of fn_0800ce54'),
+    (0x0800CF50, 4, 'dead animation pool word: freed picture d_08046c9c -> 0'),
+    (0x0800CF58, 12, 'dead animation pool words: freed d_08048e5c / d_08048edc / d_08048f3c -> 0'),
+    (0x0800CF64, 4, 'dead animation pool word: freed picture d_0804499c -> 0'),
     # stage 1: S1.1 timer / DAC set-up calls, the measurement core call,
     # S1.6 the I-channel upper limit, S1.9 the factory-table protection
     (0x08007C00, 4, 'bl own_tim1_setup for bl fn_08007e7c'), (0x08008808, 4, 'bl own_dac_setup for bl fn_08008814'),
@@ -520,7 +525,7 @@ def run():
     so, sv = nm(OWN_ELF), nm(V11_ELF)
     pm = PieceMap()
     check(len(v) == V11_END - APP, 'V1.1 size %d' % len(v))
-    check(sum(l - f + 1 for f, l in FREED) == 20348 and pm.total_shift == 20348,
+    check(sum(l - f + 1 for f, l in FREED) == 38252 and pm.total_shift == 38252,
           'freed list: %d bytes, shift %d' % (sum(l - f + 1 for f, l in FREED), pm.total_shift))
     check(so['own_image_end'] == APP + len(o), 'own_image_end 0x%08X, image end 0x%08X'
           % (so['own_image_end'], APP + len(o)))
@@ -649,7 +654,7 @@ def run():
         left += r
     check(left == 0, 'C4: %d bytes left of the freed ranges' % left)
     end = so['own_image_end']
-    notes.append('C4: 0 bytes of 0xFF left of 20348 freed; free block 0x%08X..0x%08X, %d bytes'
+    notes.append('C4: 0 bytes of 0xFF left of 38252 freed; free block 0x%08X..0x%08X, %d bytes'
                  % (end, APP_END - 1, APP_END - end))
     return notes
 

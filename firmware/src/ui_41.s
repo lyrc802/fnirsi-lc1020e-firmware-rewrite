@@ -902,6 +902,21 @@ fn_0800ce54:
 	pop.w	{r1, r2, r3, r4, r5, r6, r7, lr}
 	b.w	fn_080269f0
 	.short	0x0000	@ padding
+.ifdef OWN
+@ Our build: the pool words of the dead animation body name freed pictures (src/rodata_02.s): 0.
+.L0800cf50:
+	.word	0
+.L0800cf54:
+	.word	0x2000057c
+.L0800cf58:
+	.word	0
+.L0800cf5c:
+	.word	0
+.L0800cf60:
+	.word	0
+.L0800cf64:
+	.word	0
+.else
 .L0800cf50:
 	.word	d_08046c9c
 .L0800cf54:
@@ -914,6 +929,7 @@ fn_0800ce54:
 	.word	d_08048f3c
 .L0800cf64:
 	.word	d_0804499c
+.endif
 
 @ ----------------------------------------------------------------------------
 @ fn_0800cf68 - r0 = create flag, r1 = number (kept in r8).

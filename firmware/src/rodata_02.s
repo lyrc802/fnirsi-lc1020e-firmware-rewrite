@@ -820,6 +820,11 @@ d_08044990:
 	.word 320			@ size
 	.word d_08044850		@ data
 
+@ Our build: the start-up animation's pictures are freed (fn_0800ce54 jumps to own_logo at its
+@ first instruction, so its body and the pool words naming them are dead; lyrc802): 0x0804499c
+@ up to 0x08048f8b, 17904 bytes (17904 mod 4 = 0 bytes left), the images d_0804499c, d_08046c9c,
+@ d_08048e5c, d_08048edc and the 80-byte array d_08048f3c.
+.ifndef OWN
 @ 0x0804499c: 8960 bytes, image data
 	.global d_0804499c
 d_0804499c:
@@ -845,6 +850,7 @@ d_08048edc:
 	.global d_08048f3c
 d_08048f3c:
 	.incbin "assets/vendor/08048f3c.bin", 0, 0x50
+.endif
 	.global d_08048f8c
 d_08048f8c:
 .ifdef OWN
