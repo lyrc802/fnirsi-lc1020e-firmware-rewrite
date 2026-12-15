@@ -124,19 +124,19 @@ The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License); the tool
 
 ### Screen saver
 
-Settings → page 2 → **Screen saver**: OFF, 1min, 5min or 10min. When no key has been pressed for that long, the
+Settings → page 2 → **Screen saver**: OFF, 5min, 10min or 20min. When no key has been pressed for that long, the
 screen goes black and "Reactance" moves to a new place every few seconds. Press any key to get the screen back;
 that press does nothing else.
 
 <p align="center">
   <img src=".github/assets/fork/23-screen-saver.png" alt="Screen saver: Reactance on a black screen (drawn from the meter font; a USB screenshot wakes it)" width="260">
-  <img src=".github/assets/fork/19-settings-2.png" alt="Settings page 2: Screen saver 1min" width="260">
+  <img src=".github/assets/fork/19-settings-2.png" alt="Settings page 2: the Screen saver row" width="260">
 </p>
 
 <details>
 <summary>More detail</summary>
 
-Only times shorter than **Off Time** are offered: with Off Time 5min the choices are OFF and 1min; with 15min,
+Only times shorter than **Off Time** are offered: with Off Time 5min the choices are only OFF; with 15min, OFF, 5min and 10min; with
 30min or NO, all of them. If Off Time is later set shorter than the screen saver time, the screen saver shows OFF.
 ◀ steps back, OK and ▶ step forward. Measuring goes on under the screen saver, and a computer talking to the
 meter over USB keeps it away, as it keeps the meter from turning off. The setting is saved like the other settings.
