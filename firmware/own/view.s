@@ -844,12 +844,18 @@ vw_manual:
 	beq	.Lmn_out		@ nothing changed
 	cbz	r0, .Lmn_off		@ the Func key (or the finder): AUTO
 	cmp	r0, #3
-	bhi	.Lmn_on			@ FREQ / LEVEL / OFFSET by hand
+	bhi	.Lmn_fl			@ FREQ / LEVEL / OFFSET by hand
 	blo	.Lmn_item
 	ldr	r1, =V_RANGE		@ R / Z: RANGE back to AUTO, or a range by hand
 	ldr	r1, [r1]
 	cbz	r1, .Lmn_off
 	b	.Lmn_on
+.Lmn_fl:
+	ldr	r1, =V_FUNC		@ Func Z: AUTO is the range only (owner 2026-12-14): its frequency,
+	ldr	r1, [r1]		@ level and offset are the user's test conditions, no MANUAL
+	cmp	r1, #4
+	bne	.Lmn_on
+	b	.Lmn_out
 .Lmn_item:
 	ldr	r1, [r2, #VW_LIST]	@ RANGE picked an item: a C part type is a preset (AUTO),
 	ldr	r3, =vl_l		@ an L band is manual, L AUTO is AUTO
@@ -1476,6 +1482,10 @@ vw_lfind:
 vw_rauto:
 	push	{r4, lr}
 	ldr	r4, =OWN_PICK
+	ldr	r0, =V_FUNC
+	ldr	r0, [r0]
+	cmp	r0, #4
+	beq	.Lrf_auto		@ Z: the offset stays (a lift's vw_bauto takes it off)
 	ldr	r0, =V_BIAS
 	movs	r1, #0
 	str	r1, [r0]
@@ -1523,8 +1533,13 @@ vw_rfind:
 	str	r0, [r4, #VW_LCK]	@ the level check anew
 	ldr	r1, =V_RANGE
 	str	r0, [r1]
-	bl	vw_cval		@ R and Z: 0.2 V, no offset again
+	ldr	r1, =V_FUNC
+	ldr	r1, [r1]
+	cmp	r1, #4
+	beq	.Lrf_zk			@ Z: level and offset stay as set (v1.02.25)
+	bl	vw_cval		@ R: 0.2 V, no offset again
 	bl	vw_cput
+.Lrf_zk:
 	movw	r0, #1000
 	bl	vw_rzfreq		@ (Z: its own frequency)
 	bl	vw_rset

@@ -20,11 +20,12 @@ from measure_model import DutSource
 
 V_SBEEP, V_LEVEL, V_BIAS, V_FUNC, V_FREQ = 0x20001180, 0x20001138, 0x2000113C, 0x20001148, 0x20001144
 V_SCREEN, V_MENU = 0x20001168, 0x200011A8
+V_RANGE = 0x2000114C
 OWN_MAN = 0x2001CC40
 MN_ON = OWN_MAN
 LV2, B5 = 0x3E4CCCCD, 0x3F000000
 SB_MAINS50 = 0x20
-KEY_OFFSET, KEY_LEVEL = 0x0100, 0x0800
+KEY_OFFSET, KEY_LEVEL, KEY_RANGE = 0x0100, 0x0800, 0x0080
 MENU_ROWS = 0x200058F0
 CASES, fails = [], 0
 
@@ -144,9 +145,9 @@ def c05_mains_low_frequency():
 class Lifted(M.OpenGauss):
     """A 10 uF capacitor on the probes until lift[0] (s), then open probes with noise (OpenGauss)."""
 
-    def __init__(self, lift):
+    def __init__(self, lift, part=None):
         super().__init__(80.0)
-        self.part, self.lift = DutSource('C', 1e-5), lift
+        self.part, self.lift = part or DutSource('C', 1e-5), lift
 
     def samples(self, path, adc, channel, times):
         if times and times[0] < self.lift[0]:
@@ -166,6 +167,37 @@ def c06_hand_offset_goes_off_when_lifted():
     lift[0] = rig.m.now()
     rig.run(6.0)
     check(rd(rig, V_BIAS) == 0, 'after the lift: bias %#x, want 0' % rd(rig, V_BIAS))
+    return True
+
+
+@case
+def c07_z_auto_is_range_only():
+    """Func Z (v1.02.25): a hand OFFSET, LEVEL or FREQ keeps AUTO (MANUAL 0) and survives a lift of the part
+    (level and frequency kept; the offset goes to 0 by vw_bauto); a hand RANGE is MANUAL, and long RANGE back to AUTO
+    keeps level and frequency."""
+    lift = [1e9]
+    rig = rig_for(4, 0, Lifted(lift, DutSource('R', 1000.0)))    # (a capacitor is "open" in Z: |theta| > 45)
+    rig.run(2.5)
+    rig.press(KEY_OFFSET)
+    rig.run(1.0)
+    check(rd(rig, V_BIAS) == B5 and rd(rig, MN_ON) == 0, 'Z hand OFFSET: bias %#x MANUAL %d, want 0.5 V and 0' % (rd(rig, V_BIAS), rd(rig, MN_ON)))
+    LV6 = 0x3F19999A
+    wr(rig, V_LEVEL, LV6)
+    wr(rig, V_FREQ, 100000)
+    rig.run(4.0)
+    got = (rd(rig, V_LEVEL), rd(rig, V_FREQ), rd(rig, MN_ON))
+    check(got == (LV6, 100000, 0), 'Z hand LEVEL / FREQ: %r, want (0.6 V, 100000, 0)' % (got,))
+    lift[0] = rig.m.now()
+    rig.run(6.0)
+    got = (rd(rig, V_LEVEL), rd(rig, V_FREQ), rd(rig, MN_ON), rd(rig, V_BIAS))
+    check(got == (LV6, 100000, 0, 0), 'Z after the lift: %r, want (0.6 V, 100000, AUTO, offset 0)' % (got,))
+    wr(rig, V_RANGE, 2)
+    rig.run(1.5)
+    check(rd(rig, MN_ON) == 1, 'Z hand RANGE: MANUAL %d, want 1' % rd(rig, MN_ON))
+    rig.press(KEY_RANGE, 2500)
+    rig.run(2.0)
+    got = (rd(rig, V_LEVEL), rd(rig, V_FREQ), rd(rig, MN_ON), rd(rig, V_RANGE))
+    check(got == (LV6, 100000, 0, 0), 'Z long RANGE: %r, want (0.6 V, 100000, AUTO, range 0)' % (got,))
     return True
 
 
