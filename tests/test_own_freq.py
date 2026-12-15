@@ -15,7 +15,8 @@ Checks, calling the functions of the built image in a stopped own_rig (test_own_
   - own_freq_step (through fn_0800d940 mode 0): from a custom frequency up / down to the cycle;
   - vw_ftext: full and short texts; the short ones fit the FREQ field (as wide as "100KHz" + 2 digits);
   - the editor: long FREQ opens it, the keys change the digits, OK sets the word, long OK or another key cancels;
-  - measured in the model at 20, 1325, 33333 and 200000 Hz: TIM1 / TIM6 / table length as planned,
+  - measured in the model at 20, 1325, 33333 and 200000 Hz: TIM1 / TIM8 (the table timer since the 18f port, PSC 1) / table
+    length as planned,
     the generator at 72 MHz / P, every published |Z| / theta (after the first two) within 0.5 % /
     0.3 degree of the model part at that frequency.
 
@@ -271,7 +272,7 @@ for cust, f0, step, want in ((200000, 100000, 1, 200000), (200000, 200000, 1, 60
     check(rdw(V_FREQ) == want, 'custom %d: step %d from %d -> %d, expected %d' % (cust, step, f0, rdw(V_FREQ), want))
 
 # ------------------------------------------------------------------ measured in the model
-TIM1, TIM6 = 0x40012C00, 0x40001000
+TIM1, TIM8 = 0x40012C00, 0x40013400
 for f, src in ((20, DutSource('C', 1e-5, esr=2.0)), (1325, DutSource('C', 1e-6, esr=0.5)),
                (33333, DutSource('L', 1e-3, esr=1.0)), (200000, DutSource('C', 1e-8))):
     r = M.own_rig(src)
@@ -286,7 +287,8 @@ for f, src in ((20, DutSource('C', 1e-5, esr=2.0)), (1325, DutSource('C', 1e-6, 
     n, k, p = plan(f)
     fa = 72e6 / p
     check(r.meas.tim[TIM1].reg(0x2C) == k * p // 64 - 1, '%d Hz: TIM1 AR %d' % (f, r.meas.tim[TIM1].reg(0x2C)))
-    check(r.meas.tim[TIM6].reg(0x2C) == p // n - 1, '%d Hz: TIM6 AR %d' % (f, r.meas.tim[TIM6].reg(0x2C)))
+    t8 = r.meas.tim[TIM8]
+    check(t8.reg(0x2C) == p // n - 1 and t8.psc_shadow == 1, '%d Hz: TIM8 AR %d PSC %d' % (f, t8.reg(0x2C), t8.psc_shadow))
     check(r.meas.dma[1][2].init == n, '%d Hz: table %d' % (f, r.meas.dma[1][2].init))
     check(abs(r.meas.frequency() - fa) <= 1e-6 * fa, '%d Hz: generator %.4f, planned %.4f' % (f, r.meas.frequency(), fa))
     pubs = r.probe.normal()

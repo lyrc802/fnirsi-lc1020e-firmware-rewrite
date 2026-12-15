@@ -3176,7 +3176,7 @@ meas_rej_inc:
 
 @ ============================================================================
 @ own_fplan - r0 = frequency word (Hz) -> r0 = n, the DAC table entries of one period, r1 = k,
-@   the signal periods in the 128 samples and their DFT bin, r3 = P = n d, d the TIM6 count of one
+@   the signal periods in the 128 samples and their DFT bin, r3 = P = n d, d the TIM8 count (72 MHz) of one
 @   DAC entry: the DAC makes 72 MHz / P exactly, and TIM1 counts k P / 64 (whole) a sample, so the
 @   128 samples hold exactly k periods (S1.1). The six frequencies of the FREQ key keep the
 @   vendor's n and k (fplan_tab, S1.1, S2.12). Any other word (the custom frequency, view.s
@@ -3231,7 +3231,7 @@ own_fplan:
 @   4.5 kHz, 4 at 10 kHz, 16 at 50 / 100 kHz, 32 from 128 kHz, the vendor's and the old sweep's.
 @   P must be a multiple of q = 64 / k (TIM1 count k P / 64 whole); of those the nearest to
 @   72 MHz / f (either side, the nearer first) that has n in 16 .. 180 dividing it with
-@   d = P / n in 20 .. 65536 (DAC at most 3.6 MS/s, TIM6 16 bits), n the largest such (the
+@   d = P / n in 20 .. 65536 (DAC at most 3.6 MS/s, TIM8 AR 16 bits at PSC 1), n the largest such (the
 @   smoothest sine). 20 Hz: P 3600000, n 180, k 1; 1325 Hz: P 54336 = 96 x 566, 1325.09 Hz;
 @   200 kHz: P 360, n 18, k 32. No plan within 200 tries (never seen): the 1 kHz plan.
 @   Changes r2, r12.
@@ -3509,6 +3509,11 @@ fplan_tab:
 @   is AR + 1 ticks, so the vendor's 128 samples spanned 1.00089 periods at 1 kHz; here exactly
 @   k periods of the frequency the DAC makes, also for a custom one), then the
 @   channel block (0x70, 1, 1, 0) through fn_0800c504, as the vendor.
+@   Revision 18e: the other four halfwords of that block (2, 5, 6, 7: CC3NE, CC3NP, OI3, OI3N)
+@   are written 0; the vendor left them as the stack held them, so TIM1 CCEN and CTRL2 differed
+@   between restart paths (the 2026-11-21 capture quoted in tests/test_own_dset.py: CTRL2 0
+@   after the key path, 0x31920 after the direct change). TIM1 is left stopped at CNT 0
+@   (fn_0800c590's EVTGEN UDGN); own_gen_start arms its trigger-mode start.
 @ ============================================================================
 	.global	own_tim1_setup
 	.thumb_func
@@ -3539,11 +3544,112 @@ own_tim1_setup:
 	strh	r1, [sp, #0x12]
 	strh	r1, [sp, #0x16]
 	strh	r5, [sp, #0x18]
+	strh	r5, [sp, #0x14]		@ 18e: halfword 2 (CC3NE) 0, not the stack's
+	strh	r5, [sp, #0x1a]		@ halfword 5 (CC3NP) 0
+	strh	r5, [sp, #0x1c]		@ halfword 6 (CTRL2 OI3) 0
+	strh	r5, [sp, #0x1e]		@ halfword 7 (CTRL2 OI3N) 0
 	add	r1, sp, #0x10
 	mov	r0, r6
 	bl	fn_0800c504
 	add	sp, sp, #0x20
 	pop	{r4, r5, r6, pc}
+
+	.ltorg
+
+@ ============================================================================
+@ own_gen_start - revision 18f (B8): called by fn_08007bdc at 0x08007DE4 (measure_32.s, .ifdef
+@   OWN) in place of set_or_clear_bit_0_0800c404(TIM1, 1), the TIM1 start before its MOE write;
+@   r0, r1 as for that call, not used. fn_08007bdc is called only by fn_08009f10, after
+@   own_dac_setup: by then the table is built, DMA2 channel 3 enabled with its first item already
+@   in the DAC hold register, TIM8 set up and stopped at CNT 0 with MMSEL 010 and SMCTRL 0
+@   (own_dac_setup), TIM1 set up and stopped at CNT 0 with CTRL2 MMSEL 000 and SMCTRL 0
+@   (own_tim1_setup's RCC reset), and TIM5 counting since the program start (own_metro_setup).
+@   1. TIM1 CTRL2 MMSEL 001 (fn_0800c6dc(TIM1, 0x10)): TIM1's TRGO is its counter enable
+@      ("001: Enable - The TIMx_CTRL1.CNTEN bit is used as the trigger output (TRGO)", manual
+@      11.4.3); TIM1 is stopped, so TRGO stays low and TIM8 sees no edge.
+@   2. TIM8 SMCTRL = 0, then TIM8_SM_TIM1 (TSEL 000 = ITR0 = TIM1 for TIM8, manual table 11-3;
+@      SMSEL 110, trigger mode): TIM8 waits for TIM1's enable. TIM8 is armed after own_tim1_setup,
+@      whose EVTGEN UDGN of TIM1 (MMSEL 000 then) is a TRGO pulse ("000: Reset - When the
+@      TIMx_EVTGEN.UDGN is set ... a TRGO pulse occurs", 11.4.3) that would start it.
+@   3. TIM1 SMCTRL = 0, then TIM1_SM_GEN (MSMD, TSEL 000 = ITR0 = TIM5 for TIM1, SMSEL 110): the
+@      next update of TIM5 starts TIM1 from CNT 0, and with MSMD that start is delayed "to allow a
+@      perfect synchronization between the current timer (via TRGO) and its slaves" (11.4.4), so
+@      TIM1 and TIM8 start counting on the same clock (12.3.14, "Start 2 timers synchronously":
+@      master MMSEL 001, its SMSEL 110 and MSMD 1, slave TSEL 000 and SMSEL 110).
+@   Each SMCTRL is written twice so that TSEL is written only while SMSEL is 000 ("These bits must
+@   be changed only when not in use (e. g. TIMx_SMCTRL.SMSEL=000)", 11.4.4). There is no CNTEN
+@   store: no CPU store sets the instant of the start. TIM5 updates lie 72 ticks of the 72 MHz
+@   APB1 timer clock apart (144 HCLK, 36 APB1 clocks); the TIM8 period (PSC 1, 2 d ticks of 144
+@   MHz: 16000, 8000, 800, 80 or 40 for the six) is a multiple of 4 HCLK, one APB1 clock, for an
+@   even d (all six), so every DAC trigger lies at the same place in the APB1 clock that latches it
+@   (manual 10.3.4, "3 APB1 clock cycles"); for an odd d (some custom frequencies) the pattern
+@   alternates but is the same at every start. The TIM1 grid (CC3, the ADC triggers) starts on the same clock as the TIM8
+@   grid (the DAC steps). Later TIM5 updates leave TIM1 as it is and TIM1's TRGO stays high, so
+@   TIM8 sees no further edge (trigger mode: "only the start of the counter is controlled",
+@   11.4.4). Interrupts are not masked: nothing here depends on the instruction time.
+@   AAPCS: r0..r3 changed, r4 saved.
+@ ============================================================================
+	.global	own_gen_start
+	.thumb_func
+	.type	own_gen_start, %function
+own_gen_start:
+	push	{r4, lr}		@ r4 the TIM1 base across the call; lr for the call
+	ldr	r4, =TIM1_BASE		@ r4 = TIM1 0x40012C00
+	movs	r1, #TIM_MMS_EN		@ r1 = MMSEL 001 (bits 6:4 = 0x10)
+	mov	r0, r4			@ r0 = TIM1
+	bl	fn_0800c6dc		@ TIM1 CTRL2 MMSEL 001: TRGO = TIM1's counter enable (now 0)
+	ldr	r2, =TIM8_BASE		@ r2 = TIM8 0x40013400
+	movs	r3, #0			@ r3 = 0
+	str	r3, [r2, #TIM_SMCTRL]	@ TIM8 slave mode off while TSEL is written
+	movs	r3, #TIM8_SM_TIM1	@ r3 = TSEL 000 (ITR0 = TIM1), SMSEL 110
+	str	r3, [r2, #TIM_SMCTRL]	@ TIM8 waits for the rising edge of TIM1's enable
+	movs	r3, #0			@ r3 = 0
+	str	r3, [r4, #TIM_SMCTRL]	@ TIM1 slave mode off while TSEL and MSMD are written
+	movs	r3, #TIM1_SM_GEN	@ r3 = MSMD, TSEL 000 (ITR0 = TIM5), SMSEL 110
+	str	r3, [r4, #TIM_SMCTRL]	@ TIM1 (and TIM8 with it) starts at the next TIM5 update
+	pop	{r4, pc}		@ back to fn_08007bdc (its MOE write follows)
+
+	.ltorg
+
+@ ============================================================================
+@ own_metro_setup - revision 18f (B8): TIM5 as the metronome, set up once per program start,
+@   called by own_stg_87d4 (boot.s, start-up stage 10) before fn_080087d4; the clock of TIM5 is on
+@   since fn_08008504 (RCC_APB1PCLKEN 0x8000003F, bit 3 TIM5EN, manual 6.3.9).
+@   fn_0800c33c(TIM5): its RCC reset (APB1PRST bit 3, manual 6.3.6): reset values (SMCTRL 0,
+@   CTRL2 0), also after a soft restart from an image that used TIM5 (18e: the DAC table timer).
+@   A record (init_eleven_field_record: PSC 0, up-counting, CKD 0, bytes 8..14 0) with AR 71 to
+@   fn_0800c590: PSC and AR written, EVTGEN UDGN loads them (its TRGO pulse, MMSEL 000 after the
+@   reset, reaches no consumer: the DAC channel is off (own_stg_87d4 clears CH1EN first), TIM1
+@   ITR0 acts only in a slave mode, and no other slave or ADC trigger selects TIM5, see
+@   MEASUREMENT_FIX_DESIGN.md revision 18f). fn_0800c6dc(TIM5, 0x20): MMSEL 010, TRGO = update.
+@   CTRL1 CNTEN set: TIM5 counts, one update every 72 ticks of the 72 MHz APB1 timer clock (1 us),
+@   for as long as the program runs; nothing writes TIM5 again (own_gen_start only selects it as
+@   TIM1's trigger). No argument, no result. AAPCS: r0..r3, r12 changed, r4 saved.
+@ ============================================================================
+	.global	own_metro_setup
+	.thumb_func
+	.type	own_metro_setup, %function
+own_metro_setup:
+	push	{r4, lr}		@ r4 the TIM5 base across the calls
+	sub	sp, sp, #0x10		@ the timer record of fn_0800c590 (bytes 0..14)
+	ldr	r4, =TIM5_BASE		@ r4 = TIM5 0x40000C00
+	mov	r0, r4			@ r0 = TIM5
+	bl	fn_0800c33c		@ TIM5RST pulse: stopped, every register at its reset value
+	mov	r0, sp			@ r0 = the record
+	bl	init_eleven_field_record	@ PSC 0, mode 0, AR 0xFFFF, CKD 0, bytes 8..14 0
+	movs	r0, #TIM5_METRO_AR	@ r0 = 71
+	strh	r0, [sp, #4]		@ record AR = 71: 72 ticks per period
+	mov	r1, sp			@ r1 = the record
+	mov	r0, r4			@ r0 = TIM5
+	bl	fn_0800c590		@ PSC 0, AR 71, UDGN: both loaded, CNT 0
+	movs	r1, #TIM_MMS_UPD	@ r1 = MMSEL 010 (bits 6:4 = 0x20)
+	mov	r0, r4			@ r0 = TIM5
+	bl	fn_0800c6dc		@ TIM5 CTRL2 MMSEL 010: TRGO = update
+	ldr	r0, [r4, #TIM_CTRL1]	@ r0 = TIM5 CTRL1
+	orr	r0, r0, #TIM_CNTEN	@ CNTEN
+	str	r0, [r4, #TIM_CTRL1]	@ TIM5 counts from here on, never stopped
+	add	sp, sp, #0x10		@ the record released
+	pop	{r4, pc}		@ back to own_stg_87d4
 
 	.ltorg
 
@@ -3562,6 +3668,19 @@ own_tim1_setup:
 @   n, 0, 0x80, 0x100, 0x400, 0x20, 0x2000, 0), set_or_clear_bits(block, 2, 1), enabled;
 @   fn_0800ad68(0x3A, 0, 0, 1); TIM6 0x40001000 with period P / n - 1, fn_0800c6dc(
 @   TIM6, 0x20), set_or_clear_bit_0_0800c404(TIM6, 1): the vendor's sequence.
+@   Port of zombu4's revision 18e / 18f (798d778, lyrc802 2026): the table's timer is TIM8
+@   (0x40013400) instead of TIM6, so that TIM1 and the table start on the same clock at a TIM5
+@   update (own_gen_start, own_metro_setup). Changes against the sequence above: (1) at entry
+@   fn_0800c33c(TIM8) (APB2PRST bit 13, manual 6.3.5): TIM8 stops, so no DAC trigger and no DMA
+@   request comes while the table is rebuilt and DMA2 channel 3 is set up again; (2) after the
+@   table, entry 0 is written to DAC_DR12CH1, so the TRGO pulse of fn_0800c590's EVTGEN UDGN (MMSEL
+@   000 after the reset, manual 11.4.3) puts entry 0 out and its DMA request loads entry 0 again:
+@   the DAC holds the table's midpoint until the start; (3) TIM8 MMSEL 010, left stopped with
+@   SMCTRL 0 (no CNTEN): own_gen_start starts it with TIM1. DAC_CTRL T1SEL 001 (TIM8 TRGO,
+@   periph_34.s 0x080087DA). TIM8 counts the 144 MHz TIM1/8 clock; with PSC 1 it counts 72 MHz as
+@   TIM6 did, so AR = d - 1 = P / n - 1 is unchanged for every plan (own_fplan, d up to 65536;
+@   zombu4's PSC 0 with AR 2 d - 1 would overflow 16 bits for d > 32768). From the start on, TIM8
+@   update j (j >= 1) puts entry j - 1 out.
 @ ============================================================================
 	.global	own_dac_setup
 	.thumb_func
@@ -3570,6 +3689,12 @@ own_dac_setup:
 	push	{r4, r5, r6, r7, r8, lr}
 	vpush	{d8, d9}
 	sub	sp, sp, #0x40
+	vmov.f32	s16, s0		@ the level float across the call
+	mov	r8, r0			@ the frequency across the call
+	ldr	r0, .Lds_tim8		@ TIM8, the table's timer (18f port)
+	bl	fn_0800c33c		@ its RCC reset (APB2PRST bit 13): stopped, no more DAC trigger
+	vmov.f32	s0, s16
+	mov	r0, r8
 	vldr	s1, .Lds_234		@ 2.34 below 100 kHz
 	movw	r1, #0x86A0
 	movt	r1, #1			@ 100000
@@ -3606,6 +3731,9 @@ own_dac_setup:
 	adds	r5, r5, #1
 	cmp	r5, r4
 	blt	.Lds_fill
+	ldrh	r0, [r7]		@ 18f port: table entry 0 (r7 = the table)
+	ldr	r1, .Lds_dac		@ 0x40007408 DAC_DR12CH1
+	str	r0, [r1]		@ the hold register: TIM8's UDGN trigger below puts it out
 	ldr	r6, .Lds_ch3		@ 0x40020430, DMA2 channel 3
 	mov	r0, r6
 	bl	fn_0800864c
@@ -3645,11 +3773,12 @@ own_dac_setup:
 	bl	fn_0800ad68
 	add	r0, sp, #0x2c
 	bl	init_eleven_field_record
-	strh	r5, [sp, #0x2c]
+	movs	r0, #1
+	strh	r0, [sp, #0x2c]		@ record PSC 1: TIM8 counts 72 MHz, as TIM6 did
 	udiv	r0, r8, r4
 	subs	r0, r0, #1
-	strh	r0, [sp, #0x30]		@ TIM6 period: d - 1 = P / n - 1
-	ldr	r4, .Lds_tim6		@ 0x40001000
+	strh	r0, [sp, #0x30]		@ TIM8 period: d - 1 = P / n - 1
+	ldr	r4, .Lds_tim8		@ 0x40013400
 	strh	r5, [sp, #0x32]
 	strh	r5, [sp, #0x2e]
 	add	r1, sp, #0x2c
@@ -3657,10 +3786,7 @@ own_dac_setup:
 	bl	fn_0800c590
 	movs	r1, #0x20
 	mov	r0, r4
-	bl	fn_0800c6dc
-	movs	r1, #1
-	mov	r0, r4
-	bl	set_or_clear_bit_0_0800c404
+	bl	fn_0800c6dc		@ MMSEL 010: TRGO = update; TIM8 stays stopped (own_gen_start)
 	add	sp, sp, #0x40
 	vpop	{d8, d9}
 	pop	{r4, r5, r6, r7, r8, pc}
@@ -3683,8 +3809,8 @@ own_dac_setup:
 	.word	0x40020430
 .Lds_dac:
 	.word	0x40007408
-.Lds_tim6:
-	.word	0x40001000
+.Lds_tim8:
+	.word	TIM8_BASE
 
 @ ============================================================================
 @ own_freq_step - S2.12: the frequency step of fn_0800d940 mode 0, entered by b.w at 0x0800D97A

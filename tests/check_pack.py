@@ -284,6 +284,10 @@ PATCHES = [
     (0x0802819A, 4, 'bl own_stg_first for ldr.w r0, [r4, #0xbc4]'),
     (0x080097B8, 4, 'bl own_sec_key for ldr.w r0, [r4, #0xc6c]'),
     (0x080097FE, 6, 'speed key: above 2 back to 1 (FAST <-> PREC, v1.02.13), str.w r6 + b.n .L0800981a'),
+    # zombu4's revision 18f (798d778, ported): DAC_CTRL T1SEL 001 (TIM8 TRGO) in fn_080087d4's block, and
+    # TIM1 (with TIM8) started by a TIM5 update instead of by its CNTEN store in fn_08007bdc
+    (0x080087DA, 2, 'movs r0, #0x08 for movs r0, #0 (fn_080087d4, T1SEL TIM8)'),
+    (0x08007DE4, 4, 'bl own_gen_start for bl set_or_clear_bit_0_0800c404'),
 ]
 # the speed icon pool words (V1.1 address, V1.1 target of our build): pointer words whose target
 # differs by design
@@ -303,7 +307,9 @@ PATCH_BYTES = {0x08009B08: b'(FACT)' + bytes(6), 0x0800D844: b'(FACT)' + bytes(6
                # revision 14: addw T4 (0xF200 | i << 10 | Rn, imm3 << 12 | Rd << 8 | imm8; imm12 0x358 /
                # 0x354 / 0x348 / 0x33C: i 0, imm3 3, Rd r3)
                0x0800D340: struct.pack('<HH', 0xF205, 0x3358), 0x0800D34C: struct.pack('<HH', 0xF205, 0x3354),
-               0x0800D406: struct.pack('<HH', 0xF200, 0x3348), 0x0800D432: struct.pack('<HH', 0xF200, 0x333C)}
+               0x0800D406: struct.pack('<HH', 0xF200, 0x3348), 0x0800D432: struct.pack('<HH', 0xF200, 0x333C),
+               # zombu4's revision 18f (ported): movs T1 r0, #0x08 (0x2000 | Rd << 8 | imm8)
+               0x080087DA: struct.pack('<H', 0x2008)}
 
 # 4-aligned V1.1 words with a value in 0x0802B703..0x08051757 that are data, not addresses
 # (V1.1 address -> what)

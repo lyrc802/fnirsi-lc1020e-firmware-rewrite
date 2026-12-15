@@ -12,8 +12,10 @@ to them.
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, a precision mode, and a new look.
 
-**Current version: 1.02.26.** Every change is in the commit history.
+**Current version: 1.02.27.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
+Since 1.02.27 it also has one later change of zombu4's, carried over: [the same timing at every
+restart](#same-timing-at-every-restart-from-zombu4) (their commit 798d778).
 
 > [!IMPORTANT]
 > **Made with Claude, and lightly tested.** I'm not a programmer: these changes were written with
@@ -29,7 +31,7 @@ Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNI
 ## What's different from zombu4's version
 
 - **[New look](#new-look):** [one big reading](#one-big-reading), cleaner [digits](#display), [redrawn screens and key help](#redrawn-screens-and-key-help), a [screen saver](#screen-saver).
-- **[Measuring](#measuring):** [part types](#part-types) that set the meter up, [AUTO](#auto-finds-the-part) that recognizes the part, [FAST and PREC](#fast-and-prec) speeds, one safe [0.2 V test level](#test-level-and-dc-offset), [60 / 50 Hz mains](#mains-setting), a [custom frequency](#custom-frequency), a [settle beep](#measuring-and-settle-beep).
+- **[Measuring](#measuring):** [part types](#part-types) that set the meter up, [AUTO](#auto-finds-the-part) that recognizes the part, [FAST and PREC](#fast-and-prec) speeds, one safe [0.2 V test level](#test-level-and-dc-offset), [60 / 50 Hz mains](#mains-setting), a [custom frequency](#custom-frequency), a [settle beep](#measuring-and-settle-beep), and zombu4's newer [same timing at every restart](#same-timing-at-every-restart-from-zombu4).
 - **[Checking parts](#checking-parts):** a GOOD / CHECK / BAD [health check](#capacitor-health-check) for capacitors, and a modified [checker](#checker) for sorting parts.
 - **[Calibration](#calibration):** separate calibrations for Kelvin clips and pointy probes, each Full or Quick.
 
@@ -304,6 +306,26 @@ Long-press **FREQ** and type any test frequency from 20 Hz to 200 kHz. The meter
   you go.
 - It joins the FREQ key's list until power-off (a new one replaces it).
 - The accuracy table only covers the standard frequencies, so custom-frequency readings show in orange.
+
+</details>
+
+### Same timing at every restart (from zombu4)
+
+**This is zombu4's work**, from their newer version (commit
+[798d778](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/798d778), after the revision 17
+this version started from), carried over into mine. Every time the meter restarts its measurement (a new
+frequency, level or speed, each calibration point) the test signal and the sampling now start in the same
+step, so a reading doesn't move by a few parts in 100,000 just because of a restart.
+
+<details>
+<summary>More detail</summary>
+
+- zombu4 found that each restart started the sampling timer and the signal timer with a random offset
+  between them, which moved a 1 kΩ reading at 10 kHz by about 75 ppm from one restart to the next. Their fix:
+  a timer that runs freely from power-on starts both together. On their meter: 6 ppm instead of 75.
+- Carried over as zombu4 wrote it, with one change of mine: the signal timer counts at half speed, the same
+  rate as before, so every [custom frequency](#custom-frequency) keeps exactly the frequency it had.
+- zombu4's other newer changes (their auto-ranging and gain calibration) are not in this version.
 
 </details>
 
@@ -591,8 +613,9 @@ shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own co
 <details>
 <summary><b>Notes for developers</b></summary>
 
-- Every file I changed or added says so in its first line, as the license asks. To see every change,
-  compare this repository with zombu4's on GitHub.
+- Every file I changed or added says so in its first line, as the license asks. Files taken unchanged from
+  zombu4's newer commit 798d778 have no such line: they are zombu4's. To see every change, compare this
+  repository with zombu4's on GitHub.
 - USB: speed 1 is PREC (speed 0 also means PREC; 2 is FAST), and the Sorting warn type has a third value, 2 = BOTH ([PROTOCOL.md](PROTOCOL.md)).
   I haven't tested the FNIRSI Companion app with this version.
 - New tests: `test_own_view.py`, `test_own_freq.py`, `test_own_prec.py`, `test_own_level.py`, `test_own_rlbl.py`,

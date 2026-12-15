@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """test_own_cal.py - the calibration sweep of our build (firmware/own/cal.s, stage 3), in the emulator.
 
 Usage (from the repository root, after `make -C firmware own`):
@@ -572,6 +573,9 @@ def c03_stall_and_limits():
     wait_point(rig, 7)
     rig.run(0.5)
     t_stop = rig.m.now()
+    rig.meas.write(rig.m, TIM1_CTRL1 + 8, 4, 0)      # SMCTRL = 0 first: in trigger mode (revisions 18e / 18f) TIM5's
+    #   next TRGO (every 1 us from the metronome since 18f) would start TIM1 again (UM 11.4.4), so a stall is the
+    #   slave mode and the counter both stopped; TIM8 (the DAC table) keeps running, as it would on the meter
     rig.meas.write(rig.m, TIM1_CTRL1, 4, 0)          # CEN = 0: the CC3 trigger of the three ADCs stops
     wait_until(rig, lambda: rig.rd(V_CAL_RUN) == 0, 4.0, 'c3 (a): the stall fail')
     t_fail = rig.cal.fails[-1]
@@ -1222,6 +1226,7 @@ def c21_progress_and_fail_text_on_the_panel():
         hits = find_text(rig, fb, line)
         check(hits, 'c21: %r found %d times on the panel (%d pixels drawn)' % (line, len(hits), len(fb)))
     rig.m.panel.flushes.clear()
+    rig.meas.write(rig.m, TIM1_CTRL1 + 8, 4, 0)      # SMCTRL = 0 first, as c3 (a): no TRGO restart (18e / 18f)
     rig.meas.write(rig.m, TIM1_CTRL1, 4, 0)          # CEN = 0: the stall (c3 (a))
     wait_until(rig, lambda: rig.rd(V_CAL_RUN) == 0, 4.0, 'c21: the stall fail')
     rig.run(0.5)
