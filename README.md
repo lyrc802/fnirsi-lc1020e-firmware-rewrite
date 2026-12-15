@@ -241,8 +241,6 @@ Two speeds. **SPEED** switches between them.
 <details>
 <summary>More detail</summary>
 
-PREC replaces zombu4's SLOW. A saved SLOW setting, and USB speed 0, mean PREC.
-
 - The display updates 4 times a second, but what PREC shows is a running average of **every measurement
   since the part went on**. It averages the raw impedance and works out C, L, R, D, Q and θ from that, so all
   readings agree. About every 30 to 60 seconds (at 120 Hz; shorter at higher frequencies) the average halves its weight, so it still follows a slow drift.
