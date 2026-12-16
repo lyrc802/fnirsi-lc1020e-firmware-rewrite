@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+"""test_own_amp.py - the amplitude sweep engine of our build (firmware/own/amp.s, idea 2 step 4),
+emulator tests a01..a10. The engine's functions are called directly (DRig of test_own_ocal); a small
+model stands in for the measurement: at every pass one acquisition closes a window in OCAL_RAW from
+the locked cell (else the frequency's auto cell) and the test amplitude, then amp_step runs once.
+fn_08009f10, fn_0800da6c and meas_restart_dac are stubbed (counted). The sequence of points and the
+records in flash are compared with a Python model of the agreed plan (notes: amplitude-sweep-engine).
+
+Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_amp.py [case prefixes]
+"""
+import math
+import os
+import struct
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from unicorn import UC_HOOK_CODE  # noqa: E402
+from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_R1  # noqa: E402
+import test_own_ocal as O  # noqa: E402
+from test_own_ocal import check, f2u, _equ, INC  # noqa: E402
+
+CASES = []
+
+
+def case(fn):
+    CASES.append(fn)
+    return fn
+
+
+AMP_BASE, AMP_END = _equ('AMP_BASE', INC), _equ('AMP_END', INC)
+AMP_PAGES_SET = frozenset(range(AMP_BASE, AMP_END, 0x800))
+OWN_AMP = O.OWN_OCAL + 0x380
+OWN_MAN = O.OWN_RAM + _equ('O_MAN', INC)
+AMP_GATE = O.OWN_SAVE + 0x20
+V_SPEED = 0x20001150
+V_TICK = 0x20000480
+LOCK = O.OWN_OCAL + 0x48
+DAMP = O.OWN_OCAL + 0x10
+RAW = O.OWN_OCAL + 0xA0
+LOCK_ON = 0x01000000
+AM = dict(KEY=0x00, ST=0x04, WHY=0x08, PART=0x0C, NPART=0x10, WP=0x14, PG=0x18, FSTEP=0x1C, NC=0x20,
+          K=0x28, PH=0x2C, DRV=0x40, KEPT=0x78, FL=0x7C, REC=0x98, COV6=0xD8, COV5=0xDC, LINK=0xE0, FIN=0xE4)
+AW_DONE, AW_STOP, AW_LEFT, AW_STALL, AW_LOST, AW_NOAUTO, AW_NOPART, AW_FLASH, AW_FULL = range(1, 10)
+AR_OK, AR_BUSY, AR_NOTNOW, AR_NONEW, AR_FULL = range(5)
+AS_SETTLE, AS_AUTO, AS_POINT = 1, 2, 3
+
+LADDER = tuple(round(0.05 * 2 ** (m / 3.0), 6) for m in range(14)) + (1.1,)
+LBITS = (0x3D4CCCCD, 0x3D81040C, 0x3DA28CBD, 0x3DCCCCCD, 0x3E01040C, 0x3E228CBD, 0x3E4CCCCD, 0x3E81040C,
+         0x3EA28CBD, 0x3ECCCCCD, 0x3F01040C, 0x3F228CBD, 0x3F4CCCCD, 0x3F810414, 0x3F8CCCCD)
+FSTEPS = (1000, 10000, 100000, 100)
+FI = {1000: 2, 10000: 3, 100000: 4, 100: 0}
+AUTO = {1000: (3, 3, 1), 10000: (3, 4, 1), 100000: (2, 3, 2), 100: (3, 3, 0)}
+FSCALE = {1000: 1.0, 10000: 0.9, 100000: 0.7, 100: 1.0}
+DT = 200                    # ms per pass (one acquisition each)
+ORIG = dict(freq=10000, level=f2u(0.5), bias=f2u(0.1), speed=2, range=3, man=0)
+
+
+def f32(x):
+    return struct.unpack('<f', struct.pack('<f', x))[0]
+
+
+def u2f(u):
+    return struct.unpack('<f', struct.pack('<I', u))[0]
+
+
+def cw(c):
+    return c[0] | c[1] << 8 | c[2] << 16
+
+
+def amps(cell, drive, freq):
+    """The model's window means A_V, A_I (f32 counts) of a cell at a drive."""
+    c5, c6, c8 = cell
+    s = FSCALE[freq]
+    return (f32(drive * 3000 * 1.6 ** (c5 - 3) * s),
+            f32(drive * 2500 * 1.6 ** (c6 - 3) * 2.0 ** (c8 - 1) * s))
+
+
+def status(av, ai):
+    m = max(av, ai)
+    return 'ovl' if m > 3500 else 'clip' if m > 2047.5 else 'ok'
+
+
+def zof(freq):
+    fi = FI[freq]
+    return f32(1000.0 + fi), f32(-0.5 * fi)
+
+
+def cells_around(c5, c6, c8):
+    """amp_sweep.py cells_around (the engine's order)."""
+    out = [(c5, c6, c8)]
+    for d5, d6 in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        if 0 <= c5 + d5 <= 7 and 0 <= c6 + d6 <= 7:
+            out.append((c5 + d5, c6 + d6, c8))
+    for d8 in (-1, 1):
+        for k in range(4):
+            if 0 <= c8 + d8 <= 3 and 0 <= c6 - d8 * k <= 7:
+                out.append((c5, c6 - d8 * k, c8 + d8))
+    return out
+
+
+def plan(part=0):
+    """The agreed plan: [(cell word, ladder bits)] of every point in order, [record words] kept."""
+    seq, recs = [], []
+
+    def pt(f, cell, k, ph):
+        seq.append((cw(cell), LBITS[k]))
+        av, ai = amps(cell, u2f(LBITS[k]), f)
+        s = status(av, ai)
+        if s == 'ok' and 200 <= av <= 2047.5 and 200 <= ai <= 2047.5:
+            zr, zi = zof(f)
+            w0 = cell[0] | cell[1] << 3 | cell[2] << 6 | part << 8 | FI[f] << 16 | (k | ph << 4) << 24
+            recs.append((w0, round(av * 16) | round(ai * 16) << 16, f2u(zr), f2u(zi)))
+        return s, av, ai
+    for f in FSTEPS:
+        for cell in cells_around(*AUTO[f]):
+            s, av, ai = pt(f, cell, 6, 0)
+            if f == 100:
+                continue
+            if s == 'ok':
+                m = min(av, ai)
+                low = next((k for k in range(15) if k != 6 and f32(m * u2f(LBITS[k])) >= f32(40.8)), None)
+                if low is None:
+                    continue
+                prb, top, k = 1, 6, low
+            else:
+                prb, low, top, k = 0, 0, -1, 0
+            while True:
+                s, av, ai = pt(f, cell, k, 1)
+                if s != 'ok':
+                    break
+                top = k
+                k += 1
+                if k == 6 and prb:
+                    top, k = 6, 7
+                if k >= 15:
+                    break
+            k = top - 3
+            while k >= low:
+                pt(f, cell, k, 2)
+                k -= 3
+    return seq, recs
+
+
+class Sim:
+    """The rig, the measurement model and the stubs."""
+
+    def __init__(self):
+        self.r = r = O.DRig()
+        r.m.app_pages = r.m.app_pages | AMP_PAGES_SET
+        self.calls = dict(restart=0, labels=0, dac=0)
+        self.gos = []
+        self.tick = 1000
+        self.win = 0
+        self.n = 0
+        self.key = None
+        self.tarm = True        # acquisitions running
+        self.valid = True       # windows with readings
+        self.drift = 0.0        # |Z| drift per window (relative)
+        self.k = 0
+        uc = r.m.uc
+
+        def stub(name, what):
+            def hit(uc_, a, size, user):
+                self.calls[what] += 1
+                uc_.reg_write(UC_ARM_REG_PC, uc_.reg_read(UC_ARM_REG_LR) | 1)
+            a = r.s[name] & ~1
+            uc.hook_add(UC_HOOK_CODE, hit, begin=a, end=a)
+        stub('fn_08009f10', 'restart')
+        stub('fn_0800da6c', 'labels')
+        stub('meas_restart_dac', 'dac')
+
+        def go(uc_, a, size, user):
+            self.gos.append((uc_.reg_read(UC_ARM_REG_R0), uc_.reg_read(UC_ARM_REG_R1)))
+        a = r.s['amp_go'] & ~1
+        uc.hook_add(UC_HOOK_CODE, go, begin=a, end=a)
+        w = r.wr
+        w(O.V_SCREEN, 1)
+        w(V_TICK, self.tick)
+        w(O.V_FREQ, ORIG['freq'])
+        w(O.V_LEVEL, ORIG['level'])
+        w(O.V_BIAS, ORIG['bias'])
+        w(V_SPEED, ORIG['speed'])
+        w(O.V_RANGE, ORIG['range'])
+        w(OWN_MAN, ORIG['man'])
+
+    def am(self, name):
+        return self.r.rd(OWN_AMP + AM[name])
+
+    def acquire(self):
+        """One acquisition: the window of the state the engine set, published in OCAL_RAW."""
+        r = self.r
+        self.tick += DT
+        r.wr(V_TICK, self.tick)
+        if not self.tarm:
+            return
+        r.wr(O.OWN_MEAS + O.MO['TARM'], self.tick)
+        freq = r.rd(O.V_FREQ)
+        lock, damp = r.rd(LOCK), r.rd(DAMP)
+        cell = (lock & 0xFF, lock >> 8 & 0xFF, lock >> 16 & 0xFF) if lock & LOCK_ON else AUTO.get(freq, (3, 3, 1))
+        drive = u2f(damp) if damp else u2f(r.rd(O.V_LEVEL))
+        key = (cell, damp, freq)
+        self.n = 300 if key != self.key else min(self.n + 300, 60000)
+        self.key = key
+        self.win += 1
+        av, ai = amps(cell, drive, FSTEPS[0] if freq not in FSCALE else freq)
+        s = status(av, ai)
+        zr, zi = zof(freq if freq in FI else 1000)
+        zr = f32(zr * (1 + self.drift * self.win))
+        n, fl, mx = self.n, 0, int(2048 + 0.9 * max(av, ai))
+        if s == 'ovl':
+            n, fl, mx = 0, 3, 4095
+        elif s == 'clip':
+            fl, mx = 1, 4095
+        if not self.valid:
+            n = 0
+        raw = bytearray(64)
+        struct.pack_into('<IBBBB', raw, 0, self.win, cell[0], cell[1], cell[2], 1 if lock & LOCK_ON else 0)
+        struct.pack_into('<I', raw, 8, freq)
+        struct.pack_into('<H', raw, 20, n)
+        raw[23] = fl
+        struct.pack_into('<ffff', raw, 24, zr, zi, av, ai)
+        struct.pack_into('<HHHHHH', raw, 48, mx, 4096 - mx, 2048, mx, 4096 - mx, 2048)
+        struct.pack_into('<I', raw, 60, damp)
+        r.wr(RAW, bytes(raw))
+
+    def step(self):
+        self.acquire()
+        self.r.call('amp_step')
+        check(self.r.rd(AMP_GATE) == 0, 'gate left open after amp_step')
+
+    def run(self, until=lambda s: s.am('ST') == 0, limit=40000):
+        for _ in range(limit):
+            if until(self):
+                return
+            self.step()
+        raise AssertionError('no end within %d passes (state %d)' % (limit, self.am('ST')))
+
+    def start(self, new):
+        return self.r.call('amp_start', new)
+
+    def records(self):
+        out = []
+        for a in range(AMP_BASE, AMP_END, 16):
+            out.append(struct.unpack('<4I', self.r.m.get(a, 16)))
+        return out
+
+    def settings_back(self):
+        r = self.r
+        got = dict(freq=r.rd(O.V_FREQ), level=r.rd(O.V_LEVEL), bias=r.rd(O.V_BIAS), speed=r.rd(V_SPEED),
+                   range=r.rd(O.V_RANGE), man=r.rd(OWN_MAN))
+        check(got == ORIG, 'settings not back: %r' % got)
+        check(r.rd(LOCK) == 0 and r.rd(DAMP) == 0, 'lock / test amplitude not released')
+        check(self.am('REC') == 0, 'settings still recorded')
+
+
+def full_run(sim, new=1, part=0):
+    check(sim.start(new) == AR_OK, 'amp_start')
+    check(sim.r.rd(O.V_FREQ) == 1000 and sim.r.rd(O.V_LEVEL) == f2u(0.2) and sim.r.rd(O.V_RANGE) == 0
+          and sim.r.rd(V_SPEED) == 1 and sim.r.rd(OWN_MAN) == 1 and sim.r.rd(O.V_BIAS) == 0,
+          'sweep settings not set')
+    sim.run()
+    check(sim.am('WHY') == AW_DONE, 'end reason %d' % sim.am('WHY'))
+    return plan(part)
+
+
+@case
+def a01_full_sweep():
+    """One resistor: erase, settle, 4 frequencies; points in the planned order, records as planned."""
+    sim = Sim()
+    seq, recs = full_run(sim)
+    check(sim.gos == seq, 'point order differs: first difference at %d of %d / %d' % (
+        next((i for i, (a, b) in enumerate(zip(sim.gos, seq)) if a != b), min(len(sim.gos), len(seq))),
+        len(sim.gos), len(seq)))
+    got = sim.records()
+    check(got[0] == (0x53504D41, 1, 0, 0), 'header %r' % (got[0],))
+    n = len(recs)
+    check(n > 50, 'too few planned points (%d): model?' % n)
+    for i, (g, e) in enumerate(zip(got[1:1 + n], recs)):
+        check(g == e, 'record %d: %s, expected %s' % (i, ['%08X' % x for x in g], ['%08X' % x for x in e]))
+    check(got[1 + n] == (0xF0 << 24, n, 0, 0), 'end record %r' % (got[1 + n],))
+    check(all(x == (0xFFFFFFFF,) * 4 for x in got[2 + n:]), 'records past the end')
+    check(sim.am('KEPT') == n and sim.am('NPART') == 1 and sim.am('FIN') == 1, 'counts')
+    sim.settings_back()
+    check(sim.calls['labels'] == 1, 'labels redrawn %d times' % sim.calls['labels'])
+    ops = sim.r.ops()
+    check(all(AMP_BASE <= o[1] < AMP_END for o in ops), 'flash operation outside the area')
+    check(sum(1 for o in ops if o[0] == 'erase') == 8, 'pages erased')
+    cov = sim.am('COV6')
+    exp = 0
+    cnt = {}
+    for w0, _, _, _ in recs:
+        if w0 >> 16 & 0xFF == 2:
+            k = (w0 >> 6 & 3) * 8 + (w0 >> 3 & 7)
+            cnt[k] = cnt.get(k, 0) + 1
+    for k, c in cnt.items():
+        if c >= 3:
+            exp |= 1 << k
+    check(cov == exp, 'COV6 %08X, expected %08X' % (cov, exp))
+    O.NOTES.append('a01: %d points, %d kept, %d passes of %d ms' % (len(seq), n, (sim.tick - 1000) // DT, DT))
+    return sim
+
+
+@case
+def a02_next_resistor():
+    """The next resistor: no erase, part 1 after part 0's end record, found again from the flash."""
+    sim = a01_full_sweep()
+    first = sim.records()
+    n0 = next(i for i, x in enumerate(first) if x[0] >> 24 == 0xF0)
+    sim.r.wr(OWN_AMP + AM['WP'], 0)         # as after a restart
+    nops = len(sim.r.ops())
+    sim.gos.clear()
+    seq, recs = full_run(sim, new=0, part=1)
+    check(sim.am('PART') == 1 and sim.am('NPART') == 2, 'part numbers')
+    check(not any(o[0] == 'erase' for o in sim.r.ops()[nops:]), 'erased on the next resistor')
+    got = sim.records()
+    check(got[:n0 + 1] == first[:n0 + 1], 'part 0 changed')
+    check(got[n0 + 1:n0 + 1 + len(recs)] == recs, 'part 1 records')
+    check(got[n0 + 1 + len(recs)] == (1 << 8 | 0xF0 << 24, len(recs), 0, 0), 'part 1 end record')
+    check(sim.am('FIN') == 3, 'FIN %d' % sim.am('FIN'))
+    return True
+
+
+@case
+def a03_start_refused():
+    """amp_start refuses: off screen 1, a USB lock, while running (busy), next without a header."""
+    sim = Sim()
+    check(sim.start(0) == AR_NONEW, 'next on an erased area')
+    sim.r.wr(O.V_SCREEN, 2)
+    check(sim.start(1) == AR_NOTNOW, 'screen 2')
+    sim.r.wr(O.V_SCREEN, 1)
+    sim.r.wr(LOCK, LOCK_ON | 0x010303)
+    check(sim.start(1) == AR_NOTNOW, 'USB lock held')
+    sim.r.wr(LOCK, 0)
+    sim.r.wr(O.V_CAL_RUN, 1)
+    check(sim.start(1) == AR_NOTNOW, 'calibration running')
+    sim.r.wr(O.V_CAL_RUN, 0)
+    check(sim.start(1) == AR_OK, 'start')
+    check(sim.start(1) == AR_BUSY, 'second start')
+    check(sim.r.call('ocal_busy') != 0, 'ocal_busy while the sweep runs')
+    check(sim.r.call('ocal_lock_ok') != 0, 'ocal_lock_ok while the sweep runs')
+    return True
+
+
+def until_point(sim, k=None):
+    sim.run(until=lambda s: s.am('ST') == AS_POINT and (k is None or s.am('K') == k))
+
+
+@case
+def a04_stop_key():
+    """A key (ocal_unlock) in the middle of a point: stopped at the next pass, everything back."""
+    sim = Sim()
+    check(sim.start(1) == AR_OK, 'start')
+    until_point(sim, k=8)
+    check(sim.r.rd(LOCK) & LOCK_ON and sim.r.rd(DAMP) == LBITS[8], 'point not locked')
+    sim.r.call('ocal_unlock')
+    nrest = sim.calls['restart']
+    sim.step()
+    check(sim.am('ST') == 0 and sim.am('WHY') == AW_STOP, 'not stopped: %d %d' % (sim.am('ST'), sim.am('WHY')))
+    sim.settings_back()
+    check(sim.calls['restart'] == nrest + 1, 'no measurement restart with the settings back')
+    return True
+
+
+@case
+def a05_stall():
+    """No acquisition for 1.5 s: AW_STALL."""
+    sim = Sim()
+    sim.start(1)
+    until_point(sim)
+    sim.tarm = False
+    for _ in range(7):
+        sim.step()
+    check(sim.am('ST') != 0, 'stalled too early')
+    sim.step()
+    sim.step()
+    check(sim.am('ST') == 0 and sim.am('WHY') == AW_STALL, 'no stall end')
+    sim.settings_back()
+    return True
+
+
+@case
+def a06_left():
+    """Screen 2: AW_LEFT; the power-off path: AW_LEFT, the words back without a restart."""
+    sim = Sim()
+    sim.start(1)
+    until_point(sim)
+    sim.r.wr(O.V_SCREEN, 2)
+    sim.step()
+    check(sim.am('WHY') == AW_LEFT and sim.am('ST') == 0, 'screen 2')
+    sim.settings_back()
+    sim.r.wr(O.V_SCREEN, 1)
+    check(sim.start(0) == AR_OK, 'next start')
+    until_point(sim)
+    sim.r.wr(O.CT_FLAGS, O.CF_OFF)
+    nrest, nlab = sim.calls['restart'], sim.calls['labels']
+    sim.step()
+    check(sim.am('WHY') == AW_LEFT, 'power-off path')
+    sim.settings_back()
+    check(sim.calls['restart'] == nrest and sim.calls['labels'] == nlab, 'restart while powered off')
+    return True
+
+
+@case
+def a07_not_settled():
+    """|Z| drifting: the sweep starts after 5 min, flag bit 0 in the end record."""
+    sim = Sim()
+    sim.drift = 2e-6
+    sim.start(1)
+    sim.run(until=lambda s: s.am('ST') != AS_SETTLE)
+    t = (sim.tick - 1000) / 1000
+    check(299 <= t <= 302, 'started after %.1f s' % t)
+    check(sim.am('FL') == 1, 'flag')
+    sim.drift = 0.0
+    sim.run()
+    check(sim.am('WHY') == AW_DONE, 'end %d' % sim.am('WHY'))
+    end = next(x for x in sim.records() if x[0] >> 24 == 0xF0)
+    check(end[0] == (1 << 16 | 0xF0 << 24), 'end record flags %08X' % end[0])
+    return True
+
+
+@case
+def a08_no_reading():
+    """No usable window in 5 min: AW_NOPART, nothing written past the header."""
+    sim = Sim()
+    sim.valid = False
+    sim.start(1)
+    sim.run()
+    check(sim.am('WHY') == AW_NOPART, 'end %d' % sim.am('WHY'))
+    rec = sim.records()
+    check(rec[1] == (0xFFFFFFFF,) * 4, 'written')
+    sim.settings_back()
+    return True
+
+
+@case
+def a09_stage_fix():
+    """A save during the sweep stages the recorded settings; idle: the staged block untouched."""
+    sim = Sim()
+    st = O.OWN_STAGE
+    off = dict(freq=O.V_FREQ, level=O.V_LEVEL, bias=O.V_BIAS, speed=V_SPEED, range=O.V_RANGE)
+    for k, a in off.items():
+        sim.r.wr(st + a - O.V_BLOCK, 0x5A5A5A5A)
+    sim.r.call('amp_stage_fix')
+    check(all(sim.r.rd(st + a - O.V_BLOCK) == 0x5A5A5A5A for a in off.values()), 'idle changed the stage')
+    sim.start(1)
+    sim.r.call('amp_stage_fix')
+    got = {k: sim.r.rd(st + a - O.V_BLOCK) for k, a in off.items()}
+    check(got == {k: ORIG[k] for k in off}, 'staged %r' % got)
+    return True
+
+
+@case
+def a10_full_area():
+    """Room for one point and the end record: one point written, then AW_FULL; no room: AR_FULL."""
+    sim = Sim()
+    m = sim.r.m
+    hdr = struct.pack('<4I', 0x53504D41, 1, 0, 0)
+    filler = struct.pack('<4I', 0xF0 << 24, 0, 0, 0)        # part 0 end records
+    m.put(AMP_BASE, hdr + filler * ((AMP_END - AMP_BASE) // 16 - 2))
+    check(sim.start(0) == AR_FULL, 'start with one slot left')
+    m.put(AMP_END - 32, b'\xff' * 32)
+    check(sim.start(0) == AR_OK, 'start with two slots left')
+    sim.run()
+    check(sim.am('WHY') == AW_FULL, 'end %d' % sim.am('WHY'))
+    last = sim.records()[-2:]
+    check(last[0][0] >> 8 & 0xFF == 1 and last[0][0] >> 24 != 0xF0, 'the point %r' % (last[0],))
+    check(last[1] == (0xFFFFFFFF,) * 4, 'last slot written')
+    sim.settings_back()
+    return True
+
+
+def main():
+    sel = sys.argv[1:]
+    bad = run = 0
+    for fn in CASES:
+        if sel and not any(fn.__name__.startswith(p) for p in sel):
+            continue
+        run += 1
+        try:
+            ok = fn() is not False
+            msg = ''
+        except AssertionError as e:
+            ok, msg = False, str(e)
+        except Exception as e:
+            ok, msg = False, 'raised %r' % e
+        print('%-40s %s %s' % (fn.__name__, 'ok' if ok else 'FAIL', msg), flush=True)
+        bad += not ok
+    for n in O.NOTES:
+        print('  note:', n)
+    print('%d tests, %d failed' % (run, bad))
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == '__main__':
+    main()

@@ -28,8 +28,9 @@
 @ - one point: OCS_LOCK = the cell, OCS_DAMP = the drive (meas_restart_dac when the drive
 @   changes; both before the next acquisition, so no other state is ever driven). A window is the
 @   point's when its number is above the one at the change, RW_TAMP = the drive and its codes are
-@   the cell. Started when its N falls below the N before (the window restarted) or that N was
-@   below 300. A started window with N > 0 and a finite Z is taken (the last one counts). Ends:
+@   the cell. Started when its N is not above the N before (a window only grows until it restarts;
+@   the script's "below" misses a restart that lands on the same N, 256 / 512) or the N at the
+@   change was below 300. A started window with N > 0 and a finite Z is taken (the last one counts). Ends:
 @   N >= 3000 (ok), 12 s after the change (ok with a window taken, else lost: the sweep ends
 @   AW_LOST), overload flags 0 + 1 with N 0 for 1.5 s (overload), clip: ADC max >= 4094 or min
 @   <= 1, flags bit 0 / 2 (not on the first window taken: they cover the time before it), or
@@ -1017,7 +1018,7 @@ amp_point:
 	cbnz	r0, .Lpt_prev
 	ldr	r1, [r4, #AM_PREVN]
 	cmp	r6, r1
-	blo	.Lpt_std		@ the window restarted
+	bls	.Lpt_std		@ not above the N before: the window restarted (it only grows otherwise)
 	ldr	r1, [r4, #AM_REFN]
 	cmp	r1, #N_FRESH
 	bhs	.Lpt_prev
