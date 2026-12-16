@@ -20,7 +20,8 @@
 @   last pass (ctl.s CT_ANS_T changed: every request is answered, a request that runs as a job
 @   while the job is active). Held (the tick is taken every pass): while the host holds DTR
 @   (usb_dtr: a connected companion keeps the meter on), while a calibration runs (word
-@   0x200050E4 != 0) and while a job of ctl.s is active (CT_J_ACTIVE).
+@   0x200050E4 != 0), while an amplitude sweep or fit runs (OWN_AMP AM_ST != 0) and while a job of
+@   ctl.s is active (CT_J_ACTIVE).
 @ - Once a second (on a 1000 ms grid of the GUI tick 0x20000480; a pass more than 2 s late, a
 @   flash save, restarts the grid):
 @   (a) the power-off requested before (below) and not yet started: started now when no key
@@ -176,6 +177,10 @@ pwr_step:
 	ldr	r0, [r0]
 	cmp	r0, #0
 	bne	.Lps_reset		@ a calibration runs
+	ldr	r0, =OWN_AMP
+	ldr	r0, [r0, #AM_ST]
+	cmp	r0, #0
+	bne	.Lps_reset		@ an amplitude sweep or fit runs (amp.s, fit.s; idea 2 step 7)
 	bl	usb_dtr
 	cmp	r0, #0
 	beq	.Lps_second

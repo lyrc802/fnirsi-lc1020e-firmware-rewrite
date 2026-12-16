@@ -297,6 +297,7 @@ ctl_loop:
 	bl	inj_post		@ (2)
 	bl	key_step		@ (3)
 	bl	own_vw_step		@ the compare screen from the settings, auto frequency (view.s)
+	bl	au_step			@ the Cal. amplitude screen (ampui.s, idea 2 step 7)
 	bl	ev_detect		@ (4)
 	bl	scr_step
 	bl	stream_step

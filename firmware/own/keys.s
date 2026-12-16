@@ -12,7 +12,8 @@
 @   V_SBEEP bit 0 (item 11, Screen saver: its timer, sv_step; item 12, Mains: LEFT / OK / RIGHT switch
 @   60 Hz <-> 50 Hz, V_SBEEP SB_MAINS50, v1.02.18), on item 9 (Probes, v1.02.1) Kelvin <-> Pointy (save.s own_probes_swap: the
 @   calibration sets change places, then a save), and draw the rows again (own_menu); RIGHT on items 0, 5, 6, 7 is turned into
-@   OK (K_MASK := 8) first; anything else goes on to fn_08009974.
+@   OK (K_MASK := 8) first; OK / RIGHT on item 13 (Cal. amplitude) opens its screen (ampui.s au_open);
+@   anything else goes on to fn_08009974.
 @ own_saver - pwr_step (power.s) every pass, r0 = idle ms (no key, no USB answer): with Screen
 @   saver timer in force (own_saver_lvl) and that long idle, a black cover over everything (top layer) with
 @   "Reactance" moved to a new place every SV_MOVE_MS. Activity (or OFF) deletes it; the key that
@@ -95,6 +96,8 @@ own_keys_key:
 	ldr	r2, [r3, #K_MENU]
 	cmp	r2, #10
 	beq	.Lk_rok			@ Cal. probes: as OK
+	cmp	r2, #13
+	beq	.Lk_rok			@ Cal. amplitude: as OK
 	cmp	r2, #8
 	bhs	.Lk_sbeep		@ Settle beep, Probes: RIGHT switches them
 	cmp	r2, #7
@@ -118,6 +121,8 @@ own_keys_key:
 	beq	.Lk_calk
 	cmp	r2, #10
 	beq	.Lk_calp
+	cmp	r2, #13
+	beq	.Lk_amp
 	cmp	r2, #8
 	bhs	.Lk_sbeep
 	ldr	r2, [r3, #K_MENU]
@@ -155,6 +160,9 @@ own_keys_key:
 	eors	r2, r2, r0
 	str	r2, [r1]
 	b	.Lk_rows
+.Lk_amp:
+	bl	au_open			@ Cal. amplitude (item 13): its screen (ampui.s)
+	pop	{r4, pc}
 .Lk_probes:
 	movs	r0, #1			@ Probes (item 9): ask first (YES selected)
 	bl	pc_show
@@ -681,6 +689,7 @@ rb_paint0:
 
 @ ky_flat - r0 = object, r1..r3 = r, g, b: background that colour, no border, radius 0, padding 0,
 @   no scroll bar. Keeps r0.
+	.global	ky_flat			@ also ampui.s
 	.thumb_func
 	.type	ky_flat, %function
 ky_flat:
@@ -713,6 +722,7 @@ ky_flat:
 	pop	{r4, pc}
 
 @ ky_font - r0 = label, r2 = font: set (fn_080266ac). r1 ignored.
+	.global	ky_font			@ also ampui.s
 	.thumb_func
 	.type	ky_font, %function
 ky_font:
@@ -722,6 +732,7 @@ ky_font:
 
 @ ky_label - r0 = parent, r1 = text, r2 = x, r3 = y: a label of the 18 px font at the top left
 @   corner (x, y) -> r0 = the label.
+	.global	ky_label			@ also ampui.s
 	.thumb_func
 	.type	ky_label, %function
 ky_label:
@@ -745,6 +756,7 @@ ky_label:
 	pop	{r4, r5, r6, r7, r8, pc}
 
 @ ky_muted - r0 = label: its text colour the muted #9DB3CC.
+	.global	ky_muted			@ also ampui.s
 	.thumb_func
 	.type	ky_muted, %function
 ky_muted:
@@ -831,6 +843,7 @@ pc_show:
 
 @ pc_btext - r0 = button box, r1 = text, r3 = text colour; the box blue when r3 is cs_dark
 @   (chosen). AAPCS.
+	.global	pc_btext			@ also ampui.s
 	.thumb_func
 	.type	pc_btext, %function
 pc_btext:
@@ -854,6 +867,7 @@ pc_btext:
 	pop	{r4, r5, r6, pc}
 
 @ pc_line - r0 = panel, r1 = text, r2 = font, r3 = y: a label centred at the top (x 0, y) -> r0.
+	.global	pc_line			@ also ampui.s
 	.thumb_func
 	.type	pc_line, %function
 pc_line:
@@ -1145,6 +1159,7 @@ own_saver:
 
 @ cs_box - r0 = parent, r1 = spec (w, h, x, y: halfwords; fill r g b, edge r g b, radius,
 @   border: bytes): a box at the top left corner (x, y) of the parent -> r0. AAPCS.
+	.global	cs_box			@ also ampui.s
 	.thumb_func
 	.type	cs_box, %function
 cs_box:
@@ -1187,6 +1202,7 @@ cs_box:
 
 @ cs_text - r0 = box, r1 = text, r2 = font, r3 = text colour (r g b bytes) or 0: a label centred
 @   in the box -> r0. AAPCS.
+	.global	cs_text			@ also ampui.s
 	.thumb_func
 	.type	cs_text, %function
 cs_text:
@@ -1216,6 +1232,7 @@ cs_text:
 	pop	{r4, r5, r6, r7, r8, pc}
 
 @ cs_color - r0 = label, r1 = r g b bytes: its text colour. AAPCS.
+	.global	cs_color			@ also ampui.s
 	.thumb_func
 	.type	cs_color, %function
 cs_color:
@@ -1324,8 +1341,11 @@ cs_track:	.hword	296, 6, 12, 170
 		.byte	0x21, 0x38, 0x5A, 0x21, 0x38, 0x5A, 3, 0
 cs_fill:	.hword	1, 6, 0, 0
 		.byte	0x5C, 0xB8, 0xFF, 0x5C, 0xB8, 0xFF, 3, 0
+	.global	cs_dark		@ also ampui.s
 cs_dark:	.byte	0x0A, 0x14, 0x24
+	.global	cs_orange		@ also ampui.s
 cs_orange:	.byte	0xFF, 0x9F, 0x1C
+	.global	cs_muted		@ also ampui.s
 cs_muted:	.byte	0x9D, 0xB3, 0xCC
 sv_name:	.asciz	"Reactance"
 pc_qk:		.asciz	"Use Kelvin clips?"
@@ -1334,6 +1354,7 @@ pc_mk:		.asciz	"Make sure the Kelvin clips"
 pc_mp:		.asciz	"Make sure the pointy probes"
 pc_att:		.asciz	"are attached."
 pc_yes:		.asciz	"YES"
+	.global	cs_empty		@ also ampui.s
 cs_empty:	.asciz	""
 cs_ak:		.asciz	"Attach the Kelvin clips"
 cs_ap:		.asciz	"Attach the pointy probes"

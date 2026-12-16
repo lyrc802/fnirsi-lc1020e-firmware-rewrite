@@ -219,13 +219,17 @@
 	.p2align 2
 
 @ ----------------------------------------------------------------------------
-@ own_vw_key - in place of fn_08009400 (ctl.s key_step, an event in the slot).
+@ own_vw_key - in place of fn_08009400 (ctl.s key_step, an event in the slot). While the Cal.
+@   amplitude screen is open (ampui.s au_key answers 1) the event is consumed here.
 @ ----------------------------------------------------------------------------
 	.global	own_vw_key
 	.thumb_func
 	.type	own_vw_key, %function
 own_vw_key:
 	push	{r3, r4, r5, r6, r7, lr}
+	bl	au_key			@ the Cal. amplitude screen takes every key but power (ampui.s)
+	cmp	r0, #0
+	bne	.Lk_eat
 	ldr	r4, =OWN_PICK
 	ldr	r0, =V_KEY_CODE
 	ldrh	r5, [r0]		@ r5 = code

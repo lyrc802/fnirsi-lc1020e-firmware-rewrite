@@ -1398,6 +1398,7 @@ amp_end:
 @   has >= 3 points on range i and on i + 1; AM_FIN bit p for parts 0..31 with an end record.
 @   Keep r4..r11.
 @ ----------------------------------------------------------------------------
+	.global	amp_cover		@ also ampui.s
 	.thumb_func
 	.type	amp_cover, %function
 amp_cover:

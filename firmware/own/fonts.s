@@ -12,7 +12,7 @@ own_f1_range:			@ first code, span, first glyph id, code list, -, count, type 3
 	.word	10
 	.hword	9655, 1
 	.word	own_f1_codes, 0
-	.hword	83
+	.hword	86
 	.byte	3, 0
 own_f1_glyphs:
 	.incbin	"assets/own/font/F1_glyphs.bin"

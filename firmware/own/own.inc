@@ -715,6 +715,13 @@
         .if     O_AMP + AMP_SIZE > O_OCAL + OCAL_SIZE
         .error  "own.inc: O_AMP does not fit the unused end of O_OCAL"
         .endif
+@ ampui.s (idea 2 step 7, the Cal. amplitude screen): its state after amp.s's, in the unused end of OWN_OCAL.
+        .equ    O_AUI,          O_AMP + AMP_SIZE
+        .equ    AUI_SIZE,       0x60
+        .equ    OWN_AUI,        OWN_RAM + O_AUI
+        .if     O_AUI + AUI_SIZE > O_OCAL + OCAL_SIZE
+        .error  "own.inc: O_AUI does not fit the unused end of O_OCAL"
+        .endif
         .equ    O_CAL,          0x5BE0          @ cal.s state, 0x200 bytes (the calibration sweep,
                                                 @ stage 3, revision 7):
                                                 @ from the unused end of O_CTL (CT_END 0x16B4)
