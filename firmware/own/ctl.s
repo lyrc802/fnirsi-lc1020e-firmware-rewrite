@@ -139,7 +139,9 @@ own_pa8_level:
 @ own_start - replaces bl fn_0801031c at 0x08028018 (r0 = the "\n\nstart\n" text).
 @   Stores the start-up stage 4 (STG_START, own.inc BOOT_PROG), runs the original call, then:
 @   own RAM 0x20018000..0x2001DFFF cleared (every module's
-@   area: own_load at 0x08028030 then writes save.s's words); RCC_CTRLSTS read once into
+@   area: own_load at 0x08028030 then writes save.s's words); the parity SRAM PSRAM_BASE
+@   0x20020000..0x20023FFF cleared (idea 2, lyrc802 2026: a word there must be written before
+@   it is read; OCAL_STG and the fit's work area live there); RCC_CTRLSTS read once into
 @   CT_RSTF, then its reset flags cleared (written with the flags 0 and RMRSTF 1, then once more
 @   with RMRSTF 0; the other bits as read: manual 6.3.11); the
 @   hand-over word 0x2001FFF8
@@ -174,6 +176,12 @@ own_start:
 	str	r1, [r0], #4
 	subs	r2, r2, #4
 	bne	.Lst_clear
+	ldr	r0, =PSRAM_BASE		@ idea 2: the parity SRAM written once before any read
+	mov	r2, #PSRAM_SIZE
+.Lst_pclear:
+	str	r1, [r0], #4
+	subs	r2, r2, #4
+	bne	.Lst_pclear
 	ldr	r4, =OWN_CTL
 	ldr	r0, =RCC_CTRLSTS
 	ldr	r1, [r0]

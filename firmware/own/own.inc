@@ -176,7 +176,9 @@
 @ no-init words below FAULT_FLAG: 0x2001E000..0x2001FFEF lies outside every area a start code
 @ writes (starter below 0x20002000 and 0x20000000..0x2000003F, slot below 0x20002B00, the
 @ application's scatter-load 0x20000000..0x200163A7 (src/rodata_04.s region table) and its stack
-@ below 0x200163A8, own_start's clear 0x20018000..0x2001DFFF).
+@ below 0x200163A8, own_start's clear 0x20018000..0x2001DFFF). Its lower part holds our capture
+@ buffers CAP_V / CAP_I / CAP_3 (below); zombu4's OCAL_WRITE staging buffer, which he put at
+@ 0x2001E000, is in the parity SRAM in our build (OCAL_STG below).
         .equ    BOOT_PREV,      0x2001FFE8      @ the progress word the previous start left
                                                 @ (copied by own_reset; 0 when its tag is not ours)
         .equ    BOOT_PROG,      0x2001FFEC      @ progress word of this start: tag << 16 | clock
@@ -608,6 +610,12 @@
                                                 @ start's progress word, this start's, RCC_CTRLSTS)
         .equ    CAP_OLEVEL,     1 << 28         @ OCAL_LEVEL: the DAC test amplitude 0.05..2.34 V
                                                 @ while OCAL_LOCK holds (zombu4's, ported; ocal.s)
+        .equ    CAP_OCAL_OFFS,  1 << 29         @ the amplitude correction of the own calibration
+                                                @ area (ocal.s, OWN_CAL_DESIGN.md revision 8):
+                                                @ section id 6 (15-node tables per gain code),
+                                                @ OCAL_WRITE bodies up to 0x1FA0 bytes staged at
+                                                @ OCAL_STG, OCAL_INFO byte 26, MEASURE byte 65
+                                                @ bits 4..6, OCAL_RAW class bit 1 (I reference)
 
 @ ============================================================================
 @ Our RAM: 0x20018000..0x2001DFFF (24 KiB above the vendor stack top 0x200163A8, below the
@@ -674,7 +682,10 @@
         .equ    PR_PI,          0xAC            @ float: |I'|^2 of it
         .equ    O_OCAL,         0x4F00          @ ocal.s state, 0xCE0 bytes (revision 3:
                                                 @ state 0xA0 = 0x80 + the level-monitor snapshot,
-                                                @ raw record 0x40, trace 0x200, staging 0xA00):
+                                                @ raw record 0x40, trace 0x200, from revision 8
+                                                @ the id-6 words at 0x2E0..0x373 and 0x374..0xCDF
+                                                @ unused; the staging buffer is OCAL_STG outside
+                                                @ OWN_RAM):
                                                 @ below O_CAL, from the unused end of O_CTL
         .equ    OCAL_SIZE,      0xCE0
         .equ    O_CAL,          0x5BE0          @ cal.s state, 0x200 bytes (the calibration sweep,
@@ -778,6 +789,28 @@
         .endif
         .if     O_PWR + PWR_SIZE > OWN_RAM_SIZE
         .error  "own.inc: O_PWR runs past the end of our RAM"
+        .endif
+
+@ The parity SRAM 0x20020000..0x20023FFF (16 KiB; no vendor or start code uses it; a word must
+@ be written before it is read: own_start clears it all at every start). Idea 2 (lyrc802 2026):
+@ its first 8 KiB hold the OCAL_WRITE staging buffer, its second 8 KiB the amplitude fit's work
+@ area (PSRAM_FIT).
+        .equ    PSRAM_BASE,     0x20020000
+        .equ    PSRAM_SIZE,     0x4000
+        .equ    PSRAM_FIT,      0x20022000      @ the fit's work area, 8 KiB
+@ OCAL_WRITE staging buffer (ocal.s; zombu4's OWN_CAL_DESIGN.md R8b.6 item 2, R8c.3 item 1): the
+@ record header 0x40 + the body (BODY_MAX 0x1FA0 of ocal.s) = 0x1FE0 bytes. zombu4 placed it at
+@ 0x2001E000, where our capture buffers are; here it is the start of the parity SRAM (cleared at
+@ every start; a transfer starts at chunk 0 and passes only with the CRC-32 of the whole body).
+@ The vendor calibration RAM 0x2000057C..0x2000118F, the serial (chip UID, read only) and the
+@ option bytes lie outside it.
+        .equ    OCAL_STG,       0x20020000      @ staged record: header 0x40, body from + 0x40
+        .equ    OCAL_STG_SIZE,  0x1FE0          @ ends at 0x20021FDF
+        .if     OCAL_STG != PSRAM_BASE
+        .error  "own.inc: OCAL_STG is not the start of the parity SRAM"
+        .endif
+        .if     OCAL_STG + OCAL_STG_SIZE > PSRAM_FIT
+        .error  "own.inc: the OCAL staging buffer runs into the fit's work area"
         .endif
         .equ    OWN_PWR,        OWN_RAM + O_PWR
 
