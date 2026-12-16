@@ -271,6 +271,89 @@ for cust, f0, step, want in ((200000, 100000, 1, 200000), (200000, 200000, 1, 60
     call('fn_0800d940', step & 0xFFFFFFFF)
     check(rdw(V_FREQ) == want, 'custom %d: step %d from %d -> %d, expected %d' % (cust, step, f0, rdw(V_FREQ), want))
 
+# ------------------------------------------------------------------ own_dac_null (idea 2: folding spurs)
+# own_dac_setup's rule bit-exact (float32, sine_radians on the image's table d_08050314), then the greedy
+# +-1 nulling in float64 (each entry at most once); the firmware's table must stay within 1 code of the rule,
+# equal it at k 1, and its worst folding spur must be at most the Python one + 30 ppm and below the rule's.
+f32 = lambda x: struct.unpack('<f', struct.pack('<f', x))[0]
+SIN_T = struct.unpack('<513f', bytes(uc.mem_read(rig.s['d_08050314'], 513 * 4)))
+
+
+def sine_radians(x):
+    t = f32(x * f32(0.15915494)); i = int(t); fr = f32(f32(t - i) * 512.0)
+    idx = int(fr) & 0x1FF; fq = f32(fr - idx)
+    return f32(f32(f32(1.0 - fq) * SIN_T[idx]) + f32(fq * SIN_T[idx + 1]))
+
+
+def dac_rule(n, amp, div):
+    s = f32(f32(amp) / f32(div)); tp, half = f32(6.2831855), f32(2047.5)
+    return [min(4095, max(0, int(f32(f32(f32(sine_radians(f32(f32(f32(i) * tp) / f32(n))) * half) * s) + half))))
+            for i in range(n)]
+
+
+def folding(n, k):
+    q = 128 // k
+    if q >= n // 2:
+        return []
+    return [h for m in range(1, 8) for h in (q * m - 1, q * m + 1) if h <= n // 2][:8]
+
+
+def harm(t, h):
+    n = len(t)
+    return sum(v * cmath.exp(-2j * math.pi * h * i / n) for i, v in enumerate(t))
+
+
+def null_py(t, hs, passes=6):
+    n, t, mv = len(t), list(t), [False] * len(t)
+    E = lambda h, i: cmath.exp(-2j * math.pi * h * i / n)
+    S = {h: sum((v - 2048) * E(h, i) for i, v in enumerate(t)) for h in hs}
+    for _ in range(passes):
+        moved = 0
+        for i in range(n):
+            if mv[i]:
+                continue
+            G = sum((S[h] * E(h, i).conjugate()).real for h in hs)
+            if abs(G) <= len(hs) / 2:
+                continue
+            d = -1 if G > 0 else 1
+            if not 0 <= t[i] + d <= 4095:
+                continue
+            t[i] += d; mv[i] = True; moved += 1
+            for h in hs:
+                S[h] += d * E(h, i)
+        if not moved:
+            break
+    return t
+
+
+def spur_worst(t, hs):
+    f1 = abs(harm(t, 1))
+    return max(abs(harm(t, h)) / f1 for h in hs) * 1e6 if hs else 0.0
+
+
+wr(0x2000113C, 0)                          # bias float 0
+for f in (1000, 120, 10000, 100000, 33333, 200000, 25000):
+    n, k, p = plan(f) if f not in (1000, 120, 10000, 100000) else \
+        {1000: (180, 1, 72000), 120: (150, 1, 600000), 10000: (180, 4, 7200), 100000: (36, 16, 720)}[f]
+    div = 2.1 if f >= 100000 else 2.34
+    hs = folding(n, k)
+    for amp in (0.05, 0.2, 1.0):
+        uc.reg_write(UC_ARM_REG_S0, struct.unpack('<I', struct.pack('<f', amp))[0])
+        call('own_dac_setup', f)
+        t = list(struct.unpack('<%dH' % n, bytes(uc.mem_read(0x20005120, 2 * n))))
+        rule = dac_rule(n, amp, div)
+        dev = max(abs(a - b) for a, b in zip(t, rule))
+        if not hs:
+            check(t == rule, '%d Hz %.2f V: table differs from the rule (max %d) with nothing folding' % (f, amp, dev))
+            continue
+        py = null_py(rule, hs)
+        w0, wf, wp = spur_worst(rule, hs), spur_worst(t, hs), spur_worst(py, hs)
+        check(dev <= 1, '%d Hz %.2f V: an entry %d codes off the rule' % (f, amp, dev))
+        check(wf <= wp + 30 and wf < w0, '%d Hz %.2f V: worst folding spur %.0f ppm (rule %.0f, Python %.0f)'
+              % (f, amp, wf, w0, wp))
+        print('own_dac_null %6d Hz n %3d k %2d %.2f V: worst folding spur %5.0f -> %4.0f ppm (Python %4.0f), %d entries moved'
+              % (f, n, k, amp, w0, wf, wp, sum(a != b for a, b in zip(t, rule))))
+
 # ------------------------------------------------------------------ measured in the model
 TIM1, TIM8 = 0x40012C00, 0x40013400
 for f, src in ((20, DutSource('C', 1e-5, esr=2.0)), (1325, DutSource('C', 1e-6, esr=0.5)),
