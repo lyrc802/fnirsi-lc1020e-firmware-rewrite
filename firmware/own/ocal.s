@@ -69,7 +69,7 @@
 	.equ	OCS_ASEQ,	0x08		@ sequence of the active record, 0 none
 	.equ	OCS_OSEQ,	0x0C		@ other slot's sequence (0 when CRC-invalid); with no
 						@ active record the higher CRC-valid sequence of both
-	.equ	OCS_DAMP,	0x10		@ OCAL_LEVEL: the requested DAC test amplitude (f32 bits,
+						@ 0x10 OCS_DAMP (own.inc) OCAL_LEVEL: the requested DAC test amplitude (f32 bits,
 						@ 0 none); used only through ocal_damp_now
 	.equ	OCS_DUSED,	0x14		@ the amplitude the DAC table was built with (f32 bits,
 						@ 0 = the level float; ocal_dac_note)
@@ -86,7 +86,7 @@
 						@ 0x3C OCS_TMAX (own.inc): largest settle value in use
 	.equ	OCS_GFREQ,	0x40		@ bit fi: some cell of fi has all four GAIN bits
 	.equ	OCS_MFREQ,	0x44		@ bit fi: MONITOR kV calibrated
-	.equ	OCS_LOCK,	0x48		@ 0, or c5 | c6 << 8 | c8 << 16 | 1 << 24 while locked
+						@ 0x48 OCS_LOCK (own.inc): 0, or c5 | c6 << 8 | c8 << 16 | 1 << 24 while locked
 	.equ	OCS_LOCKT,	0x4C		@ tick of the last OCAL_LOCK / OCAL_RAW while locked
 	.equ	OCS_XNEXT,	0x50		@ OCAL_WRITE: next expected offset
 	.equ	OCS_XTOT,	0x54		@ OCAL_WRITE: body length of the transfer
@@ -110,7 +110,7 @@
 	.equ	OCS_MNU,	0x94		@   |nu g_V| applied, |nu| without id 6 (1.0 likewise)
 	.equ	OCS_MOK,	0x98		@   1 once a window was published since the start
 	.equ	OCS_MFI,	0x9C		@   its frequency index, 0xFF none
-	.equ	OCS_RAW,	0xA0		@ the OCAL_RAW record, 64 bytes
+						@ 0xA0 OCS_RAW (own.inc): the OCAL_RAW record, 64 bytes
 	.equ	OCS_TRACE,	0xE0		@ the trace, 32 entries of 16 bytes
 	@ revision 8 (id 6 OFFS), set by ocal_load only (0 before every walk):
 	.equ	OCS_OFF,	0x2E0		@ the id-6 body in use, or 0
@@ -125,6 +125,9 @@
 	.endif
 	.if	OCS_OIR != OCS_OSN + 60 || OCS_OEND != OCS_OIR + 56
 	.error	"ocal.s: OCS_OSN / OCS_OIR do not hold 15 / 14 words back to back"
+	.endif
+	.if	OCS_DAMP != 0x10 || OCS_LOCK != 0x48 || OCS_RAW != 0xA0
+	.error	"ocal.s: OCS_DAMP / OCS_LOCK / OCS_RAW of own.inc do not match this layout"
 	.endif
 	.if	OCS_KIND != 0x7C || OCS_TMAX != 0x3C
 	.error	"ocal.s: OCS_KIND / OCS_TMAX of own.inc do not match this layout"
@@ -236,33 +239,7 @@
 						@ 32..39 nu, 40 the pad halfword)
 	.equ	NFREQ,		6
 
-@ OCAL_RAW record
-	.equ	RW_WIN,		0
-	.equ	RW_C5,		4
-	.equ	RW_C6,		5
-	.equ	RW_C8,		6
-	.equ	RW_LOCK,	7
-	.equ	RW_FREQ,	8
-	.equ	RW_LEVEL,	12
-	.equ	RW_BIAS,	16
-	.equ	RW_N,		20
-	.equ	RW_CLS,		22		@ bit 0 the class, bit 1 (revision 8) the reference is I
-	.equ	RW_FL,		23
-	.equ	RW_ZR,		24
-	.equ	RW_ZI,		28
-	.equ	RW_AV,		32
-	.equ	RW_AI,		36
-	.equ	RW_SV,		40
-	.equ	RW_SI,		44
-	.equ	RW_MAX1,	48
-	.equ	RW_MIN1,	50
-	.equ	RW_MID1,	52
-	.equ	RW_MAX2,	54
-	.equ	RW_MIN2,	56
-	.equ	RW_MID2,	58
-	.equ	RW_TAMP,	60		@ f32: OCS_DUSED, the DAC test amplitude in use (0 = the level)
-	.equ	RFL_DCLAMP,	4		@ flags bit 2: the DAC table in use has clamped entries
-	.equ	RAW_SIZE,	64
+@ OCAL_RAW record: RW_* in own.inc (amp.s reads it too)
 @ trace entry (the OCAL_TRACE answer layout)
 	.equ	TE_TICK,	0
 	.equ	TE_ZR,		4
@@ -276,7 +253,6 @@
 	.equ	TRACE_PER,	31		@ entries per OCAL_TRACE answer (8 + 31 x 16 = 504)
 	.equ	INFO_LEN,	64
 	.equ	LOCK_MS,	30000		@ lock released 30 s after the last OCAL_LOCK / OCAL_RAW / OCAL_LEVEL
-	.equ	LOCK_ON,	0x01000000
 
 @ meas.s state words read here (meas.s header, offsets in OWN_MEAS)
 	.equ	OM_SEQ,		0x2C		@ windows closed
@@ -2603,11 +2579,13 @@ ocal_trace_add:
 @ ----------------------------------------------------------------------------
 @ ocal_unlock - the lock is released (ctl.s key_step at every key event that reaches the
 @   meter's key handler: physical, injected by KEY or by a job step), and with it the OCAL_LEVEL
-@   test amplitude (OCS_DAMP = 0). Changes r0, r1.
+@   test amplitude (OCS_DAMP = 0), and AM_KEY = 1 (idea 2: a running amplitude sweep of amp.s
+@   stops at its next pass). Changes r0, r1.
 @ ocal_step - once per ctl_loop pass: a lock is released when the screen is not 1 (any screen
 @   change, also by SCREEN), a calibration runs (0x200050E4 != 0), the power-off path ran or
 @   powered-off mode (CF_OFF_WAIT / CF_OFF), DTR is clear (also after a USB reset), or 30 s
-@   passed since the last OCAL_LOCK / OCAL_RAW / OCAL_LEVEL. While unlocked: OCS_DAMP = 0, and a
+@   passed since the last OCAL_LOCK / OCAL_RAW / OCAL_LEVEL; the last two not while the amplitude
+@   sweep of amp.s runs (AM_ST != 0: the lock is its own). While unlocked: OCS_DAMP = 0, and a
 @   DAC table built with a test amplitude (OCS_DUSED != 0) is rebuilt at once with the level
 @   (meas_restart_dac), powered-off mode included; only while a calibration runs it is left to
 @   the calibration's own restarts, which build the normal table (ocal_damp_now gives 0).
@@ -2620,6 +2598,9 @@ ocal_unlock:
 	movs	r0, #0
 	str	r0, [r1, #OCS_LOCK]
 	str	r0, [r1, #OCS_DAMP]	@ no test amplitude without the lock
+	ldr	r1, =OWN_AMP
+	movs	r0, #1
+	str	r0, [r1, #AM_KEY]	@ idea 2: a running amplitude sweep stops (amp.s)
 	bx	lr
 
 	.global	ocal_step
@@ -2643,6 +2624,10 @@ ocal_step:
 	ldr	r0, [r0, #CT_FLAGS]
 	tst	r0, #CF_OFF | CF_OFF_WAIT
 	bne	.Lsp_rel
+	ldr	r0, =OWN_AMP
+	ldr	r0, [r0, #AM_ST]
+	cmp	r0, #0
+	bne	.Lsp_out		@ the amplitude sweep (amp.s) holds the lock: no DTR / timeout rule
 	bl	usb_dtr
 	cmp	r0, #0
 	beq	.Lsp_rel
@@ -2719,7 +2704,9 @@ ocal_dac_note:
 @ ocal_busy - the refusals in their order: r0 = S_NOT_NOW in powered-off mode
 @   or after the power-off path ran, S_SAFETY while a calibration runs, S_BUSY while another
 @   job runs or a rewrite of copy A is pending (SF_REWRITE_A), else 0. Changes r1.
-@ ocal_lock_ok - the refusals of OCAL_LOCK: r0 = S_SAFETY while a calibration
+@   Also S_BUSY while the amplitude sweep of amp.s runs (AM_ST != 0).
+@ ocal_lock_ok - the refusals of OCAL_LOCK: r0 = S_BUSY while the amplitude sweep of amp.s runs,
+@   S_SAFETY while a calibration
 @   runs, S_NOT_NOW in powered-off mode, after the power-off path ran or off screen 1, else 0.
 @   Changes r1.
 @ ----------------------------------------------------------------------------
@@ -2759,6 +2746,10 @@ ocal_busy:
 	ldr	r0, [r4, #CT_J_ACTIVE]
 	cmp	r0, #0
 	bne	.Lbz_4
+	ldr	r0, =OWN_AMP
+	ldr	r0, [r0, #AM_ST]
+	cmp	r0, #0
+	bne	.Lbz_4			@ the amplitude sweep runs (amp.s)
 	ldr	r0, =own_save_flags
 	ldr	r0, [r0]
 	tst	r0, #SF_REWRITE_A
@@ -2779,6 +2770,10 @@ ocal_busy:
 	.type	ocal_lock_ok, %function
 ocal_lock_ok:
 	push	{r4, lr}
+	ldr	r1, =OWN_AMP
+	ldr	r0, [r1, #AM_ST]
+	cmp	r0, #0
+	bne	.Llo_4			@ the amplitude sweep (amp.s) holds the lock
 	bl	ocal_cal_busy
 	cmp	r0, #0
 	bne	.Llo_6
@@ -2794,6 +2789,9 @@ ocal_lock_ok:
 	pop	{r4, pc}
 .Llo_3:
 	movs	r0, #S_NOT_NOW
+	pop	{r4, pc}
+.Llo_4:
+	movs	r0, #S_BUSY
 	pop	{r4, pc}
 .Llo_6:
 	movs	r0, #S_SAFETY

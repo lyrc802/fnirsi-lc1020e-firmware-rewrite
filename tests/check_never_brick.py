@@ -49,6 +49,8 @@ Application mode (our build, `make own` in firmware/):
       word of an ocal.s data label, lies in the own calibration area 0x08062000..0x08065FFF, or is
       0x08066000 (OCAL_END, the area's exclusive end bound), or is the address of an ocal.s or
       save.s symbol; A5 applies to ocal.s unchanged
+  A7  the same for own/amp.s (lyrc802 idea 2) and the amplitude sweep points 0x0807B000..0x0807EFFF,
+      0x0807F000 (AMP_END) the exclusive end bound; amp.s or save.s symbols allowed
   W3 / W4 do not apply (the settings pages are this mode's own targets; the application holds
   addresses of its own area).
 """
@@ -279,9 +281,11 @@ ALLOWED_OWN_EXTRA = {
 A1_DATA_SYMBOLS = {'mem_ranges': 32}
 # the gate of save.s gate_ok, each [lo, hi] with hi the exclusive end value of the range
 APP_GATE = ((0x08062000, 0x08066000), (0x08066000, 0x08067000), (0x08068000, 0x08069000),
-            (0x0806F000, 0x0807B000), (0x0807F000, 0x08080000))
+            (0x0806F000, 0x0807B000), (0x0807B000, 0x0807F000), (0x0807F000, 0x08080000))
 OCAL_SRC = os.path.join(REPO, 'firmware', 'own', 'ocal.s')
 OCAL_AREA = (0x08062000, 0x08066000)        # [lo, hi]: hi = OCAL_END, the exclusive end bound
+AMP_SRC = os.path.join(REPO, 'firmware', 'own', 'amp.s')
+AMP_AREA = (0x0807B000, 0x0807F000)         # [lo, hi]: hi = AMP_END, the exclusive end bound
 
 
 def app_classify(v, slot=None):
@@ -341,7 +345,7 @@ def save_symbols(elf, src):
     return found, sorted(labels - set(found))
 
 
-def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC):
+def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC, amp_src=AMP_SRC):
     """Application-mode scan; returns (findings, flash-controller users)."""
     data = open(binp, 'rb').read()
     bad = []
@@ -370,9 +374,17 @@ def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC):
         bad.append('A0 labels of %s missing from the ELF: %s' % (os.path.basename(ocal_src), o_missing))
     ocal_addr = {a for a, t in ocal.values()}
     own_syms = save_addr | ocal_addr
+    amp, a_missing = save_symbols(elf, amp_src) if os.path.exists(amp_src) else ({}, [])
+    if a_missing:
+        bad.append('A0 labels of %s missing from the ELF: %s' % (os.path.basename(amp_src), a_missing))
+    amp_addr = {a for a, t in amp.values()}
+    amp_syms = save_addr | amp_addr
 
     def in_area(v):
         return OCAL_AREA[0] <= v <= OCAL_AREA[1]
+
+    def in_amp(v):
+        return AMP_AREA[0] <= v <= AMP_AREA[1]
     collect = []
     d_bad, users = disasm_scan(elf, data, base, True, keyed=True, collect=collect, cls=app_classify)
     bad += d_bad
@@ -394,6 +406,8 @@ def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC):
             bad.append('A4 flash address 0x%08X (%s) in save.s %s at %s outside the gate' % (v, how, name, where))
         if kind != 'store' and fa in ocal_addr and in_flash(v) and not in_area(v) and v not in own_syms:
             bad.append('A6 flash address 0x%08X (%s) in ocal.s %s at %s outside the area' % (v, how, name, where))
+        if kind != 'store' and fa in amp_addr and in_flash(v) and not in_amp(v) and v not in amp_syms:
+            bad.append('A7 flash address 0x%08X (%s) in amp.s %s at %s outside the area' % (v, how, name, where))
     bounds = sorted({s[0] for s in elf_symbols(elf)} | {base + len(data)})
     for name, (a, typ) in sorted(found.items()):
         if typ == 'FUNC':
@@ -411,6 +425,14 @@ def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC):
             v = struct.unpack_from('<I', data, w - base)[0]
             if in_flash(v) and not in_area(v) and v not in own_syms:
                 bad.append('A6 word 0x%08X in ocal.s data %s at 0x%08X outside the area' % (v, name, w))
+    for name, (a, typ) in sorted(amp.items()):
+        if typ == 'FUNC':
+            continue
+        end = next((b for b in bounds if b > a), base + len(data))
+        for w in range(a, min(end, base + len(data)) - 3, 4):
+            v = struct.unpack_from('<I', data, w - base)[0]
+            if in_flash(v) and not in_amp(v) and v not in amp_syms:
+                bad.append('A7 word 0x%08X in amp.s data %s at 0x%08X outside the area' % (v, name, w))
     return bad, users
 
 
@@ -430,6 +452,11 @@ def app_controls():
         '.global ocal_planted\n.thumb_func\n.type ocal_planted, %function\nocal_planted:\n'
         ' ldr r0, =0x08062000\n ldr r1, =0x08066000\n ldr r2, =0x08066004\n ldr r3, =0x08061FFC\n'
         ' ldr r2, =0x08062000\n str r1, [r2]\n bx lr\n.ltorg\n')
+    amp_s = os.path.join(d, 'amp.s')
+    open(amp_s, 'w').write(head +
+        '.global amp_planted\n.thumb_func\n.type amp_planted, %function\namp_planted:\n'
+        ' ldr r0, =0x0807B000\n ldr r1, =0x0807F000\n ldr r2, =0x0807F004\n ldr r3, =0x0807AFFC\n'
+        ' ldr r2, =0x0807B000\n str r1, [r2]\n bx lr\n.ltorg\n')
     open(save, 'w').write(head +
         '.global flash_word\n.thumb_func\n.type flash_word, %function\nflash_word:\n'
         ' ldr r0, =0x40022000\n str r1, [r0, #0x10]\n ldr r2, =0x0807F000\n ldr r2, =0x08069000\n'
@@ -438,13 +465,13 @@ def app_controls():
         ' ldr r3, =0x08069800\n ldr r3, =0x08010000\n bx lr\n.ltorg\n'
         '.p2align 2\ngate_ranges:\n .word 0x08066000, 0x08067000, 0x1FFFF800\n')
     objs = []
-    for s in (other, save, ocal_s):
+    for s in (other, save, ocal_s, amp_s):
         subprocess.run(['arm-none-eabi-as', '-mcpu=cortex-m4', '-mthumb', '-o', s[:-2] + '.o', s], check=True)
         objs.append(s[:-2] + '.o')
     elf, binp = os.path.join(d, 'ctl.elf'), os.path.join(d, 'ctl.bin')
     subprocess.run(['arm-none-eabi-ld', '-Ttext=0x%08X' % APP_BASE, '-e', 'rogue', '-o', elf] + objs, check=True)
     subprocess.run(['arm-none-eabi-objcopy', '-O', 'binary', elf, binp], check=True)
-    bad, users = check_app(binp, elf, src=save, ocal_src=ocal_s)
+    bad, users = check_app(binp, elf, src=save, ocal_src=ocal_s, amp_src=amp_s)
     expect = ['A3 flash-controller address outside save.s: rogue',
               'A5 store to flash 0x08070000 in rogue',
               'A4 flash address 0x08069800',
@@ -452,7 +479,10 @@ def app_controls():
               'A1 system memory / option bytes: word 0x1FFFF800',
               'A6 flash address 0x08066004',
               'A6 flash address 0x08061FFC',
-              'A5 store to flash 0x08062000 in ocal_planted']
+              'A5 store to flash 0x08062000 in ocal_planted',
+              'A7 flash address 0x0807F004',
+              'A7 flash address 0x0807AFFC',
+              'A5 store to flash 0x0807B000 in amp_planted']
     fails = 0
     for e in expect:
         ok = sum(1 for b in bad if b.startswith(e)) == 1

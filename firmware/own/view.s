@@ -803,6 +803,7 @@ vw_slow:
 	.equ	MN_HB,		0x38		@ health window: DC offset 0 OFF, 1 ON (ELCO / TANTAL; until power-off)
 	.equ	MN_WL3,		0x3C		@ health window: its DC offset line (label)
 	.equ	VW_CPIC,	OWN_MAN + MN_CPIC - OWN_PICK
+	.global	vw_msnap		@ also amp.s (the settings put back after the amplitude sweep)
 	.thumb_func
 	.type	vw_msnap, %function
 vw_msnap:

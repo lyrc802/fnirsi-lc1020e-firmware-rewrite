@@ -439,6 +439,12 @@
         .equ    OCAL_BASE,      0x08062000      @ slot 0; also the only value that opens the gate
         .equ    OCAL_SLOT,      0x2000          @ slot size; slot 1 at OCAL_BASE + OCAL_SLOT
         .equ    OCAL_END,       0x08066000      @ end of the area (exclusive) = copy B (SET_B)
+@ Amplitude sweep points (lyrc802 idea 2, amp.s): written by nothing but amp.s through the save.s
+@ gate (SVO_AMP); 8 pages after slot B, before settings copy A. Free flash (read all 0xFF from the
+@ meter 2026-12-15, no code names it).
+        .equ    AMP_BASE,       0x0807B000      @ record 0 = header; also the only value that opens the gate
+        .equ    AMP_END,        0x0807F000      @ end of the area (exclusive) = settings copy A (SET_A)
+        .equ    AMP_PAGES,      8
 
 @ ============================================================================
 @ Save and flash results (save.s)
@@ -690,6 +696,15 @@
                                                 @ OWN_RAM):
                                                 @ below O_CAL, from the unused end of O_CTL
         .equ    OCAL_SIZE,      0xCE0
+@ amp.s (lyrc802 idea 2, the amplitude sweep engine): its state in the unused end of OWN_OCAL
+@ (0x374..0xCDF free since the id 6 port); ocal.s writes only AM_KEY (ocal_unlock) and reads AM_ST.
+        .equ    O_AMP,          O_OCAL + 0x380
+        .equ    AMP_SIZE,       0x200
+        .equ    AM_KEY,         0x00            @ 1: a key / USB release since amp_start (ocal_unlock): Stop
+        .equ    AM_ST,          0x04            @ state: 0 idle, else running (amp.s AS_*)
+        .if     O_AMP + AMP_SIZE > O_OCAL + OCAL_SIZE
+        .error  "own.inc: O_AMP does not fit the unused end of O_OCAL"
+        .endif
         .equ    O_CAL,          0x5BE0          @ cal.s state, 0x200 bytes (the calibration sweep,
                                                 @ stage 3, revision 7):
                                                 @ from the unused end of O_CTL (CT_END 0x16B4)
@@ -721,6 +736,7 @@
         .equ    OWN_PCF,        OWN_RAM + O_PCF
         .equ    OWN_CAL,        OWN_RAM + O_CAL
         .equ    OWN_OCAL,       OWN_RAM + O_OCAL
+        .equ    OWN_AMP,        OWN_RAM + O_AMP
 @ Area checks (revision 17, 17.6): every area ends at or below the start of the next, in the
 @ order of the offsets above; the staging buffer's size is BLK_SIZE (the settings block it
 @ holds, save.s header line 37: 0xC14 bytes). Our RAM lies above the vendor's RAM and stack
@@ -951,6 +967,37 @@
 @ OCS_KIND, which meas.s meas_change stores (G7).
         .equ    OCS_TMAX,       0x3C            @ T_max: the largest settle value in use (>= 26)
         .equ    OCS_KIND,       0x7C            @ byte: kind 0..6 of the last meas_change
+@ OWN_OCAL words also used by amp.s (the amplitude sweep holds the lock itself; ocal.s header)
+        .equ    OCS_DAMP,       0x10            @ OCAL_LEVEL test amplitude (f32 bits, 0 none)
+        .equ    OCS_LOCK,       0x48            @ 0, or c5 | c6 << 8 | c8 << 16 | LOCK_ON
+        .equ    LOCK_ON,        0x01000000
+        .equ    OCS_RAW,        0xA0            @ the OCAL_RAW record (ocal_raw at every window close):
+        .equ    RW_WIN,         0
+        .equ    RW_C5,          4
+        .equ    RW_C6,          5
+        .equ    RW_C8,          6
+        .equ    RW_LOCK,        7
+        .equ    RW_FREQ,        8
+        .equ    RW_LEVEL,       12
+        .equ    RW_BIAS,        16
+        .equ    RW_N,           20
+        .equ    RW_CLS,         22              @ bit 0 the class, bit 1 (revision 8) the reference is I
+        .equ    RW_FL,          23
+        .equ    RW_ZR,          24
+        .equ    RW_ZI,          28
+        .equ    RW_AV,          32
+        .equ    RW_AI,          36
+        .equ    RW_SV,          40
+        .equ    RW_SI,          44
+        .equ    RW_MAX1,        48
+        .equ    RW_MIN1,        50
+        .equ    RW_MID1,        52
+        .equ    RW_MAX2,        54
+        .equ    RW_MIN2,        56
+        .equ    RW_MID2,        58
+        .equ    RW_TAMP,        60              @ f32: OCS_DUSED, the DAC test amplitude in use (0 = the level)
+        .equ    RFL_DCLAMP,     4               @ flags bit 2: the DAC table in use has clamped entries
+        .equ    RAW_SIZE,       64
 
 @ compare results (MF_RES; COMPARE record offset 39)
         .equ    CR_NONE,        0               @ no part present: "---"
@@ -984,12 +1031,15 @@
         .equ    SVO_CRC,        0x18            @ CRC-32 of the staged block and SVO_SEQ
         .equ    SVO_OCAL,       0x1C            @ own_ocal_gate: OCAL_BASE while ocal.s may write
                                                 @ the own calibration area; any other value closed
+        .equ    SVO_AMP,        0x20            @ own_amp_gate: AMP_BASE while amp.s may write the
+                                                @ amplitude sweep points; any other value closed
         .equ    own_save_flags,  OWN_SAVE + SVO_FLAGS
         .equ    own_save_status, OWN_SAVE + SVO_STATUS
         .equ    own_save_count,  OWN_SAVE + SVO_COUNT
         .equ    own_save_loaded, OWN_SAVE + SVO_LOADED
         .equ    own_gate_slot,   OWN_SAVE + SVO_GATE
         .equ    own_ocal_gate,   OWN_SAVE + SVO_OCAL
+        .equ    own_amp_gate,    OWN_SAVE + SVO_AMP
 
 @ ctl.s words read by other modules (offsets in its area)
         .equ    CTO_INJECTED,   0x00            @ own_injected: != 0 while 0x08009400 handles an

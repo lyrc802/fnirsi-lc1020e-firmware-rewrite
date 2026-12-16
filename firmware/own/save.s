@@ -20,7 +20,9 @@
 @ 0x0807F000, 0x0807F800, and, only while ctl.s has opened it with flash_boot_gate, slot A
 @ 0x0806F000..0x08074FFF or slot B 0x08075000..0x0807AFFF and the record pages
 @ 0x08068000..0x08068FFF, and, only while ocal.s has opened it with flash_ocal_gate (SVO_OCAL =
-@ OCAL_BASE exactly), the own calibration area 0x08062000..0x08065FFF.
+@ OCAL_BASE exactly), the own calibration area 0x08062000..0x08065FFF, and, only while amp.s has
+@ opened it with flash_amp_gate (SVO_AMP = AMP_BASE exactly), the amplitude sweep points
+@ 0x0807B000..0x0807EFFF.
 @ Page 0, the application area, slot F and the option bytes are never reachable. FLASH_CTRL is written as a whole value (SMPSEL 0: SMP1 refuses a word that is not
 @ erased; no interrupt enable: the vendor code sets none, it only ORs PG / PER / START / LOCK
 @ and ANDs them away, periph_34.s fn_08008d30 / fn_08008dc0 / fn_08008db0). Each primitive
@@ -157,8 +159,9 @@ own_crc32:
 @   Returns r0 = FL_OK when [start, start + length) lies inside one settings
 @   copy, or, while own_gate_slot holds SLOT_A or SLOT_B, inside that slot or
 @   inside the record pages; or, while own_ocal_gate holds OCAL_BASE, inside
-@   [OCAL_BASE, OCAL_END); otherwise FL_GATE. Any other value of
-@   own_gate_slot / own_ocal_gate counts as closed. Uses r1..r3.
+@   [OCAL_BASE, OCAL_END); or, while own_amp_gate holds AMP_BASE, inside [AMP_BASE, AMP_END);
+@   otherwise FL_GATE. Any other value of own_gate_slot / own_ocal_gate / own_amp_gate counts as
+@   closed. Uses r1..r3.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	gate_ok, %function
@@ -184,12 +187,23 @@ gate_ok:
 	ldr	r2, [r2]		@ r2 = OCAL_BASE while ocal.s may write the area
 	ldr	r3, =OCAL_BASE
 	cmp	r2, r3
-	bne	.Lg_boot		@ any other value counts as closed
+	bne	.Lg_amp			@ any other value counts as closed
 	cmp	r0, r3
-	blo	.Lg_boot
+	blo	.Lg_amp
 	ldr	r3, =OCAL_END
 	cmp	r1, r3
 	bls	.Lg_yes			@ [start, end) inside 0x08062000..0x08065FFF
+.Lg_amp:
+	ldr	r2, =own_amp_gate
+	ldr	r2, [r2]		@ r2 = AMP_BASE while amp.s may write the points
+	ldr	r3, =AMP_BASE
+	cmp	r2, r3
+	bne	.Lg_boot		@ any other value counts as closed
+	cmp	r0, r3
+	blo	.Lg_boot
+	ldr	r3, =AMP_END
+	cmp	r1, r3
+	bls	.Lg_yes			@ [start, end) inside 0x0807B000..0x0807EFFF
 .Lg_boot:
 	ldr	r2, =own_gate_slot
 	ldr	r2, [r2]		@ r2 = slot the BOOT writer may write
@@ -276,6 +290,34 @@ flash_ocal_gate:
 	movs	r0, #FL_GATE
 	bx	lr
 .Log_open:
+	str	r0, [r1]
+	movs	r0, #FL_OK
+	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ flash_amp_gate - open or close the amplitude sweep points (lyrc802 idea 2).
+@   r0 = AMP_BASE: 0x0807B000..0x0807EFFF becomes writable; r0 = 0: closed.
+@   Returns r0 = FL_OK; any other r0 closes the gate and returns FL_GATE. Only
+@   amp.s calls it, closing it before it returns. Uses r1, r2.
+@ ----------------------------------------------------------------------------
+	.global	flash_amp_gate
+	.thumb_func
+	.type	flash_amp_gate, %function
+flash_amp_gate:
+	ldr	r1, =own_amp_gate
+	ldr	r2, =AMP_BASE
+	cmp	r0, r2
+	beq	.Lag_open
+	movs	r2, #0
+	str	r2, [r1]
+	cmp	r0, #0
+	bne	.Lag_bad
+	movs	r0, #FL_OK
+	bx	lr
+.Lag_bad:
+	movs	r0, #FL_GATE
+	bx	lr
+.Lag_open:
 	str	r0, [r1]
 	movs	r0, #FL_OK
 	bx	lr
@@ -1267,6 +1309,7 @@ own_save:
 	ldr	r0, =V_BLOCK		@ step 1: snapshot
 	bl	stage_copy
 	bl	stage_cal_fix		@ stage 3: a sweep in progress saves the settings of before it
+	bl	amp_stage_fix		@ idea 2: an amplitude sweep in progress likewise (amp.s)
 	bl	stage_freq_fix		@ S2.12: 60 Hz is saved as 100 Hz
 	bl	stage_same		@ S2.10: both copies hold it already?
 	cmp	r0, #0
@@ -1393,6 +1436,7 @@ save_accept_defaults:
 	ldr	r0, =V_BLOCK
 	bl	stage_copy
 	bl	stage_cal_fix		@ stage 3: a sweep in progress saves the settings of before it
+	bl	amp_stage_fix		@ idea 2: an amplitude sweep in progress likewise (amp.s)
 	bl	stage_freq_fix		@ S2.12: 60 Hz is saved as 100 Hz
 	bl	stage_markers
 	cmp	r0, #0
