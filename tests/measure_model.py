@@ -152,7 +152,8 @@ test_own_ocal.py IndexSource). DutSource is the device under test
 model; MeasurePath.generator(times) gives the generator voltage as the analytic signal g(t)
 (volts, v(t) = Re g(t)): the fundamental of the DAC output as DMA2 ch3 plays it (bin 1 of the
 table taken when the channel is enabled, the zero-order hold's sinc(pi / n) and half-step delay,
-the 3 APB1 clock transfer delay), at the frequency of the T1SEL timer's updates / n.
+the 3 APB1 clock transfer delay), at the frequency of the T1SEL timer's updates / n (lyrc802: a table of M
+periods, own_dac_null: bin M, updates M / n).
 """
 import cmath
 import math
@@ -838,12 +839,16 @@ class MeasurePath:
         fmt = {1: 'B', 2: 'H', 4: 'I'}[sz]
         tab = [x & 0xFFF for x in struct.unpack('<%d%s' % (n, fmt), raw)]
         # bin 1 of the table: a function of the table bytes alone, computed once per table (the same
-        # sum in the same order, so the same value)
+        # sum in the same order, so the same value). lyrc802 (idea 2): the table may hold M = 1, 2, 4 or 8
+        # periods (own_dac_null); the fundamental is then bin M, the largest of those bins
         key = (n, sz, raw)
         c1 = self._bin1.get(key)
         if c1 is None:
-            c1 = self._bin1[key] = sum(v * cmath.exp(-2j * math.pi * k / n) for k, v in enumerate(tab)) * 2 / n
-        s = math.sin(math.pi / n) / (math.pi / n)
+            bins = [(abs(c), M, c) for M in (1, 2, 4, 8) if n % M == 0
+                    for c in [sum(v * cmath.exp(-2j * math.pi * M * k / n) for k, v in enumerate(tab)) * 2 / n]]
+            c1 = self._bin1[key] = max(bins)[1:]
+        M, c1 = c1
+        s = math.sin(math.pi * M / n) / (math.pi * M / n)
         t0, period = g
         # position: the transfer at request k reads item p_k = (p_ref + k - k_ref) mod n into the hold
         # register; it is output from request k + 1 on: u(t) = p_ref + (t - t0 - (k_ref + 1) P) / P
@@ -856,8 +861,8 @@ class MeasurePath:
         while t0 + k_ref * period <= self.t_sync:
             k_ref += 1
         p_ref = (ch.init - ch.txnum) % n
-        return dict(t0=t0, period=period, n=n, c=c1 * s / BIAS_COUNTS_PER_V, k_ref=k_ref, p_ref=p_ref,
-                    freq=1.0 / (n * period), table=tab)
+        return dict(t0=t0, period=period, n=n, M=M, c=c1 * s / BIAS_COUNTS_PER_V, k_ref=k_ref, p_ref=p_ref,
+                    freq=M / (n * period), table=tab)
 
     def generator(self, times):
         """Analytic generator voltage g(t) (volts) at the times; zeros when the DAC is silent."""
@@ -871,7 +876,7 @@ class MeasurePath:
         base = e['t0'] + (e['k_ref'] + 1) * P
         for t in times:
             u = e['p_ref'] + (t - base) / P
-            out.append(e['c'] * cmath.exp(2j * math.pi * (u - 0.5) / n))
+            out.append(e['c'] * cmath.exp(2j * math.pi * (u - 0.5) * e['M'] / n))
         return out
 
     def frequency(self):

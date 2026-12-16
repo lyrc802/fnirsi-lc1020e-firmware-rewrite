@@ -272,9 +272,12 @@ for cust, f0, step, want in ((200000, 100000, 1, 200000), (200000, 200000, 1, 60
     check(rdw(V_FREQ) == want, 'custom %d: step %d from %d -> %d, expected %d' % (cust, step, f0, rdw(V_FREQ), want))
 
 # ------------------------------------------------------------------ own_dac_null (idea 2: folding spurs)
-# own_dac_setup's rule bit-exact (float32, sine_radians on the image's table d_08050314), then the greedy
-# +-1 nulling in float64 (each entry at most once); the firmware's table must stay within 1 code of the rule,
-# equal it at k 1, and its worst folding spur must be at most the Python one + 30 ppm and below the rule's.
+# own_dac_setup's rule bit-exact (float32, sine_radians on the image's table d_08050314), then own_dac_null's
+# method in float64: M periods (4 / 2 / 1: M divides k, M n <= 180) when anything folds, targets = the bins b
+# 2..n/2 with b, n - b or n + b = +-1 mod q (harmonics and first DAC images), greedy +-1 (each entry at most
+# once). The firmware's table must hold N = M n entries within 1 code of the rule repeated (equal at k 1), and
+# its worse spur (harmonics, or images weighted by the hold's sinc) at most the Python one + 30 ppm and below
+# the rule's.
 f32 = lambda x: struct.unpack('<f', struct.pack('<f', x))[0]
 SIN_T = struct.unpack('<513f', bytes(uc.mem_read(rig.s['d_08050314'], 513 * 4)))
 
@@ -291,11 +294,22 @@ def dac_rule(n, amp, div):
             for i in range(n)]
 
 
-def folding(n, k):
+def null_plan(n, k):
+    """(M, harmonic bins, image bins {b: hold weight}, targets) of own_dac_null, bins of one period."""
     q = 128 // k
     if q >= n // 2:
-        return []
-    return [h for m in range(1, 8) for h in (q * m - 1, q * m + 1) if h <= n // 2][:8]
+        return 1, [], {}, []
+    pm = lambda x: x % q in (1, q - 1)
+    hs = [b for b in range(2, n // 2 + 1) if pm(b)]
+    sinc = lambda x: math.sin(x) / x
+    im = {}
+    for b in range(2, n // 2 + 1):
+        for fi in (n - b, n + b):
+            if pm(fi):
+                im[b] = max(im.get(b, 0), abs(sinc(math.pi * fi / n)) / sinc(math.pi / n))
+    tg = sorted(set(hs) | set(im))[:32]
+    mp = next(m for m in (4, 2, 1) if k % m == 0 and m * n <= 180)
+    return mp, hs, im, tg
 
 
 def harm(t, h):
@@ -326,33 +340,41 @@ def null_py(t, hs, passes=6):
     return t
 
 
-def spur_worst(t, hs):
-    f1 = abs(harm(t, 1))
-    return max(abs(harm(t, h)) / f1 for h in hs) * 1e6 if hs else 0.0
+def spur_worst(t, mp, hs, im):
+    """max(worst harmonic, worst weighted image) in ppm of the fundamental (bin M of t)."""
+    f1 = abs(harm(t, mp))
+    a = max([abs(harm(t, mp * h)) for h in hs] or [0])
+    b = max([abs(harm(t, mp * x)) * w for x, w in im.items()] or [0])
+    return max(a, b) / f1 * 1e6
 
 
 wr(0x2000113C, 0)                          # bias float 0
-for f in (1000, 120, 10000, 100000, 33333, 200000, 25000):
+for f in (1000, 120, 10000, 100000, 33333, 200000, 25000, 50000):
     n, k, p = plan(f) if f not in (1000, 120, 10000, 100000) else \
         {1000: (180, 1, 72000), 120: (150, 1, 600000), 10000: (180, 4, 7200), 100000: (36, 16, 720)}[f]
     div = 2.1 if f >= 100000 else 2.34
-    hs = folding(n, k)
+    mp, hs, im, tg = null_plan(n, k)
     for amp in (0.05, 0.2, 1.0):
         uc.reg_write(UC_ARM_REG_S0, struct.unpack('<I', struct.pack('<f', amp))[0])
         call('own_dac_setup', f)
-        t = list(struct.unpack('<%dH' % n, bytes(uc.mem_read(0x20005120, 2 * n))))
-        rule = dac_rule(n, amp, div)
+        N = mp * n
+        t = list(struct.unpack('<%dH' % N, bytes(uc.mem_read(0x20005120, 2 * N))))
+        cnt = uc.mem_read(0x40020430 + 4, 4)
+        cnt = struct.unpack('<I', bytes(cnt))[0]
+        check(cnt in (N, N - 1), '%d Hz %.2f V: DMA count %d, expected N %d (N - 1 once the first item is in)'
+              % (f, amp, cnt, N))
+        rule = dac_rule(n, amp, div) * mp
         dev = max(abs(a - b) for a, b in zip(t, rule))
-        if not hs:
+        if not tg:
             check(t == rule, '%d Hz %.2f V: table differs from the rule (max %d) with nothing folding' % (f, amp, dev))
             continue
-        py = null_py(rule, hs)
-        w0, wf, wp = spur_worst(rule, hs), spur_worst(t, hs), spur_worst(py, hs)
+        py = null_py(rule, [mp * h for h in tg])
+        w0, wf, wp = spur_worst(rule, mp, hs, im), spur_worst(t, mp, hs, im), spur_worst(py, mp, hs, im)
         check(dev <= 1, '%d Hz %.2f V: an entry %d codes off the rule' % (f, amp, dev))
-        check(wf <= wp + 30 and wf < w0, '%d Hz %.2f V: worst folding spur %.0f ppm (rule %.0f, Python %.0f)'
+        check(wf <= wp + 30 and wf < w0, '%d Hz %.2f V: worse spur %.0f ppm (rule %.0f, Python %.0f)'
               % (f, amp, wf, w0, wp))
-        print('own_dac_null %6d Hz n %3d k %2d %.2f V: worst folding spur %5.0f -> %4.0f ppm (Python %4.0f), %d entries moved'
-              % (f, n, k, amp, w0, wf, wp, sum(a != b for a, b in zip(t, rule))))
+        print('own_dac_null %6d Hz n %3d k %2d mp %d T %2d %.2f V: worse spur %5.0f -> %4.0f ppm (Python %4.0f), %d entries moved'
+              % (f, n, k, mp, len(tg), amp, w0, wf, wp, sum(a != b for a, b in zip(t, rule))))
 
 # ------------------------------------------------------------------ measured in the model
 TIM1, TIM8 = 0x40012C00, 0x40013400
@@ -372,7 +394,7 @@ for f, src in ((20, DutSource('C', 1e-5, esr=2.0)), (1325, DutSource('C', 1e-6, 
     check(r.meas.tim[TIM1].reg(0x2C) == k * p // 64 - 1, '%d Hz: TIM1 AR %d' % (f, r.meas.tim[TIM1].reg(0x2C)))
     t8 = r.meas.tim[TIM8]
     check(t8.reg(0x2C) == p // n - 1 and t8.psc_shadow == 1, '%d Hz: TIM8 AR %d PSC %d' % (f, t8.reg(0x2C), t8.psc_shadow))
-    check(r.meas.dma[1][2].init == n, '%d Hz: table %d' % (f, r.meas.dma[1][2].init))
+    check(r.meas.dma[1][2].init == null_plan(n, k)[0] * n, '%d Hz: table %d (M n)' % (f, r.meas.dma[1][2].init))
     check(abs(r.meas.frequency() - fa) <= 1e-6 * fa, '%d Hz: generator %.4f, planned %.4f' % (f, r.meas.frequency(), fa))
     pubs = r.probe.normal()
     t0 = max(a['t'] for a in pubs) - 2.0 if pubs else 0

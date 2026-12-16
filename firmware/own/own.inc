@@ -669,7 +669,7 @@
                                                 @ the OFFSET value made red, the offset's auto-off, the health window's Bias (v1.02.17)
         .equ    OWN_MAN,        OWN_RAM + O_MAN
         .equ    O_PREC,         0x4C80          @ meas.s / cal.s: Hampel rings and the PREC standard error
-        .equ    PREC_SIZE,      0xB0            @ (v1.02.13; from the unused gap below O_OCAL)
+        .equ    PREC_SIZE,      0xB4            @ (v1.02.13; from the unused gap below O_OCAL)
         .equ    OWN_PREC,       OWN_RAM + O_PREC
         .equ    PR_Z,           0x00            @ ring of the last 9 accepted Zm (re, im) of meas.s
         .equ    PR_C,           0x50            @ ring of the last 9 accepted window samples of cal.s
@@ -680,6 +680,8 @@
         .equ    PR_CSKIP,       0xA4            @ calibration windows skipped by the Hampel test (this sweep)
         .equ    PR_PV,          0xA8            @ float: |V'|^2 of the window's first acquisition (meas_add weights, v1.02.19)
         .equ    PR_PI,          0xAC            @ float: |I'|^2 of it
+        .equ    PR_WS,          0xB0            @ float: sum of the window's weights w (meas_weight; halved with
+                                                @   the sums; ocal_raw's A_V / A_I = |sum w V'| / (64 sum w), idea 2)
         .equ    O_OCAL,         0x4F00          @ ocal.s state, 0xCE0 bytes (revision 3:
                                                 @ state 0xA0 = 0x80 + the level-monitor snapshot,
                                                 @ raw record 0x40, trace 0x200, from revision 8

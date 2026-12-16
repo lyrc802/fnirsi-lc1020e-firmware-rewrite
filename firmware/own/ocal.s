@@ -1929,16 +1929,20 @@ ocal_gcell:
 @     2. valid bit 4 + c8 clear (c8 not excluded);
 @     3. mV bit c5 and mI bit c6 set;
 @     4. A_lo / 16 <= A_V <= A_hi / 16 of the V entry c5 and the same for A_I with the I entry
-@        c6 (unordered compares fail, before any vdiv).
-@   Idea 2 (lyrc802 2026), two changes against zombu4's revision 8: A_V / A_I are the peak counts
-@   of the window's last acquisition, |V| / 64 and |I| / 64 of OM_X (ocal_xamp), not OCAL_RAW's
-@   A_V / A_I (those carry the noise weight of 1.02.19 here); and the reference-channel term
-@   (1 +- b) of his R8c.4 item 2 is left out (it is built on his A / sigma^2; our fit has no such
-@   term). All pass: d_V = ocal_dlook(V entry, A_V), g_V = ocal_cexp(-d_V), nu g_V; then d_I,
-@   g_I = ocal_cexp(+d_I), zeta g_I; OCS_MZN = |zeta g_I|, OCS_MNU = |nu g_V|; F = (zeta g_I)
-@   (nu g_V); flags bit 4. On both paths flags bit 6 = RW_CLS bit 0 (the window's class). Every
-@   complex product is re = ar br - ai bi, im = ar bi + ai br, each product rounded, then the sum.
+@        c6 (RW_AV / RW_AI; unordered compares fail, so N = 0 (NaN) fails here, before any vdiv).
+@   All pass: d_V = ocal_dlook(V entry, A_V), g_V = ocal_cexp(-d_V), nu g_V; then d_I, g_I =
+@   ocal_cexp(+d_I), zeta g_I; OCS_MZN = |zeta g_I|, OCS_MNU = |nu g_V|; F = (zeta g_I)(nu g_V);
+@   flags bit 4. Then, on both paths, the reference term of R8c.4 item 2: the reference
+@   channel (RW_CLS bit 1: I, else V) with its A_ref and sigma_ref^2 (RW_AI / RW_SI or RW_AV /
+@   RW_SV), s_ref = 1000 / A_ref, b = ((sigma_ref^2 s_ref) s_ref) x 1.5625e-8 (1e-6 / 64),
+@   F times (1 + b) with I the reference, (1 - b) with V; only when b <= 1 / 16, i.e. the
+@   reference's S/N 8 A / sigma of meas.s is at least 4 (a choice of this code, not of the
+@   design: the term is a first-order one and 1 - b must stay positive; NaN or infinite b
+@   gets no term). Flags bit 6 = RW_CLS bit 0 (the window's class). Every complex product is
+@   re = ar br - ai bi, im = ar bi + ai br, each product rounded, then the sum.
 @   Returns r0 = flags bits 4..6, s10 / s11 = F. Changes r1..r3, r12, s0..s3, s8..s15.
+@   (lyrc802, idea 2: zombu4's code as in his revision 8; RW_AV / RW_AI are the window's mean
+@   amplitudes in counts again, |sum w X'| / (64 sum w) with the noise weights of 1.02.19, ocal_raw.)
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	ocal_offs, %function
@@ -1984,9 +1988,7 @@ ocal_offs:
 	adds	r2, r2, #8
 	mla	r6, r2, r3, r1		@ r6 = I entry c6
 	@ 4. the extents (A_lo, A_hi as u16 fixed point with 4 fraction bits: exact)
-	movs	r0, #0
-	bl	ocal_xamp
-	vmov.f32	s12, s15	@ A_V
+	vldr	s12, [r4, #OCS_RAW + RW_AV]
 	vldr	s13, [r7, #OE_LO]	@ low halfword A_lo
 	vcvt.f32.u16	s13, s13, #4	@ A_lo / 16
 	vcmpe.f32	s12, s13
@@ -1998,9 +2000,7 @@ ocal_offs:
 	vcmpe.f32	s13, s12
 	vmrs	APSR_nzcv, fpscr
 	blt	.Lof_ref		@ A_hi / 16 < A_V
-	movs	r0, #8
-	bl	ocal_xamp
-	vmov.f32	s14, s15	@ A_I
+	vldr	s14, [r4, #OCS_RAW + RW_AI]
 	vldr	s13, [r6, #OE_LO]
 	vcvt.f32.u16	s13, s13, #4
 	vcmpe.f32	s14, s13
@@ -2032,10 +2032,8 @@ ocal_offs:
 	vadd.f32	s11, s13, s14	@ Im nu g_V
 	vmov.f32	s10, s12
 	@ I: g_I = exp(+d_I), zeta g_I into s8 / s9
-	movs	r0, #8
-	bl	ocal_xamp
-	vmov.f32	s0, s15		@ A_I
 	mov	r0, r6
+	vldr	s0, [r4, #OCS_RAW + RW_AI]
 	bl	ocal_dlook		@ s0 / s1 = d_I
 	bl	ocal_cexp		@ s2 / s3 = g_I
 	vmul.f32	s12, s8, s2
@@ -2066,31 +2064,44 @@ ocal_offs:
 	vmov.f32	s10, s12
 	movs	r8, #0x10		@ bit 4: the correction applied
 .Lof_ref:
-	@ flags bit 6: the class
+	@ flags bit 6: the class; the reference term on F (s10 / s11)
 	ldrb	r0, [r4, #OCS_RAW + RW_CLS]
 	and	r1, r0, #1
 	orr	r8, r8, r1, lsl #6
+	vldr	s0, [r4, #OCS_RAW + RW_AV]
+	vldr	s1, [r4, #OCS_RAW + RW_SV]
+	tst	r0, #2
+	beq	.Lof_rv
+	vldr	s0, [r4, #OCS_RAW + RW_AI]	@ I is the reference
+	vldr	s1, [r4, #OCS_RAW + RW_SI]
+.Lof_rv:
+	vldr	s2, .Lof_k1000
+	vdiv.f32	s0, s2, s0	@ s_ref = 1000 / A_ref
+	vmul.f32	s1, s1, s0
+	vmul.f32	s1, s1, s0	@ sigma_ref^2 s_ref^2
+	vldr	s2, .Lof_kb
+	vmul.f32	s1, s1, s2	@ b
+	vldr	s2, .Lof_blim
+	vcmpe.f32	s2, s1
+	vmrs	APSR_nzcv, fpscr
+	blt	.Lof_end		@ b above 1 / 16, or NaN: no term
+	vmov.f32	s2, #1.0
+	tst	r0, #2
+	ite	ne
+	vaddne.f32	s1, s2, s1	@ 1 + b (I the reference)
+	vsubeq.f32	s1, s2, s1	@ 1 - b (V the reference)
+	vmul.f32	s10, s10, s1
+	vmul.f32	s11, s11, s1
+.Lof_end:
 	mov	r0, r8
 	pop	{r4, r5, r6, r7, r8, pc}
-
-@ ocal_xamp - idea 2: r0 = 0 (V) or 8 (I) -> s15 = |X| / 64 of that channel of OM_X, the peak
-@   counts of the acquisition (the amplitude axis of the id 6 tables). Changes r1, s13, s15.
-	.thumb_func
-	.type	ocal_xamp, %function
-ocal_xamp:
-	ldr	r1, =OWN_MEAS + OM_X
-	add	r1, r1, r0
-	vldr	s15, [r1]
-	vldr	s13, [r1, #4]
-	vmul.f32	s15, s15, s15
-	vmla.f32	s15, s13, s13
-	vsqrt.f32	s15, s15
-	vldr	s13, .Lxa_64
-	vmul.f32	s15, s15, s13
-	bx	lr
 	.p2align 2
-.Lxa_64:
-	.word	0x3C800000		@ 1 / 64
+.Lof_k1000:
+	.word	0x447A0000		@ 1000.0
+.Lof_kb:
+	.word	0x328637BD		@ 1.5625e-8 = 1e-6 / 64 (nearest float)
+.Lof_blim:
+	.word	0x3D800000		@ 0.0625 = 1 / 16
 
 @ ----------------------------------------------------------------------------
 @ ocal_dlook - r0 = an OFFS entry (A_lo, A_hi, 14 stored nodes), s0 = A with A_lo / 16 <= A <=
@@ -2310,7 +2321,9 @@ ocal_mon_get:
 @   meas_start is I), flags
 @   (bit 0 a saturated acquisition since the previous close, bit 1 the overload set published
 @   since then; both then cleared), Z_nom = K sum V' / sum I' (NaN when sum I' = 0),
-@   A_V = |sum V'| / (64 N), A_I = |sum I'| / (64 N) (NaN for N = 0), the noise powers MO_SIG,
+@   A_V = |sum V'| / (64 W), A_I = |sum I'| / (64 W) (NaN for N = 0; W = OWN_PREC PR_WS, the sum
+@   of the noise weights w of meas_weight that the sums carry, lyrc802 idea 2: the window's mean
+@   amplitude in counts, as zombu4's / (64 N) gave it before 1.02.19), the noise powers MO_SIG,
 @   the ADC1 / ADC2 max, min, midpoint halfwords of the last acquisition, flags bit 2 when the
 @   DAC table in use has clamped entries, and at 60 OCS_DUSED (the OCAL_LEVEL amplitude of
 @   that table, 0 = the level float). Changes r1..r3, r12,
@@ -2399,11 +2412,11 @@ ocal_raw:
 	str	r0, [r5, #RW_AI]
 	b	.Lrw_sig
 .Lrw_n:
-	vmov	s8, r0
-	vcvt.f32.u32	s8, s8
+	ldr	r0, =OWN_PREC
+	vldr	s8, [r0, #PR_WS]	@ W, the weight sum of the window
 	ldr	r0, =F_64
 	vmov	s9, r0
-	vmul.f32	s8, s8, s9	@ 64 N
+	vmul.f32	s8, s8, s9	@ 64 W
 	vmul.f32	s9, s0, s0
 	vmla.f32	s9, s1, s1
 	vsqrt.f32	s9, s9		@ |sum V'|

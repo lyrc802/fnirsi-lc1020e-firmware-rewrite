@@ -2305,12 +2305,6 @@ def cmul(ar, ai, br, bi):
     return fr(fr(ar * br) - fr(ai * bi)), fr(fr(ar * bi) + fr(ai * br))
 
 
-# Idea 2 (lyrc802 2026): our port leaves zombu4's reference-channel term (1 +- b) out, and takes A_V / A_I
-# from the acquisition OM_X (|V| / 64, |I| / 64 peak counts) instead of OCAL_RAW's A_V / A_I (noise-weighted
-# in our build since 1.02.19). gain_call writes both, so either source gives the same A.
-REF_TERM = False
-
-
 class OffsModel:
     """ocal_gain for a record with GAIN = gain_fis(range(6)) and id 6 = blocks (offs_block's dicts; {}
     none), in float32 at every operation in the order of the design (R8.5 item 3 with R8b.6 item 3:
@@ -2401,13 +2395,12 @@ class OffsModel:
             Fr, Fi = cmul(zr, zi, nr, ni)
             flags = 0x11
         flags |= (cls & 1) << 6
-        if REF_TERM:
-            aref, sig = (ai, si) if cls & 2 else (av, sv)
-            s = math.inf if aref == 0 else fr(1000.0 / aref)
-            b = fr(fr(fr(sig * s) * s) * KB)
-            if b <= BLIM:
-                m = fr(1.0 + b) if cls & 2 else fr(1.0 - b)
-                Fr, Fi = fr(Fr * m), fr(Fi * m)
+        aref, sig = (ai, si) if cls & 2 else (av, sv)
+        s = math.inf if aref == 0 else fr(1000.0 / aref)
+        b = fr(fr(fr(sig * s) * s) * KB)
+        if b <= BLIM:
+            m = fr(1.0 + b) if cls & 2 else fr(1.0 - b)
+            Fr, Fi = fr(Fr * m), fr(Fi * m)
         return flags, Fr, Fi, mz, mn
 
     def d64(self, nodes, a):
@@ -2432,11 +2425,10 @@ class OffsModel:
         blk = self.blocks[fi]
         z, n = c32(ZETA8[cell_bit(c8, c6)]), c32(NU8[c5])
         f = z * n * cmath.exp(-self.d64(blk['ent'][c5][2], av) + self.d64(blk['ent'][8 + c6][2], ai))
-        if REF_TERM:
-            aref, sig = (ai, si) if cls & 2 else (av, sv)
-            b = sig / (64.0 * aref * aref)
-            if b <= BLIM:
-                f *= (1 + b) if cls & 2 else (1 - b)
+        aref, sig = (ai, si) if cls & 2 else (av, sv)
+        b = sig / (64.0 * aref * aref)
+        if b <= BLIM:
+            f *= (1 + b) if cls & 2 else (1 - b)
         return f
 
 
@@ -2451,7 +2443,6 @@ def gain_call(rig, fi, codes, av, ai, sv=0.0, si=0.0, cls=1, bias=0, freq=None):
     rig.wr(raw + 4, bytes((c5, c6, c8, 0)))
     rig.wr(raw + 22, bytes((cls,)))
     rig.wr(raw + 32, struct.pack('<4f', av, ai, sv, si))
-    rig.wr(OWN_MEAS + 0xD4, struct.pack('<4f', fr(av * 64.0), 0.0, fr(ai * 64.0), 0.0))   # OM_X: |X| / 64 = A exactly
     r = rig.call('ocal_gain')
     uc = rig.m.uc
     return (r, rig.ocs('GFL'), uc.reg_read(UC_ARM_REG_S0) & 0xFFFFFFFF, uc.reg_read(UC_ARM_REG_S1) & 0xFFFFFFFF,
@@ -2962,8 +2953,7 @@ def o62_stale_staging_bytes_after_a_reset():
 
 @case
 def o63_reference_term():
-    """Reference-channel term (R8c.4 item 2, o63; b = sigma_ref^2 (1000 / A_ref)^2 1e-6 / 64). lyrc802: our
-    port leaves the term out (REF_TERM False), so every case below must give the F of sigma^2 0. Bit for bit
+    """Reference-channel term (R8c.4 item 2, o63; b = sigma_ref^2 (1000 / A_ref)^2 1e-6 / 64): bit for bit
     against the model with V the reference (class 1) and I the reference (class 3), sigma^2 5e4 / 5e5 (b
     about 1e-3 / 7e-3), on a covered reading (flags 0x51) and an uncovered one (bias 0.25 V, flags 0x61);
     b above 1 / 16 (sigma^2 1e7 on the reference): no term, F equal to the call with sigma^2 0 (b = 0)
@@ -3177,6 +3167,60 @@ def o69_custom_frequency_blend():
                   % (f, A, B, w, masks, got, want))
     check(len(blended) == 7, 'blended: %r' % blended)          # 5 + 2 with the masked cell
     NOTES.append('o69: blended (f:w) %s' % ' '.join(blended))
+    return True
+
+
+@case
+def o70_raw_amplitude_is_the_weighted_mean():
+    """Idea 2 (lyrc802): OCAL_RAW A_V / A_I are the window's mean amplitude in counts again, as id 6 needs
+    (zombu4's axis). meas_weight (r4 = OWN_MEAS) on three additions (MO_N 0, 1, 2; PR_WS NaN before the
+    first, so the first must start the sum): s4..s7 come back x w, w = 1 / (sV / PV + sI / PI) with PV / PI of
+    the first addition and the noise at least 1/12, and PR_WS = the sum of the w (float32 rounding). The
+    additions have the same phase and |V'| 64 x (100, 102, 98), |I'| 64 x (50, 49, 51), the noise different
+    per addition; ocal_raw with those weighted sums and MO_N 3 must give A_V = |sum w V'| / (64 sum w), the
+    w-weighted mean (98..102), not / (64 N) (that grows with w). MO_N 0: NaN."""
+    rig = DRig()
+    uc = rig.m.uc
+    prec = OWN_RAM + _equ('O_PREC', INC)
+    PR_PV, PR_PI, PR_WS = 0xA8, 0xAC, 0xB0
+    MO_N, MO_SUM, MO_SIG = 0x3C, 0x6C, 0xEC
+    ph = cmath.exp(0.7j)
+    adds = [(100.0, 50.0, 3.0, 40.0), (102.0, 49.0, 30.0, 4.0), (98.0, 51.0, 0.01, 0.5)]
+    rig.wr(prec + PR_WS, struct.pack('<f', math.nan))
+    ws, sv_, si_ = 0.0, 0j, 0j
+    p0 = None
+    for n, (av, ai, sv, si) in enumerate(adds):
+        v, i = av * 64 * ph, ai * 64 * ph
+        rig.wr(OWN_MEAS + MO_N, n)
+        rig.wr(OWN_MEAS + MO_SIG, struct.pack('<2f', sv, si))
+        vals = [fr(v.real), fr(v.imag), fr(i.real), fr(i.imag)]
+        for k, x in enumerate(vals):
+            uc.reg_write(UC_ARM_REG_S0 + 4 + k, f2u(x))
+        rig.call('meas_weight', r4=OWN_MEAS)
+        if p0 is None:
+            p0 = (vals[0] ** 2 + vals[1] ** 2, vals[2] ** 2 + vals[3] ** 2)
+        w = 1.0 / (max(sv, 1 / 12) / p0[0] + max(si, 1 / 12) / p0[1])
+        ws += w
+        got = [u2f(uc.reg_read(UC_ARM_REG_S0 + 4 + k) & 0xFFFFFFFF) for k in range(4)]
+        check(all(abs(g - x * w) <= 1e-5 * abs(x * w) + 1e-6 for g, x in zip(got, vals)),
+              'addition %d: s4..s7 %r, expected x w %r' % (n, got, [x * w for x in vals]))
+        pw = u2f(rig.rd(prec + PR_WS))
+        check(abs(pw - ws) <= 1e-5 * ws, 'addition %d: PR_WS %r, expected %r' % (n, pw, ws))
+        sv_ += complex(got[0], got[1]); si_ += complex(got[2], got[3])
+    rig.wr(OWN_MEAS + MO_SUM, struct.pack('<4f', sv_.real, sv_.imag, si_.real, si_.imag))
+    rig.wr(OWN_MEAS + MO_N, 3)
+    rig.call('ocal_raw')
+    raw = OWN_OCAL + OCS['RAW']
+    a_v, a_i = struct.unpack('<2f', rig.rd(raw + 32, 8))
+    pw = u2f(rig.rd(prec + PR_WS))
+    ev, ei = abs(sv_) / (64 * pw), abs(si_) / (64 * pw)
+    check(abs(a_v - ev) <= 1e-5 * ev and abs(a_i - ei) <= 1e-5 * ei and 98 < a_v < 102 and 49 < a_i < 51,
+          'A_V %r A_I %r, expected %r / %r (weighted means)' % (a_v, a_i, ev, ei))
+    rig.wr(OWN_MEAS + MO_N, 0)
+    rig.call('ocal_raw')
+    a_v, a_i = struct.unpack('<2f', rig.rd(raw + 32, 8))
+    check(math.isnan(a_v) and math.isnan(a_i), 'MO_N 0: A_V %r A_I %r, expected NaN' % (a_v, a_i))
+    NOTES.append('o70: A_V %.4f A_I %.4f counts, sum w %.4g' % (ev, ei, pw))
     return True
 
 

@@ -2250,6 +2250,10 @@ meas_add:
 	vstmia	r1!, {s0}
 	subs	r2, r2, #1
 	bne	.Lad_half
+	ldr	r1, =OWN_PREC
+	vldr	s0, [r1, #PR_WS]
+	vmul.f32	s0, s0, s1
+	vstr	s0, [r1, #PR_WS]	@ the weight sum halves with them (ocal_raw)
 .Lad_t:
 	ldr	r1, =MS_TICK
 	ldr	r1, [r1]
@@ -2285,7 +2289,8 @@ meas_add:
 @   variance of Zm with the window's fixed scale, so it depends on the noise only, never on the
 @   acquisition's own (noisy) amplitude: no bias; Zbar = K sum w V' / sum w I'. A power of 0 leaves its
 @   term out; w not finite or not above 0: 1. (A held start or outlier slot gets the noise of the
-@   acquisition that adds it.) Changes r0, r1, s8..s14.
+@   acquisition that adds it.) PR_WS = the sum of w over the window (w alone when MO_N = 0), for
+@   ocal_raw's amplitudes (idea 2, lyrc802 2026: zombu4's OCAL_RAW A in counts). Changes r0, r1, s8..s14.
 	.thumb_func
 	.type	meas_weight, %function
 meas_weight:
@@ -2340,6 +2345,13 @@ meas_weight:
 	b	.Lwt_mul
 .Lwt_one:
 .Lwt_mul:
+	vmov.f32	s8, s14		@ the window's first: the sum starts at w
+	ldr	r0, [r4, #MO_N]
+	cbz	r0, .Lwt_ws
+	vldr	s9, [r1, #PR_WS]
+	vadd.f32	s8, s9, s14
+.Lwt_ws:
+	vstr	s8, [r1, #PR_WS]
 	vmul.f32	s4, s4, s14
 	vmul.f32	s5, s5, s14
 	vmul.f32	s6, s6, s14
@@ -3822,8 +3834,9 @@ own_metro_setup:
 @   counts 72e6 / 120 / 150 = 4000 exactly (AR 3999), where the vendor's 72e6 / 120 / 180 = 3333
 @   (truncated) gave 120.012 Hz; and n = 150 at 60 Hz (S2.12): AR 7999, exactly 60.0000 Hz. A
 @   custom frequency makes 72 MHz / P exactly (TIM6 AR = P / n - 1). The table 0x20005120
-@   (room for 180 halfwords) holds one period, so the DMA2 ch3 interrupt still comes once per
-@   period. Table entry i = (short)(sin(2 pi i / n) * 2047.5 * amplitude / divisor + bias float
+@   (room for 180 halfwords) holds one period (lyrc802 idea 2: M = 1, 2 or 4 periods where
+@   own_dac_null needs them, so the DMA2 ch3 interrupt comes once per M periods; DMA count N = M n,
+@   TIM8 AR still P / n - 1). Table entry i = (short)(sin(2 pi i / n) * 2047.5 * amplitude / divisor + bias float
 @   0x2000113C * 620.0 + 2047.5); DMA2 ch3 0x40020430 (0x40007408 DAC_DR12CH1, the table, 0x10,
 @   n, 0, 0x80, 0x100, 0x400, 0x20, 0x2000, 0), set_or_clear_bits(block, 2, 1), enabled;
 @   fn_0800ad68(0x3A, 0, 0, 1); TIM6 0x40001000 with period P / n - 1, fn_0800c6dc(
@@ -3845,9 +3858,10 @@ own_metro_setup:
 @   when it gives one (only under OCAL_LOCK on screen 1, no calibration, not powered off), else
 @   the level float; every entry is clamped to 0..4095 (usat; the normal levels never reach it),
 @   and ocal_dac_note gets the amplitude used and the clamp count.
-@   Idea 2 (lyrc802 2026): after the table, own_dac_null moves single entries by one code so that
-@   the table's harmonics that fold onto the measured bin cancel (10 kHz, 100 kHz, custom
-@   frequencies with few samples a period); the 1 kHz / 100 / 120 / 60 Hz tables are unchanged.
+@   Idea 2 (lyrc802 2026): after the table, own_dac_null repeats the period M times where it fits
+@   and moves single entries by one code so that the harmonics and DAC images that fold onto the
+@   measured bin cancel (10 kHz, 100 kHz, custom frequencies with few samples a period); the 1 kHz /
+@   100 / 120 / 60 Hz tables are unchanged (N = n).
 @ ============================================================================
 @ meas_restart_dac - for ocal.s (which calls no vendor routine): fn_08009f10, the DAC table
 @   rebuilt (own_dac_setup), the ADCs re-initialised, the measurement restarted (the marker
@@ -3927,7 +3941,8 @@ own_dac_setup:
 	mov	r0, r7
 	mov	r1, r4
 	ldr	r2, [sp, #0x34]
-	bl	own_dac_null		@ idea 2: cancel the harmonics that fold onto the bin
+	bl	own_dac_null		@ idea 2: M periods, cancel what folds onto the bin
+	str	r0, [sp, #0x34]		@ N, the DMA count (r4 keeps n for the timer)
 	ldr	r0, [sp, #0x38]
 	ldr	r1, [sp, #0x3c]
 	bl	ocal_dac_note		@ OCS_DUSED, OCS_DCLAMP for OCAL_RAW (ocal.s)
@@ -3941,8 +3956,9 @@ own_dac_setup:
 	strd	r0, r7, [sp]
 	add	r1, sp, #8
 	movs	r0, #0x10
+	ldr	r2, [sp, #0x34]		@ N = M n entries (own_dac_null)
 	movs	r5, #0
-	stm	r1, {r0, r4, r5}
+	stm	r1, {r0, r2, r5}
 	movs	r0, #0x80
 	str	r0, [sp, #0x14]
 	lsls	r0, r0, #1		@ 0x100
@@ -4014,58 +4030,106 @@ own_dac_setup:
 
 @ ============================================================================
 @ own_dac_null - idea 2 (lyrc802 2026), called by own_dac_setup after the table: r0 = the table
-@   (n halfwords), r1 = n, r2 = k of own_fplan. The ADC takes q = 128 / k samples a period, so
-@   the table's harmonics h = q m - 1, q m + 1 (m = 1, 2, ..; h <= n / 2, at most 8) fold onto the
-@   measured DFT bin k; with q >= n / 2 none exists and the table is left as it is (k 1: the
-@   100 / 120 / 60 Hz / 1 kHz plans). Otherwise S_h = sum_i (t_i - 2048) e^(-2 pi j h i / n), then
-@   greedy passes (at most 6, until one moves nothing) over the entries not moved yet: with c, s =
-@   cos, sin (2 pi h i / n) and G = sum_h (Re S_h c - Im S_h s), moving entry i by d changes
-@   sum_h |S_h|^2 by 2 d G + (number of h), so d = -1 for G > 0, +1 for G < 0 when |G| > (number of
-@   h) / 2, unless the entry would leave 0..4095; then S_h += d (c - j s). Each entry moves at most
-@   once: the table stays within 1 code of own_dac_setup's rule. Measured in Python (amp_alias.py
-@   tables): worst folding spur at 0.2 V 616 -> 62 ppm (10 kHz), 1047 -> 285 (100 kHz).
-@   About 1.5e5 instructions at 10 kHz. AAPCS.
-@   Frame: +0x00 S_h (re, im) x 8, +0x40 (c, s) of entry i x 8, +0x80 h x 8 bytes, +0x88 moved
-@   bits (6 words, 192 entries).
+@   (n halfwords, one period), r1 = n, r2 = k of own_fplan -> r0 = N, the entries the table now holds.
+@   The ADC takes q = 128 / k samples a period (q a power of two). A table bin b (b f0) aliases onto
+@   the measured DFT bin k when b = q m +- 1 (the harmonics), and the zero-order hold repeats every
+@   bin at n f0 +- b (the first images), so b also counts when (n - b) or (n + b) = +-1 mod q. With
+@   q >= n / 2 no harmonic folds and the table is left as it is, N = n (k 1: the 100 / 120 / 60 Hz /
+@   1 kHz plans). Otherwise (owner 2026-12-15, notes/dac-multiperiod.md):
+@   1. M periods: M = 4, 2 or 1, the largest that divides k with M n <= 180 (the buffer); entries
+@      n .. M n - 1 copy the period, N = M n. Each 128-sample half holds k / M whole tables, so the
+@      components at fractions of f0 that the moves below add land on other DFT bins, never on k.
+@   2. Targets: every b in 2 .. n / 2 that counts (above), as bin M b of the N-entry table, at most 32
+@      (the most any plan needs). S_h = sum_i (t_i - 2048) e^(-2 pi j h i / N) for each target h.
+@   3. Greedy passes (at most 6, until one moves nothing) over the entries not moved yet: with c, s =
+@      cos, sin (2 pi h i / N) and G = sum_h (Re S_h c - Im S_h s), moving entry i by d changes
+@      sum_h |S_h|^2 by 2 d G + T (T targets), so d = -1 for G > 0, +1 for G < 0 when |G| > T / 2,
+@      unless the entry would leave 0..4095; then S_h += d (c - j s). Each entry moves at most once:
+@      the table stays within 1 code of own_dac_setup's rule (repeated).
+@   Python (scratchpad mp6 / mp9), worst harmonic / worst image spur (the image weighted by the hold's
+@   sinc, analog filter unknown) at 0.2 V: 100 kHz 1047 / 169 (rule) -> 77 / 33; 10 kHz 616 / 137 ->
+@   128 / 51; 200 kHz 1496 / 736 -> 73 / 25; 33,333 Hz 1127 / 498 -> 169 / 82.
+@   About N T 7 x 2 sine_radians calls: ~25 ms at most (n 172, T 32), 100 kHz ~4 ms. AAPCS.
+@   Frame: +0x000 S_h (re, im) x 32, +0x100 (c, s) of entry i x 32, +0x200 h x 32 halfwords,
+@   +0x240 moved bits (6 words, 192 entries).
 @ ============================================================================
+	.equ	DN_CS,		0x100
+	.equ	DN_H,		0x200
+	.equ	DN_MV,		0x240
+	.equ	DN_FRAME,	0x258
+	.equ	DN_TMAX,	32
 	.thumb_func
 	.type	own_dac_null, %function
 own_dac_null:
-	push	{r4, r5, r6, r7, r8, r9, r10, r11, lr}
+	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
 	vpush	{s16-s23}
-	sub	sp, sp, #0xA8
+	sub	sp, sp, #DN_FRAME
 	mov	r4, r0			@ r4 = the table
-	mov	r5, r1			@ r5 = n
+	mov	r5, r1			@ r5 = n (N after the targets)
 	movs	r0, #128
 	udiv	r12, r0, r2		@ r12 = q, ADC samples a period
 	lsrs	r3, r5, #1		@ r3 = n / 2
 	cmp	r12, r3
-	bhs	.Ldn_out		@ nothing folds
+	bhs	.Ldn_out		@ nothing folds: N = n
+	movs	r6, #4			@ r6 = M
+.Ldn_m:
+	subs	r0, r6, #1
+	tst	r2, r0
+	bne	.Ldn_mlo		@ M does not divide k (a power of two)
+	mul	r0, r5, r6
+	cmp	r0, #180
+	bls	.Ldn_mok
+.Ldn_mlo:
+	lsrs	r6, r6, #1
+	cmp	r6, #1
+	bhi	.Ldn_m
+.Ldn_mok:
+	mul	r7, r5, r6		@ r7 = N = M n
+	mov	r0, r5
+.Ldn_cp:
+	cmp	r0, r7
+	bhs	.Ldn_cpe
+	sub	r1, r0, r5
+	ldrh	r1, [r4, r1, lsl #1]
+	strh	r1, [r4, r0, lsl #1]	@ the period again
+	adds	r0, r0, #1
+	b	.Ldn_cp
+.Ldn_cpe:
 	movs	r0, #0
 	mov	r1, sp
-	movs	r2, #42
+	movs	r2, #DN_FRAME / 4
 .Ldn_clr:
 	str	r0, [r1], #4		@ the frame to 0 (S_h, moved bits)
 	subs	r2, r2, #1
 	bne	.Ldn_clr
-	movs	r6, #0			@ r6 = number of h
-	mov	r0, r12			@ q m
-	add	r2, sp, #0x80
-.Ldn_h:
-	subs	r1, r0, #1
-	cmp	r1, r3
-	bhi	.Ldn_hend
-	strb	r1, [r2, r6]
-	adds	r6, r6, #1
-	adds	r1, r0, #1
-	cmp	r1, r3
-	bhi	.Ldn_hend
-	strb	r1, [r2, r6]
-	adds	r6, r6, #1
-	cmp	r6, #8
-	bhs	.Ldn_hend
-	add	r0, r0, r12
-	b	.Ldn_h
+	movs	r9, #0			@ r9 = T
+	sub	r11, r12, #1		@ r11 = q - 1 (mask)
+	movs	r8, #2			@ r8 = b
+	add	r10, sp, #DN_H
+.Ldn_b:
+	cmp	r8, r3
+	bhi	.Ldn_bend
+	mov	r0, r8
+	bl	.Ldn_pm
+	beq	.Ldn_take		@ a harmonic that folds
+	sub	r0, r5, r8
+	bl	.Ldn_pm
+	beq	.Ldn_take		@ its image n - b folds
+	add	r0, r5, r8
+	bl	.Ldn_pm
+	bne	.Ldn_bnext		@ nor n + b
+.Ldn_take:
+	mul	r0, r8, r6
+	strh	r0, [r10, r9, lsl #1]	@ h = M b
+	adds	r9, r9, #1
+	cmp	r9, #DN_TMAX
+	bhs	.Ldn_bend
+.Ldn_bnext:
+	adds	r8, r8, #1
+	b	.Ldn_b
+.Ldn_bend:
+	mov	r5, r7			@ r5 = N from here on
+	mov	r6, r9			@ r6 = T
 .Ldn_hend:
 	vldr	s0, .Ldn_2pi
 	vmov	s1, r5
@@ -4074,7 +4138,7 @@ own_dac_null:
 	vmov	s0, r6
 	vcvt.f32.u32	s0, s0
 	vmov.f32	s1, #0.5
-	vmul.f32	s17, s0, s1	@ s17 = (number of h) / 2
+	vmul.f32	s17, s0, s1	@ s17 = T / 2
 	movs	r7, #0			@ S_h of the table
 .Ldn_si:
 	ldrh	r0, [r4, r7, lsl #1]
@@ -4083,8 +4147,8 @@ own_dac_null:
 	vcvt.f32.s32	s19, s19	@ s19 = t_i - 2048
 	movs	r8, #0
 .Ldn_sh:
-	add	r0, sp, #0x80
-	ldrb	r0, [r0, r8]
+	add	r0, sp, #DN_H
+	ldrh	r0, [r0, r8, lsl #1]
 	bl	.Ldn_cs
 	add	r0, sp, r8, lsl #3
 	vldr	s0, [r0]
@@ -4104,7 +4168,7 @@ own_dac_null:
 	movs	r9, #0			@ r9 = entries moved in this pass
 	movs	r7, #0			@ r7 = i
 .Ldn_i:
-	add	r0, sp, #0x88
+	add	r0, sp, #DN_MV
 	lsrs	r1, r7, #5
 	ldr	r2, [r0, r1, lsl #2]
 	and	r3, r7, #31
@@ -4115,10 +4179,10 @@ own_dac_null:
 	vmov	s18, r0			@ s18 = G
 	movs	r8, #0
 .Ldn_g:
-	add	r0, sp, #0x80
-	ldrb	r0, [r0, r8]
+	add	r0, sp, #DN_H
+	ldrh	r0, [r0, r8, lsl #1]
 	bl	.Ldn_cs
-	add	r0, sp, #0x40
+	add	r0, sp, #DN_CS
 	add	r0, r0, r8, lsl #3
 	vstr	s20, [r0]		@ c, s kept for the update
 	vstr	s21, [r0, #4]
@@ -4133,7 +4197,7 @@ own_dac_null:
 	vabs.f32	s0, s18
 	vcmpe.f32	s0, s17
 	vmrs	APSR_nzcv, fpscr
-	bls	.Ldn_next		@ |G| <= (number of h) / 2: no gain
+	bls	.Ldn_next		@ |G| <= T / 2: no gain
 	mov	r11, #1			@ r11 = d
 	vcmpe.f32	s18, #0
 	vmrs	APSR_nzcv, fpscr
@@ -4145,7 +4209,7 @@ own_dac_null:
 	cmp	r1, r0
 	bne	.Ldn_next		@ it would leave 0..4095
 	strh	r0, [r4, r7, lsl #1]
-	add	r0, sp, #0x88
+	add	r0, sp, #DN_MV
 	lsrs	r1, r7, #5
 	ldr	r2, [r0, r1, lsl #2]
 	and	r3, r7, #31
@@ -4158,7 +4222,7 @@ own_dac_null:
 	vcvt.f32.s32	s19, s19
 	movs	r8, #0
 .Ldn_u:
-	add	r0, sp, #0x40
+	add	r0, sp, #DN_CS
 	add	r0, r0, r8, lsl #3
 	vldr	s2, [r0]
 	vldr	s3, [r0, #4]
@@ -4181,11 +4245,20 @@ own_dac_null:
 	subs	r10, r10, #1
 	bne	.Ldn_pass
 .Ldn_out:
-	add	sp, sp, #0xA8
+	mov	r0, r5			@ N
+	add	sp, sp, #DN_FRAME
 	vpop	{s16-s23}
-	pop	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
+	pop	{r3, r4, r5, r6, r7, r8, r9, r10, r11, pc}
 
-@ .Ldn_cs - r0 = h, r5 = n, r7 = i, s16 = 2 pi / n -> s20 = cos, s21 = sin of 2 pi ((h i) mod n) / n.
+@ .Ldn_pm - r0 = x, r11 = q - 1: Z set when x mod q is 1 or q - 1 (x = +-1 mod q). Changes r0.
+.Ldn_pm:
+	and	r0, r0, r11
+	cmp	r0, #1
+	it	ne
+	cmpne	r0, r11
+	bx	lr
+
+@ .Ldn_cs - r0 = h, r5 = N, r7 = i, s16 = 2 pi / N -> s20 = cos, s21 = sin of 2 pi ((h i) mod N) / N.
 @   Changes r0, r1, s0..s3, s22.
 .Ldn_cs:
 	push	{lr}

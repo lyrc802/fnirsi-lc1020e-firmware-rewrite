@@ -931,10 +931,9 @@ queued (section 6.4).
 bodies up to 0x1FA0 bytes, OCAL_INFO byte 26, MEASURE byte 65 bits 4..6, OCAL_RAW class byte
 bit 1. A host sends a body with id 6 only to firmware with this bit: firmware without it refuses
 a body above 0x9C0 bytes (status 2) and skips id 6 in a record, applying id 1 alone.
-In the lyrc802 build (idea 2) id 6 differs from zombu4's in two points: a table is looked up at the
-peak counts of the window's last acquisition (|V| / 64, |I| / 64 of the DFT bin), not at OCAL_RAW's
-A_V / A_I (noise-weighted there since 1.02.19), and the reference-channel term (1 +- b) is not
-applied. The staging buffer is in the parity SRAM 0x20020000..0x20021FDF.
+In the lyrc802 build id 6 is applied as in zombu4's (OCAL_RAW A_V / A_I, the reference term
+1 +- b), so records written by either firmware work in both; only the staging buffer differs
+(the parity SRAM 0x20020000..0x20021FDF, OCAL_WRITE in section 16).
 
 Rules: the protocol version changes only when the frame format or the meaning of an existing field
 changes. Within a version, records and answers grow only at the end, new commands and events get
@@ -1036,7 +1035,7 @@ bit c5 and mI bit c6; A_V (OCAL_RAW) lies in A_lo / 16 .. A_hi / 16 of the V ent
 that of the I entry c6. Then g_V = exp(-d_V(A_V)), g_I = exp(+d_I(A_I)), where d of an entry is
 linear in s = 1000 / A between the two nodes around s (complex: re and im each), and exp is the
 series 1 + v + v^2 / 2 + .. + v^7 / 5040. Otherwise the reading gets zeta nu (1 +- b) and bits
-0 and 5 (lyrc802 build: no (1 +- b) and A from the acquisition, section 14). b is the reference-channel term of the window estimator, b = sigma_ref^2 / (64
+0 and 5. b is the reference-channel term of the window estimator, b = sigma_ref^2 / (64
 A_ref^2), computed as sigma_ref^2 (1000 / A_ref)^2 x 1e-6 / 64, with sigma_ref^2 and A_ref of the
 window's reference channel (OCAL_RAW class bit 1: I, else V; its sigma^2 and A fields);
 1 + b with I the reference, 1 - b with V; no term when b > 1 / 16 (the reference's S/N
@@ -1076,11 +1075,10 @@ resolved; bit 1, capability bit 29: the window's reference channel is I, else V)
 flags u8 (bit 0 a saturated acquisition since the previous close, bit 1 the overload set
 published since then, bit 2 (capability bit 28) the DAC table in use has entries clamped to
 0..4095), Z_nom re f32, im f32 (K sum V' / sum I', no gain, no compensation; NaN for
-sum I' = 0), A_V f32, A_I f32 (|sum V'| / (64 N), |sum I'| / (64 N); since 1.02.19 the sums carry
-each acquisition's noise weight w (sum w V', sum w I', w about amplitude^2 / noise power), so these
-are not counts and grow faster than the amplitude: compare them only within one window, or read the
-peak amplitude in counts of the acquisition being processed as |X| / 64 from meas.s MO_X, RAM
-0x2001DFB4, Vr Vi Ir Ii f32),
+sum I' = 0), A_V f32, A_I f32 (the window's mean amplitude in counts: |sum V'| / (64 N),
+|sum I'| / (64 N) in zombu4's firmware; in the lyrc802 build the sums carry each acquisition's noise
+weight w since 1.02.19 (sum w V', sum w I'), and since idea 2 they are divided by 64 sum w instead,
+which gives the same counts),
 sigma^2 V f32, sigma^2 I f32 (noise power of the last acquisition), ADC1 max / min / midpoint u16,
 ADC2 max / min / midpoint u16 (of the last acquisition), test amplitude f32 (capability bit 28:
 the OCAL_LEVEL amplitude the DAC table in use was built with, 0 = the level; before bit 28: pad 4,
@@ -1098,7 +1096,8 @@ path ran; 6 a calibration runs (0x200050E4 != 0) or the CALIBRATE job is active;
 runs (BOOT_BEGIN's erase included) or a rewrite of copy A is pending (flag 6 of section 9.1). A
 refused last chunk leaves the transfer open at its offset. With capability bit 29 the total is
 8..0x1FA0 (record up to 0x1FE0 bytes, 4 pages), staged in RAM 0x2001E000..0x2001FFDF, outside
-the meter's RAM areas; that buffer is not cleared at a start, so a transfer always begins with
+the meter's RAM areas (lyrc802 build: in the parity SRAM 0x20020000..0x20021FDF, cleared at every
+start); that buffer is not cleared at a start, so a transfer always begins with
 the chunk at offset 0, and the CRC-32 of the whole body decides.
 
 Commit: the target slot is the one not active (with no active record: an empty or invalid slot,
