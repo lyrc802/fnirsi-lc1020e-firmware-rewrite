@@ -3860,8 +3860,7 @@ own_metro_setup:
 @   and ocal_dac_note gets the amplitude used and the clamp count.
 @   Idea 2 (lyrc802 2026): after the table, own_dac_null repeats the period M times where it fits
 @   and moves single entries by one code so that the harmonics and DAC images that fold onto the
-@   measured bin cancel (10 kHz, 100 kHz, custom frequencies with few samples a period); the 1 kHz /
-@   100 / 120 / 60 Hz tables are unchanged (N = n).
+@   measured bin cancel (every plan; one period where k is 1: 1 kHz / 100 / 120 / 60 Hz).
 @ ============================================================================
 @ meas_restart_dac - for ocal.s (which calls no vendor routine): fn_08009f10, the DAC table
 @   rebuilt (own_dac_setup), the ADCs re-initialised, the measurement restarted (the marker
@@ -4033,14 +4032,15 @@ own_dac_setup:
 @   (n halfwords, one period), r1 = n, r2 = k of own_fplan -> r0 = N, the entries the table now holds.
 @   The ADC takes q = 128 / k samples a period (q a power of two). A table bin b (b f0) aliases onto
 @   the measured DFT bin k when b = q m +- 1 (the harmonics), and the zero-order hold repeats every
-@   bin at n f0 +- b (the first images), so b also counts when (n - b) or (n + b) = +-1 mod q. With
-@   q >= n / 2 no harmonic folds and the table is left as it is, N = n (k 1: the 100 / 120 / 60 Hz /
-@   1 kHz plans). Otherwise (owner 2026-12-15, notes/dac-multiperiod.md):
-@   1. M periods: M = 4, 2 or 1, the largest that divides k with M n <= 180 (the buffer); entries
+@   bin at n f0 +- b (the first images), so b also counts when (n - b) or (n + b) = +-1 mod q.
+@   (owner 2026-12-15, notes/dac-multiperiod.md; k 1 plans too: at 1 kHz / 100 / 60 Hz the images 51,
+@   53, 75, 77 fold, at 120 Hz 21, 23, but no harmonic.)
+@   1. Targets: every b in 2 .. n / 2 that counts (above), at most 32 (the most any plan needs); none:
+@      the table is left as it is, N = n.
+@   2. M periods: M = 4, 2 or 1, the largest that divides k with M n <= 180 (the buffer); entries
 @      n .. M n - 1 copy the period, N = M n. Each 128-sample half holds k / M whole tables, so the
 @      components at fractions of f0 that the moves below add land on other DFT bins, never on k.
-@   2. Targets: every b in 2 .. n / 2 that counts (above), as bin M b of the N-entry table, at most 32
-@      (the most any plan needs). S_h = sum_i (t_i - 2048) e^(-2 pi j h i / N) for each target h.
+@      Target h = M b, S_h = sum_i (t_i - 2048) e^(-2 pi j h i / N).
 @   3. Greedy passes (at most 6, until one moves nothing) over the entries not moved yet: with c, s =
 @      cos, sin (2 pi h i / N) and G = sum_h (Re S_h c - Im S_h s), moving entry i by d changes
 @      sum_h |S_h|^2 by 2 d G + T (T targets), so d = -1 for G > 0, +1 for G < 0 when |G| > T / 2,
@@ -4069,8 +4069,40 @@ own_dac_null:
 	movs	r0, #128
 	udiv	r12, r0, r2		@ r12 = q, ADC samples a period
 	lsrs	r3, r5, #1		@ r3 = n / 2
-	cmp	r12, r3
-	bhs	.Ldn_out		@ nothing folds: N = n
+	movs	r0, #0
+	mov	r1, sp
+	movs	r6, #DN_FRAME / 4
+.Ldn_clr:
+	str	r0, [r1], #4		@ the frame to 0 (S_h, moved bits)
+	subs	r6, r6, #1
+	bne	.Ldn_clr
+	movs	r9, #0			@ r9 = T
+	sub	r11, r12, #1		@ r11 = q - 1 (mask)
+	movs	r8, #2			@ r8 = b
+	add	r10, sp, #DN_H
+.Ldn_b:
+	cmp	r8, r3
+	bhi	.Ldn_bend
+	mov	r0, r8
+	bl	.Ldn_pm
+	beq	.Ldn_take		@ a harmonic that folds
+	sub	r0, r5, r8
+	bl	.Ldn_pm
+	beq	.Ldn_take		@ its image n - b folds
+	add	r0, r5, r8
+	bl	.Ldn_pm
+	bne	.Ldn_bnext		@ nor n + b
+.Ldn_take:
+	strh	r8, [r10, r9, lsl #1]	@ b (x M below)
+	adds	r9, r9, #1
+	cmp	r9, #DN_TMAX
+	bhs	.Ldn_bend
+.Ldn_bnext:
+	adds	r8, r8, #1
+	b	.Ldn_b
+.Ldn_bend:
+	cmp	r9, #0
+	beq	.Ldn_out		@ nothing folds: the table as it is, N = n
 	movs	r6, #4			@ r6 = M
 .Ldn_m:
 	subs	r0, r6, #1
@@ -4096,38 +4128,13 @@ own_dac_null:
 	b	.Ldn_cp
 .Ldn_cpe:
 	movs	r0, #0
-	mov	r1, sp
-	movs	r2, #DN_FRAME / 4
-.Ldn_clr:
-	str	r0, [r1], #4		@ the frame to 0 (S_h, moved bits)
-	subs	r2, r2, #1
-	bne	.Ldn_clr
-	movs	r9, #0			@ r9 = T
-	sub	r11, r12, #1		@ r11 = q - 1 (mask)
-	movs	r8, #2			@ r8 = b
-	add	r10, sp, #DN_H
-.Ldn_b:
-	cmp	r8, r3
-	bhi	.Ldn_bend
-	mov	r0, r8
-	bl	.Ldn_pm
-	beq	.Ldn_take		@ a harmonic that folds
-	sub	r0, r5, r8
-	bl	.Ldn_pm
-	beq	.Ldn_take		@ its image n - b folds
-	add	r0, r5, r8
-	bl	.Ldn_pm
-	bne	.Ldn_bnext		@ nor n + b
-.Ldn_take:
-	mul	r0, r8, r6
-	strh	r0, [r10, r9, lsl #1]	@ h = M b
-	adds	r9, r9, #1
-	cmp	r9, #DN_TMAX
-	bhs	.Ldn_bend
-.Ldn_bnext:
-	adds	r8, r8, #1
-	b	.Ldn_b
-.Ldn_bend:
+.Ldn_hm:
+	ldrh	r1, [r10, r0, lsl #1]
+	muls	r1, r6, r1
+	strh	r1, [r10, r0, lsl #1]	@ h = M b, the bin in the N-entry table
+	adds	r0, r0, #1
+	cmp	r0, r9
+	blo	.Ldn_hm
 	mov	r5, r7			@ r5 = N from here on
 	mov	r6, r9			@ r6 = T
 .Ldn_hend:

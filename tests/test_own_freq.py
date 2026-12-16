@@ -273,9 +273,10 @@ for cust, f0, step, want in ((200000, 100000, 1, 200000), (200000, 200000, 1, 60
 
 # ------------------------------------------------------------------ own_dac_null (idea 2: folding spurs)
 # own_dac_setup's rule bit-exact (float32, sine_radians on the image's table d_08050314), then own_dac_null's
-# method in float64: M periods (4 / 2 / 1: M divides k, M n <= 180) when anything folds, targets = the bins b
-# 2..n/2 with b, n - b or n + b = +-1 mod q (harmonics and first DAC images), greedy +-1 (each entry at most
-# once). The firmware's table must hold N = M n entries within 1 code of the rule repeated (equal at k 1), and
+# method in float64: targets = the bins b 2..n/2 with b, n - b or n + b = +-1 mod q (harmonics and first DAC
+# images; k 1 plans have images only), M periods (4 / 2 / 1: M divides k, M n <= 180) when there are targets,
+# greedy +-1 (each entry at most once). The firmware's table must hold N = M n entries within 1 code of the
+# rule repeated (equal to the rule with no target), and
 # its worse spur (harmonics, or images weighted by the hold's sinc) at most the Python one + 30 ppm and below
 # the rule's.
 f32 = lambda x: struct.unpack('<f', struct.pack('<f', x))[0]
@@ -297,8 +298,6 @@ def dac_rule(n, amp, div):
 def null_plan(n, k):
     """(M, harmonic bins, image bins {b: hold weight}, targets) of own_dac_null, bins of one period."""
     q = 128 // k
-    if q >= n // 2:
-        return 1, [], {}, []
     pm = lambda x: x % q in (1, q - 1)
     hs = [b for b in range(2, n // 2 + 1) if pm(b)]
     sinc = lambda x: math.sin(x) / x
@@ -308,6 +307,8 @@ def null_plan(n, k):
             if pm(fi):
                 im[b] = max(im.get(b, 0), abs(sinc(math.pi * fi / n)) / sinc(math.pi / n))
     tg = sorted(set(hs) | set(im))[:32]
+    if not tg:
+        return 1, [], {}, []
     mp = next(m for m in (4, 2, 1) if k % m == 0 and m * n <= 180)
     return mp, hs, im, tg
 
@@ -349,14 +350,21 @@ def spur_worst(t, mp, hs, im):
 
 
 wr(0x2000113C, 0)                          # bias float 0
-for f in (1000, 120, 10000, 100000, 33333, 200000, 25000, 50000):
-    n, k, p = plan(f) if f not in (1000, 120, 10000, 100000) else \
-        {1000: (180, 1, 72000), 120: (150, 1, 600000), 10000: (180, 4, 7200), 100000: (36, 16, 720)}[f]
+iw = rig.m.tm['iw']
+t_dog = (iw['rl'] + 1) * iw['div'] / rig.m.timing['lsi']    # the watchdog period
+t_max = 0.0
+for f in (1000, 120, 100, 60, 10000, 100000, 33333, 200000, 25000, 50000):
+    n, k, p = plan(f) if f not in (1000, 120, 60, 10000, 100000) else \
+        {1000: (180, 1, 72000), 120: (150, 1, 600000), 60: (150, 1, 1200000), 10000: (180, 4, 7200),
+         100000: (36, 16, 720)}[f]                                   # 60 / 120 Hz: own_dac_setup's mains plan
     div = 2.1 if f >= 100000 else 2.34
     mp, hs, im, tg = null_plan(n, k)
     for amp in (0.05, 0.2, 1.0):
         uc.reg_write(UC_ARM_REG_S0, struct.unpack('<I', struct.pack('<f', amp))[0])
+        iw['load_t'], iw['load_val'] = rig.m.now(), iw['rl']   # the main loop feeds the watchdog between builds
+        t0 = rig.m.now()
         call('own_dac_setup', f)
+        t_max = max(t_max, rig.m.now() - t0)
         N = mp * n
         t = list(struct.unpack('<%dH' % N, bytes(uc.mem_read(0x20005120, 2 * N))))
         cnt = uc.mem_read(0x40020430 + 4, 4)
@@ -375,6 +383,8 @@ for f in (1000, 120, 10000, 100000, 33333, 200000, 25000, 50000):
               % (f, amp, wf, w0, wp))
         print('own_dac_null %6d Hz n %3d k %2d mp %d T %2d %.2f V: worse spur %5.0f -> %4.0f ppm (Python %4.0f), %d entries moved'
               % (f, n, k, mp, len(tg), amp, w0, wf, wp, sum(a != b for a, b in zip(t, rule))))
+check(t_max < t_dog / 4, 'own_dac_setup took %.1f ms, watchdog %.0f ms' % (1e3 * t_max, 1e3 * t_dog))
+print('own_dac_setup: longest %.1f ms (emulated), watchdog period %.0f ms' % (1e3 * t_max, 1e3 * t_dog))
 
 # ------------------------------------------------------------------ measured in the model
 TIM1, TIM8 = 0x40012C00, 0x40013400
