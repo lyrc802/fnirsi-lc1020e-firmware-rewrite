@@ -702,6 +702,16 @@
         .equ    AMP_SIZE,       0x200
         .equ    AM_KEY,         0x00            @ 1: a key / USB release since amp_start (ocal_unlock): Stop
         .equ    AM_ST,          0x04            @ state: 0 idle, else running (amp.s AS_*)
+        .equ    AM_WHY,         0x08            @ why the last sweep / fit ended (amp.s AW_*, fit.s AW_FIT*)
+        .equ    AS_FIT,         0x10            @ AM_ST while the fit of fit.s runs (amp_step calls fit_step)
+@ The amplitude fit's state (fit.s, idea 2 step 5): no-init RAM after the capture buffers, set up by
+@ amp_fit_start (nothing else uses 0x2001E600..0x2001FFE7).
+        .equ    FIT_RAM,        0x2001E600
+        .equ    FIT_SIZE,       0x10A0
+        .if     FIT_RAM + FIT_SIZE > BOOT_PREV
+        .error  "own.inc: FIT_RAM runs into the boot words"
+        .endif
+        .equ    OCS_GFL,        0x70            @ OWN_OCAL: MEASURE flags of the last publish (bit 0: GAIN applied)
         .if     O_AMP + AMP_SIZE > O_OCAL + OCAL_SIZE
         .error  "own.inc: O_AMP does not fit the unused end of O_OCAL"
         .endif

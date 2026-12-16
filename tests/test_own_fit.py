@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+"""test_own_fit.py - the amplitude fit on the meter (firmware/own/fit.s, idea 2 step 5), emulator
+tests f01..f05. Sweep records are made from lyrc802's one-clip runs of 2026-12-15 (JSON files in
+LC_AMP_DATA, default ~/projects/lc1020e/tools/ppm; the cases are skipped without them), written into
+the sweep area, then amp_fit_start and amp_step run until the fit ends. The record body is compared
+byte for byte with tests/fit_model.py, and the committed slot with the body.
+
+Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_fit.py [case prefixes]
+"""
+import glob
+import json
+import math
+import os
+import re
+import struct
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_own_ocal as O  # noqa: E402
+from test_own_ocal import check, _equ, INC  # noqa: E402
+import fit_model as M  # noqa: E402
+
+DATA = os.environ.get('LC_AMP_DATA', os.path.expanduser('~/projects/lc1020e/tools/ppm'))
+AMP_BASE, AMP_END = _equ('AMP_BASE', INC), _equ('AMP_END', INC)
+FIT_RAM = _equ('FIT_RAM', INC)
+OWN_AMP = O.OWN_OCAL + 0x380
+STG = _equ('OCAL_STG', INC)
+AM_KEY, AM_ST, AM_WHY = 0x00, 0x04, 0x08
+FT = dict(PASS=0x04, G=0x34, GK=0x38, RES=0x3C, LEN=0x44, P=0x140)
+AW_STOP, AW_FITOK, AW_FITNONE = 2, 10, 11
+PHYS = {'10km': '10k', '10kmA': '10k'}
+CASES = []
+
+
+def case(fn):
+    CASES.append(fn)
+    return fn
+
+
+def sweep_records(fac=lambda first: first * 1.001, known=None):
+    """The 2026-12-15 runs as sweep records: per physical part 1k, 10k, 100k, 100 Hz points (both
+    channels 200..2047.5 counts, as the engine keeps), then its end record."""
+    parts = {}
+    for f in sorted(glob.glob(os.path.join(DATA, '2026-12-15-amp-*-fi*.json'))):
+        m = re.search(r'amp-(\w+?)-fi(\d)(b?)\.json$', f)
+        tag, fi = PHYS.get(m.group(1), m.group(1)), int(m.group(2))
+        for c in json.load(open(f))['cells']:
+            for p in c['points']:
+                r = p['recs'][-1] if p['status'] == 'ok' else None
+                if m.group(3) or (fi == 0 and abs(p['drive'] - 0.2) > 1e-6):
+                    continue        # repeat runs out; 100 Hz: one 0.2 V point per cell (the engine)
+                if r and 200.0 <= r['cv'] <= 2047.5 and 200.0 <= r['ci'] <= 2047.5:
+                    parts.setdefault(tag, {}).setdefault((fi, m.group(3)), []).append((tuple(c['cell']), r))
+    recs = []
+    for pn, (tag, fs) in enumerate(sorted(parts.items())):
+        first = None
+        for key in sorted(fs, key=lambda k: ([2, 3, 4, 0].index(k[0]), k[1])):
+            for (c5, c6, c8), r in fs[key]:
+                recs.append((c5 | c6 << 3 | c8 << 6 | pn << 8 | key[0] << 16,
+                             int(round(r['cv'] * 16)) | int(round(r['ci'] * 16)) << 16, M.f2u(r['re']), M.f2u(r['im'])))
+                if first is None and key[0] == 2:
+                    first = math.hypot(r['re'], r['im'])
+        kv = known.get(pn, 0.0) if known else 0.0
+        recs.append((pn << 8 | 0xF0 << 24, 0, M.f2u(fac(first)), M.f2u(kv)))
+    assert len(recs) < (AMP_END - AMP_BASE) // 16, len(recs)
+    return recs
+
+
+class Rig:
+    def __init__(self, recs):
+        self.r = r = O.DRig()
+        r.m.app_pages = r.m.app_pages | frozenset(range(AMP_BASE, AMP_END, 0x800))
+        img = struct.pack('<4I', 0x53504D41, 1, 0, 0) + b''.join(struct.pack('<4I', *w) for w in recs)
+        r.m.put(AMP_BASE, img + b'\xff' * (AMP_END - AMP_BASE - len(img)))
+        self.recs = recs
+
+    def ft(self, name):
+        return self.r.rd(FIT_RAM + FT[name])
+
+    def run(self, key_at=None, limit=20000):
+        r = self.r
+        check(r.call('amp_fit_start') == 0, 'amp_fit_start refused')
+        for i in range(limit):
+            if r.rd(OWN_AMP + AM_ST) == 0:
+                return i
+            if key_at is not None and i == key_at:
+                r.wr(OWN_AMP + AM_KEY, 1)
+            r.call('amp_step')
+        raise AssertionError('the fit did not end in %d passes' % limit)
+
+
+def full(recs, what):
+    t = time.time()
+    model = M.fit(recs)
+    rig = Rig(recs)
+    n = rig.run()
+    why = rig.r.rd(OWN_AMP + AM_WHY)
+    check(why == AW_FITOK, '%s: end %d, detail 0x%x' % (what, why, rig.ft('RES')))
+    ln = rig.ft('LEN')
+    body = rig.r.rd(STG + 0x40, ln)
+    mb = model['body']
+    check(ln == len(mb), '%s: body length %d, model %d' % (what, ln, len(mb)))
+    if body != mb:
+        diff = [i for i in range(ln) if body[i] != mb[i]]
+        raise AssertionError('%s: %d body bytes differ from the model, first at 0x%x (fw %s model %s)'
+                             % (what, len(diff), diff[0], body[diff[0]:diff[0] + 8].hex(), mb[diff[0]:diff[0] + 8].hex()))
+    check(M.u2f(rig.ft('G')) == model['g'] and rig.ft('GK') == model['gk'], '%s: gauge differs' % what)
+    slot = rig.r.slot(0)
+    check(slot[0x40:0x40 + ln] == mb, '%s: the committed slot is not the body' % what)
+    check(rig.r.ocs('GFREQ') & 0x3F == 0x3F, '%s: GAIN not in use after the commit (GFREQ 0x%x)' % (what, rig.r.ocs('GFREQ')))
+    print('  %s: %d passes, gauge kind %d g %.6f, body %d bytes, %.1f s' % (what, n, model['gk'], model['g'], ln, time.time() - t))
+    return rig, model
+
+
+@case
+def f01_factory_gauge():
+    full(sweep_records(), 'G2 factory readings')
+
+
+@case
+def f02_known_value():
+    full(sweep_records(known={2: 1000.0}), 'G3 known value 1k')
+
+
+@case
+def f03_nominal():
+    full(sweep_records(fac=lambda first: 0.0), 'G1 nominal')
+
+
+@case
+def f04_stop():
+    rig = Rig(sweep_records())
+    rig.run(key_at=40)
+    check(rig.r.rd(OWN_AMP + AM_WHY) == AW_STOP, 'stop: end %d' % rig.r.rd(OWN_AMP + AM_WHY))
+    check(rig.r.slot(0) == b'\xff' * len(rig.r.slot(0)) and rig.r.slot(1) == b'\xff' * len(rig.r.slot(1)),
+          'stop: something was written')
+
+
+@case
+def f05_no_data():
+    rig = Rig([])
+    rig.run()
+    check(rig.r.rd(OWN_AMP + AM_WHY) == AW_FITNONE, 'no data: end %d' % rig.r.rd(OWN_AMP + AM_WHY))
+
+
+def main():
+    if not glob.glob(os.path.join(DATA, '2026-12-15-amp-*-fi*.json')):
+        print('test_own_fit: SKIP (no run data in %s)' % DATA)
+        return 0
+    want = sys.argv[1:]
+    bad = 0
+    for c in CASES:
+        if want and not any(c.__name__.startswith(w) for w in want):
+            continue
+        try:
+            c()
+            print('%s: ok' % c.__name__)
+        except AssertionError as e:
+            bad += 1
+            print('%s: FAIL %s' % (c.__name__, e))
+    print('test_own_fit: %s' % ('FAIL' if bad else 'OK'))
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -46,7 +46,8 @@
 @   10 kHz, 4 100 kHz), byte 3 ladder index | phase << 4 (0 probe, 1 up, 2 down); word 1 A_V x 16
 @   (u16) | A_I x 16 << 16 (OCAL_RAW's window means in counts, the axis of ocal_offs); words 2, 3
 @   Z_nom re, im (f32, OCAL_RAW). end of a resistor: byte 1 part, byte 2 flags (bit 0 not
-@   settled), byte 3 0xF0; word 1 the points kept; words 2, 3 zero. An empty slot reads
+@   settled, bit 1 a GAIN was applied at the settle end), byte 3 0xF0; word 1 the points kept; word 2
+@   the |Z| shown at the settle end (V_Z, f32); word 3 the known value AM_KNOWN (f32, 0 none). An empty slot reads
 @   0xFFFFFFFF. A resistor counts only with its end record (a power loss keeps the finished ones);
 @   a point is written only with room left for an end record.
 @
@@ -67,7 +68,7 @@
 	.include "own/ctl.inc"
 
 @ ---- OWN_AMP offsets (AM_KEY 0x00, AM_ST 0x04 in own.inc) ----
-	.equ	AM_WHY,		0x08		@ why the last run ended (AW_*)
+						@ 0x08 AM_WHY (own.inc): why the last run ended (AW_*)
 	.equ	AM_PART,	0x0C		@ part number of the resistor in progress
 	.equ	AM_NPART,	0x10		@ part number of the next resistor
 	.equ	AM_WP,		0x14		@ next record address (amp_scan / the erase)
@@ -123,7 +124,10 @@
 	.equ	AM_CNTP,	0x120		@ amp_cover counts: per part (32) and c8 (4), bytes
 	.equ	AM_CNT6,	0x1A0		@   per c8 x 8 + c6 (32 bytes)
 	.equ	AM_CNT5,	0x1C0		@   per c5 (8 bytes)
-	.equ	AM_END,		0x1C8
+	.equ	AM_FAC,		0x1C8		@ |Z| shown when the settle check ended (f32; end record word 2)
+	.equ	AM_KNOWN,	0x1CC		@ known value of the resistor (f32, 0 none; set before amp_start,
+						@   end record word 3, then 0)
+	.equ	AM_END,		0x1D0
 	.if	AM_END > AMP_SIZE
 	.error	"amp.s: the state does not fit AMP_SIZE"
 	.endif
@@ -271,6 +275,7 @@ amp_start:
 @   empty slot (word 0 0xFFFFFFFF; AMP_END when none), AM_NPART = 1 + the highest part of any
 @   record (an unfinished resistor's part is never used again). r0 = 0. Changes r0..r3.
 @ ----------------------------------------------------------------------------
+	.global	amp_scan
 	.thumb_func
 	.type	amp_scan, %function
 amp_scan:
@@ -438,7 +443,11 @@ amp_step:
 	ldr	r0, [r4, #AM_ST]
 	cmp	r0, #0
 	beq	.Lsp_ret
-	ldr	r0, =V_SCREEN
+	cmp	r0, #AS_FIT
+	bne	1f
+	bl	fit_step		@ the fit (fit.s, step 5)
+	b	.Lsp_ret
+1:	ldr	r0, =V_SCREEN
 	ldr	r0, [r0]
 	cmp	r0, #1
 	bne	.Lsp_left
@@ -731,6 +740,15 @@ amp_settle:
 	orr	r0, r0, #1		@ not settled after 5 min: on anyway (owner 2026-12-15)
 	str	r0, [r4, #AM_FL]
 .Lse_go:
+	ldr	r0, =V_Z
+	ldr	r0, [r0]
+	str	r0, [r4, #AM_FAC]	@ the reading shown now (factory path, or a GAIN in use)
+	ldr	r0, =OWN_OCAL
+	ldr	r0, [r0, #OCS_GFL]
+	and	r0, r0, #1
+	ldr	r1, [r4, #AM_FL]
+	orr	r1, r1, r0, lsl #1	@ flag bit 1: a GAIN was applied
+	str	r1, [r4, #AM_FL]
 	bl	amp_freq_go		@ AM_FSTEP 0: 1 kHz
 	b	.Lse_out
 .Lse_nopart:
@@ -1298,9 +1316,11 @@ amp_next:
 	orr	r0, r0, r1, lsl #16
 	orr	r0, r0, #REC_END_TAG << 24
 	ldr	r1, [r4, #AM_KEPT]
-	movs	r2, #0
-	movs	r3, #0
+	ldr	r2, [r4, #AM_FAC]
+	ldr	r3, [r4, #AM_KNOWN]
 	bl	amp_put
+	movs	r1, #0
+	str	r1, [r4, #AM_KNOWN]	@ used once
 	cmp	r0, #FL_OK
 	bne	.Lnx_flash
 	ldr	r0, [r4, #AM_PART]

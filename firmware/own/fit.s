@@ -1,0 +1,1869 @@
+@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ fit.s - the amplitude fit on the meter (idea 2, step 5): from the points the sweep engine amp.s
+@ stored in 0x0807B000..0x0807EFFF, per frequency the gains nu[c5], zeta[c8][c6] and per gain code
+@ a quadratic amplitude curve, magnitude and phase, fitted by a streaming Givens QR in float32;
+@ written as zombu4's record (id 1 GAIN + id 6 OFFS) through ocal.s ocal_validate / ocal_commit.
+@ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
+@
+@ Model per point (Python original: lyrc802's tools/ppm/amp_qr32.py; the test model
+@ tests/fit_model.py computes every step below in the same float32 order):
+@   y = ln |Z_nom| (magnitude) or arg Z_nom (phase) = P[part] + nu[c5] + zeta[8 c8 + c6]
+@       + c_V[c5](a_V) - c_I[c6](a_I),  c(a) = (c1 + c2 a) a,  a = counts / 1000 - 1.141
+@   (1.141 = zombu4's gauge node A[2] = 1141 counts, so nu / zeta are the gains id 1 holds).
+@ Passes (each re-reads the points): 1 kHz magnitude with P free (P[lowest part] = 0, nu[most
+@ used c5] = 0), then the gauge; 1 kHz phase (true phase 0: no P); 10 kHz, 100 kHz magnitude
+@ (P fixed) and phase; 100 Hz magnitude and phase with the 1 kHz curves on the right-hand side.
+@ 100 kHz phase (owner's D2, 2026-12-15): a part above 11 kOhm (its first 1 kHz point) only in
+@ cells that no smaller part reached. Phase rows need Re Z > 0 and |Im Z| <= Re Z / 2.
+@ Gauge (owner's D1 = G3, 2026-12-15), after the 1 kHz magnitude pass, one shift g of every P
+@ (and -g of every 1 kHz zeta): known values (end record word 3, 100 Ohm..100 kOhm) -> the mean
+@ of ln known - P; else the factory readings (word 2) of parts with |Z| 100 Ohm..100 kOhm -> the
+@ median of ln reading - P; else the mean of ln |Z| (first 1 kHz point) - P.
+@ A column whose |R_ii| is below 1e-6 x the largest is unidentified: 0, its mask bits clear.
+@ Record: META (note "amplitude fit"), GAIN (120 Hz and 60 Hz = the 100 Hz entries; factor =
+@ exp(-(mag + i phase)) by ocal_cexp; a factor that ocal_factor_ok refuses: bits clear, 1 + 0i),
+@ CLIP / SETTLE / MONITOR / BIAS copied from the active record when present there, OFFS (own
+@ node set, dense over 200..2047 counts; node = the curve x 1e6 (stored 0..3) or 1e5, rounded;
+@ A_lo / A_hi = the code's point range; 100 / 120 / 60 Hz use the 1 kHz curves; mask bits only
+@ with the id-1 bits ocal_xmask asks for). The commit writes the other slot (the old record
+@ stays there: rollback) and loads it.
+@
+@ Runs as a state of amp.s (AM_ST = AS_FIT: amp_start, OCAL_WRITE / OCAL_LOCK answer busy):
+@ amp_step calls fit_step once per main-loop pass; FIT_CHUNK records per pass (watchdog). Stop
+@ = AM_KEY (any key, ocal_unlock) or the power-off path, at every pass, except the last stage
+@ (build + commit in one pass, shown as "Saving..."). RAM: FIT_RAM (own.inc, no-init, set up by
+@ amp_fit_start), R + z in the parity SRAM PSRAM_BASE (16 KB: up to NMAX = 88 unknowns; it
+@ overwrites OCAL_STG, which is free while ocal_busy refuses OCAL_WRITE), the body in OCAL_STG.
+@ Flash: only read here (the sweep area); the write is ocal_commit's.
+
+	.syntax unified
+	.arch armv7e-m
+	.fpu fpv4-sp-d16
+	.thumb
+
+	.include "own/own.inc"
+	.include "own/ctl.inc"
+
+@ ---- FIT_RAM offsets ----
+	.equ	FT_STG,		0x00		@ stage FG_*
+	.equ	FT_PASS,	0x04		@ pass 0..7 (fit_passes)
+	.equ	FT_RP,		0x08		@ next record
+	.equ	FT_N,		0x0C		@ unknowns of the pass
+	.equ	FT_MODE,	0x10		@ pass byte: fi | comp << 3 | free << 4 | curves << 5 | d2 << 6
+	.equ	FT_U,		0x14		@ bit part: finished (end record) and a 1 kHz point
+	.equ	FT_FIN,		0x18		@ bit part: end record seen
+	.equ	FT_HAVE,	0x1C		@ bit part: first 1 kHz point seen
+	.equ	FT_PM,		0x20		@ pass: parts with rows
+	.equ	FT_ZM,		0x24		@ pass: cells with rows, bit 8 c8 + c6
+	.equ	FT_C6M,		0x28		@ pass: c6 codes with rows
+	.equ	FT_ZSM,		0x2C		@ pass (D2): cells with a row of a part <= 11 kOhm
+	.equ	FT_REF,		0x30		@ pass: nu gauge code
+	.equ	FT_G,		0x34		@ gauge shift (f32)
+	.equ	FT_GK,		0x38		@ gauge kind: 1 nominal, 2 factory readings, 3 known values
+	.equ	FT_RES,		0x3C		@ detail of the end: validate r1 | r2 << 16, commit status | result << 8, n
+	.equ	FT_ZP,		0x40		@ address of z (after R)
+	.equ	FT_LEN,		0x44		@ body length
+	.equ	FT_ANS,		0x48		@ ocal_commit's answer (8 bytes)
+	.equ	FT_CNT5,	0x50		@ pass: rows per c5 (8 halfwords)
+	.equ	FT_COLP,	0x60		@ column of P[part] (32 bytes, 0xFF none)
+	.equ	FT_COLN,	0x80		@ column of nu[c5] (8)
+	.equ	FT_COLZ,	0x88		@ column of zeta[cell] (32)
+	.equ	FT_COLV,	0xA8		@ first column of c_V[c5] (8)
+	.equ	FT_COLI,	0xB0		@ first column of c_I[c6] (8)
+	.equ	FT_BOTH,	0xB8		@ per GAIN fi: zeta and nu bits with both masks (6 x 8)
+	.equ	FT_CR,		0xF0		@ pass: lo5[8], hi5[8], lo6[8], hi6[8] (u16, A x 16)
+	.equ	FT_P,		0x140		@ P[32] (f32)
+	.equ	FT_LNZ,		0x1C0		@ ln |Z| of each part's first 1 kHz point
+	.equ	FT_FAC,		0x240		@ end record word 2: factory reading (f32 bits)
+	.equ	FT_KNOWN,	0x2C0		@ end record word 3: known value (f32 bits, 0 none)
+	.equ	FT_X,		0x340		@ the row (NMAX f32); scratch of the gauge
+	.equ	FT_B,		0x4A0		@ the solution (NMAX f32)
+	.equ	FT_OK,		0x600		@ identified (NMAX bytes)
+	.equ	FT_SETS,	0x660		@ 8 coefficient sets, index 2 slot + comp
+	.equ	FT_RNGS,	0xFA0		@ per slot (100 Hz, 1k, 10k, 100k) the 1 kHz.. ranges (64 B)
+	.equ	FT_END,		0x10A0
+	.if	FT_END > FIT_SIZE
+	.error	"fit.s: the state does not fit FIT_SIZE"
+	.endif
+@ coefficient set
+	.equ	CS_NU,		0
+	.equ	CS_Z,		32
+	.equ	CS_CV,		160		@ (c1, c2) per c5
+	.equ	CS_CI,		224		@ (c1, c2) per c6
+	.equ	CS_NUOK,	288
+	.equ	CS_CVOK,	289
+	.equ	CS_CIOK,	290
+	.equ	CS_ZOK,		292
+	.equ	CS_SIZE,	296
+
+	.equ	NMAX,		88
+	.equ	FIT_CHUNK,	32		@ records per main-loop pass
+	.equ	NPASS,		8
+	.equ	FG_SCAN0,	0		@ stages
+	.equ	FG_SETA,	1
+	.equ	FG_SETB,	2
+	.equ	FG_ROWS,	3
+	.equ	FG_SOLVE,	4
+	.equ	FG_SAVE,	5
+	.equ	PM_COMP,	1 << 3		@ pass byte bits
+	.equ	PM_FREE,	1 << 4
+	.equ	PM_CURV,	1 << 5
+	.equ	PM_D2,		1 << 6
+	.equ	REC_END_TAG,	0xF0
+	.equ	AR_OK,		0		@ answers of amp_fit_start (amp.s AR_*)
+	.equ	AR_BUSY,	1
+	.equ	AR_NOTNOW,	2
+	.equ	AR_NONEW,	3
+	.equ	AW_STOP,	2		@ end reasons in AM_WHY (amp.s AW_* 1..9)
+	.equ	AW_LEFT,	3
+	.equ	AW_FITOK,	10		@ the record is written and in use
+	.equ	AW_FITNONE,	11		@ no finished resistor with 1 kHz points
+	.equ	AW_FITBIG,	12		@ more than NMAX unknowns (FT_RES = n)
+	.equ	AW_FITBAD,	13		@ ocal_validate refused the body (FT_RES = section | index << 16)
+	.equ	AW_FITWR,	14		@ ocal_commit failed (FT_RES = status | result << 8)
+	.equ	OCS_XON,	0x5C		@ ocal.s: 1 while an OCAL_WRITE transfer is open
+	.equ	OCS_XTOT,	0x54		@ ocal.s: body length of the staged record
+	.equ	OCS_PRES,	0x1C		@ ocal.s: sections present / rejected, section pointers
+	.equ	OCS_REJ,	0x20
+	.equ	OCS_PTR,	0x24
+@ floats
+	.equ	F_C16K,		0x3883126F	@ 1 / 16000
+	.equ	F_A0,		0x3F920C4A	@ 1.141
+	.equ	F_LN2,		0x3F317218
+	.equ	F_EPS,		0x358637BD	@ 1e-6
+	.equ	F_LN100,	0x40935D8E
+	.equ	F_LN1E5,	0x413834F1
+	.equ	F_LN11K,	0x4114E3F2
+	.equ	F_100,		0x42C80000
+	.equ	F_1E5,		0x47C35000
+	.equ	F_1E6,		0x49742400
+	.equ	F_ONE,		0x3F800000
+	.equ	SQRT2_BITS,	0x3FB504F3
+
+	.section .rodata.own.fit,"a",%progbits
+	.p2align 2
+fit_passes:
+	.byte	2 | PM_FREE | PM_CURV, 2 | PM_COMP | PM_CURV, 3 | PM_CURV, 3 | PM_COMP | PM_CURV
+	.byte	4 | PM_CURV, 4 | PM_COMP | PM_CURV | PM_D2, 0, 0 | PM_COMP
+fit_slot:					@ fi -> slot (fi 0, 2, 3, 4)
+	.byte	0, 0, 1, 2, 3, 0, 0, 0
+fit_gsrc:					@ GAIN fi -> slot
+	.byte	0, 0, 1, 2, 3, 0, 0, 0
+fit_osrc:					@ OFFS fi -> slot of its curves and ranges
+	.byte	1, 1, 1, 2, 3, 1, 0, 0
+fit_seclen:					@ copied ids 2..5
+	.short	64, 84, 28, 4
+fit_note:
+	.ascii	"amplitude fit"
+	.space	28 - 13
+	.p2align 2
+fit_nodes:					@ OFFS node amplitudes A[0..14] (counts)
+	.word	0x44FFF000, 0x44C80000, 0x448EA000, 0x445C0000, 0x442A0000, 0x44020000, 0x43C80000
+	.word	0x439B0000, 0x43700000, 0x43390000, 0x430C0000, 0x42480000, 0x41200000, 0x40000000
+	.word	0x3F000000
+fit_nav:					@ A[k] / 1000 - 1.141 (rounded once)
+	.word	0x3F681062, 0x3EEB020C, 0x00000000, 0xBE85A1CB, 0xBEEC0831, 0xBF1EF9DB, 0xBF3DB22D
+	.word	0xBF54BC6A, 0xBF66A7F0, 0xBF74BC6A, 0xBF8020C5, 0xBF8BA5E3, 0xBF90C49C, 0xBF91CAC1
+	.word	0xBF91FBE7
+fit_lnc:					@ 1/9, 1/7, 1/5, 1/3
+	.word	0x3DE38E39, 0x3E124925, 0x3E4CCCCD, 0x3EAAAAAB
+fit_atc:					@ -1/11, 1/9, -1/7, 1/5, -1/3
+	.word	0xBDBA2E8C, 0x3DE38E39, 0xBE124925, 0x3E4CCCCD, 0xBEAAAAAB
+
+	.section .text.own.fit,"ax",%progbits
+
+@ ----------------------------------------------------------------------------
+@ amp_fit_start - the fit starts (step 7's screen; the tests). r0 = AR_OK (running), AR_BUSY (a
+@   sweep or a fit runs), AR_NOTNOW (ocal_busy refuses, an OCAL_WRITE transfer is open or a USB
+@   lock holds), AR_NONEW (no sweep header). Changes r0..r3, r12.
+@ ----------------------------------------------------------------------------
+	.global	amp_fit_start
+	.thumb_func
+	.type	amp_fit_start, %function
+amp_fit_start:
+	push	{r4, lr}
+	ldr	r4, =OWN_AMP
+	ldr	r0, [r4, #AM_ST]
+	cbnz	r0, .Lfs_busy
+	bl	ocal_busy
+	cbnz	r0, .Lfs_notnow
+	ldr	r1, =OWN_OCAL
+	ldr	r0, [r1, #OCS_XON]
+	cbnz	r0, .Lfs_notnow
+	ldr	r0, [r1, #OCS_LOCK]
+	cbnz	r0, .Lfs_notnow
+	bl	amp_scan
+	cbnz	r0, .Lfs_out		@ AR_NONEW
+	ldr	r0, =FIT_RAM
+	movs	r1, #0
+	ldr	r2, =FT_END
+1:	subs	r2, r2, #4
+	str	r1, [r0, r2]
+	bne	1b
+	ldr	r1, =AMP_BASE + 16
+	str	r1, [r0, #FT_RP]
+	movs	r1, #0
+	str	r1, [r4, #AM_KEY]
+	str	r1, [r4, #AM_WHY]
+	movs	r1, #AS_FIT
+	str	r1, [r4, #AM_ST]
+	movs	r0, #AR_OK
+	b	.Lfs_out
+.Lfs_busy:
+	movs	r0, #AR_BUSY
+	b	.Lfs_out
+.Lfs_notnow:
+	movs	r0, #AR_NOTNOW
+.Lfs_out:
+	pop	{r4, pc}
+
+@ ----------------------------------------------------------------------------
+@ fit_step - one main-loop pass of the fit (amp_step, AM_ST = AS_FIT). Changes r0..r3, r12,
+@   s0..s15.
+@ ----------------------------------------------------------------------------
+	.global	fit_step
+	.thumb_func
+	.type	fit_step, %function
+fit_step:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =FIT_RAM
+	ldr	r5, =OWN_AMP
+	ldr	r6, [r4, #FT_STG]
+	cmp	r6, #FG_SAVE
+	beq	.Lfp_save		@ not stoppable ("Saving...")
+	ldr	r0, [r5, #AM_KEY]
+	cbnz	r0, .Lfp_stop
+	ldr	r0, =OWN_CTL
+	ldr	r0, [r0, #CT_FLAGS]
+	tst	r0, #CF_OFF | CF_OFF_WAIT
+	bne	.Lfp_left
+	cmp	r6, #FG_SCAN0
+	bne	1f
+	ldr	r0, =fit_r_scan0
+	bl	fit_chunk
+	cbz	r0, .Lfp_out
+	bl	fit_scan0_done
+	b	.Lfp_out
+1:	cmp	r6, #FG_SETA
+	bne	2f
+	ldr	r0, =fit_r_seta
+	bl	fit_chunk
+	cbz	r0, .Lfp_out
+	ldr	r0, =AMP_BASE + 16
+	str	r0, [r4, #FT_RP]
+	movs	r0, #FG_SETB
+	str	r0, [r4, #FT_STG]
+	b	.Lfp_out
+2:	cmp	r6, #FG_SETB
+	bne	3f
+	ldr	r0, =fit_r_setb
+	bl	fit_chunk
+	cbz	r0, .Lfp_out
+	bl	fit_setb_done
+	b	.Lfp_out
+3:	cmp	r6, #FG_ROWS
+	bne	4f
+	ldr	r0, =fit_r_row
+	bl	fit_chunk
+	cbz	r0, .Lfp_out
+	movs	r0, #FG_SOLVE
+	str	r0, [r4, #FT_STG]
+	b	.Lfp_out
+4:	bl	fit_solve
+	bl	fit_store
+	ldr	r0, [r4, #FT_MODE]
+	tst	r0, #PM_FREE
+	beq	5f
+	bl	fit_gauge
+5:	bl	fit_next_pass
+	b	.Lfp_out
+.Lfp_save:
+	bl	fit_save		@ r0 = AW_FITOK / AW_FITBAD / AW_FITWR
+	bl	fit_end
+	b	.Lfp_out
+.Lfp_stop:
+	movs	r0, #AW_STOP
+	bl	fit_end
+	b	.Lfp_out
+.Lfp_left:
+	movs	r0, #AW_LEFT
+	bl	fit_end
+.Lfp_out:
+	pop	{r4, r5, r6, pc}
+
+	.ltorg
+
+@ fit_end - r0 = why: idle, AM_WHY. Changes r1.
+	.thumb_func
+	.type	fit_end, %function
+fit_end:
+	ldr	r1, =OWN_AMP
+	str	r0, [r1, #AM_WHY]
+	movs	r0, #0
+	str	r0, [r1, #AM_ST]
+	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ fit_chunk - r0 = per-record function (r0 = record address; keeps r4..r11): up to FIT_CHUNK
+@   records from FT_RP. r0 = 1 when the area ended (an empty slot or AMP_END), else 0.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fit_chunk, %function
+fit_chunk:
+	push	{r4, r5, r6, r7, r8, lr}
+	ldr	r4, =FIT_RAM
+	orr	r5, r0, #1		@ the function (Thumb)
+	movs	r6, #FIT_CHUNK
+	ldr	r7, [r4, #FT_RP]
+	ldr	r8, =AMP_END
+.Lck_next:
+	cmp	r7, r8
+	bhs	.Lck_end
+	ldr	r0, [r7]
+	adds	r0, r0, #1
+	beq	.Lck_end		@ 0xFFFFFFFF: empty
+	mov	r0, r7
+	blx	r5
+	adds	r7, r7, #16
+	subs	r6, r6, #1
+	bne	.Lck_next
+	str	r7, [r4, #FT_RP]
+	movs	r0, #0
+	pop	{r4, r5, r6, r7, r8, pc}
+.Lck_end:
+	str	r7, [r4, #FT_RP]
+	movs	r0, #1
+	pop	{r4, r5, r6, r7, r8, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fit_r_scan0 - r0 = record: an end record gives FT_FIN, FT_FAC, FT_KNOWN of its part (the last
+@   one counts); a part's first 1 kHz point gives FT_LNZ and FT_HAVE.
+@ ----------------------------------------------------------------------------
+	.p2align 2
+	.thumb_func
+	.type	fit_r_scan0, %function
+fit_r_scan0:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =FIT_RAM
+	mov	r5, r0
+	ldr	r1, [r5]
+	ubfx	r6, r1, #8, #8		@ part
+	cmp	r6, #32
+	bhs	.Lr0_out
+	movs	r2, #1
+	lsls	r2, r2, r6		@ bit
+	lsrs	r3, r1, #24
+	cmp	r3, #REC_END_TAG
+	bne	.Lr0_pt
+	ldr	r3, [r4, #FT_FIN]
+	orrs	r3, r3, r2
+	str	r3, [r4, #FT_FIN]
+	add	r3, r4, r6, lsl #2
+	ldr	r0, [r5, #8]
+	str	r0, [r3, #FT_FAC]
+	ldr	r0, [r5, #12]
+	str	r0, [r3, #FT_KNOWN]
+	b	.Lr0_out
+.Lr0_pt:
+	ubfx	r3, r1, #16, #8
+	cmp	r3, #2
+	bne	.Lr0_out
+	ldr	r3, [r4, #FT_HAVE]
+	tst	r3, r2
+	bne	.Lr0_out
+	orrs	r3, r3, r2
+	str	r3, [r4, #FT_HAVE]
+	mov	r0, r5
+	bl	fit_ymag
+	add	r3, r4, r6, lsl #2
+	vstr	s0, [r3, #FT_LNZ]
+.Lr0_out:
+	pop	{r4, r5, r6, pc}
+
+@ fit_scan0_done - FT_U; none: AW_FITNONE; else pass 0 begins. Keeps r4..r11.
+	.thumb_func
+	.type	fit_scan0_done, %function
+fit_scan0_done:
+	push	{r4, lr}
+	ldr	r4, =FIT_RAM
+	ldr	r0, [r4, #FT_FIN]
+	ldr	r1, [r4, #FT_HAVE]
+	ands	r0, r0, r1
+	str	r0, [r4, #FT_U]
+	bne	1f
+	movs	r0, #AW_FITNONE
+	bl	fit_end
+	pop	{r4, pc}
+1:	movs	r0, #0
+	str	r0, [r4, #FT_PASS]
+	bl	fit_pass_begin
+	pop	{r4, pc}
+
+@ fit_next_pass - the next pass, or FG_SAVE after the last. Keeps r4..r11.
+	.thumb_func
+	.type	fit_next_pass, %function
+fit_next_pass:
+	push	{r4, lr}
+	ldr	r4, =FIT_RAM
+	ldr	r0, [r4, #FT_PASS]
+	adds	r0, r0, #1
+	str	r0, [r4, #FT_PASS]
+	cmp	r0, #NPASS
+	blo	1f
+	movs	r0, #FG_SAVE
+	str	r0, [r4, #FT_STG]
+	pop	{r4, pc}
+1:	bl	fit_pass_begin
+	pop	{r4, pc}
+
+@ fit_pass_begin - FT_PASS: its mode, the pass masks cleared, the first scan. Keeps r4..r11.
+	.thumb_func
+	.type	fit_pass_begin, %function
+fit_pass_begin:
+	push	{r4, lr}
+	ldr	r4, =FIT_RAM
+	ldr	r0, [r4, #FT_PASS]
+	ldr	r1, =fit_passes
+	ldrb	r0, [r1, r0]
+	str	r0, [r4, #FT_MODE]
+	movs	r1, #0
+	str	r1, [r4, #FT_ZSM]
+	str	r1, [r4, #FT_PM]
+	str	r1, [r4, #FT_ZM]
+	str	r1, [r4, #FT_C6M]
+	str	r1, [r4, #FT_CNT5]
+	str	r1, [r4, #FT_CNT5 + 4]
+	str	r1, [r4, #FT_CNT5 + 8]
+	str	r1, [r4, #FT_CNT5 + 12]
+	add	r2, r4, #FT_CR
+	mvn	r3, #0			@ lo5, lo6 = 0xFFFF, hi5, hi6 = 0
+	movs	r12, #4
+1:	str	r3, [r2, #0]
+	str	r3, [r2, #8]
+	str	r1, [r2, #16]
+	str	r1, [r2, #24]
+	str	r3, [r2, #32]
+	str	r3, [r2, #40]
+	str	r1, [r2, #48]
+	str	r1, [r2, #56]
+	adds	r2, r2, #4
+	subs	r12, r12, #2
+	bne	1b
+	ldr	r1, =AMP_BASE + 16
+	str	r1, [r4, #FT_RP]
+	tst	r0, #PM_D2
+	ite	ne
+	movne	r1, #FG_SETA
+	moveq	r1, #FG_SETB
+	str	r1, [r4, #FT_STG]
+	pop	{r4, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fit_keep - r0 = point record, r1 = 1: apply the D2 rule (FT_ZSM). r0 = 1 when the pass uses
+@   it: a point (not an end record) of a part in FT_U at the pass's frequency; phase passes: Re Z
+@   > 0 and |Im Z| <= Re Z / 2; D2: not (part above 11 kOhm and its cell in FT_ZSM). Changes
+@   r0..r3, r12, s0..s3.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fit_keep, %function
+fit_keep:
+	ldr	r2, [r0]
+	lsrs	r3, r2, #24
+	cmp	r3, #REC_END_TAG
+	beq	.Lkp_no
+	ubfx	r3, r2, #8, #8		@ part
+	cmp	r3, #32
+	bhs	.Lkp_no
+	ldr	r12, =FIT_RAM
+	push	{r4}
+	ldr	r4, [r12, #FT_U]
+	lsrs	r4, r4, r3
+	tst	r4, #1
+	beq	.Lkp_no4
+	ldr	r4, [r12, #FT_MODE]
+	ubfx	r2, r2, #16, #8		@ fi
+	and	r12, r4, #7
+	cmp	r2, r12
+	bne	.Lkp_no4
+	tst	r4, #PM_COMP
+	beq	.Lkp_d2
+	vldr	s0, [r0, #8]		@ re
+	vldr	s1, [r0, #12]		@ im
+	vcmp.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lkp_no4		@ re <= 0 (or unordered)
+	vmov.f32	s2, #0.5
+	vmul.f32	s2, s0, s2
+	vabs.f32	s1, s1
+	vcmp.f32	s1, s2
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Lkp_no4
+.Lkp_d2:
+	cbz	r1, .Lkp_yes4
+	ldr	r12, =FIT_RAM
+	add	r1, r12, r3, lsl #2
+	vldr	s0, [r1, #FT_LNZ]
+	ldr	r1, =F_LN11K
+	vmov	s1, r1
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lkp_yes4		@ not above 11 kOhm (unordered: gt false, as Python)
+	bvs	.Lkp_yes4
+	ldrb	r1, [r0]
+	lsrs	r1, r1, #3		@ cell 8 c8 + c6
+	ldr	r2, [r12, #FT_ZSM]
+	lsrs	r2, r2, r1
+	tst	r2, #1
+	bne	.Lkp_no4
+.Lkp_yes4:
+	pop	{r4}
+	movs	r0, #1
+	bx	lr
+.Lkp_no4:
+	pop	{r4}
+.Lkp_no:
+	movs	r0, #0
+	bx	lr
+
+	.ltorg
+
+@ fit_r_seta - r0 = record: a kept point (no D2) of a part <= 11 kOhm marks its cell in FT_ZSM.
+	.p2align 2
+	.thumb_func
+	.type	fit_r_seta, %function
+fit_r_seta:
+	push	{r4, r5, lr}
+	mov	r5, r0
+	movs	r1, #0
+	bl	fit_keep
+	cbz	r0, .Lsa_out
+	ldr	r4, =FIT_RAM
+	ldrb	r1, [r5, #1]		@ part
+	add	r1, r4, r1, lsl #2
+	vldr	s0, [r1, #FT_LNZ]
+	ldr	r1, =F_LN11K
+	vmov	s1, r1
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Lsa_out		@ above 11 kOhm
+	ldrb	r1, [r5]
+	lsrs	r1, r1, #3
+	movs	r2, #1
+	lsls	r2, r2, r1
+	ldr	r3, [r4, #FT_ZSM]
+	orrs	r3, r3, r2
+	str	r3, [r4, #FT_ZSM]
+.Lsa_out:
+	pop	{r4, r5, pc}
+
+@ fit_r_setb - r0 = record: a kept point counts its c5, c6, cell, part and amplitude ranges.
+	.p2align 2
+	.thumb_func
+	.type	fit_r_setb, %function
+fit_r_setb:
+	push	{r4, r5, r6, r7, lr}
+	mov	r5, r0
+	ldr	r4, =FIT_RAM
+	ldr	r1, [r4, #FT_MODE]
+	ubfx	r1, r1, #6, #1		@ D2
+	bl	fit_keep
+	cmp	r0, #0
+	beq	.Lsb_out
+	ldr	r6, [r5]		@ w0
+	and	r7, r6, #7		@ c5
+	add	r1, r4, r7, lsl #1
+	ldrh	r2, [r1, #FT_CNT5]
+	adds	r2, r2, #1
+	strh	r2, [r1, #FT_CNT5]
+	ubfx	r1, r6, #3, #3		@ c6
+	movs	r2, #1
+	lsls	r2, r2, r1
+	ldr	r3, [r4, #FT_C6M]
+	orrs	r3, r3, r2
+	str	r3, [r4, #FT_C6M]
+	ubfx	r2, r6, #3, #5		@ cell
+	movs	r3, #1
+	lsls	r3, r3, r2
+	ldr	r2, [r4, #FT_ZM]
+	orrs	r2, r2, r3
+	str	r2, [r4, #FT_ZM]
+	ubfx	r2, r6, #8, #8		@ part
+	movs	r3, #1
+	lsls	r3, r3, r2
+	ldr	r2, [r4, #FT_PM]
+	orrs	r2, r2, r3
+	str	r2, [r4, #FT_PM]
+	ldrh	r2, [r5, #4]		@ A_V x 16
+	add	r3, r4, #FT_CR
+	add	r3, r3, r7, lsl #1	@ lo5[c5]
+	ldrh	r12, [r3]
+	cmp	r2, r12
+	it	lo
+	strhlo	r2, [r3]
+	ldrh	r12, [r3, #16]
+	cmp	r2, r12
+	it	hi
+	strhhi	r2, [r3, #16]
+	ldrh	r2, [r5, #6]		@ A_I x 16
+	add	r3, r4, #FT_CR + 32
+	add	r3, r3, r1, lsl #1	@ lo6[c6]
+	ldrh	r12, [r3]
+	cmp	r2, r12
+	it	lo
+	strhlo	r2, [r3]
+	ldrh	r12, [r3, #16]
+	cmp	r2, r12
+	it	hi
+	strhhi	r2, [r3, #16]
+.Lsb_out:
+	pop	{r4, r5, r6, r7, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fit_setb_done - after the counting scan: the ranges kept (magnitude passes with curves), the
+@   columns; more than NMAX: AW_FITBIG; no point: pass 0 AW_FITNONE, else an empty set and the
+@   next pass; else R and z cleared and the row scan. Keeps r4..r11.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fit_setb_done, %function
+fit_setb_done:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =FIT_RAM
+	ldr	r5, [r4, #FT_MODE]
+	and	r0, r5, #PM_COMP | PM_CURV
+	cmp	r0, #PM_CURV
+	bne	1f
+	and	r0, r5, #7
+	ldr	r1, =fit_slot
+	ldrb	r0, [r1, r0]
+	add	r0, r4, r0, lsl #6
+	add	r0, r0, #FT_RNGS	@ the slot's ranges
+	add	r1, r4, #FT_CR
+	movs	r2, #64
+2:	subs	r2, r2, #4
+	ldr	r3, [r1, r2]
+	str	r3, [r0, r2]
+	bne	2b
+1:	ldr	r0, [r4, #FT_ZM]
+	cbnz	r0, 3f
+	ldr	r0, [r4, #FT_PASS]
+	cbnz	r0, 4f
+	movs	r0, #AW_FITNONE
+	bl	fit_end
+	pop	{r4, r5, r6, pc}
+4:	bl	fit_set_ptr		@ an empty set: zeros, no mask bits
+	bl	fit_set_clear
+	bl	fit_next_pass
+	pop	{r4, r5, r6, pc}
+3:	bl	fit_cols		@ r0 = n
+	cmp	r0, #NMAX
+	bls	5f
+	str	r0, [r4, #FT_RES]
+	movs	r0, #AW_FITBIG
+	bl	fit_end
+	pop	{r4, r5, r6, pc}
+5:	adds	r1, r0, #1
+	mul	r1, r1, r0
+	lsrs	r1, r1, #1		@ n (n + 1) / 2
+	ldr	r2, =PSRAM_BASE
+	add	r3, r2, r1, lsl #2
+	str	r3, [r4, #FT_ZP]
+	add	r1, r1, r0		@ words of R and z
+	movs	r3, #0
+6:	str	r3, [r2], #4
+	subs	r1, r1, #1
+	bne	6b
+	ldr	r0, =AMP_BASE + 16
+	str	r0, [r4, #FT_RP]
+	movs	r0, #FG_ROWS
+	str	r0, [r4, #FT_STG]
+	pop	{r4, r5, r6, pc}
+
+	.ltorg
+
+@ fit_cols - the columns of the pass (P without the lowest part when free; nu without FT_REF;
+@   zeta of every cell in FT_ZM; with curves c_V of every counted c5, c_I of every c6 in FT_C6M,
+@   two each). r0 = n. Keeps r4..r11.
+	.thumb_func
+	.type	fit_cols, %function
+fit_cols:
+	push	{r4, r5, r6, r7, lr}
+	ldr	r4, =FIT_RAM
+	movs	r0, #0			@ n
+	movs	r1, #0			@ ref
+	movs	r2, #0			@ best count
+	movs	r3, #0			@ c
+1:	add	r12, r4, r3, lsl #1
+	ldrh	r12, [r12, #FT_CNT5]
+	cmp	r12, r2
+	itt	hi
+	movhi	r2, r12
+	movhi	r1, r3
+	adds	r3, r3, #1
+	cmp	r3, #8
+	blo	1b
+	str	r1, [r4, #FT_REF]
+	add	r2, r4, #FT_COLP	@ all column maps 0xFF (COLP .. COLI: 0x58 bytes)
+	mvn	r3, #0
+	movs	r12, #0x58
+2:	subs	r12, r12, #4
+	str	r3, [r2, r12]
+	bne	2b
+	ldr	r5, [r4, #FT_MODE]
+	tst	r5, #PM_FREE
+	beq	.Lco_nu
+	ldr	r6, [r4, #FT_PM]
+	rbit	r7, r6
+	clz	r7, r7			@ the lowest part
+	movs	r3, #0
+3:	lsr	r12, r6, r3
+	tst	r12, #1
+	beq	4f
+	cmp	r3, r7
+	beq	4f
+	add	r12, r4, r3
+	strb	r0, [r12, #FT_COLP]
+	adds	r0, r0, #1
+4:	adds	r3, r3, #1
+	cmp	r3, #32
+	blo	3b
+.Lco_nu:
+	movs	r3, #0
+5:	add	r12, r4, r3, lsl #1
+	ldrh	r12, [r12, #FT_CNT5]
+	cmp	r12, #0
+	beq	6f
+	cmp	r3, r1
+	beq	6f
+	add	r12, r4, r3
+	strb	r0, [r12, #FT_COLN]
+	adds	r0, r0, #1
+6:	adds	r3, r3, #1
+	cmp	r3, #8
+	blo	5b
+	ldr	r6, [r4, #FT_ZM]
+	movs	r3, #0
+7:	lsr	r12, r6, r3
+	tst	r12, #1
+	beq	8f
+	add	r12, r4, r3
+	strb	r0, [r12, #FT_COLZ]
+	adds	r0, r0, #1
+8:	adds	r3, r3, #1
+	cmp	r3, #32
+	blo	7b
+	tst	r5, #PM_CURV
+	beq	.Lco_out
+	movs	r3, #0
+9:	add	r12, r4, r3, lsl #1
+	ldrh	r12, [r12, #FT_CNT5]
+	cmp	r12, #0
+	beq	10f
+	add	r12, r4, r3
+	strb	r0, [r12, #FT_COLV]
+	adds	r0, r0, #2
+10:	adds	r3, r3, #1
+	cmp	r3, #8
+	blo	9b
+	ldr	r6, [r4, #FT_C6M]
+	movs	r3, #0
+11:	lsr	r12, r6, r3
+	tst	r12, #1
+	beq	12f
+	add	r12, r4, r3
+	strb	r0, [r12, #FT_COLI]
+	adds	r0, r0, #2
+12:	adds	r3, r3, #1
+	cmp	r3, #8
+	blo	11b
+.Lco_out:
+	str	r0, [r4, #FT_N]
+	pop	{r4, r5, r6, r7, pc}
+
+@ ----------------------------------------------------------------------------
+@ fit_r_row - r0 = record: a kept point's row (x in FT_X, y) rotated into R / z (fit_givens).
+@ ----------------------------------------------------------------------------
+	.p2align 2
+	.thumb_func
+	.type	fit_r_row, %function
+fit_r_row:
+	push	{r4, r5, r6, r7, r8, lr}
+	vpush	{s16, s17, s18, s19}
+	mov	r5, r0
+	ldr	r4, =FIT_RAM
+	ldr	r1, [r4, #FT_MODE]
+	ubfx	r1, r1, #6, #1
+	bl	fit_keep
+	cmp	r0, #0
+	beq	.Lrw_out
+	ldr	r6, [r4, #FT_MODE]
+	ldr	r7, [r5]		@ w0
+	add	r8, r4, #FT_X
+	ldr	r0, [r4, #FT_N]
+	movs	r1, #0
+1:	subs	r0, r0, #1
+	str	r1, [r8, r0, lsl #2]
+	bne	1b
+	mov	r3, #F_ONE
+	tst	r6, #PM_FREE
+	beq	2f
+	ubfx	r0, r7, #8, #8
+	add	r0, r0, r4
+	ldrb	r0, [r0, #FT_COLP]
+	cmp	r0, #0xFF
+	it	ne
+	strne	r3, [r8, r0, lsl #2]
+2:	and	r0, r7, #7
+	add	r0, r0, r4
+	ldrb	r0, [r0, #FT_COLN]
+	cmp	r0, #0xFF
+	it	ne
+	strne	r3, [r8, r0, lsl #2]
+	ubfx	r0, r7, #3, #5
+	add	r0, r0, r4
+	ldrb	r0, [r0, #FT_COLZ]
+	str	r3, [r8, r0, lsl #2]
+	ldr	r0, =F_C16K
+	vmov	s2, r0
+	ldr	r0, =F_A0
+	vmov	s3, r0
+	ldrh	r0, [r5, #4]
+	vmov	s16, r0
+	vcvt.f32.u32	s16, s16
+	vmul.f32	s16, s16, s2
+	vsub.f32	s16, s16, s3	@ s16 = a_V
+	ldrh	r0, [r5, #6]
+	vmov	s17, r0
+	vcvt.f32.u32	s17, s17
+	vmul.f32	s17, s17, s2
+	vsub.f32	s17, s17, s3	@ s17 = a_I
+	tst	r6, #PM_CURV
+	beq	3f
+	and	r0, r7, #7
+	add	r0, r0, r4
+	ldrb	r0, [r0, #FT_COLV]
+	add	r0, r8, r0, lsl #2
+	vstr	s16, [r0]
+	vmul.f32	s0, s16, s16
+	vstr	s0, [r0, #4]
+	ubfx	r0, r7, #3, #3
+	add	r0, r0, r4
+	ldrb	r0, [r0, #FT_COLI]
+	add	r0, r8, r0, lsl #2
+	vneg.f32	s0, s17
+	vstr	s0, [r0]
+	vmul.f32	s0, s17, s17
+	vneg.f32	s0, s0
+	vstr	s0, [r0, #4]
+3:	mov	r0, r5
+	tst	r6, #PM_COMP
+	bne	4f
+	bl	fit_ymag		@ s0 = y
+	tst	r6, #PM_FREE
+	bne	5f
+	ubfx	r0, r7, #8, #8
+	add	r0, r4, r0, lsl #2
+	vldr	s1, [r0, #FT_P]
+	vsub.f32	s0, s0, s1
+	b	5f
+4:	bl	fit_yph
+5:	tst	r6, #PM_CURV
+	bne	6f
+	vmov.f32	s18, s0		@ y
+	bl	fit_set1k		@ r0 = the 1 kHz set of this comp
+	mov	r6, r0
+	and	r1, r7, #7		@ c5
+	ldrb	r2, [r6, #CS_CVOK]
+	lsrs	r2, r2, r1
+	movs	r0, #0
+	vmov	s19, r0			@ dv = 0
+	tst	r2, #1
+	beq	7f
+	add	r0, r6, r1, lsl #3
+	vldr	s0, [r0, #CS_CV]
+	vldr	s1, [r0, #CS_CV + 4]
+	vmov.f32	s2, s16
+	bl	fit_curve
+	vmov.f32	s19, s0
+7:	ubfx	r1, r7, #3, #3		@ c6
+	ldrb	r2, [r6, #CS_CIOK]
+	lsrs	r2, r2, r1
+	movs	r0, #0
+	vmov	s0, r0			@ di = 0
+	tst	r2, #1
+	beq	8f
+	add	r0, r6, r1, lsl #3
+	vldr	s0, [r0, #CS_CI]
+	vldr	s1, [r0, #CS_CI + 4]
+	vmov.f32	s2, s17
+	bl	fit_curve
+8:	vsub.f32	s1, s19, s0	@ dv - di
+	vsub.f32	s0, s18, s1
+6:	bl	fit_givens
+.Lrw_out:
+	vpop	{s16, s17, s18, s19}
+	pop	{r4, r5, r6, r7, r8, pc}
+
+	.ltorg
+
+@ fit_curve - s0 = c1, s1 = c2, s2 = a -> s0 = (c1 + c2 a) a. Changes s1.
+	.thumb_func
+	.type	fit_curve, %function
+fit_curve:
+	vmul.f32	s1, s1, s2
+	vadd.f32	s0, s0, s1
+	vmul.f32	s0, s0, s2
+	bx	lr
+
+@ fit_set_ptr - r0 = the set of the pass (slot of FT_MODE's fi, comp). fit_set1k - r0 = the
+@   1 kHz set (slot 1) of the pass's comp. Change r1, r2.
+	.thumb_func
+	.type	fit_set_ptr, %function
+fit_set_ptr:
+	ldr	r0, =FIT_RAM
+	ldr	r1, [r0, #FT_MODE]
+	and	r2, r1, #7
+	push	{r3}
+	ldr	r3, =fit_slot
+	ldrb	r2, [r3, r2]
+	pop	{r3}
+	b	1f
+	.thumb_func
+	.type	fit_set1k, %function
+fit_set1k:
+	ldr	r0, =FIT_RAM
+	ldr	r1, [r0, #FT_MODE]
+	movs	r2, #1
+1:	ubfx	r1, r1, #3, #1		@ comp
+	add	r2, r1, r2, lsl #1	@ 2 slot + comp
+	movw	r1, #CS_SIZE
+	mul	r2, r2, r1
+	add	r0, r0, r2
+	add	r0, r0, #FT_SETS
+	bx	lr
+
+@ fit_set_clear - r0 = a set: all zero (no mask bits). Keeps r0; changes r1, r2.
+	.thumb_func
+	.type	fit_set_clear, %function
+fit_set_clear:
+	movs	r1, #0
+	movw	r2, #CS_SIZE
+1:	subs	r2, r2, #4
+	str	r1, [r0, r2]
+	bne	1b
+	bx	lr
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fit_ymag - r0 = point record -> s0 = ln |Z| = ln(re^2 + im^2) / 2. fit_yph - s0 = arg Z =
+@   atan(im / re) (fit_keep checked re > 0, |im| <= re / 2). Both change r0..r3, s0..s7.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fit_ymag, %function
+fit_ymag:
+	push	{lr}
+	vldr	s0, [r0, #8]
+	vldr	s1, [r0, #12]
+	vmul.f32	s0, s0, s0
+	vmul.f32	s1, s1, s1
+	vadd.f32	s0, s0, s1
+	bl	fit_ln
+	vmov.f32	s1, #0.5
+	vmul.f32	s0, s0, s1
+	pop	{pc}
+
+	.thumb_func
+	.type	fit_yph, %function
+fit_yph:
+	vldr	s0, [r0, #8]
+	vldr	s1, [r0, #12]
+	vdiv.f32	s0, s1, s0
+	@ fall into fit_atan
+@ fit_atan - s0 = x (|x| <= 0.5) -> s0 = atan x: t = x / (sqrt(x^2 + 1) + 1), atan x = 2 atan t,
+@   the series of atan t to t^11 by Horner (fit_atc). Changes r0, r1, s0..s5.
+	.thumb_func
+	.type	fit_atan, %function
+fit_atan:
+	vmov.f32	s1, #1.0
+	vmul.f32	s2, s0, s0
+	vadd.f32	s2, s2, s1
+	vsqrt.f32	s2, s2		@ h
+	vadd.f32	s2, s2, s1
+	vdiv.f32	s0, s0, s2	@ t
+	vmul.f32	s3, s0, s0	@ t2
+	ldr	r0, =fit_atc
+	vldr	s4, [r0]
+	movs	r1, #4
+1:	adds	r0, r0, #4
+	vldr	s5, [r0]
+	vmul.f32	s4, s4, s3
+	vadd.f32	s4, s4, s5
+	subs	r1, r1, #1
+	bne	1b
+	vmul.f32	s4, s4, s3
+	vadd.f32	s4, s4, s1
+	vmul.f32	s0, s0, s4
+	vadd.f32	s0, s0, s0
+	bx	lr
+
+@ fit_ln - s0 = x > 0 finite -> s0 = ln x: x = m 2^e with m in [0.707, 1.414); u = (m - 1) /
+@   (m + 1), ln m = 2 u (1 + u^2 / 3 + .. + u^8 / 9) (fit_lnc); e ln 2 + ln m. Changes r0..r3,
+@   s0..s7.
+	.thumb_func
+	.type	fit_ln, %function
+fit_ln:
+	vmov	r0, s0
+	ubfx	r1, r0, #23, #8
+	subs	r1, r1, #127		@ e
+	ubfx	r0, r0, #0, #23
+	orr	r0, r0, #0x3F800000	@ m in [1, 2)
+	ldr	r2, =SQRT2_BITS
+	cmp	r0, r2
+	bls	1f
+	sub	r0, r0, #0x00800000	@ m / 2
+	adds	r1, r1, #1
+1:	vmov	s1, r0
+	vmov.f32	s2, #1.0
+	vsub.f32	s3, s1, s2
+	vadd.f32	s4, s1, s2
+	vdiv.f32	s3, s3, s4	@ u
+	vmul.f32	s4, s3, s3	@ u2
+	ldr	r0, =fit_lnc
+	vldr	s5, [r0]
+	movs	r2, #3
+2:	adds	r0, r0, #4
+	vldr	s6, [r0]
+	vmul.f32	s5, s5, s4
+	vadd.f32	s5, s5, s6
+	subs	r2, r2, #1
+	bne	2b
+	vmul.f32	s5, s5, s4
+	vadd.f32	s5, s5, s2
+	vmul.f32	s5, s3, s5
+	vadd.f32	s5, s5, s5	@ ln m
+	vmov	s6, r1
+	vcvt.f32.s32	s6, s6
+	ldr	r0, =F_LN2
+	vmov	s7, r0
+	vmul.f32	s6, s6, s7
+	vadd.f32	s0, s6, s5
+	bx	lr
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fit_givens - s0 = y; the row FT_X (FT_N entries) rotated into the packed upper triangle R
+@   (PSRAM_BASE, row i from (i, i)) and z (FT_ZP), as tests/fit_model.py QR.add. Changes r0..r3,
+@   r12, s0..s8.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fit_givens, %function
+fit_givens:
+	push	{r4, r5, r6, r7, lr}
+	ldr	r4, =FIT_RAM
+	ldr	r5, [r4, #FT_N]
+	add	r6, r4, #FT_X
+	ldr	r7, [r4, #FT_ZP]
+	ldr	r2, =PSRAM_BASE		@ row i
+	movs	r1, #0			@ i
+.Lgv_i:
+	cmp	r1, r5
+	bhs	.Lgv_out
+	ldr	r0, [r6, r1, lsl #2]
+	lsls	r3, r0, #1
+	beq	.Lgv_next		@ x_i = +-0
+	vmov	s1, r0
+	vldr	s2, [r2]		@ r = R(i, i)
+	vmul.f32	s3, s2, s2
+	vmul.f32	s4, s1, s1
+	vadd.f32	s3, s3, s4
+	vsqrt.f32	s3, s3		@ h
+	vdiv.f32	s5, s2, s3	@ c
+	vdiv.f32	s6, s1, s3	@ s
+	mov	r3, r2
+	add	r12, r6, r1, lsl #2
+	sub	r0, r5, r1
+.Lgv_j:
+	vldr	s2, [r3]		@ a = R(i, j)
+	vldr	s1, [r12]		@ b = x_j
+	vmul.f32	s7, s5, s2
+	vmul.f32	s8, s6, s1
+	vadd.f32	s7, s7, s8
+	vstr	s7, [r3]
+	vmul.f32	s7, s5, s1
+	vmul.f32	s8, s6, s2
+	vsub.f32	s7, s7, s8
+	vstr	s7, [r12]
+	adds	r3, r3, #4
+	adds	r12, r12, #4
+	subs	r0, r0, #1
+	bne	.Lgv_j
+	add	r3, r7, r1, lsl #2
+	vldr	s2, [r3]		@ a = z_i
+	vmul.f32	s7, s5, s2
+	vmul.f32	s8, s6, s0
+	vadd.f32	s7, s7, s8
+	vstr	s7, [r3]
+	vmul.f32	s7, s5, s0
+	vmul.f32	s8, s6, s2
+	vsub.f32	s0, s7, s8
+.Lgv_next:
+	sub	r0, r5, r1
+	add	r2, r2, r0, lsl #2
+	adds	r1, r1, #1
+	b	.Lgv_i
+.Lgv_out:
+	pop	{r4, r5, r6, r7, pc}
+
+@ ----------------------------------------------------------------------------
+@ fit_solve - back substitution into FT_B / FT_OK (a column with |R_ii| < 1e-6 max |R_jj|, or
+@   R_ii = 0, is unidentified: 0). Keeps r4..r11 (uses them saved).
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fit_solve, %function
+fit_solve:
+	push	{r4, r5, r6, r7, r8, r9, lr}
+	ldr	r4, =FIT_RAM
+	ldr	r5, [r4, #FT_N]
+	ldr	r6, =PSRAM_BASE
+	movs	r0, #0
+	vmov	s0, r0			@ big
+	mov	r2, r6
+	movs	r1, #0
+1:	vldr	s1, [r2]
+	vabs.f32	s1, s1
+	vcmp.f32	s1, s0
+	vmrs	APSR_nzcv, fpscr
+	it	gt
+	vmovgt.f32	s0, s1
+	sub	r0, r5, r1
+	add	r2, r2, r0, lsl #2
+	adds	r1, r1, #1
+	cmp	r1, r5
+	blo	1b
+	ldr	r0, =F_EPS
+	vmov	s1, r0
+	vmul.f32	s4, s1, s0	@ thr
+	ldr	r7, [r4, #FT_ZP]
+	add	r8, r4, #FT_B
+	add	r9, r4, #FT_OK
+	subs	r1, r5, #1		@ i
+.Lsv_i:
+	lsls	r0, r5, #1		@ row start i (2n - i + 1) / 2
+	subs	r0, r0, r1
+	adds	r0, r0, #1
+	mul	r0, r0, r1
+	lsrs	r0, r0, #1
+	add	r2, r6, r0, lsl #2	@ &R(i, i)
+	vldr	s1, [r2]
+	vabs.f32	s2, s1
+	movs	r3, #0
+	vcmp.f32	s2, s4
+	vmrs	APSR_nzcv, fpscr
+	blt	.Lsv_skip
+	vcmp.f32	s2, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	.Lsv_skip
+	add	r0, r7, r1, lsl #2
+	vldr	s0, [r0]		@ s = z_i
+	adds	r3, r1, #1		@ j
+	adds	r2, r2, #4
+.Lsv_j:
+	cmp	r3, r5
+	bhs	.Lsv_div
+	vldr	s2, [r2]
+	add	r0, r8, r3, lsl #2
+	vldr	s3, [r0]
+	vmul.f32	s2, s2, s3
+	vsub.f32	s0, s0, s2
+	adds	r2, r2, #4
+	adds	r3, r3, #1
+	b	.Lsv_j
+.Lsv_div:
+	vdiv.f32	s0, s0, s1
+	add	r0, r8, r1, lsl #2
+	vstr	s0, [r0]
+	movs	r3, #1
+	strb	r3, [r9, r1]
+	b	.Lsv_nx
+.Lsv_skip:
+	str	r3, [r8, r1, lsl #2]	@ 0.0
+	strb	r3, [r9, r1]
+.Lsv_nx:
+	subs	r1, r1, #1
+	bpl	.Lsv_i
+	pop	{r4, r5, r6, r7, r8, r9, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fit_store - the solution into the pass's set (masks: nu[FT_REF] = 0 identified; a curve needs
+@   both columns); free pass: P[part] (lowest 0). Keeps r4..r11.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fit_store, %function
+fit_store:
+	push	{r4, r5, r6, r7, r8, r9, lr}
+	bl	fit_set_ptr
+	bl	fit_set_clear
+	mov	r5, r0			@ set
+	ldr	r4, =FIT_RAM
+	add	r6, r4, #FT_B
+	add	r7, r4, #FT_OK
+	ldr	r8, [r4, #FT_REF]
+	movs	r9, #0			@ masks
+	movs	r3, #0			@ nu
+1:	cmp	r3, r8
+	beq	2f
+	add	r0, r4, r3
+	ldrb	r0, [r0, #FT_COLN]
+	cmp	r0, #0xFF
+	beq	3f
+	ldrb	r1, [r7, r0]
+	cbz	r1, 3f
+	ldr	r1, [r6, r0, lsl #2]
+	str	r1, [r5, r3, lsl #2]
+2:	movs	r1, #1
+	lsls	r1, r1, r3
+	orr	r9, r9, r1
+3:	adds	r3, r3, #1
+	cmp	r3, #8
+	blo	1b
+	strb	r9, [r5, #CS_NUOK]
+	movs	r9, #0
+	movs	r3, #0			@ zeta
+4:	add	r0, r4, r3
+	ldrb	r0, [r0, #FT_COLZ]
+	cmp	r0, #0xFF
+	beq	5f
+	ldrb	r1, [r7, r0]
+	cbz	r1, 5f
+	ldr	r1, [r6, r0, lsl #2]
+	add	r2, r5, r3, lsl #2
+	str	r1, [r2, #CS_Z]
+	movs	r1, #1
+	lsls	r1, r1, r3
+	orr	r9, r9, r1
+5:	adds	r3, r3, #1
+	cmp	r3, #32
+	blo	4b
+	str	r9, [r5, #CS_ZOK]
+	ldr	r0, [r4, #FT_MODE]
+	tst	r0, #PM_CURV
+	beq	.Lst_p
+	movs	r0, #FT_COLV
+	movs	r1, #CS_CV
+	movw	r2, #CS_CVOK
+	bl	fit_store_curves
+	movs	r0, #FT_COLI
+	movs	r1, #CS_CI
+	movw	r2, #CS_CIOK
+	bl	fit_store_curves
+.Lst_p:
+	ldr	r0, [r4, #FT_MODE]
+	tst	r0, #PM_FREE
+	beq	.Lst_out
+	ldr	r8, [r4, #FT_PM]
+	movs	r3, #0
+6:	lsr	r0, r8, r3
+	tst	r0, #1
+	beq	7f
+	add	r0, r4, r3
+	ldrb	r0, [r0, #FT_COLP]
+	movs	r1, #0			@ the lowest part: 0.0
+	cmp	r0, #0xFF
+	it	ne
+	ldrne	r1, [r6, r0, lsl #2]
+	add	r2, r4, r3, lsl #2
+	str	r1, [r2, #FT_P]
+7:	adds	r3, r3, #1
+	cmp	r3, #32
+	blo	6b
+.Lst_out:
+	pop	{r4, r5, r6, r7, r8, r9, pc}
+
+@ fit_store_curves - r0 = FT_COLV / FT_COLI, r1 = CS_CV / CS_CI, r2 = its mask offset; r4 =
+@   FIT_RAM, r5 = set, r6 = FT_B, r7 = FT_OK. Changes r0..r3, r12.
+	.thumb_func
+	.type	fit_store_curves, %function
+fit_store_curves:
+	push	{r8, r9, r10, lr}
+	add	r8, r4, r0
+	add	r9, r5, r1
+	mov	r10, r2
+	movs	r12, #0			@ mask
+	movs	r3, #0
+1:	ldrb	r0, [r8, r3]
+	cmp	r0, #0xFF
+	beq	2f
+	ldrb	r1, [r7, r0]
+	cbz	r1, 2f
+	adds	r1, r0, #1
+	ldrb	r1, [r7, r1]
+	cbz	r1, 2f
+	ldr	r1, [r6, r0, lsl #2]
+	str	r1, [r9, r3, lsl #3]
+	add	r0, r6, r0, lsl #2
+	ldr	r1, [r0, #4]
+	add	r0, r9, r3, lsl #3
+	str	r1, [r0, #4]
+	movs	r1, #1
+	lsls	r1, r1, r3
+	orr	r12, r12, r1
+2:	adds	r3, r3, #1
+	cmp	r3, #8
+	blo	1b
+	strb	r12, [r5, r10]
+	pop	{r8, r9, r10, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fit_gauge - after the free pass (1 kHz magnitude): g by the known values, else the median of
+@   the factory readings, else the nominal mean (see the header); P[part] + g, every identified
+@   1 kHz magnitude zeta - g; FT_G, FT_GK. Keeps r4..r11.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fit_gauge, %function
+fit_gauge:
+	push	{r4, r5, r6, r7, r8, lr}
+	vpush	{s16, s17}
+	ldr	r4, =FIT_RAM
+	ldr	r5, [r4, #FT_PM]
+	@ G3: known values 100 .. 1e5 Ohm
+	movs	r6, #0			@ count
+	movs	r0, #0
+	vmov	s16, r0			@ acc
+	movs	r7, #0			@ part
+1:	lsr	r0, r5, r7
+	tst	r0, #1
+	beq	2f
+	add	r8, r4, r7, lsl #2
+	ldr	r0, [r8, #FT_KNOWN]
+	bl	fit_inrange		@ r0 = 1: finite, 100 <= v <= 1e5 (s0 = v)
+	cbz	r0, 2f
+	bl	fit_ln
+	vldr	s1, [r8, #FT_P]
+	vsub.f32	s0, s0, s1
+	vadd.f32	s16, s16, s0
+	adds	r6, r6, #1
+2:	adds	r7, r7, #1
+	cmp	r7, #32
+	blo	1b
+	cbz	r6, .Lga_fac
+	movs	r0, #3
+	b	.Lga_mean
+.Lga_fac:
+	@ G2: factory readings of parts with ln |Z| in [ln 100, ln 1e5] -> sorted into FT_X
+	add	r6, r4, #FT_X		@ end of the sorted list
+	movs	r7, #0
+3:	lsr	r0, r5, r7
+	tst	r0, #1
+	beq	6f
+	add	r8, r4, r7, lsl #2
+	ldr	r0, [r8, #FT_FAC]
+	and	r1, r0, #0x7F800000
+	cmp	r1, #0x7F800000
+	beq	6f			@ not finite
+	vmov	s0, r0
+	vcmp.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	6f
+	vldr	s1, [r8, #FT_LNZ]
+	ldr	r0, =F_LN100
+	vmov	s2, r0
+	vcmp.f32	s1, s2
+	vmrs	APSR_nzcv, fpscr
+	blt	6f
+	ldr	r0, =F_LN1E5
+	vmov	s2, r0
+	vcmp.f32	s1, s2
+	vmrs	APSR_nzcv, fpscr
+	bgt	6f
+	bl	fit_ln
+	vldr	s1, [r8, #FT_P]
+	vsub.f32	s0, s0, s1	@ d
+	mov	r0, r6			@ insertion: move larger ones up
+4:	add	r1, r4, #FT_X
+	cmp	r0, r1
+	beq	5f
+	vldr	s1, [r0, #-4]
+	vcmp.f32	s1, s0
+	vmrs	APSR_nzcv, fpscr
+	ble	5f
+	vstr	s1, [r0]
+	subs	r0, r0, #4
+	b	4b
+5:	vstr	s0, [r0]
+	adds	r6, r6, #4
+6:	adds	r7, r7, #1
+	cmp	r7, #32
+	blo	3b
+	add	r0, r4, #FT_X
+	subs	r6, r6, r0
+	lsrs	r6, r6, #2		@ m
+	cbz	r6, .Lga_nom
+	lsrs	r1, r6, #1
+	add	r0, r0, r1, lsl #2
+	vldr	s16, [r0]		@ d[m / 2]
+	tst	r6, #1
+	bne	7f
+	vldr	s1, [r0, #-4]
+	vadd.f32	s16, s1, s16
+	vmov.f32	s1, #0.5
+	vmul.f32	s16, s16, s1
+7:	movs	r0, #2
+	b	.Lga_set
+.Lga_nom:
+	@ G1: mean of ln |Z| (first 1 kHz point) - P
+	movs	r6, #0
+	movs	r0, #0
+	vmov	s16, r0
+	movs	r7, #0
+8:	lsr	r0, r5, r7
+	tst	r0, #1
+	beq	9f
+	add	r8, r4, r7, lsl #2
+	vldr	s0, [r8, #FT_LNZ]
+	vldr	s1, [r8, #FT_P]
+	vsub.f32	s0, s0, s1
+	vadd.f32	s16, s16, s0
+	adds	r6, r6, #1
+9:	adds	r7, r7, #1
+	cmp	r7, #32
+	blo	8b
+	movs	r0, #1
+.Lga_mean:
+	vmov	s1, r6
+	vcvt.f32.u32	s1, s1
+	vdiv.f32	s16, s16, s1
+.Lga_set:
+	str	r0, [r4, #FT_GK]
+	vstr	s16, [r4, #FT_G]
+	movs	r7, #0			@ P + g
+10:	lsr	r0, r5, r7
+	tst	r0, #1
+	beq	11f
+	add	r8, r4, r7, lsl #2
+	vldr	s0, [r8, #FT_P]
+	vadd.f32	s0, s0, s16
+	vstr	s0, [r8, #FT_P]
+11:	adds	r7, r7, #1
+	cmp	r7, #32
+	blo	10b
+	bl	fit_set_ptr		@ the 1 kHz magnitude set: zeta - g
+	ldr	r5, [r0, #CS_ZOK]
+	movs	r7, #0
+12:	lsr	r1, r5, r7
+	tst	r1, #1
+	beq	13f
+	add	r1, r0, r7, lsl #2
+	vldr	s0, [r1, #CS_Z]
+	vsub.f32	s0, s0, s16
+	vstr	s0, [r1, #CS_Z]
+13:	adds	r7, r7, #1
+	cmp	r7, #32
+	blo	12b
+	vpop	{s16, s17}
+	pop	{r4, r5, r6, r7, r8, pc}
+
+@ fit_inrange - r0 = f32 bits -> r0 = 1 when finite and 100 <= v <= 1e5, s0 = v. Changes r1.
+	.thumb_func
+	.type	fit_inrange, %function
+fit_inrange:
+	and	r1, r0, #0x7F800000
+	cmp	r1, #0x7F800000
+	beq	1f
+	vmov	s0, r0
+	ldr	r1, =F_100
+	vmov	s1, r1
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	blt	1f
+	ldr	r1, =F_1E5
+	vmov	s1, r1
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	bgt	1f
+	movs	r0, #1
+	bx	lr
+1:	movs	r0, #0
+	bx	lr
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fit_save - the body built in OCAL_STG + 0x40 (META, GAIN, the copied sections, OFFS),
+@   ocal_validate, ocal_commit. r0 = AW_FITOK, AW_FITBAD or AW_FITWR (FT_RES the detail).
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fit_save, %function
+fit_save:
+	push	{r4, r5, r6, r7, r8, r9, r10, r11, lr}
+	ldr	r4, =FIT_RAM
+	ldr	r5, =OCAL_STG + 0x40	@ write pointer
+	@ META
+	movs	r0, #32
+	lsls	r0, r0, #16
+	str	r0, [r5], #4
+	movs	r0, #0
+	str	r0, [r5], #4
+	ldr	r1, =fit_note
+	movs	r2, #0
+1:	ldr	r0, [r1, r2]
+	str	r0, [r5, r2]
+	adds	r2, r2, #4
+	cmp	r2, #28
+	blo	1b
+	adds	r5, r5, #28
+	@ GAIN
+	ldr	r0, =1 | (6 * 332) << 16
+	str	r0, [r5], #4
+	movs	r6, #0			@ fi
+2:	mov	r0, r6
+	mov	r1, r5
+	bl	fit_gain_fi
+	add	r5, r5, #332
+	adds	r6, r6, #1
+	cmp	r6, #6
+	blo	2b
+	@ ids 2..5 of the active record
+	ldr	r7, =OWN_OCAL
+	ldr	r8, [r7, #OCS_PRES]
+	ldr	r0, [r7, #OCS_REJ]
+	bic	r8, r8, r0
+	movs	r6, #2
+3:	lsr	r0, r8, r6
+	tst	r0, #1
+	beq	5f
+	ldr	r1, =fit_seclen - 4
+	ldrh	r2, [r1, r6, lsl #1]	@ length
+	orr	r0, r6, r2, lsl #16
+	str	r0, [r5], #4
+	add	r1, r7, r6, lsl #2
+	ldr	r1, [r1, #OCS_PTR]	@ its body
+	movs	r3, #0
+4:	ldr	r0, [r1, r3]
+	str	r0, [r5, r3]
+	adds	r3, r3, #4
+	cmp	r3, r2
+	blo	4b
+	add	r5, r5, r2
+5:	adds	r6, r6, #1
+	cmp	r6, #6
+	blo	3b
+	@ OFFS
+	movw	r0, #6
+	movt	r0, #5848
+	str	r0, [r5], #4
+	movw	r0, #0x020F
+	str	r0, [r5], #4
+	ldr	r1, =fit_nodes
+	movs	r2, #0
+6:	ldr	r0, [r1, r2]
+	str	r0, [r5, r2]
+	adds	r2, r2, #4
+	cmp	r2, #60
+	blo	6b
+	adds	r5, r5, #60
+	movs	r6, #0
+7:	mov	r0, r6
+	mov	r1, r5
+	bl	fit_offs_fi
+	movw	r0, #964
+	add	r5, r5, r0
+	adds	r6, r6, #1
+	cmp	r6, #6
+	blo	7b
+	ldr	r0, =OCAL_STG + 0x40
+	sub	r1, r5, r0
+	str	r1, [r4, #FT_LEN]
+	bl	ocal_validate
+	cbz	r0, 8f
+	orr	r1, r1, r2, lsl #16
+	str	r1, [r4, #FT_RES]
+	movs	r0, #AW_FITBAD
+	b	.Lsv_out
+8:	ldr	r1, [r4, #FT_LEN]
+	ldr	r0, =OWN_OCAL
+	str	r1, [r0, #OCS_XTOT]
+	add	r0, r4, #FT_ANS
+	bl	ocal_commit
+	ldrb	r1, [r4, #FT_ANS]
+	orr	r1, r0, r1, lsl #8
+	str	r1, [r4, #FT_RES]
+	cmp	r0, #0
+	ite	eq
+	moveq	r0, #AW_FITOK
+	movne	r0, #AW_FITWR
+.Lsv_out:
+	pop	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
+
+	.ltorg
+
+@ fit_gain_fi - r0 = fi, r1 = its 332-byte GAIN entry: masks and factors from the sets of
+@   fit_gsrc[fi]; FT_BOTH[fi] = zeta, nu bits with both masks. Keeps r4..r11.
+	.thumb_func
+	.type	fit_gain_fi, %function
+fit_gain_fi:
+	push	{r4, r5, r6, r7, r8, r9, r10, r11, lr}
+	ldr	r4, =FIT_RAM
+	mov	r11, r0
+	mov	r5, r1			@ entry
+	ldr	r2, =fit_gsrc
+	ldrb	r2, [r2, r0]
+	movw	r3, #2 * CS_SIZE
+	mul	r2, r2, r3
+	add	r6, r4, r2
+	add	r6, r6, #FT_SETS	@ magnitude set
+	add	r7, r6, #CS_SIZE	@ phase set
+	ldr	r8, [r6, #CS_ZOK]	@ zm
+	ldr	r9, [r7, #CS_ZOK]	@ zp
+	ldrb	r0, [r6, #CS_NUOK]
+	ldrb	r1, [r7, #CS_NUOK]
+	orr	r10, r0, r1, lsl #8	@ nm | np << 8
+	movs	r3, #0			@ i 0..39
+.Lgf_i:
+	cmp	r3, #32
+	bhs	1f
+	mov	r0, r3			@ bit
+	mov	r1, r8
+	mov	r2, r9
+	b	2f
+1:	sub	r0, r3, #32
+	uxtb	r1, r10
+	lsr	r2, r10, #8
+2:	lsr	r1, r1, r0
+	lsr	r2, r2, r0
+	and	r1, r1, #1		@ magnitude bit
+	and	r2, r2, #1		@ phase bit
+	orrs	r12, r1, r2
+	beq	.Lgf_one
+	push	{r0, r3}
+	movs	r12, #0
+	vmov	s0, r12
+	vmov	s1, r12
+	cmp	r3, #32
+	ite	lo
+	addlo	r12, r3, #CS_Z / 4
+	subhs	r12, r3, #32		@ CS_NU / 4 = 0
+	cbz	r1, 3f
+	ldr	r0, [r6, r12, lsl #2]
+	vmov	s0, r0
+3:	cbz	r2, 4f
+	ldr	r0, [r7, r12, lsl #2]
+	vmov	s1, r0
+4:	vneg.f32	s0, s0
+	vneg.f32	s1, s1
+	bl	ocal_cexp		@ s2 / s3
+	add	r0, r5, #12
+	ldr	r3, [sp, #4]
+	add	r0, r0, r3, lsl #3
+	vstr	s2, [r0]
+	vstr	s3, [r0, #4]
+	bl	ocal_factor_ok
+	pop	{r1, r3}		@ r1 = bit
+	cbnz	r0, .Lgf_nx
+	movs	r0, #1
+	lsls	r0, r0, r1
+	cmp	r3, #32
+	bhs	5f
+	bic	r8, r8, r0
+	bic	r9, r9, r0
+	b	.Lgf_one
+5:	orr	r0, r0, r0, lsl #8
+	bic	r10, r10, r0
+.Lgf_one:
+	add	r0, r5, #12
+	add	r0, r0, r3, lsl #3
+	mov	r1, #F_ONE
+	str	r1, [r0]
+	movs	r1, #0
+	str	r1, [r0, #4]
+.Lgf_nx:
+	adds	r3, r3, #1
+	cmp	r3, #40
+	blo	.Lgf_i
+	str	r8, [r5, #0]
+	str	r9, [r5, #4]
+	uxth	r0, r10
+	str	r0, [r5, #8]		@ nm, np, pad 0
+	add	r1, r4, #FT_BOTH
+	add	r1, r1, r11, lsl #3
+	and	r0, r8, r9
+	str	r0, [r1]
+	lsr	r0, r10, #8
+	and	r0, r0, r10
+	uxtb	r0, r0
+	str	r0, [r1, #4]
+	pop	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
+
+	.ltorg
+
+@ fit_offs_fi - r0 = fi, r1 = its 964-byte OFFS block: from the sets and ranges of
+@   fit_osrc[fi]; mV = c_V bits with both nu bits of GAIN fi, mI = c_I bits with a zeta cell of
+@   both bits; an entry also needs A_lo < A_hi. Keeps r4..r11.
+	.thumb_func
+	.type	fit_offs_fi, %function
+fit_offs_fi:
+	push	{r4, r5, r6, r7, r8, r9, r10, r11, lr}
+	vpush	{s16, s17, s18}
+	ldr	r4, =FIT_RAM
+	mov	r5, r1			@ block
+	ldr	r2, =fit_osrc
+	ldrb	r2, [r2, r0]
+	add	r9, r4, r2, lsl #6
+	add	r9, r9, #FT_RNGS	@ ranges lo5, hi5, lo6, hi6
+	movw	r3, #2 * CS_SIZE
+	mul	r2, r2, r3
+	add	r6, r4, r2
+	add	r6, r6, #FT_SETS	@ magnitude set
+	add	r7, r6, #CS_SIZE	@ phase set
+	add	r1, r4, #FT_BOTH
+	add	r1, r1, r0, lsl #3
+	ldr	r2, [r1]		@ zeta both
+	orr	r2, r2, r2, lsr #16
+	orr	r2, r2, r2, lsr #8
+	uxtb	r2, r2			@ c6 with a cell
+	ldr	r3, [r1, #4]		@ nu both
+	ldrb	r10, [r6, #CS_CVOK]
+	and	r10, r10, r3		@ mV
+	ldrb	r11, [r6, #CS_CIOK]
+	and	r11, r11, r2		@ mI
+	movs	r8, #0			@ e
+.Lof_e:
+	add	r0, r5, #4
+	movs	r1, #60
+	mla	r0, r8, r1, r0		@ entry
+	and	r3, r8, #7		@ c
+	cmp	r8, #8
+	ite	lo
+	movlo	r1, r10
+	movhs	r1, r11
+	lsrs	r1, r1, r3
+	tst	r1, #1
+	beq	.Lof_off
+	add	r1, r9, r3, lsl #1
+	cmp	r8, #8
+	it	hs
+	addhs	r1, r1, #32
+	ldrh	r2, [r1]		@ lo
+	ldrh	r12, [r1, #16]		@ hi
+	cmp	r2, r12
+	bhs	.Lof_off
+	strh	r2, [r0, #0]
+	strh	r12, [r0, #2]
+	@ curve coefficients: magnitude s16 / s17, phase s18 / s(phase c2 in r12 bits)
+	cmp	r8, #8
+	ite	lo
+	addlo	r1, r6, #CS_CV
+	addhs	r1, r6, #CS_CI
+	add	r1, r1, r3, lsl #3
+	vldr	s16, [r1]
+	vldr	s17, [r1, #4]
+	cmp	r8, #8
+	ite	lo
+	ldrblo	r2, [r7, #CS_CVOK]
+	ldrbhs	r2, [r7, #CS_CIOK]
+	lsrs	r2, r2, r3
+	movs	r1, #0
+	vmov	s18, r1
+	movs	r12, #0
+	tst	r2, #1
+	beq	1f
+	cmp	r8, #8
+	ite	lo
+	addlo	r1, r7, #CS_CV
+	addhs	r1, r7, #CS_CI
+	add	r1, r1, r3, lsl #3
+	vldr	s18, [r1]
+	ldr	r12, [r1, #4]
+1:	push	{r0, r12}		@ entry, phase c2 bits
+	adds	r0, r0, #4		@ node halfwords
+	movs	r3, #0			@ k
+	ldr	r1, =fit_nav
+.Lof_k:
+	cmp	r3, #2
+	beq	.Lof_kn
+	add	r2, r1, r3, lsl #2
+	vldr	s2, [r2]		@ a
+	cmp	r3, #4			@ stored index <= 3 <=> k <= 4
+	ite	ls
+	ldrls	r2, =F_1E6
+	ldrhi	r2, =F_1E5
+	vmov	s5, r2
+	vmov.f32	s0, s16
+	vmov.f32	s1, s17
+	vmul.f32	s1, s1, s2
+	vadd.f32	s0, s0, s1
+	vmul.f32	s0, s0, s2
+	vmul.f32	s0, s0, s5
+	vcvtr.s32.f32	s0, s0
+	vmov	r2, s0
+	bl	fit_clamp
+	strh	r2, [r0], #2
+	vmov.f32	s0, s18
+	ldr	r2, [sp, #4]
+	vmov	s1, r2
+	vmul.f32	s1, s1, s2
+	vadd.f32	s0, s0, s1
+	vmul.f32	s0, s0, s2
+	vmul.f32	s0, s0, s5
+	vcvtr.s32.f32	s0, s0
+	vmov	r2, s0
+	bl	fit_clamp
+	strh	r2, [r0], #2
+.Lof_kn:
+	adds	r3, r3, #1
+	cmp	r3, #15
+	blo	.Lof_k
+	pop	{r0, r12}
+	b	.Lof_nx
+.Lof_off:
+	movs	r1, #1			@ bit off, 60 bytes 0
+	lsls	r1, r1, r3
+	cmp	r8, #8
+	ite	lo
+	biclo	r10, r10, r1
+	bichs	r11, r11, r1
+	movs	r1, #0
+	movs	r2, #60
+2:	subs	r2, r2, #4
+	str	r1, [r0, r2]
+	bne	2b
+.Lof_nx:
+	adds	r8, r8, #1
+	cmp	r8, #16
+	blo	.Lof_e
+	orrs	r0, r10, r11
+	it	ne
+	movne	r0, #1			@ valid bit 0
+	orr	r0, r0, r10, lsl #8
+	orr	r0, r0, r11, lsl #16
+	str	r0, [r5]
+	vpop	{s16, s17, s18}
+	pop	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
+
+@ fit_clamp - r2 = int -> r2 within -30000..30000. Changes r2 only (flags).
+	.thumb_func
+	.type	fit_clamp, %function
+fit_clamp:
+	push	{r3}
+	movw	r3, #30000
+	cmp	r2, r3
+	it	gt
+	movgt	r2, r3
+	neg	r3, r3
+	cmp	r2, r3
+	it	lt
+	movlt	r2, r3
+	pop	{r3}
+	bx	lr
+
+	.ltorg

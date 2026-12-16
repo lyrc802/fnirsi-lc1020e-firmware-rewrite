@@ -96,7 +96,7 @@
 	.equ	OCS_TKIND,	0x64		@ trace: kind of the change
 	.equ	OCS_TTICK,	0x68		@ trace: tick of the change
 	.equ	OCS_TCNT,	0x6C		@ trace: entries recorded
-	.equ	OCS_GFL,	0x70		@ MEASURE flags bits 0, 1, 4, 5, 6 of the last publish
+						@ 0x70 OCS_GFL (own.inc): MEASURE flags bits 0, 1, 4, 5, 6 of the last publish
 	.equ	OCS_RFL,	0x74		@ raw flags since the last close: bit 0 saturated, bit 1
 						@ overload published
 	.equ	OCS_RST,	0x78		@ 1: a record was loaded, meas_watch restarts the settle
@@ -920,6 +920,7 @@ ocal_onodes:
 @   finite, 0.25 <= re^2 + im^2 <= 4, re > 0 and 4 re^2 >= re^2 + im^2 (|arg| <= 60 degrees),
 @   else 0. Unordered compares count as failures. Changes r1..r3, r12, s0..s4.
 @ ----------------------------------------------------------------------------
+	.global	ocal_factor_ok
 	.thumb_func
 	.type	ocal_factor_ok, %function
 ocal_factor_ok:
@@ -2198,6 +2199,7 @@ ocal_dlook:
 	vadd.f32	s2, s15, s12	@ pr = c_k + Re q
 	.endm
 
+	.global	ocal_cexp
 	.thumb_func
 	.type	ocal_cexp, %function
 ocal_cexp:
