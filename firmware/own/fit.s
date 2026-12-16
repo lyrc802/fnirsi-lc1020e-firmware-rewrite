@@ -35,6 +35,12 @@
 @ amp_fit_start), R + z in the parity SRAM PSRAM_BASE (16 KB: up to NMAX = 88 unknowns; it
 @ overwrites OCAL_STG, which is free while ocal_busy refuses OCAL_WRITE), the body in OCAL_STG.
 @ Flash: only read here (the sweep area); the write is ocal_commit's.
+@ Factory-point check (idea 2 step 6, report only; owner's plan 2026-12-15): after the gauge, every
+@ reading the meter showed through the factory table (end record word 2 at 1 kHz, the F1 record at
+@ 10 kHz / 100 kHz / 100 Hz; not those taken with a GAIN applied) against the part's fitted value:
+@ |ln (reading / e^P)| above ln 1.003 (ln 1.01 at 100 kHz) lists the decade point b_k the reading
+@ leans on most (k from e^P: b_k when e^P < 5.5 b_k, else b_k+1) with the error in ppm; one entry
+@ per (frequency, point), the largest error kept, parts counted. FT_FCK, for step 7's screen.
 
 	.syntax unified
 	.arch armv7e-m
@@ -81,7 +87,11 @@
 	.equ	FT_OK,		0x600		@ identified (NMAX bytes)
 	.equ	FT_SETS,	0x660		@ 8 coefficient sets, index 2 slot + comp
 	.equ	FT_RNGS,	0xFA0		@ per slot (100 Hz, 1k, 10k, 100k) the 1 kHz.. ranges (64 B)
-	.equ	FT_END,		0x10A0
+	.equ	FT_FCK,		0x10A0		@ step 6 factory-point list (fit_fcheck): n, readings checked,
+						@   readings skipped (a GAIN applied), 0; FCK_N entries of 8 B:
+						@   fi, point k (b_k = 0.01 x 10^(k-1) Ohm), part, parts, ppm (s32)
+	.equ	FCK_N,		16
+	.equ	FT_END,		FT_FCK + 4 + 8 * FCK_N
 	.if	FT_END > FIT_SIZE
 	.error	"fit.s: the state does not fit FIT_SIZE"
 	.endif
@@ -110,6 +120,7 @@
 	.equ	PM_CURV,	1 << 5
 	.equ	PM_D2,		1 << 6
 	.equ	REC_END_TAG,	0xF0
+	.equ	REC_FAC_TAG,	0xF1		@ amp.s: factory readings at 10 kHz / 100 kHz / 100 Hz
 	.equ	AR_OK,		0		@ answers of amp_fit_start (amp.s AR_*)
 	.equ	AR_BUSY,	1
 	.equ	AR_NOTNOW,	2
@@ -138,6 +149,11 @@
 	.equ	F_1E5,		0x47C35000
 	.equ	F_1E6,		0x49742400
 	.equ	F_ONE,		0x3F800000
+	.equ	F_T03,		0x3B44504D	@ ln 1.003 (step 6 limit, 100 Hz .. 10 kHz)
+	.equ	F_T1,		0x3C2306B6	@ ln 1.01 (100 kHz)
+	.equ	F_R6,		0x3E2AAAAB	@ 1 / 6
+	.equ	F_RLN10,	0x3EDE5BD9	@ 1 / ln 10
+	.equ	F_L55,		0x3F3D8869	@ log10 5.5 (the decade point nearer in linear interpolation)
 	.equ	SQRT2_BITS,	0x3FB504F3
 
 	.section .rodata.own.fit,"a",%progbits
@@ -275,6 +291,7 @@ fit_step:
 	tst	r0, #PM_FREE
 	beq	5f
 	bl	fit_gauge
+	bl	fit_fcheck		@ step 6: P is final now
 5:	bl	fit_next_pass
 	b	.Lfp_out
 .Lfp_save:
@@ -1867,3 +1884,191 @@ fit_clamp:
 	bx	lr
 
 	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fit_fcheck - step 6 (see the header): FT_FCK from the end and F1 records of the parts in FT_PM,
+@   with P after the gauge. Keeps r4..r11.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fit_fcheck, %function
+fit_fcheck:
+	push	{r4, r5, r6, r7, r8, r9, r10, lr}
+	ldr	r4, =FIT_RAM
+	add	r1, r4, #FT_FCK
+	movs	r0, #0
+	movs	r2, #(FT_END - FT_FCK) / 4
+1:	str	r0, [r1], #4
+	subs	r2, r2, #1
+	bne	1b
+	ldr	r5, =AMP_BASE + 16
+	ldr	r6, =AMP_END
+	ldr	r7, [r4, #FT_PM]
+.Lfc_rec:
+	cmp	r5, r6
+	bhs	.Lfc_out
+	ldr	r8, [r5]
+	adds	r0, r8, #1
+	beq	.Lfc_out		@ empty
+	ubfx	r9, r8, #8, #8		@ part
+	cmp	r9, #32
+	bhs	.Lfc_next
+	lsr	r0, r7, r9
+	tst	r0, #1
+	beq	.Lfc_next
+	lsrs	r3, r8, #24
+	cmp	r3, #REC_END_TAG
+	bne	.Lfc_f1
+	ldr	r0, [r5, #8]		@ 1 kHz: the reading at the settle end
+	movs	r1, #2
+	mov	r2, r9
+	ubfx	r3, r8, #17, #1		@ flag bit 1: a GAIN was applied
+	bl	fit_fone
+	b	.Lfc_next
+.Lfc_f1:
+	cmp	r3, #REC_FAC_TAG
+	bne	.Lfc_next
+	movs	r10, #0			@ j: 10 kHz, 100 kHz, 100 Hz
+2:	add	r0, r5, r10, lsl #2
+	ldr	r0, [r0, #4]
+	ldr	r1, =fit_ffis
+	ldrb	r1, [r1, r10]
+	mov	r2, r9
+	lsr	r3, r8, r10
+	and	r3, r3, #1
+	bl	fit_fone
+	adds	r10, r10, #1
+	cmp	r10, #3
+	blo	2b
+.Lfc_next:
+	adds	r5, r5, #16
+	b	.Lfc_rec
+.Lfc_out:
+	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
+
+@ fit_fone - r0 = reading (f32 bits), r1 = fi, r2 = part, r3 = 1: a GAIN was applied (counted as
+@   skipped). A finite reading > 0 is counted and, off by more than the limit, entered in FT_FCK.
+@   Keeps r4..r11.
+	.thumb_func
+	.type	fit_fone, %function
+fit_fone:
+	push	{r4, r5, r6, r7, r8, lr}
+	ldr	r4, =FIT_RAM
+	cbz	r3, 1f
+	add	r12, r4, #FT_FCK
+	ldrb	r3, [r12, #2]
+	adds	r3, r3, #1
+	strb	r3, [r12, #2]
+	b	.Lfo_out
+1:	and	r3, r0, #0x7F800000
+	cmp	r3, #0x7F800000
+	beq	.Lfo_out		@ not finite
+	vmov	s0, r0
+	vcmp.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lfo_out		@ none (0)
+	mov	r5, r1			@ r5 = fi
+	mov	r6, r2			@ r6 = part
+	add	r12, r4, #FT_FCK
+	ldrb	r3, [r12, #1]
+	adds	r3, r3, #1
+	strb	r3, [r12, #1]
+	bl	fit_ln
+	add	r0, r4, r6, lsl #2
+	vldr	s8, [r0, #FT_P]
+	vsub.f32	s0, s0, s8	@ d = ln reading - P
+	vabs.f32	s1, s0
+	ldr	r0, =F_T03
+	cmp	r5, #4
+	bne	2f
+	ldr	r0, =F_T1
+2:	vmov	s2, r0
+	vcmp.f32	s1, s2
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lfo_out		@ within the limit (unordered too)
+	ldr	r0, =F_R6		@ e = d (1 + d (1/2 + d / 6)), in ppm
+	vmov	s1, r0
+	vmul.f32	s1, s0, s1
+	vmov.f32	s2, #0.5
+	vadd.f32	s1, s1, s2
+	vmul.f32	s1, s0, s1
+	vmov.f32	s2, #1.0
+	vadd.f32	s1, s1, s2
+	vmul.f32	s1, s0, s1
+	ldr	r0, =F_1E6
+	vmov	s2, r0
+	vmul.f32	s1, s1, s2
+	vcvtr.s32.f32	s1, s1
+	vmov	r7, s1			@ r7 = ppm
+	ldr	r0, =F_LN100		@ x = (P + ln 100) / ln 10 = log10 (e^P / 0.01)
+	vmov	s2, r0
+	vadd.f32	s2, s8, s2
+	ldr	r0, =F_RLN10
+	vmov	s3, r0
+	vmul.f32	s2, s2, s3
+	movs	r8, #1			@ r8 = k
+	vcmp.f32	s2, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lfo_merge		@ below b1 (or unordered): k 1
+	vcvt.s32.f32	s3, s2		@ k0 (toward zero)
+	vmov	r0, s3
+	vcvt.f32.s32	s3, s3
+	vsub.f32	s3, s2, s3	@ fraction
+	add	r8, r0, #1
+	ldr	r0, =F_L55
+	vmov	s4, r0
+	vcmp.f32	s3, s4
+	vmrs	APSR_nzcv, fpscr
+	it	ge
+	addge	r8, r8, #1
+	cmp	r8, #10
+	it	hi
+	movhi	r8, #10
+.Lfo_merge:
+	add	r1, r4, #FT_FCK
+	ldrb	r2, [r1]		@ n
+	adds	r3, r1, #4
+	add	r12, r3, r2, lsl #3	@ end of the entries
+3:	cmp	r3, r12
+	bhs	.Lfo_new
+	ldrb	r0, [r3]
+	cmp	r0, r5
+	bne	4f
+	ldrb	r0, [r3, #1]
+	cmp	r0, r8
+	beq	.Lfo_same
+4:	adds	r3, r3, #8
+	b	3b
+.Lfo_new:
+	cmp	r2, #FCK_N
+	bhs	.Lfo_out		@ list full
+	adds	r2, r2, #1
+	strb	r2, [r1]
+	strb	r5, [r3]
+	strb	r8, [r3, #1]
+	movs	r0, #0
+	strb	r0, [r3, #3]
+	b	.Lfo_put
+.Lfo_same:
+	ldr	r0, [r3, #4]
+	cmp	r0, #0
+	it	lt
+	rsblt	r0, r0, #0
+	movs	r1, r7
+	it	mi
+	rsbmi	r1, r1, #0
+	cmp	r1, r0
+	bls	.Lfo_cnt		@ not larger: the old one stays
+.Lfo_put:
+	strb	r6, [r3, #2]
+	str	r7, [r3, #4]
+.Lfo_cnt:
+	ldrb	r0, [r3, #3]
+	adds	r0, r0, #1
+	strb	r0, [r3, #3]
+.Lfo_out:
+	pop	{r4, r5, r6, r7, r8, pc}
+
+	.ltorg
+fit_ffis:
+	.byte	3, 4, 0, 0
+	.p2align 1

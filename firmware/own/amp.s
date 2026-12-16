@@ -35,7 +35,7 @@
 @   AW_LOST), overload flags 0 + 1 with N 0 for 1.5 s (overload), clip: ADC max >= 4094 or min
 @   <= 1, flags bit 0 / 2 (not on the first window taken: they cover the time before it), or
 @   A_V / A_I > 2047.5 counts. Kept (written) when ok and both A_V and A_I within 200..2047.5.
-@ - after 100 Hz the end record, settings back, the coverage masks (amp_cover).
+@ - after 100 Hz the factory-readings record (step 6), the end record, settings back, the coverage masks (amp_cover).
 @ - Stop: any key and a USB lock release (ocal_unlock sets AM_KEY), screen not 1, a
 @   calibration, the power-off path, no acquisition for 1.5 s (stall): the lock and the test
 @   amplitude released, the settings back, AM_WHY says why. Every test runs at every pass and no
@@ -47,9 +47,12 @@
 @   (u16) | A_I x 16 << 16 (OCAL_RAW's window means in counts, the axis of ocal_offs); words 2, 3
 @   Z_nom re, im (f32, OCAL_RAW). end of a resistor: byte 1 part, byte 2 flags (bit 0 not
 @   settled, bit 1 a GAIN was applied at the settle end), byte 3 0xF0; word 1 the points kept; word 2
-@   the |Z| shown at the settle end (V_Z, f32); word 3 the known value AM_KNOWN (f32, 0 none). An empty slot reads
-@   0xFFFFFFFF. A resistor counts only with its end record (a power loss keeps the finished ones);
-@   a point is written only with room left for an end record.
+@   the |Z| shown at the settle end (V_Z, f32); word 3 the known value AM_KNOWN (f32, 0 none).
+@   factory readings (step 6, written just before the end record): byte 0 bit 0 / 1 / 2 a GAIN was
+@   applied at 10 kHz / 100 kHz / 100 Hz, byte 1 part, byte 2 0xFF, byte 3 0xF1; words 1..3 the |Z|
+@   shown (V_Z, f32) when the auto cell was found at 10 kHz, 100 kHz, 100 Hz (0.2 V). An empty slot
+@   reads 0xFFFFFFFF. A resistor counts only with its end record (a power loss keeps the finished
+@   ones); a point is written only with room left for the factory and end records.
 @
 @ Never-brick: every erase and program goes through save.s flash_erase_page / flash_word inside
 @ the gate flash_amp_gate opens for [AMP_BASE, AMP_END) only; every function here that opens it
@@ -127,7 +130,10 @@
 	.equ	AM_FAC,		0x1C8		@ |Z| shown when the settle check ended (f32; end record word 2)
 	.equ	AM_KNOWN,	0x1CC		@ known value of the resistor (f32, 0 none; set before amp_start,
 						@   end record word 3, then 0)
-	.equ	AM_END,		0x1D0
+	.equ	AM_FV,		0x1D0		@ |Z| shown when the auto cell was found, per frequency step
+						@   (f32 x 4; step 6 factory-point check: F1 record)
+	.equ	AM_FG,		0x1E0		@ bit step: a GAIN was applied to that reading
+	.equ	AM_END,		0x1E4
 	.if	AM_END > AMP_SIZE
 	.error	"amp.s: the state does not fit AMP_SIZE"
 	.endif
@@ -158,6 +164,7 @@
 @ numbers
 	.equ	AMP_MAGIC,	0x53504D41	@ "AMPS"
 	.equ	REC_END_TAG,	0xF0		@ byte 3 of an end record
+	.equ	REC_FAC_TAG,	0xF1		@ byte 3 of a factory-readings record
 	.equ	NCELL_MAX,	13
 	.equ	NLAD,		15		@ ladder drives
 	.equ	K_PROBE,	6		@ 0.2 V
@@ -225,7 +232,7 @@ amp_start:
 	movs	r0, #AMP_PAGES
 	str	r0, [r4, #AM_PG]	@ nothing to erase
 	ldr	r0, [r4, #AM_WP]
-	adds	r0, r0, #32		@ one point and the end record
+	adds	r0, r0, #48		@ one point, the factory and end records
 	ldr	r1, =AMP_END
 	cmp	r0, r1
 	bhi	.Lst_full
@@ -848,6 +855,18 @@ amp_auto:
 	str	r0, [r4, #AM_ACNT]
 	cmp	r0, #3
 	blo	.Lau_out
+	ldr	r1, [r4, #AM_FSTEP]	@ the reading shown now at 0.2 V, auto cell (step 6)
+	ldr	r0, =V_Z
+	ldr	r0, [r0]
+	add	r2, r4, r1, lsl #2
+	str	r0, [r2, #AM_FV]
+	ldr	r0, =OWN_OCAL
+	ldr	r0, [r0, #OCS_GFL]
+	and	r0, r0, #1
+	lsls	r0, r0, r1
+	ldr	r2, [r4, #AM_FG]
+	orrs	r2, r2, r0
+	str	r2, [r4, #AM_FG]
 	bl	amp_cells
 	movs	r0, #0
 	str	r0, [r4, #AM_CI]
@@ -1109,7 +1128,7 @@ amp_point:
 
 @ ----------------------------------------------------------------------------
 @ amp_done - r0 = the point's result (P_*): lost ends the sweep; an ok point with both amplitudes
-@   200..2047.5 written (room for the end record kept: else AW_FULL); then amp_next.
+@   200..2047.5 written (room for the factory and end records kept: else AW_FULL); then amp_next.
 @   Keep r4..r11.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -1139,7 +1158,7 @@ amp_done:
 	vmrs	APSR_nzcv, fpscr
 	bgt	.Ldn_next
 	ldr	r0, [r4, #AM_WP]
-	adds	r0, r0, #32
+	adds	r0, r0, #48		@ the point, the factory record, the end record
 	ldr	r1, =AMP_END
 	cmp	r0, r1
 	bhi	.Ldn_full
@@ -1310,7 +1329,19 @@ amp_next:
 	bl	amp_freq_go
 	b	.Lnx_out
 .Lnx_fin:
-	ldr	r0, [r4, #AM_PART]	@ the end record (room kept by every point)
+	ldr	r0, [r4, #AM_FG]	@ the factory-readings record (room kept by every point)
+	ubfx	r0, r0, #1, #3		@ byte 0: GAIN applied at 10 kHz / 100 kHz / 100 Hz
+	ldr	r1, [r4, #AM_PART]
+	orr	r0, r0, r1, lsl #8
+	orr	r0, r0, #0xFF << 16	@ byte 2 0xFF: no frequency index (not a point)
+	orr	r0, r0, #REC_FAC_TAG << 24
+	ldr	r1, [r4, #AM_FV + 4]
+	ldr	r2, [r4, #AM_FV + 8]
+	ldr	r3, [r4, #AM_FV + 12]
+	bl	amp_put
+	cmp	r0, #FL_OK
+	bne	.Lnx_flash
+	ldr	r0, [r4, #AM_PART]	@ the end record
 	lsls	r0, r0, #8
 	ldr	r1, [r4, #AM_FL]
 	orr	r0, r0, r1, lsl #16

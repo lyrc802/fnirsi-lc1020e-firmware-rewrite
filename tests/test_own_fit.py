@@ -29,7 +29,8 @@ FIT_RAM = _equ('FIT_RAM', INC)
 OWN_AMP = O.OWN_OCAL + 0x380
 STG = _equ('OCAL_STG', INC)
 AM_KEY, AM_ST, AM_WHY = 0x00, 0x04, 0x08
-FT = dict(PASS=0x04, G=0x34, GK=0x38, RES=0x3C, LEN=0x44, P=0x140)
+FT = dict(PASS=0x04, G=0x34, GK=0x38, RES=0x3C, LEN=0x44, P=0x140, FCK=0x10A0)
+FCK_LEN = 4 + 8 * 16
 AW_STOP, AW_FITOK, AW_FITNONE = 2, 10, 11
 PHYS = {'10km': '10k', '10kmA': '10k'}
 CASES = []
@@ -40,7 +41,7 @@ def case(fn):
     return fn
 
 
-def sweep_records(fac=lambda first: first * 1.001, known=None):
+def sweep_records(fac=lambda first: first * 1.001, known=None, fac3=None):
     """The 2026-12-15 runs as sweep records: per physical part 1k, 10k, 100k, 100 Hz points (both
     channels 200..2047.5 counts, as the engine keeps), then its end record."""
     parts = {}
@@ -64,6 +65,9 @@ def sweep_records(fac=lambda first: first * 1.001, known=None):
                 if first is None and key[0] == 2:
                     first = math.hypot(r['re'], r['im'])
         kv = known.get(pn, 0.0) if known else 0.0
+        if fac3:                    # step 6: flags, readings at 10 kHz, 100 kHz, 100 Hz
+            fl, r10, r100, r1 = fac3(pn, first)
+            recs.append((fl | pn << 8 | 0xFF << 16 | 0xF1 << 24, M.f2u(r10), M.f2u(r100), M.f2u(r1)))
         recs.append((pn << 8 | 0xF0 << 24, 0, M.f2u(fac(first)), M.f2u(kv)))
     assert len(recs) < (AMP_END - AMP_BASE) // 16, len(recs)
     return recs
@@ -108,6 +112,8 @@ def full(recs, what):
         raise AssertionError('%s: %d body bytes differ from the model, first at 0x%x (fw %s model %s)'
                              % (what, len(diff), diff[0], body[diff[0]:diff[0] + 8].hex(), mb[diff[0]:diff[0] + 8].hex()))
     check(M.u2f(rig.ft('G')) == model['g'] and rig.ft('GK') == model['gk'], '%s: gauge differs' % what)
+    fck = rig.r.rd(FIT_RAM + FT['FCK'], FCK_LEN)
+    check(fck == model['fck'], '%s: factory list differs:\n fw    %s\n model %s' % (what, fck.hex(), model['fck'].hex()))
     slot = rig.r.slot(0)
     check(slot[0x40:0x40 + ln] == mb, '%s: the committed slot is not the body' % what)
     check(rig.r.ocs('GFREQ') & 0x3F == 0x3F, '%s: GAIN not in use after the commit (GFREQ 0x%x)' % (what, rig.r.ocs('GFREQ')))
@@ -128,6 +134,26 @@ def f02_known_value():
 @case
 def f03_nominal():
     full(sweep_records(fac=lambda first: 0.0), 'G1 nominal')
+
+
+def fck_entries(b):
+    return [struct.unpack('<4Bi', b[4 + 8 * i:12 + 8 * i]) for i in range(b[0])]
+
+
+@case
+def f06_factory_check():
+    """Step 6: readings planted at 10 kHz / 100 kHz / 100 Hz (part 1 +13.3 % at 100 kHz, part 2's
+    100 Hz with a GAIN applied); the list matches the model and holds the planted point."""
+    def fac3(pn, first):
+        return (4 if pn == 2 else 0, first * 1.0005, first * (1.133 if pn == 1 else 1.002), first * 0.9995)
+    rig, model = full(sweep_records(fac3=fac3), 'step 6 factory readings')
+    b = model['fck']
+    ent = fck_entries(b)
+    for e in ent:
+        print('    fi %d point %d (%g Ohm) part %d parts %d: %+.2f %%' % (e[0], e[1], 0.01 * 10 ** (e[1] - 1), e[2], e[3], e[4] / 1e4))
+    print('    checked %d, skipped %d' % (b[1], b[2]))
+    check(b[2] == 1, 'one reading skipped (GAIN applied), got %d' % b[2])
+    check(any(e[0] == 4 and e[2] == 1 and 120000 < e[4] < 145000 for e in ent), 'the +13.3 %% at 100 kHz is missing')
 
 
 @case

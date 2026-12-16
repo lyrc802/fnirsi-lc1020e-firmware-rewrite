@@ -224,6 +224,7 @@ class Sim:
         struct.pack_into('<HHHHHH', raw, 48, mx, 4096 - mx, 2048, mx, 4096 - mx, 2048)
         struct.pack_into('<I', raw, 60, damp)
         r.wr(RAW, bytes(raw))
+        r.wr(O.V_Z, f2u(zr))                # the |Z| shown (step 6 reads it at the auto cell)
 
     def step(self):
         self.acquire()
@@ -265,6 +266,11 @@ def full_run(sim, new=1, part=0):
     return plan(part)
 
 
+def fac_rec(part):
+    """Step 6: the readings shown at the auto cell of 10 kHz, 100 kHz, 100 Hz (no GAIN)."""
+    return (part << 8 | 0xFF << 16 | 0xF1 << 24, f2u(zof(10000)[0]), f2u(zof(100000)[0]), f2u(zof(100)[0]))
+
+
 @case
 def a01_full_sweep():
     """One resistor: erase, settle, 4 frequencies; points in the planned order, records as planned."""
@@ -279,8 +285,9 @@ def a01_full_sweep():
     check(n > 50, 'too few planned points (%d): model?' % n)
     for i, (g, e) in enumerate(zip(got[1:1 + n], recs)):
         check(g == e, 'record %d: %s, expected %s' % (i, ['%08X' % x for x in g], ['%08X' % x for x in e]))
-    check(got[1 + n] == (0xF0 << 24, n, 0, 0), 'end record %r' % (got[1 + n],))
-    check(all(x == (0xFFFFFFFF,) * 4 for x in got[2 + n:]), 'records past the end')
+    check(got[1 + n] == fac_rec(0), 'factory record %r' % (got[1 + n],))
+    check(got[2 + n] == (0xF0 << 24, n, f2u(zof(1000)[0]), 0), 'end record %r' % (got[2 + n],))
+    check(all(x == (0xFFFFFFFF,) * 4 for x in got[3 + n:]), 'records past the end')
     check(sim.am('KEPT') == n and sim.am('NPART') == 1 and sim.am('FIN') == 1, 'counts')
     sim.settings_back()
     check(sim.calls['labels'] == 1, 'labels redrawn %d times' % sim.calls['labels'])
@@ -317,7 +324,8 @@ def a02_next_resistor():
     got = sim.records()
     check(got[:n0 + 1] == first[:n0 + 1], 'part 0 changed')
     check(got[n0 + 1:n0 + 1 + len(recs)] == recs, 'part 1 records')
-    check(got[n0 + 1 + len(recs)] == (1 << 8 | 0xF0 << 24, len(recs), 0, 0), 'part 1 end record')
+    check(got[n0 + 1 + len(recs)] == fac_rec(1), 'part 1 factory record')
+    check(got[n0 + 2 + len(recs)] == (1 << 8 | 0xF0 << 24, len(recs), f2u(zof(1000)[0]), 0), 'part 1 end record')
     check(sim.am('FIN') == 3, 'FIN %d' % sim.am('FIN'))
     return True
 
@@ -453,7 +461,8 @@ def a09_stage_fix():
 
 @case
 def a10_full_area():
-    """Room for one point and the end record: one point written, then AW_FULL; no room: AR_FULL."""
+    """Room for one point and the factory and end records: one point written, then AW_FULL; less
+    room: AR_FULL."""
     sim = Sim()
     m = sim.r.m
     hdr = struct.pack('<4I', 0x53504D41, 1, 0, 0)
@@ -461,12 +470,14 @@ def a10_full_area():
     m.put(AMP_BASE, hdr + filler * ((AMP_END - AMP_BASE) // 16 - 2))
     check(sim.start(0) == AR_FULL, 'start with one slot left')
     m.put(AMP_END - 32, b'\xff' * 32)
-    check(sim.start(0) == AR_OK, 'start with two slots left')
+    check(sim.start(0) == AR_FULL, 'start with two slots left')
+    m.put(AMP_END - 48, b'\xff' * 48)
+    check(sim.start(0) == AR_OK, 'start with three slots left')
     sim.run()
     check(sim.am('WHY') == AW_FULL, 'end %d' % sim.am('WHY'))
-    last = sim.records()[-2:]
-    check(last[0][0] >> 8 & 0xFF == 1 and last[0][0] >> 24 != 0xF0, 'the point %r' % (last[0],))
-    check(last[1] == (0xFFFFFFFF,) * 4, 'last slot written')
+    last = sim.records()[-3:]
+    check(last[0][0] >> 8 & 0xFF == 1 and last[0][0] >> 24 not in (0xF0, 0xF1), 'the point %r' % (last[0],))
+    check(last[1:] == [(0xFFFFFFFF,) * 4] * 2, 'last slots written')
     sim.settings_back()
     return True
 

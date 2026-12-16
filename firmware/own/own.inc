@@ -707,7 +707,7 @@
 @ The amplitude fit's state (fit.s, idea 2 step 5): no-init RAM after the capture buffers, set up by
 @ amp_fit_start (nothing else uses 0x2001E600..0x2001FFE7).
         .equ    FIT_RAM,        0x2001E600
-        .equ    FIT_SIZE,       0x10A0
+        .equ    FIT_SIZE,       0x1124
         .if     FIT_RAM + FIT_SIZE > BOOT_PREV
         .error  "own.inc: FIT_RAM runs into the boot words"
         .endif
