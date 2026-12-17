@@ -278,6 +278,7 @@
 	.equ	CK_ZOMIN,	8		@ 1e3: the smallest usable open, ohm (cal.s keeps only a lead
 					@ stray of at most 200 pF: 8 kohm at 100 kHz)
 	.equ	CK_1EM12,	12		@ 1e-12 = (1e-6)^2: the guard of S4.1
+	.equ	CK_TAN10,	16		@ tan 10 deg: the phase limit of a (K) reference
 @ ---- offsets in the float table meas_k ----
 	.equ	K_Q12,		0		@ 1/12
 	.equ	K_T12,		4		@ 64 * 12^2
@@ -4440,7 +4441,10 @@ meas_bias_wait:
 @     no-reading set, +400 an open "not resolved" by cal.s), t11 not finite, or |Zo| below 1e3 or
 @     Zo = Zs; else Yo = 1 / (Zo - Zs) and Zdut = (Zm - Zs) / (1 - (Zm - Zs) Yo) (meas_cz);
 @   - (K): b'_k = |comp((b_k + |t0|) e^(j theta_k))| for the references k = 1..10 (assumption A1:
-@     b_k was stored as |Zm_k| - |t0|). The references belong to the meter, not to the leads:
+@     b_k was stored as |Zm_k| - |t0|). A reference k >= 2 whose compensated phase is beyond
+@     +-10 deg (Re <= 0 or |Im| > tan 10 deg Re) was not read as a resistor (FNIRSI's 10 Mohm at
+@     10 kHz: -19 deg, its 10 kohm at 100 kHz: +27 deg): b'_k = 10 b'_(k-1) instead, the last
+@     trusted point's gain (1.02.35, a general rule, no meter value). The references belong to the meter, not to the leads:
 @     with the pointy probes in use (V_PROBES 1) comp and |t0| here are the Kelvin set's (co_kel;
 @     with the probes' 29 pF open the 1 and 10 Mohm references came out not increasing, so every
 @     reading at 10 kHz 0.6 V and 100 kHz fell back to the magnitude chain, v1.02.2). One not finite, a guard at one, or b'_k not
@@ -4488,9 +4492,24 @@ meas_comp:
 	bl	meas_cz
 	cmp	r0, #0
 	bne	.Lco_none		@ the guard at a reference
+	cmp	r9, #1
+	beq	.Lco_mag		@ k = 1 keeps its own
+	vabs.f32	s3, s1		@ |Im|
+	ldr	r0, =meas_ck
+	vldr	s4, [r0, #CK_TAN10]
+	vmul.f32	s4, s4, s0	@ tan 10 deg * Re
+	vcmpe.f32	s4, s3
+	vmrs	APSR_nzcv, fpscr
+	bmi	.Lco_rep		@ |phase| > 10 deg (ordered): not a resistor reading
+.Lco_mag:
 	vmul.f32	s2, s0, s0
 	vmla.f32	s2, s1, s1
 	vsqrt.f32	s0, s2		@ b'_k
+	b	.Lco_fin
+.Lco_rep:
+	vmov.f32	s0, #10.0
+	vmul.f32	s0, s0, s29	@ b'_k = 10 b'_(k-1)
+.Lco_fin:
 	bl	meas_fin
 	cmp	r0, #0
 	beq	.Lco_none
@@ -4816,6 +4835,7 @@ meas_ck:
 	.word	0x3C8EFA35		@ 0.017453292 = pi / 180
 	.word	0x447A0000		@ 1000.0 (CK_ZOMIN)
 	.word	0x2B8CBCCC		@ 1e-12
+	.word	0x3E348F0F		@ 0.17632698 = tan 10 deg (CK_TAN10)
 
 @ freq_cycle - the frequency key cycle of own_freq_step (S2.12), Hz
 freq_cycle:

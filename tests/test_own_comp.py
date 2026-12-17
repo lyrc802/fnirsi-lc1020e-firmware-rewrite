@@ -11,7 +11,8 @@ Rig: tests/test_own_measure.py own_rig (TableWatch m15 and the Probe armed from 
 come from the specification, computed here in float64 from the window the probe captured at the publish
 (Zbar = K sum V' / sum I', S1.3): comp(Zm) = (Zm - Zs) / (1 - (Zm - Zs) Yo), Yo = 1 / (Zo - Zs), Zs = |t0|
 e^(j theta0), Zo = (t11 + |t0|) e^(j theta11), short only when the open is unusable; b'_k = |comp((b_k + |t0|)
-e^(j theta_k))|; |Z|c = the decade interpolation of |Zdut| against b'_k; theta = arg Zdut. The firmware
+e^(j theta_k))|, but a reference k >= 2 whose compensated phase is beyond +-10 degrees takes 10 b'_(k-1)
+(1.02.35, m51); |Z|c = the decade interpolation of |Zdut| against b'_k; theta = arg Zdut. The firmware
 computes in float32 with the vendor's single-precision sine / cosine: the bound is 1e-4 relative for |Z| and
 0.01 degree for theta [J: float32 rounding of the 10 reference compensations and the interpolation].
 
@@ -134,7 +135,7 @@ def expect(zbar, z, th):
         c = comp((z[k] + t0) * cis(th[k]))
         if c == 'ovl':
             return None
-        bp.append(abs(c))
+        bp.append(10 * bp[-1] if k > 1 and abs(deg(c)) > 10 else abs(c))
         if len(bp) > 1 and bp[-1] <= bp[-2]:
             return None
     zd = comp(zbar)
@@ -528,6 +529,38 @@ def m50_pointy_probes_references_by_the_kelvin_set():
     check(abs(gz - abs(zd)) <= 1e-3 * abs(zd) and abs(gt - deg(zd)) <= 0.2,
           'm50: recovered %.6g at %.4f, the part %.6g at %.4f' % (gz, gt, abs(zd), deg(zd)))
     NOTES.append('m50: |Z| %.6g theta %.4f for %.6g at %.4f' % (gz, gt, abs(zd), deg(zd)))
+    return True
+
+
+# ---------------------------------------------------------------- m51 references not read as a resistor
+
+@case
+def m51_reference_beyond_10_degrees_carries_the_last_gain():
+    """m51 (1.02.35): references whose compensated phase is beyond +-10 degrees are replaced by 10 b'_(k-1).
+    The fixture's references with three changed, each stored through the fixture as comp would read it back:
+    b'7 1.01e4 at +9 degrees (kept), b'8 1.3e5 at +30 degrees (replaced: 1.01e5), b'10 1.224e7 at -19 degrees
+    (FNIRSI's 10 Mohm at 10 kHz; replaced: 1e7). Input checks: the old rule (no replacement) maps the 4 Mohm part
+    more than 10 % away. Every publish equals the specification (expect(), which carries the rule), and the
+    4 Mohm part reads 4 Mohm within 1e-3 (b'9 = 1e6, b'10 = 1e7: the interpolation is the identity there); a
+    50 kohm part reads 1e4 + (5e4 - 1.01e4) 9e4 / 9.09e4 within 1e-3."""
+    yo = 1 / (ZO - ZS)
+    refs = fixture_refs(ZS, ZO)
+    for k, zd in ((7, 1.01e4 * cis(9.0)), (8, 1.3e5 * cis(30.0)), (10, 1.224e7 * cis(-19.0))):
+        zm = ZS + zd / (1 + zd * yo)
+        refs[k - 1] = (abs(zm) - abs(ZS), deg(zm))
+    z, th = entry_words(abs(ZS), deg(ZS), abs(ZO) - abs(ZS), deg(ZO), refs)
+    blk = block_with_entry(z, th)
+    z, th = struct.unpack_from('<12f', blk, 0x5A4), struct.unpack_from('<12f', blk, 0x5A4 + 0x2D0)
+    old = interp64([0.0] + NOMINAL[:6] + [1.01e4, 1.3e5, 1e6, 1.224e7] + [0.0], 4e6)
+    check(abs(old - 4e6) > 0.1 * 4e6, 'm51: the old rule maps 4 Mohm onto %.6g (input)' % old)
+    for r, want in ((4e6, 4e6), (5e4, 1e4 + (5e4 - 1.01e4) * 9e4 / 9.09e4)):
+        rig = own_rig(fixture_src(complex(r, 0.0)), block=blk)
+        rig.run(5.0)
+        pubs = check_pubs(rig, z, th, 'm51 %g' % r)
+        gz = u32f(pubs[-1]['Z'])
+        check(abs(gz - want) <= 1e-3 * want, 'm51: %g ohm reads %.6g, expected %.6g' % (r, gz, want))
+        rig.watch.check(what='m51 %g' % r)
+        NOTES.append('m51: %g ohm reads %.6g (old rule %.6g for 4M)' % (r, gz, old))
     return True
 
 
