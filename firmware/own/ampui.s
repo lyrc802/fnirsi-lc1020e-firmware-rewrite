@@ -1574,7 +1574,9 @@ x_nosave:
 	pop	{r4, lr}
 	b	au_orange
 
-@ RES2: the factory-point list (fit.s FT_FCK), report only.
+@ RES2: the factory-point list (fit.s FT_FCK), report only. Nothing checked (every reading had a
+@   GAIN applied: parts swept before 1.02.39 with a fit saved): "Not checked" instead of "All within";
+@   some skipped: "Readings not checked: n" under the list (1.02.39).
 	.thumb_func
 	.type	x_res2, %function
 x_res2:
@@ -1585,15 +1587,30 @@ x_res2:
 	ldrb	r9, [r8]		@ r9 = entries
 	cmp	r9, #0
 	bne	1f
+	ldrb	r0, [r8, #1]		@ readings checked
+	cbnz	r0, 2f
+	mov	r0, r5
+	movs	r3, #66
+	bl	au_at
+	ldr	r1, =s_fnc1
+	bl	fn_0802285c
+	mov	r0, r5
+	movs	r3, #86
+	bl	au_at
+	ldr	r1, =s_fnc2
+	bl	fn_0802285c
+	b	.Lr2_out
+2:	mov	r0, r5
 	movs	r3, #66
 	bl	au_at
 	ldr	r1, =s_fall
 	bl	fn_0802285c
-	b	.Lr2_out
+	movs	r3, #86
+	b	.Lr2_skip
 1:	movs	r10, #0			@ r10 = entry shown
 .Lr2_entry:
 	cmp	r10, r9
-	bhs	.Lr2_out
+	bhs	.Lr2_s166
 	cmp	r10, #4
 	bhs	.Lr2_more
 	add	r6, r8, #4
@@ -1641,6 +1658,16 @@ x_res2:
 	bl	au_at
 	ldr	r1, =f_more
 	sub	r2, r9, #4
+	bl	fn_080228d0
+.Lr2_s166:
+	movs	r3, #166
+.Lr2_skip:				@ r3 = the line
+	ldrb	r2, [r8, #2]		@ readings skipped (a GAIN applied)
+	cbz	r2, .Lr2_out
+	mov	r0, r5
+	bl	au_at
+	ldr	r1, =f_nchk
+	ldrb	r2, [r8, #2]
 	bl	fn_080228d0
 .Lr2_out:
 	add	sp, #16
@@ -2006,6 +2033,9 @@ s_fhead:	.asciz	"Report only, nothing to do:"
 s_fall:		.asciz	"All within 0.3 % (1 % at 100 kHz)"
 f_fck:		.asciz	"%s, %s point: %s%d.%02d %%"
 f_more:		.asciz	"and %d more"
+s_fnc1:		.asciz	"Not checked: measured through"
+s_fnc2:		.asciz	"an earlier amplitude calibration"
+f_nchk:		.asciz	"Readings not checked: %d"
 s_plus:		.asciz	"+"
 s_minus:	.asciz	"-"
 s_redo:		.asciz	"Using the pointy probes?"

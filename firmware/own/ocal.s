@@ -1714,7 +1714,9 @@ ocal_gain_on:
 @   the result of A alone; else both applied -> F = F_A + w (F_B - F_A) and the same for
 @   OCS_MZN / OCS_MNU, flags bit 0, bit 4 when both have it, bits 5 / 6 when either has them;
 @   one not applied -> flags bit 1 alone (A's bit 1 when A is not applied), r0 = 0, OCS_MZN /
-@   OCS_MNU 1. OCS_MFI stays 0xFF there. Returns r0 = flags bit 0, s0 / s1 = F with r0 = 1.
+@   OCS_MNU 1. OCS_MFI stays 0xFF there. While the amplitude sweep of amp.s runs (AM_ST != 0,
+@   1.02.39) no GAIN is applied: flags 0, r0 = 0 (its settle and F1 readings must be the factory
+@   path's; its points are OCAL_RAW, before F). Returns r0 = flags bit 0, s0 / s1 = F with r0 = 1.
 @   Changes r1..r3, r12, s0..s3, s8..s15; keeps s4..s7 (meas.s holds the quotient there) and
 @   s16..s31.
 @ ocal_gcell - r0 = fi 0..5 or 0xFF -> r0 = flags, s10 / s11 = F: when the GAIN pointer is set, fi
@@ -1752,7 +1754,12 @@ ocal_gain:
 	str	r0, [r4, #OCS_MOK]
 	bl	ocal_freq_index
 	str	r0, [r4, #OCS_MFI]
-	cmp	r0, #NFREQ
+	ldr	r1, =OWN_AMP
+	ldr	r1, [r1, #AM_ST]
+	cbz	r1, 1f
+	movs	r5, #0			@ an amplitude sweep runs: no GAIN (1.02.39), so its
+	b	.Lgn_out		@   factory readings use the factory path (step 6 check, G2)
+1:	cmp	r0, #NFREQ
 	blo	.Lgn_last		@ one of the six: its own entry
 	ldr	r0, =V_FREQ
 	ldr	r0, [r0]

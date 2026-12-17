@@ -766,7 +766,7 @@ amp_settle:
 .Lse_go:
 	ldr	r0, =V_Z
 	ldr	r0, [r0]
-	str	r0, [r4, #AM_FAC]	@ the reading shown now (factory path, or a GAIN in use)
+	str	r0, [r4, #AM_FAC]	@ the reading shown now (factory path: ocal_gain applies no GAIN while a sweep runs, 1.02.39)
 	ldr	r0, =OWN_OCAL
 	ldr	r0, [r0, #OCS_GFL]
 	and	r0, r0, #1
