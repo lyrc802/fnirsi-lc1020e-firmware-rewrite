@@ -26,6 +26,7 @@ import fit_model as M  # noqa: E402
 DATA = os.environ.get('LC_AMP_DATA', os.path.expanduser('~/projects/lc1020e/tools/ppm'))
 AMP_BASE, AMP_END = _equ('AMP_BASE', INC), _equ('AMP_END', INC)
 FIT_RAM = _equ('FIT_RAM', INC)
+V_CAL_COPY, V_PROBES = _equ('V_CAL_COPY', INC), _equ('V_PROBES', INC)
 OWN_AMP = O.OWN_OCAL + 0x380
 STG = _equ('OCAL_STG', INC)
 AM_KEY, AM_ST, AM_WHY = 0x00, 0x04, 0x08
@@ -74,13 +75,47 @@ def sweep_records(fac=lambda first: first * 1.001, known=None, fac3=None, kcode=
     return recs
 
 
+def clip_table(cp=2.4e-12, rp=1.2e6, zs=0.02, th0=30.0):
+    """A user table (0x5A0 bytes) as Kelvin clips would leave it: at every point the short zs at th0 and
+    the open cp parallel rp (type 11 stored as |Zo| - |Zs|); references at their nominal values."""
+    import cmath
+    b = bytearray(0x5A0)
+    for fi, f in enumerate((100.0, 120.0, 1e3, 1e4, 1e5)):
+        zo = 1 / complex(1 / rp, 2 * math.pi * f * cp)
+        for li in range(3):
+            off = 0x90 * fi + 0x30 * li
+            z = [zs] + [0.01 * 10 ** k for k in range(10)] + [abs(zo) - zs]
+            th = [th0] + [0.0] * 10 + [math.degrees(cmath.phase(zo))]
+            for t in range(12):
+                struct.pack_into('<f', b, off + 4 * t, z[t])
+                struct.pack_into('<f', b, off + 0x2D0 + 4 * t, th[t])
+    return bytes(b)
+
+
 class Rig:
-    def __init__(self, recs):
+    def __init__(self, recs, table=None):
         self.r = r = O.DRig()
+        if table is not None:
+            r.wr(V_CAL_COPY, table)
+            r.wr(V_PROBES, 0)
         r.m.app_pages = r.m.app_pages | frozenset(range(AMP_BASE, AMP_END, 0x800))
         img = struct.pack('<4I', 0x53504D41, 1, 0, 0) + b''.join(struct.pack('<4I', *w) for w in recs)
         r.m.put(AMP_BASE, img + b'\xff' * (AMP_END - AMP_BASE - len(img)))
         self.recs = recs
+
+    def co_sets(self):
+        """{fi: meas.s co_act of the 0.2 V entry} as fit_model.co_load gives it: None, or (Re Zs, Im Zs,
+        Yo or None), read from the firmware itself."""
+        from unicorn import arm_const as A
+        r, out = self.r, {}
+        reg = lambda k: M.u2f(r.m.uc.reg_read(getattr(A, 'UC_ARM_REG_S%d' % k)))
+        for fi in (0, 2, 3, 4):
+            r.m.uc.reg_write(A.UC_ARM_REG_R7, V_CAL_COPY + 0x90 * fi + 0x30)
+            if not r.call('co_act'):
+                out[fi] = None
+                continue
+            out[fi] = (reg(24), reg(25), (reg(26), reg(27)) if r.m.uc.reg_read(A.UC_ARM_REG_R8) else None)
+        return out
 
     def ft(self, name):
         return self.r.rd(FIT_RAM + FT[name])
@@ -97,10 +132,11 @@ class Rig:
         raise AssertionError('the fit did not end in %d passes' % limit)
 
 
-def full(recs, what):
+def full(recs, what, table=None):
     t = time.time()
-    model = M.fit(recs)
-    rig = Rig(recs)
+    rig = Rig(recs, table)
+    check(rig.r.rd(V_PROBES) != 1, '%s: the rig runs with the pointy probes (the model knows Kelvin only)' % what)
+    model = M.fit(recs, table=rig.r.rd(V_CAL_COPY, 0x5A0), cs=rig.co_sets())
     n = rig.run()
     why = rig.r.rd(OWN_AMP + AM_WHY)
     check(why == AW_FITOK, '%s: end %d, detail 0x%x' % (what, why, rig.ft('RES')))
@@ -177,6 +213,23 @@ def f07_weighted_known_values():
     check(model['gk'] == 3, 'gauge kind %d' % model['gk'])
     m2 = M.fit(sweep_records(known=known))       # both measured (code 0): equal weights
     check(model['g'] != m2['g'], 'the weights changed nothing')
+
+
+@case
+def f08_clips_taken_out():
+    """1.02.36 fit_fix: with a clip table (short 0.02 ohm at 30 degrees, open 2.4 pF parallel 1.2 Mohm at
+    every point) every row loses the term meas_comp adds back; the body equals the model's. Input check:
+    the model's body differs from the one without the table (the term reaches the record), and the
+    model's 100 kHz term on a 33 kohm point is a few % (the size seen on the meter's table)."""
+    recs = sweep_records()
+    tab = clip_table()
+    m0 = M.fit(recs)
+    m1 = M.fit(recs, table=tab)
+    check(m0['body'] != m1['body'], 'f08: the table does not change the body (input)')
+    fix = M.fixture(tab)
+    t = fix(dict(fi=4, re=33000.0, im=0.0), 0, 0.0)
+    check(0.01 < t < 0.1, 'f08: 100 kHz term on 33 kohm %.5f (y 0 -> -ln|q|, input)' % t)
+    full(recs, 'G2 with a clip table', table=tab)
 
 
 @case

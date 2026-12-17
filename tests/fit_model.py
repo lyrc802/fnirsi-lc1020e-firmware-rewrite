@@ -156,9 +156,79 @@ class QR:
         return b, ok
 
 
-def fit(recs, sections=None):
+D2R = u2f(0x3C8EFA35)          # meas.s CK_D2R
+F_OPENDEF, F_1E10 = 0x5368D4A5, 0x501502F9
+
+
+def cisf(deg):
+    """meas.s meas_cis: radians in float32, then single-precision cos / sin (the vendor's routines)."""
+    r = f32(deg * D2R)
+    return f32(math.cos(r)), f32(math.sin(r))
+
+
+def co_load(z, th):
+    """meas.s co_load of one entry (z[0] t0, z[11] t11, th[0] / th[11] as floats): None (short unusable)
+    or (Re Zs, Im Zs, Yo or None)."""
+    t0, th0 = z[0], th[0]
+    if not math.isfinite(t0) or not (math.isfinite(th0) and abs(th0) <= 180.0):
+        return None
+    t0 = abs(t0)
+    c, sn = cisf(th0)
+    zr, zi = f32(t0 * c), f32(t0 * sn)
+    t11, th11 = z[11], th[11]
+    if (f2u(t11) == F_OPENDEF and f2u(th11) == 0) or f2u(t11) == F_1E10 or not math.isfinite(t11) \
+            or not (math.isfinite(th11) and abs(th11) <= 180.0):
+        return zr, zi, None
+    zo = f32(t11 + t0)
+    if not zo >= 1000.0:
+        return zr, zi, None
+    c, sn = cisf(th11)
+    dr, di = f32(f32(zo * c) - zr), f32(f32(zo * sn) - zi)
+    m = f32(f32(dr * dr) + f32(di * di))
+    if not math.isfinite(m) or m == 0.0:
+        return zr, zi, None
+    return zr, zi, (f32(dr / m), -f32(di / m))
+
+
+def fixture(table, cs=None):
+    """fit.s fit_fix (1.02.36) for a user table (0x5A0 bytes at V_CAL_COPY, Kelvin set in use): ->
+    function (point, comp, y) -> y without the clips. cs: {fi: co_load result} taken from the firmware
+    (the vendor's cosine / sine can differ from math.cos / sin by 1 ulp; test_own_fit passes them so the
+    body compares byte for byte)."""
+    sets = dict(cs) if cs is not None else {}
+    for fi in ((0, 2, 3, 4) if table and cs is None else ()):
+        off = 0x90 * fi + 0x30
+        sets[fi] = co_load(struct.unpack_from('<12f', table, off), struct.unpack_from('<12f', table, off + 0x2D0))
+
+    def fix(p, comp, y):
+        cs = sets.get(p['fi'])
+        if cs is None:
+            return y
+        zr, zi, yo = cs
+        r = f32(math.sqrt(f32(f32(p['re'] * p['re']) + f32(p['im'] * p['im']))))
+        if not r > 0.0:
+            return y
+        dr, di = 1.0, 0.0
+        if yo is not None:
+            dr, di = f32(1.0 + f32(r * yo[0])), f32(r * yo[1])
+        m = f32(f32(dr * dr) + f32(di * di))
+        wr, wi = f32(dr / m), -f32(di / m)
+        qr, qi = f32(f32(zr / r) + wr), f32(f32(zi / r) + wi)
+        if not (qr > 0.0 and qr < 2.0) or not abs(qi) <= f32(qr * 0.5):
+            return y
+        if comp == 0:
+            t = f32(lnf(f32(f32(qr * qr) + f32(qi * qi))) * 0.5)
+        else:
+            t = atanf(f32(qi / qr))
+        return f32(y - t)
+    return fix
+
+
+def fit(recs, sections=None, table=None, cs=None):
     """-> dict(body=bytes or None, why=..., P, g, gk, sets). sections: {id: body bytes} of the active
-    record to copy (ids 2..5)."""
+    record to copy (ids 2..5). table: the user table at V_CAL_COPY (0x5A0 bytes) for fit_fix, None =
+    no usable short (rows unchanged); cs: see fixture()."""
+    fix = fixture(table, cs)
     pts, ends = parse(recs)
     lnz0 = {}
     for p in pts:
@@ -248,6 +318,7 @@ def fit(recs, sections=None):
                     y = f32(y - P[p['part']])
             else:
                 y = yph(p)
+            y = fix(p, comp, y)
             if not curves:
                 dv = curve(*c1k['cv'][p['c5']], av) if (c1k['cvok'] >> p['c5']) & 1 else 0.0
                 di = curve(*c1k['ci'][p['c6']], ai) if (c1k['ciok'] >> p['c6']) & 1 else 0.0
