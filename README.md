@@ -10,9 +10,10 @@ a better measurement engine, better calibration, safe updates over USB and full 
 to them.
 
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
-types that set everything up for you, a capacitor health check, a precision mode, and a new look.
+types that set everything up for you, a capacitor health check, a precision mode, an amplitude calibration
+with four ordinary resistors, and a new look.
 
-**Current version: 1.02.29.** Every change is in the commit history.
+**Current version: 1.02.38.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 It also has two later changes of zombu4's, carried over: [the same timing at every
 restart](#same-timing-at-every-restart-from-zombu4) (their commit 798d778, since 1.02.27) and [steadier gain
@@ -34,7 +35,7 @@ and range choice](#steadier-gain-and-range-choice-from-zombu4) (their commit 8c8
 - **[New look](#new-look):** [one big reading](#one-big-reading), cleaner [digits](#display), [redrawn screens and key help](#redrawn-screens-and-key-help), a [screen saver](#screen-saver).
 - **[Measuring](#measuring):** [part types](#part-types) that set the meter up, [AUTO](#auto-finds-the-part) that recognizes the part, [FAST and PREC](#fast-and-prec) speeds, one safe [0.2 V test level](#test-level-and-dc-offset), [60 / 50 Hz mains](#mains-setting), a [custom frequency](#custom-frequency), a [settle beep](#measuring-and-settle-beep), and zombu4's newer [same timing at every restart](#same-timing-at-every-restart-from-zombu4) and [steadier gain and range choice](#steadier-gain-and-range-choice-from-zombu4).
 - **[Checking parts](#checking-parts):** a GOOD / CHECK / BAD [health check](#capacitor-health-check) for capacitors, and a modified [checker](#checker) for sorting parts.
-- **[Calibration](#calibration):** separate calibrations for Kelvin clips and pointy probes, each Full or Quick.
+- **[Calibration](#calibration):** an [amplitude calibration](#amplitude-calibration) with four ordinary resistors that makes every range and frequency agree and replaces bad factory calibration points, plus separate [short and open calibrations](#short-and-open-kelvin-clips-and-pointy-probes) for Kelvin clips and pointy probes.
 
 ## New look
 
@@ -578,6 +579,8 @@ Settings → page 2 → **Sorting** (or HOLD in the checker) has three rows: **W
 
 ## Calibration
 
+### Short and open (Kelvin clips and pointy probes)
+
 Each kind of lead has its own calibration: **Kelvin clips** and **pointy probes**. Settings → **Cal. Kelvin clips** or **Cal. probes** runs a **Short** step (clips on a thick bare wire) and an **Open** step (clips apart, touching nothing).
 
 - **Full** (about 8 to 9 minutes a step): the steadiest result, best for Kelvin clips.
@@ -636,6 +639,109 @@ unused open point takes the capacitance measured at 1 kHz instead.
 
 </details>
 
+### Amplitude calibration
+
+**What it does.** It teaches the meter how its own measuring circuits behave, using four ordinary
+resistors. The meter measures each resistor on several ranges, at several signal strengths and at all four
+frequencies, and works out a correction for each range. After that, a part reads the same value whichever
+range or frequency the meter uses.
+
+**Why it matters.** Without it, the meter relies on FNIRSI's factory calibration: a few reference points
+per frequency, measured once at the factory. That calibration doesn't cover how the circuits change with
+signal strength, and **some meters have bad factory points**. Mine had one at 100 kHz that made parts around
+10 kΩ read about 9 % low at 100 kHz. The amplitude calibration makes its own corrections for every range
+it reaches (resistances up to about 100 kΩ), so the factory points aren't used there any more, and it shows
+you which factory points it found to be off.
+
+On my meter, after the amplitude calibration:
+
+| Part | at 1 kHz | at 100 kHz |
+|---|---|---|
+| 10 kΩ resistor | 9.940 kΩ | 9.939 kΩ |
+| 27 kΩ + 5 kΩ in series | 31.53 kΩ | 31.52 kΩ |
+
+**What you need:** four resistors, one of each: **47 Ω, 1 kΩ, 10 kΩ and 33 kΩ**. Anything within 10 % of
+those values works. Their exact values don't matter, because the meter compares each resistor with itself on
+different ranges, levels and frequencies. Metal film is recommended; carbon works too.
+
+**How to run it:**
+
+1. Calibrate the Kelvin clips first: Settings → **Cal. Kelvin clips**, short and open.
+2. Settings → **Cal. amplitude**. The screen asks for each resistor in turn. Clip it in: the measurement
+   starts by itself once the meter sees the right value. Keep your hands off until it says done. Any key
+   stops it, and it remembers the finished resistors, so you can continue later.
+3. Optionally, add your own precision resistor (below).
+4. **Save.** If you also use the pointy probes, redo **Cal. probes** afterwards.
+
+**Your own precision resistor (optional).** The four resistors set how the ranges relate to each other. The
+overall scale comes from the factory calibration, unless you give the meter something better. You can add up
+to two:
+
+- a **precision resistor, 0.1 % or better**: type the value printed on it and its tolerance;
+- **any resistor whose exact value you know**, measured on a better meter: type the measured value.
+
+Values from 100 Ω to 33 kΩ. The meter then sets its scale from these, and the more precise one counts more.
+Before you save, the screen says which scale it will use.
+
+**Bad factory points.** After saving, the result screen lists the factory calibration points that disagree
+with the new calibration, for example "100 kHz, 10 kΩ point: -12.20 %". On the ranges the amplitude calibration
+covers, those points are no longer used. On the higher ranges, which still use the factory points, a
+factory point that doesn't look like a proper resistor reading is skipped automatically, and the last good one
+is used in its place.
+
+<details>
+<summary>More detail</summary>
+
+**What is measured, per resistor.** First a settle check at 1 kHz: the reading has to stay within 30 ppm
+over 20 s (at most 5 minutes; after that it goes on and notes "not settled"). Then at 1 kHz, 10 kHz and
+100 kHz: the range the meter picks plus its neighbors, the neighboring amplifier gain steps of both the
+voltage and the current side (up to 13 combinations). Each one is driven up a ladder of test levels (0.05 V
+to 1.1 V) until it overloads, then back down on every third level. At 100 Hz each combination gets one point at 0.2 V. A point is
+kept only when both channels are between 200 and 2047 ADC counts. Points go into a separate 16 KB flash
+area as they are measured (up to 1023 points); a power loss keeps the finished resistors.
+
+**The required parts** are recognized by their 1 kHz reading: 42.3-51.7 Ω, 900-1100 Ω, 9-11 kΩ and
+29.7-36.3 kΩ. The order doesn't matter, and a wrong part only blinks its value in orange. **Start over**
+erases the stored points at the next start. A long press on OK leaves the screen from anywhere.
+
+**The fit** runs on the meter (single-precision least squares). It finds a gain and phase for each range /
+current-gain combination, a gain for each voltage-gain step, and for every gain step on both sides a curve of
+how its gain changes with signal size. 1 kHz sets the values. 10 kHz and 100 kHz are fitted relative to 1 kHz,
+so they need no known values; 100 Hz uses the 1 kHz curves. At 100 kHz the phase comes only from parts up to
+about 11 kΩ (larger parts' own stray capacitance would bias it), except on ranges only larger parts reach.
+
+**The scale.** With your own resistors: a weighted mean, each value weighted by 1 / u² of its tolerance (a
+measured value counts as about 0.02 %). Without them: the median of the four resistors' factory readings at
+the end of their settle checks (100 Ω to 100 kΩ).
+
+**The clips are taken out.** Each point has the Kelvin clips' stored short and open removed before the
+fit, so the result describes the meter itself; that's why the Kelvin clips are calibrated first. A later
+short or open calibration of either kind of lead is fine: the amplitude calibration stays valid. The pointy
+probes' open is much larger and is measured through the new corrections, so redo it once afterwards.
+
+**The open at 100 kHz.** Empty Kelvin clips at 100 kHz are read on a high range the amplitude calibration
+doesn't reach, whose phase is off by about 30°. The stored open then looks like a capacitor plus a 1.3 MΩ
+leak, and taking that leak out of corrected readings would push them up more the larger the part (10 kΩ and
+31.5 kΩ ended up 0.4 % apart). So for corrected readings, an open further than 10° from a pure capacitance is
+used as a pure capacitance of the same size. Readings on uncorrected ranges keep the stored open, which
+cancels there.
+
+**Factory-point check.** After the fit, each resistor's factory reading is compared with the new value. A
+factory reference point more than 0.3 % off (1 % at 100 kHz) is listed, with how far off it is.
+
+**Factory points the calibration doesn't cover.** A factory reference whose phase is more than 10° from a
+resistor's (FNIRSI's 10 MΩ point at 10 kHz was -19°, its 10 kΩ point at 100 kHz +27°) wasn't read
+properly; it is replaced by ten times the previous point, the last trusted point's gain.
+
+**A cleaner test signal.** The table that makes the test sine now spans several periods where it fits, and is
+tuned so its harmonics no longer fold onto the measured frequency, which caused an error at 10 kHz.
+
+**Storage.** The result is saved in zombu4's calibration record format (GAIN plus the level tables) in the
+meter's own calibration area, and zombu4's firmware reads it the same way. The previous record is kept:
+`tools/lc1020e.py ocal-rollback 0` goes back to it.
+
+</details>
+
 ## Installing and building
 
 Install as in [zombu4's instructions](#installing-zombu4s-instructions) at the bottom of this page; `make -C firmware own` builds this version. There's no
@@ -651,13 +757,17 @@ shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own co
 - USB: speed 1 is PREC (speed 0 also means PREC; 2 is FAST), and the Sorting warn type has a third value, 2 = BOTH ([PROTOCOL.md](PROTOCOL.md)).
   I haven't tested the FNIRSI Companion app with this version.
 - New tests: `test_own_view.py`, `test_own_freq.py`, `test_own_prec.py`, `test_own_level.py`, `test_own_rlbl.py`,
-  `test_own_warn.py`.
+  `test_own_warn.py`, and for the amplitude calibration `test_own_amp.py` (sweep), `test_own_fit.py` (fit, with
+  the Python model `tests/fit_model.py`) and `test_own_ampui.py` (screens).
+- USB: zombu4's OCAL_LEVEL command (a fixed test amplitude while a range is locked) is carried over; the
+  amplitude calibration itself runs only from the meter's screen.
 - The tools that drew the pictures and fonts are in `tools/redraw/`, with the fonts (Chakra
   Petch and Share Tech Mono, SIL Open Font License). `tools/redraw/vendor_fonts.json` isn't included:
   `vfonts.py --save` makes it from your own vendor build.
 - The version is in two places: the System page text in `firmware/src/rodata_03.s` and the line near the top
   of this README. The USB INFO text stays `LC1020E V1.1 OWN`, the FNIRSI version it's based on.
-- The application flash is nearly full: about 2.7 KB is left.
+- The application flash is nearly full: about 700 bytes are left (the old splash pictures were removed to
+  make room for the amplitude calibration).
 
 </details>
 
