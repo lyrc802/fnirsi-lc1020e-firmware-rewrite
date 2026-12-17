@@ -326,7 +326,7 @@ step, so a reading doesn't move by a few parts in 100,000 just because of a rest
   a timer that runs freely from power-on starts both together. On their meter: 6 ppm instead of 75.
 - Carried over as zombu4 wrote it, with one change of mine: the signal timer counts at half speed, the same
   rate as before, so every [custom frequency](#custom-frequency) keeps exactly the frequency it had.
-- zombu4's computer-driven gain calibration is not in this version; its firmware side is (see
+- zombu4's gain calibration tool is not in this version; its firmware side is (see
   [zombu4's newer changes](#zombu4s-newer-changes)).
 
 </details>
@@ -641,8 +641,7 @@ unused open point takes the capacitance measured at 1 kHz instead.
 ### On-meter amplitude calibration
 
 **What it does.** It teaches the meter how its own measuring circuits behave, using four ordinary
-resistors, **on the meter itself: no precision parts and no computer needed**. (zombu4's own amplitude
-calibration runs from a computer and needs precision resistors.) The meter measures each resistor on several ranges, at several signal strengths and at all four
+resistors, **on the meter itself: no precision parts and no computer needed**. The meter measures each resistor on several ranges, at several signal strengths and at all four
 frequencies, and works out a correction for each range. After that, a part reads the same value whichever
 range or frequency the meter uses.
 
@@ -747,16 +746,16 @@ meter's own calibration area, and zombu4's firmware reads it the same way. The p
 GitHub shows this version as some commits **ahead** of zombu4's (my own changes) and 13 commits **behind**.
 Both are right as git counts them: none of zombu4's 13 commits after revision 17 is merged into this
 history. Four of them are in this version anyway, copied and adapted by hand, which git doesn't count. The
-other nine belong to zombu4's calibration run from a computer, which this version replaces with the
-[on-meter amplitude calibration](#on-meter-amplitude-calibration), which needs no computer and no precision resistors.
+other nine are about zombu4's calibration tool (`tools/ocal_run.py`) and are not in this version, which has
+its own [on-meter amplitude calibration](#on-meter-amplitude-calibration) instead.
 
 | zombu4's commit | What it does | In this version? |
 |---|---|---|
 | [798d778](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/798d778) | [same timing at every restart](#same-timing-at-every-restart-from-zombu4) | Yes, since 1.02.27 (one change of mine) |
 | [8c84749](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/8c84749) | [steadier gain and range choice](#steadier-gain-and-range-choice-from-zombu4) | Yes, since 1.02.28 (with my own ranging rules kept) |
-| [7dd73bd](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/7dd73bd) | OCAL_LEVEL: a fixed test signal size over USB | Yes, since 1.02.29 (not the part for their computer tool) |
-| [6098963](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/6098963) | gain correction that follows the signal size (id 6 tables) | The firmware side, since 1.02.31: the on-meter amplitude calibration saves these tables and the meter applies them as zombu4's firmware does. Not their computer collector and fit: the meter does that itself. |
-| [940b4fb](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/940b4fb) | `tools/ocal_run.py`, calibration run from a computer | No |
+| [7dd73bd](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/7dd73bd) | OCAL_LEVEL: a fixed test signal size over USB | Yes, since 1.02.29 (not the part for their calibration tool) |
+| [6098963](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/6098963) | gain correction that follows the signal size (id 6 tables) | The firmware side, since 1.02.31: the on-meter amplitude calibration saves these tables and the meter applies them as zombu4's firmware does. Their collector and fit tools are not included. |
+| [940b4fb](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/940b4fb) | `tools/ocal_run.py`, their calibration tool | No |
 | [bdb040d](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/bdb040d) | calibration revision 10c: self-planning run, id 9 gain format | No |
 | 5d0431f, 8fb534c, 3377aa3, 8089f89, f2a4049 | `ocal_run.py`: asking for each resistor's actual value, heating dwell | No |
 | edc43dc, 7b963a3 | quick calibration in `ocal_run.py` | No |
