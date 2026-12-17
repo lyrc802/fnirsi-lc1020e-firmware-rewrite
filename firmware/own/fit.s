@@ -20,6 +20,10 @@
 @ of ln known - P weighted by 1 / u^2 (1.02.34, owner 2026-12-17: u = tolerance / sqrt 3 for a
 @ 0.1 / 0.05 / 0.02 / 0.01 % part, 0.02 % for a measured one; end record flags bits 4..6); else the factory readings (word 2) of parts with |Z| 100 Ohm..100 kOhm -> the
 @ median of ln reading - P; else the mean of ln |Z| (first 1 kHz point) - P.
+@ Fixture (1.02.36, owner 2026-12-17): each row's y has the Kelvin clips taken out first, the term
+@   meas_comp will add back (fit_fix): q = Zm / R for a true R through the stored short / open of
+@   the point's frequency at 0.2 V; magnitude y - ln |q|, phase y - arg q. A fit saved before
+@   1.02.36 is refitted by Save (the points stay valid).
 @ A column whose |R_ii| is below 1e-6 x the largest is unidentified: 0, its mask bits clear.
 @ Record: META (note "amplitude fit"), GAIN (120 Hz and 60 Hz = the 100 Hz entries; factor =
 @ exp(-(mag + i phase)) by ocal_cexp; a factor that ocal_factor_ok refuses: bits clear, 1 + 0i),
@@ -898,7 +902,10 @@ fit_r_row:
 	vsub.f32	s0, s0, s1
 	b	5f
 4:	bl	fit_yph
-5:	tst	r6, #PM_CURV
+5:	mov	r0, r5
+	ubfx	r1, r6, #3, #1		@ comp
+	bl	fit_fix			@ the clips out of y
+	tst	r6, #PM_CURV
 	bne	6f
 	vmov.f32	s18, s0		@ y
 	bl	fit_set1k		@ r0 = the 1 kHz set of this comp
@@ -934,6 +941,85 @@ fit_r_row:
 .Lrw_out:
 	vpop	{s16, s17, s18, s19}
 	pop	{r4, r5, r6, r7, r8, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fit_fix - r0 = point record, r1 = 1 phase / 0 magnitude, s0 = y -> s0 = y without the fixture:
+@   the short / open of the point's frequency (byte 2 fi) at 0.2 V, the Kelvin set (meas.s co_kel,
+@   else co_act: meas_comp's own parse and rules), R = |Z_nom|, q = Zm / R = Zs / R + 1 / (1 + R Yo)
+@   (Yo = 0 when the open is unusable); magnitude y - ln |q|, phase y - arg q. No usable short,
+@   R <= 0, Re q <= 0, Re q >= 2, |Im q| > Re q / 2 or not ordered: y unchanged. Keeps r4..r11,
+@   s16..s31; changes r0..r3, r12, s0..s15.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fit_fix, %function
+fit_fix:
+	push	{r4, r5, r7, r8, r9, lr}
+	vpush	{s16-s29}
+	mov	r4, r0
+	mov	r5, r1
+	vmov.f32	s16, s0		@ y
+	ldrb	r0, [r4, #2]		@ fi
+	movs	r1, #0x90
+	ldr	r7, =V_CAL_COPY + 0x30	@ level index 1 = 0.2 V
+	mla	r7, r0, r1, r7
+	bl	co_kel
+	cbnz	r0, 1f
+	bl	co_act
+	cmp	r0, #0
+	beq	.Lfx_out		@ no usable short
+1:	vldr	s0, [r4, #8]
+	vldr	s1, [r4, #12]
+	vmul.f32	s0, s0, s0
+	vmla.f32	s0, s1, s1
+	vsqrt.f32	s17, s0		@ s17 = R
+	vcmp.f32	s17, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lfx_out
+	vmov.f32	s2, #1.0	@ den = 1 + R Yo
+	movs	r0, #0
+	vmov	s3, r0
+	cmp	r8, #0
+	beq	2f
+	vmla.f32	s2, s17, s26
+	vmul.f32	s3, s17, s27
+2:	vmul.f32	s4, s2, s2
+	vmla.f32	s4, s3, s3
+	vdiv.f32	s5, s2, s4	@ Re 1 / den
+	vdiv.f32	s6, s3, s4
+	vneg.f32	s6, s6		@ Im 1 / den
+	vdiv.f32	s0, s24, s17
+	vadd.f32	s0, s0, s5	@ Re q
+	vdiv.f32	s1, s25, s17
+	vadd.f32	s1, s1, s6	@ Im q
+	vcmp.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lfx_out		@ Re q <= 0 or not ordered
+	vmov.f32	s2, #2.0
+	vcmp.f32	s0, s2
+	vmrs	APSR_nzcv, fpscr
+	bge	.Lfx_out
+	vmov.f32	s2, #0.5
+	vmul.f32	s2, s0, s2
+	vabs.f32	s3, s1
+	vcmp.f32	s3, s2
+	vmrs	APSR_nzcv, fpscr
+	bhi	.Lfx_out		@ |Im q| > Re q / 2 or not ordered
+	cbnz	r5, 3f
+	vmul.f32	s0, s0, s0
+	vmla.f32	s0, s1, s1
+	bl	fit_ln
+	vmov.f32	s1, #0.5
+	vmul.f32	s0, s0, s1	@ ln |q|
+	b	4f
+3:	vdiv.f32	s0, s1, s0
+	bl	fit_atan		@ arg q
+4:	vsub.f32	s16, s16, s0
+.Lfx_out:
+	vmov.f32	s0, s16
+	vpop	{s16-s29}
+	pop	{r4, r5, r7, r8, r9, pc}
 
 	.ltorg
 

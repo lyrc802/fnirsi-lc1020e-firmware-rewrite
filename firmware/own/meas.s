@@ -4663,7 +4663,9 @@ co_load:
 	movs	r0, #0
 	pop	{r3, r4, r5, r6, r11, pc}
 
-@ co_act - co_load of the set in use: r7's entry of the user table.
+@ co_act - co_load of the set in use: r7's entry of the user table. (co_act / co_kel are also
+@   fit.s fit_fix's, 1.02.36.)
+	.global	co_act
 	.thumb_func
 	.type	co_act, %function
 co_act:
@@ -4676,6 +4678,7 @@ co_act:
 @ co_kel - Pointy probes in use (V_PROBES 1): co_load of the Kelvin set of r7's point, kept in
 @   OWN_PRB (EXT_SET + 16 p; p = (r7 - V_CAL_COPY) / 0x30). r0 = 1 loaded; else r0 = 0 and the
 @   set in use loaded again (Kelvin in use, r7 outside the table, or its short unusable).
+	.global	co_kel
 	.thumb_func
 	.type	co_kel, %function
 co_kel:
