@@ -19,8 +19,8 @@
 @   after the 4: PASK "0.1 % resistor?" then "exact value known?" (Yes / Skip / Exit, at most 2
 @     precision parts): Yes -> PVAL, the value (5 digits + scale; 100 Ohm..33 kOhm) and for the
 @     0.1 % part the tolerance (Next / Back) -> CLIP of that part, swept at 1 kHz only (AM_KOPT);
-@   FINISH (Save / Exit) -> FIT (pass / "Saving...", any key stops) -> RES1 saved + redo short /
-@     open (Next) -> RES2 factory points, report only (Done); or NOSAVE why (Try again / Exit).
+@   FINISH (Save / Exit) -> FIT (pass / "Saving...", any key stops) -> RES1 saved + "pointy probes:
+@     redo their calibration" (Next; the intro asks for the Kelvin clips' short + open first) -> RES2 factory points, report only (Done); or NOSAVE why (Try again / Exit).
 @ Which required resistors are stored is read from the flash (au_count): an end record without
 @ a known value whose settle reading lies in a window; one with a known value is a precision part.
 @ Keys: au_key (view.s own_vw_key) takes every key but power while open; ctl.s key_step has
@@ -1794,18 +1794,22 @@ req_win:	.float	42.3, 51.7, 900.0, 1100.0, 9000.0, 11000.0, 29700.0, 36300.0
 req_names:	.word	s_r47, s_r1k, s_r10k, s_r33k
 sc_mult:	.float	0.001, 0.01, 0.1, 1.0	@ PVAL value: the digits as a number x this = Ohm
 @ line tables: text, x, y | MUTED | BIG
-ln_intro:	.word	s_need
-		.hword	12, 40
+ln_intro:	.word	s_kel1			@ 1.02.37: the fit takes the clips out with their
+		.hword	12, 30			@   short + open (fit.s fit_fix), so they come first
+		.word	s_kel2
+		.hword	12, 50
+		.word	s_need
+		.hword	12, 76
 		.word	s_set
-		.hword	12, 64
+		.hword	12, 96
 		.word	s_ten
-		.hword	12, 90
+		.hword	12, 118
 		.word	s_metal
-		.hword	12, 116 | MUTED
+		.hword	12, 140 | MUTED
 		.word	s_carbon
-		.hword	12, 136 | MUTED
+		.hword	12, 158 | MUTED
 		.word	s_touch
-		.hword	12, 160 | MUTED
+		.hword	12, 176 | MUTED
 		.word	0
 ln_resume:	.word	s_rcont
 		.hword	12, 120 | MUTED
@@ -1899,6 +1903,8 @@ s_bskip:	.asciz	"Skip"
 s_bback:	.asciz	"Back"
 s_bsave:	.asciz	"Save"
 s_bdone:	.asciz	"Done"
+s_kel1:		.asciz	"First calibrate the Kelvin clips:"
+s_kel2:		.asciz	"short + open."
 s_need:		.asciz	"You need 4 resistors, one of each:"
 s_set:		.asciz	"47 \xce\xa9     1 k\xce\xa9     10 k\xce\xa9     33 k\xce\xa9"
 s_ten:		.asciz	"Within 10 % of the value is fine."
@@ -2002,8 +2008,8 @@ f_fck:		.asciz	"%s, %s point: %s%d.%02d %%"
 f_more:		.asciz	"and %d more"
 s_plus:		.asciz	"+"
 s_minus:	.asciz	"-"
-s_redo:		.asciz	"Now redo short + open:"
-s_redo2:	.asciz	"Cal. Kelvin clips and Cal. probes"
+s_redo:		.asciz	"Using the pointy probes?"
+s_redo2:	.asciz	"Redo their calibration now."
 s_p1:		.asciz	"0.01 \xce\xa9"
 s_p2:		.asciz	"0.1 \xce\xa9"
 s_p3:		.asciz	"1 \xce\xa9"
