@@ -10,8 +10,8 @@ a better measurement engine, better calibration, safe updates over USB and full 
 to them.
 
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
-types that set everything up for you, a capacitor health check, a precision mode, an amplitude calibration
-with four ordinary resistors, and a new look.
+types that set everything up for you, a capacitor health check, a precision mode, an on-meter amplitude calibration
+with four ordinary resistors (no precision parts or computer needed), and a new look.
 
 **Current version: 1.02.38.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
@@ -34,7 +34,7 @@ Four of zombu4's later changes are carried over by hand; the others are not in t
 - **[New look](#new-look):** [one big reading](#one-big-reading), cleaner [digits](#display), [redrawn screens and key help](#redrawn-screens-and-key-help), a [screen saver](#screen-saver).
 - **[Measuring](#measuring):** [part types](#part-types) that set the meter up, [AUTO](#auto-finds-the-part) that recognizes the part, [FAST and PREC](#fast-and-prec) speeds, one safe [0.2 V test level](#test-level-and-dc-offset), [60 / 50 Hz mains](#mains-setting), a [custom frequency](#custom-frequency), a [settle beep](#measuring-and-settle-beep), and zombu4's newer [same timing at every restart](#same-timing-at-every-restart-from-zombu4) and [steadier gain and range choice](#steadier-gain-and-range-choice-from-zombu4).
 - **[Checking parts](#checking-parts):** a GOOD / CHECK / BAD [health check](#capacitor-health-check) for capacitors, and a modified [checker](#checker) for sorting parts.
-- **[Calibration](#calibration):** an [amplitude calibration](#amplitude-calibration) with four ordinary resistors that makes every range and frequency agree and replaces bad factory calibration points, plus separate [short and open calibrations](#short-and-open-kelvin-clips-and-pointy-probes) for Kelvin clips and pointy probes.
+- **[Calibration](#calibration):** an [on-meter amplitude calibration](#on-meter-amplitude-calibration) with four ordinary resistors (no precision parts or computer needed) that makes every range and frequency agree and replaces bad factory calibration points, plus separate [short and open calibrations](#short-and-open-kelvin-clips-and-pointy-probes) for Kelvin clips and pointy probes.
 
 ## New look
 
@@ -638,10 +638,11 @@ unused open point takes the capacitance measured at 1 kHz instead.
 
 </details>
 
-### Amplitude calibration
+### On-meter amplitude calibration
 
 **What it does.** It teaches the meter how its own measuring circuits behave, using four ordinary
-resistors. The meter measures each resistor on several ranges, at several signal strengths and at all four
+resistors, **on the meter itself: no precision parts and no computer needed**. (zombu4's own amplitude
+calibration runs from a computer and needs precision resistors.) The meter measures each resistor on several ranges, at several signal strengths and at all four
 frequencies, and works out a correction for each range. After that, a part reads the same value whichever
 range or frequency the meter uses.
 
@@ -747,14 +748,14 @@ GitHub shows this version as some commits **ahead** of zombu4's (my own changes)
 Both are right as git counts them: none of zombu4's 13 commits after revision 17 is merged into this
 history. Four of them are in this version anyway, copied and adapted by hand, which git doesn't count. The
 other nine belong to zombu4's calibration run from a computer, which this version replaces with the
-[amplitude calibration](#amplitude-calibration) on the meter itself.
+[on-meter amplitude calibration](#on-meter-amplitude-calibration), which needs no computer and no precision resistors.
 
 | zombu4's commit | What it does | In this version? |
 |---|---|---|
 | [798d778](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/798d778) | [same timing at every restart](#same-timing-at-every-restart-from-zombu4) | Yes, since 1.02.27 (one change of mine) |
 | [8c84749](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/8c84749) | [steadier gain and range choice](#steadier-gain-and-range-choice-from-zombu4) | Yes, since 1.02.28 (with my own ranging rules kept) |
 | [7dd73bd](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/7dd73bd) | OCAL_LEVEL: a fixed test signal size over USB | Yes, since 1.02.29 (not the part for their computer tool) |
-| [6098963](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/6098963) | gain correction that follows the signal size (id 6 tables) | The firmware side, since 1.02.31: the amplitude calibration saves these tables and the meter applies them as zombu4's firmware does. Not their computer collector and fit: the meter does that itself. |
+| [6098963](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/6098963) | gain correction that follows the signal size (id 6 tables) | The firmware side, since 1.02.31: the on-meter amplitude calibration saves these tables and the meter applies them as zombu4's firmware does. Not their computer collector and fit: the meter does that itself. |
 | [940b4fb](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/940b4fb) | `tools/ocal_run.py`, calibration run from a computer | No |
 | [bdb040d](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/bdb040d) | calibration revision 10c: self-planning run, id 9 gain format | No |
 | 5d0431f, 8fb534c, 3377aa3, 8089f89, f2a4049 | `ocal_run.py`: asking for each resistor's actual value, heating dwell | No |
