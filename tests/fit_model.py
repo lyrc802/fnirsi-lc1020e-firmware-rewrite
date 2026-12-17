@@ -190,6 +190,19 @@ def co_load(z, th):
     return zr, zi, (f32(dr / m), -f32(di / m))
 
 
+TAN10 = u2f(0x3E348F0F)     # meas.s CK_TAN10
+
+
+def co_cap(yo):
+    """meas.s co_cap (1.02.38): an open further than 10 deg from a pure capacitance -> (0, |Yo|)."""
+    if yo is None:
+        return None
+    g, b = yo
+    if abs(g) <= f32(TAN10 * b):
+        return yo
+    return 0.0, f32(math.sqrt(f32(f32(g * g) + f32(b * b))))
+
+
 def fixture(table, cs=None):
     """fit.s fit_fix (1.02.36) for a user table (0x5A0 bytes at V_CAL_COPY, Kelvin set in use): ->
     function (point, comp, y) -> y without the clips. cs: {fi: co_load result} taken from the firmware
@@ -205,6 +218,7 @@ def fixture(table, cs=None):
         if cs is None:
             return y
         zr, zi, yo = cs
+        yo = co_cap(yo)         # fit_fix calls co_cap after co_act / co_kel (1.02.38)
         r = f32(math.sqrt(f32(f32(p['re'] * p['re']) + f32(p['im'] * p['im']))))
         if not r > 0.0:
             return y

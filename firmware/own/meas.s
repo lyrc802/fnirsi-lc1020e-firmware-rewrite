@@ -4468,7 +4468,7 @@ meas_comp:
 .Lco_refs:
 	bl	ocal_gain_on		@ the gain applied: no S4.2 (K) references
 	cmp	r0, #0
-	bne	.Lco_zdut
+	bne	.Lco_gain
 	bl	co_kel			@ pointy probes: the references by the Kelvin set (owner
 	mov	r11, r0			@   2026-12-03, v1.02.2); r11 = 1: the set in use again after
 	movs	r9, #1			@ r9 = k
@@ -4528,6 +4528,9 @@ meas_comp:
 	cmp	r11, #0
 	beq	.Lco_zdut
 	bl	co_act			@ the pointy set again for the reading (its short was usable)
+	b	.Lco_zdut
+.Lco_gain:
+	bl	co_cap			@ a corrected reading: the open as a capacitance (1.02.38)
 .Lco_zdut:
 	vmov.f32	s0, s16
 	vmov.f32	s1, s17
@@ -4662,6 +4665,32 @@ co_load:
 .Lcl_no:
 	movs	r0, #0
 	pop	{r3, r4, r5, r6, r11, pc}
+
+@ co_cap - the open as a GAIN-corrected reading needs it (1.02.38): after co_load / co_act /
+@   co_kel, r8 = 1 and the open further than 10 deg from a pure capacitance (Im Yo <= 0 or
+@   |Re Yo| > tan 10 deg Im Yo): s26 / s27 = 0 / |Yo|. Such an open was read on a cell whose phase
+@   no GAIN corrects (empty Kelvin clips at 100 kHz: c8 3 c6 4, ~30 deg); in raw coordinates it
+@   cancels (factory path, K references: co_cap not called), but against a corrected reading its
+@   false leak grows with |Z| (10k vs 31.5k 0.5-1 % apart at 100 kHz). Callers: meas_comp with the
+@   gain applied, fit.s fit_fix. Changes r0, s5, s6.
+	.global	co_cap
+	.thumb_func
+	.type	co_cap, %function
+co_cap:
+	cmp	r8, #1
+	bne	1f
+	ldr	r0, =meas_ck
+	vldr	s5, [r0, #CK_TAN10]
+	vmul.f32	s5, s5, s27	@ tan 10 deg * Im Yo
+	vabs.f32	s6, s26
+	vcmpe.f32	s6, s5
+	vmrs	APSR_nzcv, fpscr
+	bls	1f			@ |Re Yo| <= tan 10 deg Im Yo: a capacitance
+	vmul.f32	s6, s26, s26
+	vmla.f32	s6, s27, s27
+	vsqrt.f32	s27, s6		@ s27 = |Yo|
+	vsub.f32	s26, s26, s26	@ s26 = 0 (finite here)
+1:	bx	lr
 
 @ co_act - co_load of the set in use: r7's entry of the user table. (co_act / co_kel are also
 @   fit.s fit_fix's, 1.02.36.)

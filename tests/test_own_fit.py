@@ -228,8 +228,51 @@ def f08_clips_taken_out():
     check(m0['body'] != m1['body'], 'f08: the table does not change the body (input)')
     fix = M.fixture(tab)
     t = fix(dict(fi=4, re=33000.0, im=0.0), 0, 0.0)
-    check(0.01 < t < 0.1, 'f08: 100 kHz term on 33 kohm %.5f (y 0 -> -ln|q|, input)' % t)
+    b = 1 / abs(1 / complex(1 / 1.2e6, 2 * math.pi * 1e5 * 2.4e-12))   # |Yo|: the open as a capacitance
+    want = 0.5 * math.log(1 + (33000.0 * b) ** 2)                        # (1.02.38 co_cap; short ~0)
+    check(abs(t - want) < 2e-4, 'f08: 100 kHz term on 33 kohm %.5f, the capped open gives %.5f (input)' % (t, want))
     full(recs, 'G2 with a clip table', table=tab)
+
+
+@case
+def f09_open_as_capacitance():
+    """1.02.38 co_cap: meas.s co_act of each 0.2 V entry, then co_cap: a clip table whose open is 2.4 pF
+    parallel 1.2 Mohm (beyond 10 deg from a capacitance at every frequency) gives Yo = (0, |Yo|) exactly
+    as fit_model.co_cap; a clean open (2.4 pF parallel 1e12) stays as co_load left it. meas_comp with the
+    gain applied (ocal_gain_on patched to 1): a 31.5 kohm part seen through the short and the capped open
+    reads 31.5 kohm at 0 deg (within 1e-5 / 0.001 deg); with the uncapped open it would read
+    ~2.5 % high (input check)."""
+    from unicorn import arm_const as A
+    reg = lambda r, k: M.u2f(r.m.uc.reg_read(getattr(A, 'UC_ARM_REG_S%d' % k)))
+    setr = lambda r, k, v: r.m.uc.reg_write(getattr(A, 'UC_ARM_REG_S%d' % k), M.f2u(v))
+    for rp, capped in ((1.2e6, True), (1e12, False)):
+        rig = Rig([], table=clip_table(rp=rp))
+        r = rig.r
+        for fi in (0, 2, 3, 4):
+            r.m.uc.reg_write(A.UC_ARM_REG_R7, V_CAL_COPY + 0x90 * fi + 0x30)
+            check(r.call('co_act') == 1, 'f09: co_act fi %d' % fi)
+            check(r.m.uc.reg_read(A.UC_ARM_REG_R8) == 1, 'f09: open not usable fi %d' % fi)
+            yo = (reg(r, 26), reg(r, 27))
+            r.call('co_cap')
+            got = (reg(r, 26), reg(r, 27))
+            want = M.co_cap(yo)
+            check(got == want, 'f09 rp %g fi %d: co_cap %r, model %r' % (rp, fi, got, want))
+            check((got != yo) == capped, 'f09 rp %g fi %d: capped %s, expected %s' % (rp, fi, got != yo, capped))
+    rig = Rig([], table=clip_table())
+    r = rig.r
+    r.wr(r.s['ocal_gain_on'] & ~1, struct.pack('<HH', 0x2001, 0x4770))   # movs r0, #1; bx lr
+    w, R = 2 * math.pi * 1e5, 31500.0
+    zs = 0.02 * complex(math.cos(math.radians(30)), math.sin(math.radians(30)))
+    yo_raw = 1 / (1 / complex(1 / 1.2e6, w * 2.4e-12) - zs)
+    yo = complex(0.0, abs(yo_raw))
+    zm = zs + R / (1 + R * yo)
+    r.m.uc.reg_write(A.UC_ARM_REG_R7, V_CAL_COPY + 0x90 * 4 + 0x30)
+    setr(r, 16, zm.real); setr(r, 17, zm.imag)
+    check(r.call('meas_comp') == 1, 'f09: meas_comp did not give a reading')
+    zc, th = reg(r, 22), reg(r, 19)
+    check(abs(zc / R - 1) < 1e-5 and abs(th) < 1e-3, 'f09: 31.5k through the capped open reads %.6g at %.4f deg' % (zc, th))
+    old = (zm - zs) / (1 - (zm - zs) * yo_raw)
+    check(abs(old) / R - 1 > 0.02, 'f09: the uncapped open would read %.6g (input)' % abs(old))
 
 
 @case
