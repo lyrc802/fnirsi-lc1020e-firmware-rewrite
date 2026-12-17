@@ -842,15 +842,18 @@ pc_show:
 	pop	{r4, r5, r6, r7, r8, pc}
 
 @ pc_btext - r0 = button box, r1 = text, r3 = text colour; the box blue when r3 is cs_dark
-@   (chosen). AAPCS.
-	.global	pc_btext			@ also ampui.s
+@   (chosen). pc_btext_f - the same with r2 = the font (ampui.s: the 18 px one). AAPCS.
 	.thumb_func
 	.type	pc_btext, %function
 pc_btext:
+	ldr	r2, =FONT_L
+	.global	pc_btext_f			@ also ampui.s
+	.thumb_func
+	.type	pc_btext_f, %function
+pc_btext_f:
 	push	{r4, r5, r6, lr}
 	mov	r4, r0
 	mov	r5, r3
-	ldr	r2, =FONT_L
 	bl	cs_text
 	ldr	r0, =cs_dark
 	cmp	r5, r0

@@ -46,8 +46,10 @@
 @   10 kHz, 4 100 kHz), byte 3 ladder index | phase << 4 (0 probe, 1 up, 2 down); word 1 A_V x 16
 @   (u16) | A_I x 16 << 16 (OCAL_RAW's window means in counts, the axis of ocal_offs); words 2, 3
 @   Z_nom re, im (f32, OCAL_RAW). end of a resistor: byte 1 part, byte 2 flags (bit 0 not
-@   settled, bit 1 a GAIN was applied at the settle end), byte 3 0xF0; word 1 the points kept; word 2
+@   settled, bit 1 a GAIN was applied at the settle end, bits 4..6 the tolerance code of a known
+@   value: 0 measured, 1..4 = 0.1 / 0.05 / 0.02 / 0.01 %), byte 3 0xF0; word 1 the points kept; word 2
 @   the |Z| shown at the settle end (V_Z, f32); word 3 the known value AM_KNOWN (f32, 0 none).
+@   A precision part (AM_KOPT bit 3, 1.02.34) is swept at 1 kHz only and has no factory record.
 @   factory readings (step 6, written just before the end record): byte 0 bit 0 / 1 / 2 a GAIN was
 @   applied at 10 kHz / 100 kHz / 100 Hz, byte 1 part, byte 2 0xFF, byte 3 0xF1; words 1..3 the |Z|
 @   shown (V_Z, f32) when the auto cell was found at 10 kHz, 100 kHz, 100 Hz (0.2 V). An empty slot
@@ -133,7 +135,10 @@
 	.equ	AM_FV,		0x1D0		@ |Z| shown when the auto cell was found, per frequency step
 						@   (f32 x 4; step 6 factory-point check: F1 record)
 	.equ	AM_FG,		0x1E0		@ bit step: a GAIN was applied to that reading
-	.equ	AM_END,		0x1E4
+	.equ	AM_KOPT,	0x1E4		@ precision part (set with AM_KNOWN before amp_start, then 0):
+						@   bits 0..2 tolerance code (end record flags bits 4..6),
+						@   bit 3 1 kHz only (no 10 kHz / 100 kHz / 100 Hz, no F1 record)
+	.equ	AM_END,		0x1E8
 	.if	AM_END > AMP_SIZE
 	.error	"amp.s: the state does not fit AMP_SIZE"
 	.endif
@@ -165,6 +170,7 @@
 	.equ	AMP_MAGIC,	0x53504D41	@ "AMPS"
 	.equ	REC_END_TAG,	0xF0		@ byte 3 of an end record
 	.equ	REC_FAC_TAG,	0xF1		@ byte 3 of a factory-readings record
+	.equ	KO_1K,		8		@ AM_KOPT: 1 kHz only
 	.equ	NCELL_MAX,	13
 	.equ	NLAD,		15		@ ladder drives
 	.equ	K_PROBE,	6		@ 0.2 V
@@ -318,52 +324,63 @@ amp_scan:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ amp_record - the settings recorded, the sweep's set (1 kHz, 0.2 V, bias 0, PREC, range AUTO,
-@   MANUAL on), fn_08009f10, vw_msnap's snapshot. amp_restore - the recorded ones back (when
-@   recorded): the words and MN_ON; outside the power-off path fn_08009f10, on screen 1
-@   fn_0800da6c (labels); the snapshot. Keep r4..r11.
+@ amp_record - the settings recorded (not again while recorded: ampui.s sets them already while it
+@   waits for the resistor), the sweep's set (1 kHz, 0.2 V, bias 0, PREC, range AUTO, MANUAL on),
+@   fn_08009f10, vw_msnap's snapshot. amp_restore - the recorded ones back (when recorded): the
+@   words and MN_ON; outside the power-off path fn_08009f10, on screen 1 fn_0800da6c (labels);
+@   the snapshot. Keep r4..r11.
 @ ----------------------------------------------------------------------------
+	.global	amp_record		@ also ampui.s
 	.thumb_func
 	.type	amp_record, %function
 amp_record:
 	push	{r4, lr}
 	ldr	r4, =OWN_AMP
-	ldr	r1, =V_FREQ
-	ldr	r0, [r1]
+	ldr	r0, [r4, #AM_REC]
+	cbnz	r0, 1f
+	ldr	r0, =V_FREQ
+	ldr	r0, [r0]
 	str	r0, [r4, #AM_SFREQ]
+	ldr	r0, =V_LEVEL
+	ldr	r0, [r0]
+	str	r0, [r4, #AM_SLEVEL]
+	ldr	r0, =V_BIAS
+	ldr	r0, [r0]
+	str	r0, [r4, #AM_SBIAS]
+	ldr	r0, =V_SPEED
+	ldr	r0, [r0]
+	str	r0, [r4, #AM_SSPEED]
+	ldr	r0, =V_RANGE
+	ldr	r0, [r0]
+	str	r0, [r4, #AM_SRANGE]
+	ldr	r0, =OWN_MAN
+	ldr	r0, [r0]		@ MN_ON (view.s, offset 0)
+	str	r0, [r4, #AM_SMAN]
+	movs	r0, #1
+	str	r0, [r4, #AM_REC]
+1:	ldr	r1, =V_FREQ
 	mov	r0, #1000
 	str	r0, [r1]
 	ldr	r1, =V_LEVEL
-	ldr	r0, [r1]
-	str	r0, [r4, #AM_SLEVEL]
 	ldr	r0, =F_0P2
 	str	r0, [r1]
 	ldr	r1, =V_BIAS
-	ldr	r0, [r1]
-	str	r0, [r4, #AM_SBIAS]
 	movs	r0, #0
-	str	r0, [r1]
-	ldr	r1, =V_SPEED
-	ldr	r0, [r1]
-	str	r0, [r4, #AM_SSPEED]
-	movs	r0, #SPEED_PREC
 	str	r0, [r1]
 	ldr	r1, =V_RANGE
-	ldr	r0, [r1]
-	str	r0, [r4, #AM_SRANGE]
-	movs	r0, #0
+	str	r0, [r1]
+	ldr	r1, =V_SPEED
+	movs	r0, #SPEED_PREC
 	str	r0, [r1]
 	ldr	r1, =OWN_MAN
-	ldr	r0, [r1]		@ MN_ON (view.s, offset 0)
-	str	r0, [r4, #AM_SMAN]
 	movs	r0, #1
 	str	r0, [r1]
-	str	r0, [r4, #AM_REC]
 	bl	fn_08009f10		@ the measurement restart
 	movs	r0, #1
 	bl	vw_msnap		@ our change is no change by hand
 	pop	{r4, pc}
 
+	.global	amp_restore		@ also ampui.s
 	.thumb_func
 	.type	amp_restore, %function
 amp_restore:
@@ -1321,6 +1338,9 @@ amp_next:
 	bl	amp_cell_start
 	b	.Lnx_out
 .Lnx_freq:
+	ldr	r0, [r4, #AM_KOPT]
+	tst	r0, #KO_1K
+	bne	.Lnx_end		@ a precision part: 1 kHz only, no factory record
 	ldr	r0, [r4, #AM_FSTEP]
 	adds	r0, r0, #1
 	str	r0, [r4, #AM_FSTEP]
@@ -1341,17 +1361,19 @@ amp_next:
 	bl	amp_put
 	cmp	r0, #FL_OK
 	bne	.Lnx_flash
+.Lnx_end:
 	ldr	r0, [r4, #AM_PART]	@ the end record
 	lsls	r0, r0, #8
-	ldr	r1, [r4, #AM_FL]
+	ldr	r1, [r4, #AM_KOPT]	@ flags: bits 0, 1 and the tolerance code in 4..6
+	and	r1, r1, #7
+	ldr	r2, [r4, #AM_FL]
+	orr	r1, r2, r1, lsl #4
 	orr	r0, r0, r1, lsl #16
 	orr	r0, r0, #REC_END_TAG << 24
 	ldr	r1, [r4, #AM_KEPT]
 	ldr	r2, [r4, #AM_FAC]
 	ldr	r3, [r4, #AM_KNOWN]
 	bl	amp_put
-	movs	r1, #0
-	str	r1, [r4, #AM_KNOWN]	@ used once
 	cmp	r0, #FL_OK
 	bne	.Lnx_flash
 	ldr	r0, [r4, #AM_PART]
@@ -1384,6 +1406,8 @@ amp_end:
 	bl	amp_unlock
 	movs	r0, #0
 	str	r0, [r4, #AM_ST]
+	str	r0, [r4, #AM_KNOWN]	@ known value and precision options: used once
+	str	r0, [r4, #AM_KOPT]
 	bl	amp_restore
 	ldr	r0, [r4, #AM_WHY]
 	cmp	r0, #AW_DONE

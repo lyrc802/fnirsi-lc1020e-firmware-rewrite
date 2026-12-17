@@ -16,8 +16,9 @@
 @ 100 kHz phase (owner's D2, 2026-12-15): a part above 11 kOhm (its first 1 kHz point) only in
 @ cells that no smaller part reached. Phase rows need Re Z > 0 and |Im Z| <= Re Z / 2.
 @ Gauge (owner's D1 = G3, 2026-12-15), after the 1 kHz magnitude pass, one shift g of every P
-@ (and -g of every 1 kHz zeta): known values (end record word 3, 100 Ohm..100 kOhm) -> the mean
-@ of ln known - P; else the factory readings (word 2) of parts with |Z| 100 Ohm..100 kOhm -> the
+@ (and -g of every 1 kHz zeta): known values (end record word 3, 100 Ohm..33 kOhm) -> the mean
+@ of ln known - P weighted by 1 / u^2 (1.02.34, owner 2026-12-17: u = tolerance / sqrt 3 for a
+@ 0.1 / 0.05 / 0.02 / 0.01 % part, 0.02 % for a measured one; end record flags bits 4..6); else the factory readings (word 2) of parts with |Z| 100 Ohm..100 kOhm -> the
 @ median of ln reading - P; else the mean of ln |Z| (first 1 kHz point) - P.
 @ A column whose |R_ii| is below 1e-6 x the largest is unidentified: 0, its mask bits clear.
 @ Record: META (note "amplitude fit"), GAIN (120 Hz and 60 Hz = the 100 Hz entries; factor =
@@ -91,7 +92,9 @@
 						@   readings skipped (a GAIN applied), 0; FCK_N entries of 8 B:
 						@   fi, point k (b_k = 0.01 x 10^(k-1) Ohm), part, parts, ppm (s32)
 	.equ	FCK_N,		16
-	.equ	FT_END,		FT_FCK + 4 + 8 * FCK_N
+	.equ	FT_FCKE,	FT_FCK + 4 + 8 * FCK_N
+	.equ	FT_KC,		FT_FCKE		@ end record flags bits 4..6 per part: tolerance code (32 bytes)
+	.equ	FT_END,		FT_KC + 32
 	.if	FT_END > FIT_SIZE
 	.error	"fit.s: the state does not fit FIT_SIZE"
 	.endif
@@ -147,6 +150,7 @@
 	.equ	F_LN11K,	0x4114E3F2
 	.equ	F_100,		0x42C80000
 	.equ	F_1E5,		0x47C35000
+	.equ	F_33K,		0x4700E800	@ 33000
 	.equ	F_1E6,		0x49742400
 	.equ	F_ONE,		0x3F800000
 	.equ	F_T03,		0x3B44504D	@ ln 1.003 (step 6 limit, 100 Hz .. 10 kHz)
@@ -161,6 +165,8 @@
 fit_passes:
 	.byte	2 | PM_FREE | PM_CURV, 2 | PM_COMP | PM_CURV, 3 | PM_CURV, 3 | PM_COMP | PM_CURV
 	.byte	4 | PM_CURV, 4 | PM_COMP | PM_CURV | PM_D2, 0, 0 | PM_COMP
+fit_kw:						@ G3 weight 1 / u^2 per tolerance code, relative to 0.1 %:
+	.float	8.3333333, 1.0, 4.0, 25.0, 100.0	@ measured (u 0.02 %), 0.1, 0.05, 0.02, 0.01 %
 fit_slot:					@ fi -> slot (fi 0, 2, 3, 4)
 	.byte	0, 0, 1, 2, 3, 0, 0, 0
 fit_gsrc:					@ GAIN fi -> slot
@@ -382,6 +388,9 @@ fit_r_scan0:
 	str	r0, [r3, #FT_FAC]
 	ldr	r0, [r5, #12]
 	str	r0, [r3, #FT_KNOWN]
+	ubfx	r0, r1, #20, #3		@ the tolerance code
+	ldr	r3, =FIT_RAM + FT_KC
+	strb	r0, [r3, r6]
 	b	.Lr0_out
 .Lr0_pt:
 	ubfx	r3, r1, #16, #8
@@ -1353,29 +1362,40 @@ fit_gauge:
 	vpush	{s16, s17}
 	ldr	r4, =FIT_RAM
 	ldr	r5, [r4, #FT_PM]
-	@ G3: known values 100 .. 1e5 Ohm
+	@ G3: known values 100 .. 33k Ohm, weighted by the tolerance code
 	movs	r6, #0			@ count
 	movs	r0, #0
 	vmov	s16, r0			@ acc
+	vmov	s17, r0			@ sum of the weights
 	movs	r7, #0			@ part
 1:	lsr	r0, r5, r7
 	tst	r0, #1
 	beq	2f
 	add	r8, r4, r7, lsl #2
 	ldr	r0, [r8, #FT_KNOWN]
-	bl	fit_inrange		@ r0 = 1: finite, 100 <= v <= 1e5 (s0 = v)
+	bl	fit_inrange		@ r0 = 1: finite, 100 <= v <= 33000 (s0 = v)
 	cbz	r0, 2f
 	bl	fit_ln
 	vldr	s1, [r8, #FT_P]
 	vsub.f32	s0, s0, s1
-	vadd.f32	s16, s16, s0
+	ldr	r0, =FIT_RAM + FT_KC
+	ldrb	r0, [r0, r7]
+	cmp	r0, #4
+	it	hi
+	movhi	r0, #0
+	ldr	r1, =fit_kw
+	add	r1, r1, r0, lsl #2
+	vldr	s1, [r1]		@ w
+	vmla.f32	s16, s1, s0
+	vadd.f32	s17, s17, s1
 	adds	r6, r6, #1
 2:	adds	r7, r7, #1
 	cmp	r7, #32
 	blo	1b
 	cbz	r6, .Lga_fac
+	vdiv.f32	s16, s16, s17
 	movs	r0, #3
-	b	.Lga_mean
+	b	.Lga_set
 .Lga_fac:
 	@ G2: factory readings of parts with ln |Z| in [ln 100, ln 1e5] -> sorted into FT_X
 	add	r6, r4, #FT_X		@ end of the sorted list
@@ -1490,7 +1510,7 @@ fit_gauge:
 	vpop	{s16, s17}
 	pop	{r4, r5, r6, r7, r8, pc}
 
-@ fit_inrange - r0 = f32 bits -> r0 = 1 when finite and 100 <= v <= 1e5, s0 = v. Changes r1.
+@ fit_inrange - r0 = f32 bits -> r0 = 1 when finite and 100 <= v <= 33000, s0 = v. Changes r1.
 	.thumb_func
 	.type	fit_inrange, %function
 fit_inrange:
@@ -1503,7 +1523,7 @@ fit_inrange:
 	vcmp.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
 	blt	1f
-	ldr	r1, =F_1E5
+	ldr	r1, =F_33K
 	vmov	s1, r1
 	vcmp.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
@@ -1896,7 +1916,7 @@ fit_fcheck:
 	ldr	r4, =FIT_RAM
 	add	r1, r4, #FT_FCK
 	movs	r0, #0
-	movs	r2, #(FT_END - FT_FCK) / 4
+	movs	r2, #(FT_FCKE - FT_FCK) / 4
 1:	str	r0, [r1], #4
 	subs	r2, r2, #1
 	bne	1b

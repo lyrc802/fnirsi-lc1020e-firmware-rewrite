@@ -41,7 +41,7 @@ def case(fn):
     return fn
 
 
-def sweep_records(fac=lambda first: first * 1.001, known=None, fac3=None):
+def sweep_records(fac=lambda first: first * 1.001, known=None, fac3=None, kcode=None):
     """The 2026-12-15 runs as sweep records: per physical part 1k, 10k, 100k, 100 Hz points (both
     channels 200..2047.5 counts, as the engine keeps), then its end record."""
     parts = {}
@@ -68,7 +68,8 @@ def sweep_records(fac=lambda first: first * 1.001, known=None, fac3=None):
         if fac3:                    # step 6: flags, readings at 10 kHz, 100 kHz, 100 Hz
             fl, r10, r100, r1 = fac3(pn, first)
             recs.append((fl | pn << 8 | 0xFF << 16 | 0xF1 << 24, M.f2u(r10), M.f2u(r100), M.f2u(r1)))
-        recs.append((pn << 8 | 0xF0 << 24, 0, M.f2u(fac(first)), M.f2u(kv)))
+        kc = kcode.get(pn, 0) if kcode else 0     # 1.02.34: the tolerance code in flags bits 4..6
+        recs.append((pn << 8 | kc << 20 | 0xF0 << 24, 0, M.f2u(fac(first)), M.f2u(kv)))
     assert len(recs) < (AMP_END - AMP_BASE) // 16, len(recs)
     return recs
 
@@ -154,6 +155,28 @@ def f06_factory_check():
     print('    checked %d, skipped %d' % (b[1], b[2]))
     check(b[2] == 1, 'one reading skipped (GAIN applied), got %d' % b[2])
     check(any(e[0] == 4 and e[2] == 1 and 120000 < e[4] < 145000 for e in ent), 'the +13.3 %% at 100 kHz is missing')
+
+
+@case
+def f07_weighted_known_values():
+    """1.02.34: two known values, a 0.1 % part (code 1) and a 0.01 % part (code 4): the gauge is
+    their 1 / u^2 weighted mean (weights 1 and 100), byte for byte as the model; a third value
+    above 33 kOhm is left out."""
+    recs = sweep_records()
+    firsts = {}
+    for w in recs:
+        if w[0] >> 24 not in (0xF0, 0xF1) and (w[0] >> 16) & 0xFF == 2:
+            firsts.setdefault((w[0] >> 8) & 0xFF, math.hypot(M.u2f(w[2]), M.u2f(w[3])))
+    near = lambda v: min(firsts, key=lambda p: abs(math.log(firsts[p] / v)))
+    p1k, p10k = near(1000.0), near(10000.0)
+    big = [p for p in firsts if firsts[p] > 34000.0]
+    known = {p1k: firsts[p1k] * 1.0004, p10k: firsts[p10k] * 0.9998}
+    if big:
+        known[big[0]] = firsts[big[0]]
+    rig, model = full(sweep_records(known=known, kcode={p1k: 1, p10k: 4}), 'G3 weighted 0.1 % + 0.01 %')
+    check(model['gk'] == 3, 'gauge kind %d' % model['gk'])
+    m2 = M.fit(sweep_records(known=known))       # both measured (code 0): equal weights
+    check(model['g'] != m2['g'], 'the weights changed nothing')
 
 
 @case

@@ -41,7 +41,8 @@ DAMP = O.OWN_OCAL + 0x10
 RAW = O.OWN_OCAL + 0xA0
 LOCK_ON = 0x01000000
 AM = dict(KEY=0x00, ST=0x04, WHY=0x08, PART=0x0C, NPART=0x10, WP=0x14, PG=0x18, FSTEP=0x1C, NC=0x20,
-          K=0x28, PH=0x2C, DRV=0x40, KEPT=0x78, FL=0x7C, REC=0x98, COV6=0xD8, COV5=0xDC, LINK=0xE0, FIN=0xE4)
+          K=0x28, PH=0x2C, DRV=0x40, KEPT=0x78, FL=0x7C, REC=0x98, COV6=0xD8, COV5=0xDC, LINK=0xE0, FIN=0xE4,
+          KNOWN=0x1CC, KOPT=0x1E4)
 AW_DONE, AW_STOP, AW_LEFT, AW_STALL, AW_LOST, AW_NOAUTO, AW_NOPART, AW_FLASH, AW_FULL = range(1, 10)
 AR_OK, AR_BUSY, AR_NOTNOW, AR_NONEW, AR_FULL = range(5)
 AS_SETTLE, AS_AUTO, AS_POINT = 1, 2, 3
@@ -100,7 +101,7 @@ def cells_around(c5, c6, c8):
     return out
 
 
-def plan(part=0):
+def plan(part=0, freqs=FSTEPS):
     """The agreed plan: [(cell word, ladder bits)] of every point in order, [record words] kept."""
     seq, recs = [], []
 
@@ -113,7 +114,7 @@ def plan(part=0):
             w0 = cell[0] | cell[1] << 3 | cell[2] << 6 | part << 8 | FI[f] << 16 | (k | ph << 4) << 24
             recs.append((w0, round(av * 16) | round(ai * 16) << 16, f2u(zr), f2u(zi)))
         return s, av, ai
-    for f in FSTEPS:
+    for f in freqs:
         for cell in cells_around(*AUTO[f]):
             s, av, ai = pt(f, cell, 6, 0)
             if f == 100:
@@ -478,6 +479,30 @@ def a10_full_area():
     last = sim.records()[-3:]
     check(last[0][0] >> 8 & 0xFF == 1 and last[0][0] >> 24 not in (0xF0, 0xF1), 'the point %r' % (last[0],))
     check(last[1:] == [(0xFFFFFFFF,) * 4] * 2, 'last slots written')
+    sim.settings_back()
+    return True
+
+
+@case
+def a11_precision_1k_only():
+    """1.02.34: a precision part (ampui.s): the settings set while waiting (amp_record, recorded
+    once), then AM_KNOWN 4990 Ohm and AM_KOPT 1 kHz only + code 2 (0.05 %): only the 1 kHz points,
+    no factory record, end record flags 0x20 and the known value; both words cleared; settings back."""
+    sim = Sim()
+    sim.r.call('amp_record')
+    check(sim.r.rd(O.V_FREQ) == 1000 and sim.am('REC') == 1, 'amp_record: settings not set')
+    sim.r.call('amp_record')                # again: the recorded ones stay the user's
+    sim.r.wr(OWN_AMP + AM['KNOWN'], f2u(4990.0))
+    sim.r.wr(OWN_AMP + AM['KOPT'], 8 | 2)
+    seq, recs = full_run(sim, new=1, part=0)
+    seq, recs = plan(0, freqs=(1000,))
+    check(sim.gos == seq, 'point order: %d points, planned %d (1 kHz only)' % (len(sim.gos), len(seq)))
+    got = sim.records()
+    n = len(recs)
+    check(got[1:1 + n] == recs, 'the 1 kHz records')
+    check(got[1 + n] == (0x20 << 16 | 0xF0 << 24, n, f2u(zof(1000)[0]), f2u(4990.0)), 'end record %r' % (got[1 + n],))
+    check(got[2 + n] == (0xFFFFFFFF,) * 4, 'a record after the end record (factory record?)')
+    check(sim.am('KNOWN') == 0 and sim.am('KOPT') == 0, 'known value / options not cleared')
     sim.settings_back()
     return True
 

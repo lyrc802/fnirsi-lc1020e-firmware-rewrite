@@ -707,7 +707,7 @@
 @ The amplitude fit's state (fit.s, idea 2 step 5): no-init RAM after the capture buffers, set up by
 @ amp_fit_start (nothing else uses 0x2001E600..0x2001FFE7).
         .equ    FIT_RAM,        0x2001E600
-        .equ    FIT_SIZE,       0x1124
+        .equ    FIT_SIZE,       0x1144
         .if     FIT_RAM + FIT_SIZE > BOOT_PREV
         .error  "own.inc: FIT_RAM runs into the boot words"
         .endif
@@ -717,7 +717,7 @@
         .endif
 @ ampui.s (idea 2 step 7, the Cal. amplitude screen): its state after amp.s's, in the unused end of OWN_OCAL.
         .equ    O_AUI,          O_AMP + AMP_SIZE
-        .equ    AUI_SIZE,       0x60
+        .equ    AUI_SIZE,       0xC0
         .equ    OWN_AUI,        OWN_RAM + O_AUI
         .if     O_AUI + AUI_SIZE > O_OCAL + OCAL_SIZE
         .error  "own.inc: O_AUI does not fit the unused end of O_OCAL"

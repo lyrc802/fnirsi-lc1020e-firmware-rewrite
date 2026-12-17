@@ -90,7 +90,7 @@ def parse(recs):
         part, b2, b3 = (w[0] >> 8) & 0xFF, (w[0] >> 16) & 0xFF, w[0] >> 24
         if b3 == 0xF0:
             if part < 32:
-                ends[part] = (w[2], w[3])
+                ends[part] = (w[2], w[3], (w[0] >> 20) & 7)   # settle reading, known value, tolerance code
             continue
         if b3 == 0xF1:              # factory readings (step 6): not a point
             continue
@@ -278,14 +278,17 @@ def fit(recs, sections=None):
             for qn in pm:
                 P[qn] = g(('P', qn))[0] if qn != pm[0] else 0.0
             # gauge (owner D1 = G3: known values, else G2 factory readings, else G1)
-            kv = [(lnf(u2f(ends[p][1])), p) for p in pm if finite(ends[p][1]) and 100.0 <= u2f(ends[p][1]) <= 1e5]
+            kv = [(lnf(u2f(ends[p][1])), p) for p in pm if finite(ends[p][1]) and 100.0 <= u2f(ends[p][1]) <= 33000.0]
             fv = [(lnf(u2f(ends[p][0])), p) for p in pm if finite(ends[p][0]) and u2f(ends[p][0]) > 0.0
                   and LN100 <= lnz0[p] <= LN1E5]
-            if kv:
-                gk, acc = 3, 0.0
+            if kv:              # 1.02.34: weighted by 1 / u^2 of the tolerance code (fit.s fit_kw)
+                gk, acc, ws = 3, 0.0, 0.0
                 for v, p in kv:
-                    acc = f32(acc + f32(v - P[p]))
-                gg = f32(acc / float(len(kv)))
+                    c = ends[p][2]
+                    w = KW[c if c <= 4 else 0]
+                    acc = f32(acc + f32(w * f32(v - P[p])))
+                    ws = f32(ws + w)
+                gg = f32(acc / ws)
             elif fv:
                 gk = 2
                 d = sorted(f32(v - P[p]) for v, p in fv)
@@ -307,6 +310,7 @@ def fit(recs, sections=None):
     return out
 
 
+KW = [f32(8.3333333), 1.0, 4.0, 25.0, 100.0]   # measured (u 0.02 %), 0.1, 0.05, 0.02, 0.01 %: 1 / u^2, u = tol / sqrt 3
 T03, T1 = f32(math.log(1.003)), f32(math.log(1.01))
 R6, RLN10, L55 = f32(1.0 / 6.0), f32(1.0 / math.log(10.0)), f32(math.log10(5.5))
 FCK_N = 16
