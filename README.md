@@ -15,9 +15,8 @@ with four ordinary resistors, and a new look.
 
 **Current version: 1.02.38.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
-It also has two later changes of zombu4's, carried over: [the same timing at every
-restart](#same-timing-at-every-restart-from-zombu4) (their commit 798d778, since 1.02.27) and [steadier gain
-and range choice](#steadier-gain-and-range-choice-from-zombu4) (their commit 8c84749, since 1.02.28).
+Four of zombu4's later changes are carried over by hand; the others are not in this version
+([which ones](#zombu4s-newer-changes)).
 
 > [!IMPORTANT]
 > **Made with Claude, and lightly tested.** I'm not a programmer: these changes were written with
@@ -327,8 +326,8 @@ step, so a reading doesn't move by a few parts in 100,000 just because of a rest
   a timer that runs freely from power-on starts both together. On their meter: 6 ppm instead of 75.
 - Carried over as zombu4 wrote it, with one change of mine: the signal timer counts at half speed, the same
   rate as before, so every [custom frequency](#custom-frequency) keeps exactly the frequency it had.
-- zombu4's gain calibration (their newest change) is not in this version. Only its USB test command
-  OCAL_LEVEL is (since 1.02.29): a test signal size for measuring the meter itself, nothing on the screen.
+- zombu4's computer-driven gain calibration is not in this version; its firmware side is (see
+  [zombu4's newer changes](#zombu4s-newer-changes)).
 
 </details>
 
@@ -742,6 +741,25 @@ meter's own calibration area, and zombu4's firmware reads it the same way. The p
 
 </details>
 
+## zombu4's newer changes
+
+GitHub shows this version as some commits **ahead** of zombu4's (my own changes) and 13 commits **behind**.
+Both are right as git counts them: none of zombu4's 13 commits after revision 17 is merged into this
+history. Four of them are in this version anyway, copied and adapted by hand, which git doesn't count. The
+other nine belong to zombu4's calibration run from a computer, which this version replaces with the
+[amplitude calibration](#amplitude-calibration) on the meter itself.
+
+| zombu4's commit | What it does | In this version? |
+|---|---|---|
+| [798d778](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/798d778) | [same timing at every restart](#same-timing-at-every-restart-from-zombu4) | Yes, since 1.02.27 (one change of mine) |
+| [8c84749](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/8c84749) | [steadier gain and range choice](#steadier-gain-and-range-choice-from-zombu4) | Yes, since 1.02.28 (with my own ranging rules kept) |
+| [7dd73bd](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/7dd73bd) | OCAL_LEVEL: a fixed test signal size over USB | Yes, since 1.02.29 (not the part for their computer tool) |
+| [6098963](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/6098963) | gain correction that follows the signal size (id 6 tables) | The firmware side, since 1.02.31: the amplitude calibration saves these tables and the meter applies them as zombu4's firmware does. Not their computer collector and fit: the meter does that itself. |
+| [940b4fb](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/940b4fb) | `tools/ocal_run.py`, calibration run from a computer | No |
+| [bdb040d](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/bdb040d) | calibration revision 10c: self-planning run, id 9 gain format | No |
+| 5d0431f, 8fb534c, 3377aa3, 8089f89, f2a4049 | `ocal_run.py`: asking for each resistor's actual value, heating dwell | No |
+| edc43dc, 7b963a3 | quick calibration in `ocal_run.py` | No |
+
 ## Installing and building
 
 Install as in [zombu4's instructions](#installing-zombu4s-instructions) at the bottom of this page; `make -C firmware own` builds this version. There's no
@@ -752,7 +770,9 @@ shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own co
 <summary><b>Notes for developers</b></summary>
 
 - Every file I changed or added says so in its first line, as the license asks. Files taken unchanged from
-  zombu4's newer commit 798d778 have no such line: they are zombu4's. To see every change, compare this
+  zombu4's newer commits have no such line: they are zombu4's (`firmware/own/boot.s`,
+  `firmware/src/measure_32.s`, `periph_34.s` from 798d778; `firmware/src/app_02.s`, `gui_24.s`, `gui_25.s`,
+  `gui_27.s` from 8c84749). To see every change, compare this
   repository with zombu4's on GitHub.
 - USB: speed 1 is PREC (speed 0 also means PREC; 2 is FAST), and the Sorting warn type has a third value, 2 = BOTH ([PROTOCOL.md](PROTOCOL.md)).
   I haven't tested the FNIRSI Companion app with this version.
