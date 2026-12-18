@@ -128,6 +128,7 @@
 	.equ	PM_D2,		1 << 6
 	.equ	REC_END_TAG,	0xF0
 	.equ	REC_FAC_TAG,	0xF1		@ amp.s: factory readings at 10 kHz / 100 kHz / 100 Hz
+	.equ	REC_DROP_TAG,	0xF2		@ amp.s: a redone resistor's old part (clears its FT_FIN)
 	.equ	AR_OK,		0		@ answers of amp_fit_start (amp.s AR_*)
 	.equ	AR_BUSY,	1
 	.equ	AR_NOTNOW,	2
@@ -366,7 +367,8 @@ fit_chunk:
 
 @ ----------------------------------------------------------------------------
 @ fit_r_scan0 - r0 = record: an end record gives FT_FIN, FT_FAC, FT_KNOWN of its part (the last
-@   one counts); a part's first 1 kHz point gives FT_LNZ and FT_HAVE.
+@   one counts), a drop record (1.02.40, a redone resistor) clears the part's FT_FIN; a part's
+@   first 1 kHz point gives FT_LNZ and FT_HAVE.
 @ ----------------------------------------------------------------------------
 	.p2align 2
 	.thumb_func
@@ -382,7 +384,13 @@ fit_r_scan0:
 	movs	r2, #1
 	lsls	r2, r2, r6		@ bit
 	lsrs	r3, r1, #24
-	cmp	r3, #REC_END_TAG
+	cmp	r3, #REC_DROP_TAG
+	bne	1f
+	ldr	r3, [r4, #FT_FIN]	@ a drop record (after the part's end record): not used
+	bic	r3, r3, r2
+	str	r3, [r4, #FT_FIN]
+	b	.Lr0_out
+1:	cmp	r3, #REC_END_TAG
 	bne	.Lr0_pt
 	ldr	r3, [r4, #FT_FIN]
 	orrs	r3, r3, r2

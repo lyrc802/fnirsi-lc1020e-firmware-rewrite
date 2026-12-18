@@ -9,8 +9,11 @@
 @ shows one screen at a time on the display's top layer, each with a row of buttons (LEFT / RIGHT
 @ choose, OK presses; long OK leaves, not while a sweep or the fit runs):
 @   INTRO: the 4 resistors (47 Ohm, 1k, 10k, 33k, within 10 %): Start / Exit;
-@   RESUME (resistors stored): n of 4 done, next: Continue / Start over (erased at the next
-@     start) / Exit;
+@   RESUME (resistors stored): n of 4 done, next: Continue / Redo / Exit;
+@   REDO (1.02.40): UP / DOWN choose 47 Ohm, 1k, 10k, 33k or "All four (start over)": Redo / Back.
+@     A resistor -> its CLIP; the old part (AU_PW, the last end record in its window) is replaced
+@     only when the new one is finished (amp.s AM_DROP, a drop record). All four -> erased at
+@     the next start;
 @   CLIP: "Clip in 47 Ohm" while the meter measures at the sweep's settings (amp_record): nothing,
 @     a wrong value (the line blinks orange, "Reads x: not 47 Ohm"), or 2 s inside the window
 @     (+-10 %; a precision part +-2 % of the typed value) -> amp_start by itself;
@@ -66,7 +69,11 @@
 	.equ	AU_NB,		0x88		@ buttons on the panel
 	.equ	AU_SPEC,	0x8C		@ a button's box spec (16 bytes)
 	.equ	AU_NAME,	0x9C		@ the part's value as text (20 bytes)
-	.equ	AU_END,		0xB0
+	.equ	AU_PW,		0xB0		@ per required resistor: its part (last end record in the
+						@   window, au_count), 0xFF none (4 bytes)
+	.equ	AU_DROP,	0xB4		@ part + 1 the next sweep replaces (0 none; REDO)
+	.equ	AU_RSEL,	0xB8		@ REDO: 0..3 a resistor, 4 all four
+	.equ	AU_END,		0xBC
 	.if	AU_END > AUI_SIZE
 	.error	"ampui.s: the state does not fit AUI_SIZE"
 	.endif
@@ -84,6 +91,7 @@
 	.equ	M_RES1,		11
 	.equ	M_RES2,		12
 	.equ	M_NOSAVE,	13
+	.equ	M_REDO,		14
 	.equ	MT_SIZE,	20		@ mode table entry
 	.equ	A_LEAVE,	0		@ button actions (au_press)
 	.equ	A_NEW,		1
@@ -96,6 +104,9 @@
 	.equ	A_SAVE,		8
 	.equ	A_RES2,		9
 	.equ	A_FINISH,	10
+	.equ	A_REDO,		11
+	.equ	A_RMENU,	12
+	.equ	A_RESUME,	13
 	.equ	GO_OPEN,	1
 	.equ	GO_LEAVE,	2
 	.equ	T_TEXT,		400		@ ms between RUN / FIT texts
@@ -118,6 +129,7 @@
 	.equ	AM_TS,		0x9C
 	.equ	AM_KNOWN,	0x1CC
 	.equ	AM_KOPT,	0x1E4
+	.equ	AM_DROP,	0x1E8
 	.equ	KO_1K,		8
 	.equ	AS_SETTLE,	1
 	.equ	AS_AUTO,	2
@@ -217,7 +229,22 @@ au_key:
 	beq	.Lky_yes		@ no buttons
 	str	r1, [r4, #AU_SEL]
 	b	.Lky_show
-5:	cmp	r1, r7			@ UP / DOWN: a PVAL field (r7 = 0 elsewhere)
+5:	ldr	r0, [r4, #AU_MODE]	@ REDO: UP / DOWN choose, around 0..4
+	cmp	r0, #M_REDO
+	bne	9f
+	ldr	r0, [r4, #AU_RSEL]
+	cmp	r6, #KEY_UP
+	beq	10f
+	cmp	r6, #KEY_DOWN
+	bne	.Lky_yes
+	adds	r0, r0, #3		@ DOWN: -1 (+4)
+10:	adds	r0, r0, #1
+	cmp	r0, #5
+	it	hs
+	subhs	r0, r0, #5
+	str	r0, [r4, #AU_RSEL]
+	b	.Lky_show
+9:	cmp	r1, r7			@ UP / DOWN: a PVAL field (r7 = 0 elsewhere)
 	bhs	.Lky_yes
 	cmp	r6, #KEY_UP
 	beq	6f
@@ -294,14 +321,15 @@ au_press:
 	ldr	r3, =au_modes + 16	@ the actions
 	mla	r3, r1, r2, r3
 	ldrb	r0, [r3, r0]
-	cmp	r0, #A_FINISH
+	cmp	r0, #A_RESUME
 	bhi	.Lpr_out
 	tbb	[pc, r0]
 .Lpr_tab:
 	.byte	(.Lpr_leave - .Lpr_tab) / 2, (.Lpr_new - .Lpr_tab) / 2, (.Lpr_next - .Lpr_tab) / 2
 	.byte	(.Lpr_again - .Lpr_tab) / 2, (.Lpr_yes - .Lpr_tab) / 2, (.Lpr_skip - .Lpr_tab) / 2
 	.byte	(.Lpr_val - .Lpr_tab) / 2, (.Lpr_back - .Lpr_tab) / 2, (.Lpr_save - .Lpr_tab) / 2
-	.byte	(.Lpr_res2 - .Lpr_tab) / 2, (.Lpr_fin - .Lpr_tab) / 2
+	.byte	(.Lpr_res2 - .Lpr_tab) / 2, (.Lpr_fin - .Lpr_tab) / 2, (.Lpr_redo - .Lpr_tab) / 2
+	.byte	(.Lpr_rmenu - .Lpr_tab) / 2, (.Lpr_resume - .Lpr_tab) / 2
 	.p2align 1
 .Lpr_leave:
 	movs	r0, #GO_LEAVE
@@ -320,6 +348,27 @@ au_press:
 .Lpr_again:
 	pop	{r4, lr}
 	b	au_clip
+.Lpr_redo:				@ REDO: all four = Start over; else that resistor's CLIP,
+	ldr	r0, [r4, #AU_RSEL]	@   replacing its stored part when the new one is finished
+	cmp	r0, #4
+	beq	.Lpr_new
+	str	r0, [r4, #AU_IDX]
+	add	r1, r4, #AU_PW
+	ldrb	r1, [r1, r0]
+	adds	r1, r1, #1		@ 0xFF (none) -> 0
+	uxtb	r1, r1
+	str	r1, [r4, #AU_DROP]
+	movs	r0, #0
+	str	r0, [r4, #AU_PK]
+	b	.Lpr_again
+.Lpr_rmenu:
+	movs	r0, #0
+	str	r0, [r4, #AU_RSEL]
+	movs	r0, #M_REDO
+	b	.Lpr_mode
+.Lpr_resume:
+	movs	r0, #M_RESUME
+	b	.Lpr_mode
 .Lpr_yes:				@ the value editor: 1.0000 kOhm, 0.1 %
 	movs	r0, #1
 	str	r0, [r4, #AU_DIG]	@ digits 1 0 0 0 0
@@ -495,6 +544,7 @@ au_begin:
 	movs	r0, #0
 	str	r0, [r4, #AU_RES]
 	str	r0, [r4, #AU_NEW]
+	str	r0, [r4, #AU_DROP]
 	ldr	r1, =OWN_AMP
 	ldr	r1, [r1, #AM_ST]
 	cbz	r1, 1f
@@ -525,6 +575,8 @@ au_count:
 	movs	r0, #0
 	str	r0, [r4, #AU_DONE]
 	str	r0, [r4, #AU_NPREC]
+	mvn	r0, #0
+	str	r0, [r4, #AU_PW]
 	bl	amp_scan
 	cbnz	r0, .Lcn_none		@ AR_NONEW: no header
 	ldr	r5, =AMP_BASE + 16
@@ -558,6 +610,9 @@ au_count:
 	ldr	r2, [r4, #AU_DONE]
 	orrs	r2, r2, r0
 	str	r2, [r4, #AU_DONE]
+	ldrb	r0, [r5, #-15]		@ the part: the last one in the window (REDO)
+	add	r2, r4, #AU_PW
+	strb	r0, [r2, r7]
 3:	adds	r7, r7, #1
 	cmp	r7, #4
 	blo	2b
@@ -575,6 +630,8 @@ au_count:
 	.type	au_next, %function
 au_next:
 	ldr	r3, =OWN_AUI
+	movs	r0, #0
+	str	r0, [r3, #AU_DROP]	@ a normal next part replaces nothing
 	ldr	r0, [r3, #AU_DONE]
 	mvn	r0, r0
 	ands	r0, r0, #15
@@ -770,6 +827,8 @@ au_start:
 	orrs	r2, r2, r0
 1:	str	r1, [r3, #AM_KNOWN]
 	str	r2, [r3, #AM_KOPT]
+	ldr	r0, [r4, #AU_DROP]
+	str	r0, [r3, #AM_DROP]
 	ldr	r0, [r4, #AU_NEW]
 	bl	amp_start
 	cbz	r0, 2f
@@ -778,6 +837,7 @@ au_start:
 	movs	r2, #0
 	str	r2, [r1, #AM_KNOWN]
 	str	r2, [r1, #AM_KOPT]
+	str	r2, [r1, #AM_DROP]
 	pop	{r4, pc}
 2:	str	r0, [r4, #AU_NEW]	@ the area is erased now
 	movs	r0, #M_RUN
@@ -1245,6 +1305,24 @@ x_resume:
 	ldr	r1, =f_nprec
 	bl	fn_080228d0
 1:	pop	{r4, r5, r6, pc}
+
+@ REDO: the choice in 22 px at y 92.
+	.thumb_func
+	.type	x_redo, %function
+x_redo:
+	push	{r4, lr}
+	movs	r3, #92
+	bl	au_big
+	ldr	r1, =OWN_AUI
+	ldr	r1, [r1, #AU_RSEL]
+	ldr	r2, =s_rall
+	cmp	r1, #4
+	bhs	1f
+	ldr	r2, =req_names
+	ldr	r2, [r2, r1, lsl #2]
+1:	mov	r1, r2
+	pop	{r4, lr}
+	b	fn_0802285c
 
 @ x_next - r0 = panel: "Next: <au_next_name>" at y 64.
 	.thumb_func
@@ -1778,7 +1856,7 @@ au_modes:
 	.word	s_title, ln_intro, 0, b_intro			@ INTRO
 	.byte	A_NEW, A_LEAVE, 0, 0
 	.word	s_title, ln_resume, x_resume, b_resume		@ RESUME
-	.byte	A_NEXT, A_NEW, A_LEAVE, 0
+	.byte	A_NEXT, A_RMENU, A_LEAVE, 0
 	.word	0, ln_clip, x_clip, b_exit			@ CLIP
 	.byte	A_LEAVE, 0, 0, 0
 	.word	0, ln_run, x_run, 0				@ RUN
@@ -1801,8 +1879,11 @@ au_modes:
 	.byte	A_LEAVE, 0, 0, 0
 	.word	s_notsaved, ln_unch, x_nosave, b_again		@ NOSAVE
 	.byte	A_FINISH, A_LEAVE, 0, 0
+	.word	s_redot, ln_redo, x_redo, b_redo		@ REDO
+	.byte	A_REDO, A_RESUME, 0, 0
 b_intro:	.word	2, s_bstart, s_bexit
-b_resume:	.word	3, s_bcont, s_bover, s_bexit
+b_resume:	.word	3, s_bcont, s_bredo, s_bexit
+b_redo:		.word	2, s_bredo, s_bback
 b_exit:		.word	1, s_bexit
 b_next:		.word	2, s_bnext, s_bexit
 b_again:	.word	2, s_bagain, s_bexit
@@ -1904,6 +1985,15 @@ ln_res2:	.word	s_fhead
 ln_unch:	.word	s_unch
 		.hword	12, 64 | MUTED
 		.word	0
+ln_redo:	.word	s_rd1
+		.hword	12, 40
+		.word	s_rd2
+		.hword	12, 132 | MUTED
+		.word	s_rd3
+		.hword	12, 152 | MUTED
+		.word	s_rd4
+		.hword	12, 172 | MUTED
+		.word	0
 fstep_names:	.word	s_f1k, s_f10k, s_f100k, s_f100
 fi_names:	.word	s_f100, cs_empty, s_f1k, s_f10k, s_f100k
 point_names:	.word	cs_empty, s_p1, s_p2, s_p3, s_p4, s_p5, s_p6, s_p7, s_p8, s_p9, s_p10
@@ -1922,7 +2012,13 @@ s_title:	.asciz	"Cal. amplitude"
 s_bstart:	.asciz	"Start"
 s_bexit:	.asciz	"Exit"
 s_bcont:	.asciz	"Continue"
-s_bover:	.asciz	"Start over"
+s_bredo:	.asciz	"Redo"
+s_redot:	.asciz	"Redo a resistor"
+s_rd1:		.asciz	"Measure this one again:"
+s_rd2:		.asciz	"\xe2\x96\xb2\xe2\x96\xbc choose"
+s_rd3:		.asciz	"The old one is kept until the"
+s_rd4:		.asciz	"new one is done."
+s_rall:		.asciz	"All four (start over)"
 s_bnext:	.asciz	"Next"
 s_bagain:	.asciz	"Try again"
 s_byes:		.asciz	"Yes"

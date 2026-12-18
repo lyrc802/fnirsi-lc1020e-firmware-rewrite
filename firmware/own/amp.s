@@ -53,7 +53,10 @@
 @   factory readings (step 6, written just before the end record): byte 0 bit 0 / 1 / 2 a GAIN was
 @   applied at 10 kHz / 100 kHz / 100 Hz, byte 1 part, byte 2 0xFF, byte 3 0xF1; words 1..3 the |Z|
 @   shown (V_Z, f32) when the auto cell was found at 10 kHz, 100 kHz, 100 Hz (0.2 V). An empty slot
-@   reads 0xFFFFFFFF. A resistor counts only with its end record (a power loss keeps the finished
+@   reads 0xFFFFFFFF. drop (1.02.40, a redone resistor): byte 1 the part replaced, byte 2 0xFF,
+@   byte 3 0xF2, words 1..3 0; written just before the new part's end record (AM_DROP), so the
+@   old part counts until the new one is finished; readers clear the part's end-record bit at it
+@   (amp_cover AM_FIN, fit.s FT_FIN). A resistor counts only with its end record (a power loss keeps the finished
 @   ones); a point is written only with room left for the factory and end records.
 @
 @ Never-brick: every erase and program goes through save.s flash_erase_page / flash_word inside
@@ -138,7 +141,9 @@
 	.equ	AM_KOPT,	0x1E4		@ precision part (set with AM_KNOWN before amp_start, then 0):
 						@   bits 0..2 tolerance code (end record flags bits 4..6),
 						@   bit 3 1 kHz only (no 10 kHz / 100 kHz / 100 Hz, no F1 record)
-	.equ	AM_END,		0x1E8
+	.equ	AM_DROP,	0x1E8		@ part + 1 a finished resistor replaces (0 none; set with
+						@   AM_KNOWN before amp_start, a drop record before its end record)
+	.equ	AM_END,		0x1EC
 	.if	AM_END > AMP_SIZE
 	.error	"amp.s: the state does not fit AMP_SIZE"
 	.endif
@@ -170,6 +175,7 @@
 	.equ	AMP_MAGIC,	0x53504D41	@ "AMPS"
 	.equ	REC_END_TAG,	0xF0		@ byte 3 of an end record
 	.equ	REC_FAC_TAG,	0xF1		@ byte 3 of a factory-readings record
+	.equ	REC_DROP_TAG,	0xF2		@ byte 3 of a drop record
 	.equ	KO_1K,		8		@ AM_KOPT: 1 kHz only
 	.equ	NCELL_MAX,	13
 	.equ	NLAD,		15		@ ladder drives
@@ -238,7 +244,7 @@ amp_start:
 	movs	r0, #AMP_PAGES
 	str	r0, [r4, #AM_PG]	@ nothing to erase
 	ldr	r0, [r4, #AM_WP]
-	adds	r0, r0, #48		@ one point, the factory and end records
+	adds	r0, r0, #64		@ one point, the factory, drop and end records
 	ldr	r1, =AMP_END
 	cmp	r0, r1
 	bhi	.Lst_full
@@ -1175,7 +1181,7 @@ amp_done:
 	vmrs	APSR_nzcv, fpscr
 	bgt	.Ldn_next
 	ldr	r0, [r4, #AM_WP]
-	adds	r0, r0, #48		@ the point, the factory record, the end record
+	adds	r0, r0, #64		@ the point, the factory, drop and end records
 	ldr	r1, =AMP_END
 	cmp	r0, r1
 	bhi	.Ldn_full
@@ -1362,7 +1368,19 @@ amp_next:
 	cmp	r0, #FL_OK
 	bne	.Lnx_flash
 .Lnx_end:
-	ldr	r0, [r4, #AM_PART]	@ the end record
+	ldr	r0, [r4, #AM_DROP]	@ a redo: the drop record of the part it replaces
+	cbz	r0, 1f
+	subs	r0, r0, #1
+	lsls	r0, r0, #8
+	orr	r0, r0, #0xFF << 16
+	orr	r0, r0, #REC_DROP_TAG << 24
+	movs	r1, #0
+	movs	r2, #0
+	movs	r3, #0
+	bl	amp_put
+	cmp	r0, #FL_OK
+	bne	.Lnx_flash
+1:	ldr	r0, [r4, #AM_PART]	@ the end record
 	lsls	r0, r0, #8
 	ldr	r1, [r4, #AM_KOPT]	@ flags: bits 0, 1 and the tolerance code in 4..6
 	and	r1, r1, #7
@@ -1408,6 +1426,7 @@ amp_end:
 	str	r0, [r4, #AM_ST]
 	str	r0, [r4, #AM_KNOWN]	@ known value and precision options: used once
 	str	r0, [r4, #AM_KOPT]
+	str	r0, [r4, #AM_DROP]
 	bl	amp_restore
 	ldr	r0, [r4, #AM_WHY]
 	cmp	r0, #AW_DONE
@@ -1419,7 +1438,8 @@ amp_end:
 @ ----------------------------------------------------------------------------
 @ amp_cover - the coverage masks from the records of finished resistors at 1 kHz (fi 2):
 @   AM_COV6 bit c8 x 8 + c6 and AM_COV5 bit c5 with >= 3 points, AM_LINK bit i when one resistor
-@   has >= 3 points on range i and on i + 1; AM_FIN bit p for parts 0..31 with an end record.
+@   has >= 3 points on range i and on i + 1; AM_FIN bit p for parts 0..31 with an end record
+@   and no drop record after it.
 @   Keep r4..r11.
 @ ----------------------------------------------------------------------------
 	.global	amp_cover		@ also ampui.s
@@ -1441,15 +1461,18 @@ amp_cover:
 	cmp	r7, r5
 	bhs	.Lcv_count
 	ldr	r0, [r7], #16
-	lsrs	r1, r0, #24
-	cmp	r1, #REC_END_TAG
-	bne	.Lcv_fin
 	ubfx	r1, r0, #8, #8
 	cmp	r1, #32
 	bhs	.Lcv_fin
 	movs	r2, #1
 	lsls	r2, r2, r1
-	orrs	r6, r6, r2
+	lsrs	r0, r0, #24
+	cmp	r0, #REC_END_TAG
+	it	eq
+	orreq	r6, r6, r2
+	cmp	r0, #REC_DROP_TAG	@ a redone resistor: the old part no longer counts
+	it	eq
+	biceq	r6, r6, r2
 	b	.Lcv_fin
 .Lcv_count:
 	str	r6, [r4, #AM_FIN]

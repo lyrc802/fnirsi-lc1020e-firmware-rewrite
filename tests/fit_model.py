@@ -94,6 +94,9 @@ def parse(recs):
             continue
         if b3 == 0xF1:              # factory readings (step 6): not a point
             continue
+        if b3 == 0xF2:              # drop record (1.02.40): the redone resistor's old part
+            ends.pop(part, None)
+            continue
         if part >= 32:
             continue
         c = w[0] & 0xFF
