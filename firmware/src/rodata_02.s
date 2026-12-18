@@ -140,19 +140,20 @@ d_08038ea8:
 	.word d_08037c48		@ data
 	.global d_08038eb4
 d_08038eb4:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803a114
-	.incbin "assets/own/pic/0803a114.bin"
-.else
+.ifndef OWN
+@ freed in the own build (1.02.41): ui_42's only reference goes to own_sel_img (own/colors.s), which
+@ carries the redraw picture, so this copy and its descriptor d_0803a114 are not used
 	.incbin "assets/vendor/08038ea8.bin", 12
 .endif
 
 @ 0x0803a114: 4168 bytes, image descriptor + image data
 	.global d_0803a114
 d_0803a114:
+.ifndef OWN
 	.word 0x05c1400a		@ cf 10, 80 x 46
 	.word 4704			@ size
 	.word d_08038eb4		@ data
+.endif
 	.global d_0803a120
 d_0803a120:
 .ifdef OWN

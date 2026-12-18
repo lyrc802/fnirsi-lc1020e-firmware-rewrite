@@ -67,9 +67,10 @@ RAM_IMAGE_SIZE = 0x57C
 RAM_IMAGE_SHA256 = '1fda84d6edcc3e8f6535c6351bf73e576655cb3405b312ba23fd2e815185217d'
 FIRST_FREED = 0x0802AFD8
 
-# the 12 freed ranges (first, last), 38252 bytes (the CJK tails, then the vendor fonts whole: redraw;
-# the start-up animation's pictures 0x0804499C..0x08048F8B: flash audit 2026-12-15)
-FREED = [(0x0802AFD8, 0x0802CE43), (0x0802CE78, 0x0802F0BF), (0x0802F0F4, 0x0802F5CF), (0x0803C410, 0x0803CBB3),
+# the 13 freed ranges (first, last), 42968 bytes (the CJK tails, then the vendor fonts whole: redraw;
+# the start-up animation's pictures 0x0804499C..0x08048F8B: flash audit 2026-12-15; the duplicate
+# selected-field picture d_08038eb4 + descriptor d_0803a114 0x08038EB4..0x0803A11F: 1.02.41)
+FREED = [(0x0802AFD8, 0x0802CE43), (0x0802CE78, 0x0802F0BF), (0x0802F0F4, 0x0802F5CF), (0x08038EB4, 0x0803A11F), (0x0803C410, 0x0803CBB3),
          (0x0804499C, 0x08048F8B),
          (0x080510E0, 0x080510EB), (0x08051100, 0x0805110F), (0x08051268, 0x080512D7), (0x080512E8, 0x08051413),
          (0x0805144C, 0x080514BB), (0x080514DC, 0x080514EB), (0x08051500, 0x0805150F)]
@@ -162,7 +163,6 @@ PATCHES = [
     (0x080378E0, 421, 'picture data of d_08037a88 (redraw, assets/own/pic/08037a88.bin)'),
     (0x08037A94, 421, 'picture data of d_08037c3c (redraw, assets/own/pic/08037c3c.bin)'),
     (0x08037C48, 4704, 'picture data of d_08038ea8 (redraw, assets/own/pic/08038ea8.bin)'),
-    (0x08038EB4, 4704, 'picture data of d_0803a114 (redraw, assets/own/pic/0803a114.bin)'),
     (0x0803A120, 4156, 'picture data of d_0803b15c (redraw, assets/own/pic/0803b15c.bin)'),
     (0x0803B168, 4156, 'picture data of d_0803c1a4 (redraw, assets/own/pic/0803c1a4.bin)'),
     (0x0803C1B0, 593, 'picture data of d_0803c404 (redraw, assets/own/pic/0803c404.bin)'),
@@ -525,7 +525,7 @@ def run():
     so, sv = nm(OWN_ELF), nm(V11_ELF)
     pm = PieceMap()
     check(len(v) == V11_END - APP, 'V1.1 size %d' % len(v))
-    check(sum(l - f + 1 for f, l in FREED) == 38252 and pm.total_shift == 38252,
+    check(sum(l - f + 1 for f, l in FREED) == 42968 and pm.total_shift == 42968,
           'freed list: %d bytes, shift %d' % (sum(l - f + 1 for f, l in FREED), pm.total_shift))
     check(so['own_image_end'] == APP + len(o), 'own_image_end 0x%08X, image end 0x%08X'
           % (so['own_image_end'], APP + len(o)))
@@ -654,7 +654,7 @@ def run():
         left += r
     check(left == 0, 'C4: %d bytes left of the freed ranges' % left)
     end = so['own_image_end']
-    notes.append('C4: 0 bytes of 0xFF left of 38252 freed; free block 0x%08X..0x%08X, %d bytes'
+    notes.append('C4: 0 bytes of 0xFF left of 42968 freed; free block 0x%08X..0x%08X, %d bytes'
                  % (end, APP_END - 1, APP_END - end))
     return notes
 
