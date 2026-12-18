@@ -903,7 +903,7 @@
         .equ    MF_RLBL,        0xA0            @ rlbl.s: the RANGE field text drawn last (0: none)
         .equ    MF_HYS0,        0xA4            @ fmt.s own_dfmt_*: the PREC display hold (v1.02.15), row 0 (main):
                                                 @ +0 quantity id (0 none), +4 value shown (float),
-                                                @ +8 N of its text | its length << 16 (N 0: no hold)
+                                                @ +8 N of its text | its length << 16 | its decimals << 24
         .equ    MF_HYS1,        0xB0            @ fmt.s: the same for display row 1 (secondary)
         .equ    HYS_ID,         0x00
         .equ    HYS_VAL,        0x04

@@ -170,7 +170,9 @@ def d03_ol_short_dashes():
 @case
 def d04_prec_digits():
     """PREC (v1.02.13): R / C / L rows show no more counts than 1 / (2 PR_SER) (at least 99), only by
-    dropping decimals; PR_SER 0 (FAST, or no spread yet) or tiny: the 4-digit rule; D / theta untouched"""
+    dropping decimals; PR_SER 0 (FAST, or no spread yet) or tiny: the 4-digit rule. v1.02.42: D 2 decimals
+    when PR_SER > 5e-4 (else 3), theta none when PR_SER > 8.7266e-4 (else 1), Q the count rule with
+    |Q| x PR_SER"""
     rig = base_rig()
     for ser, cap in ((0.0, 9999), (1e-6, 9999), (1e-3, 500), (2e-2, 99), (0.5, 99)):
         reset(rig, speed=1)
@@ -178,15 +180,41 @@ def d04_prec_digits():
         for name, r3, v in WRAPPERS:
             t = show(rig, name, v, r3)
             n = int(''.join(c for c in t if c.isdigit()) or '0')
-            if name in ('own_dfmt_th', 'own_dfmt_dqs'):
-                wf(rig, PR_SER, 0.0)
-                t0 = show(rig, name, v, r3)
-                wf(rig, PR_SER, ser)
-                check(t == t0, '%s PR_SER %g: %r, without it %r' % (name, ser, t, t0))
+            dec = len(t.strip().split('.')[1]) if '.' in t else 0
+            if name == 'own_dfmt_th':
+                want = 0 if ser > 8.7266e-4 else 1
+                check(dec == want, '%s PR_SER %g: %r has %d decimals, want %d' % (name, ser, t, dec, want))
+            elif r3 == V_D:
+                want = 2 if ser > 5e-4 else 3
+                check(dec == want, '%s D PR_SER %g: %r has %d decimals, want %d' % (name, ser, t, dec, want))
             else:
-                ok = n <= cap or '.' not in t
-                check(ok, '%s %g PR_SER %g: %r has %d counts, limit %d' % (name, v, ser, t, n, cap))
+                lim = cap
+                if r3 == V_Q and ser > 0:
+                    lim = max(99, min(9999, int(0.5 / (ser * abs(v)))))
+                ok = n <= lim or '.' not in t
+                check(ok, '%s %g PR_SER %g: %r has %d counts, limit %d' % (name, v, ser, t, n, lim))
         wf(rig, PR_SER, 0.0)
+    return True
+
+
+@case
+def d06_prec_hold_zero():
+    """v1.02.42: D "0.000" holds at PREC (one count = 10^-decimals for D / Q / theta), also with 2 decimals;
+    a negative D counts as +0 (no sign break); FAST shows every value"""
+    def run(speed, ser, seq):
+        rig = base_rig()
+        reset(rig, speed=speed)
+        rig.wr(OWN_FUNC + 0xA4, bytes(24))  # MF_HYS0 / MF_HYS1: no row shown yet (the rig keeps RAM)
+        wf(rig, PR_SER, ser)
+        return [show(rig, 'own_dfmt_dqs', v, V_D).strip() for v in seq]
+    out = run(1, 0.0, (0.0004, 0.0006, 0.0011, 0.0013))
+    check(out == ['0.000', '0.000', '0.000', '0.001'], 'PREC D near 0: %r' % out)
+    out = run(2, 0.0, (0.0004, 0.0006))
+    check(out == ['0.000', '0.001'], 'FAST D near 0: %r' % out)
+    out = run(1, 0.0, (0.0002, -0.0003, 0.0006, -0.0001))
+    check(out == ['0.000'] * 4, 'PREC D around 0 with negatives: %r' % out)
+    out = run(1, 1e-3, (0.004, 0.006, 0.0110, 0.013))
+    check(out == ['0.00', '0.00', '0.00', '0.01'], 'PREC D 2 decimals: %r' % out)
     return True
 
 

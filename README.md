@@ -13,7 +13,7 @@ I built on top of it so the meter works the way I use it. The main additions are
 types that set everything up for you, a capacitor health check, a precision mode, an on-meter amplitude calibration
 with four ordinary resistors (no precision parts or computer needed), and a new look.
 
-**Current version: 1.02.41.** Every change is in the commit history.
+**Current version: 1.02.42.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 Four of zombu4's later changes are carried over by hand; the others are not in this version
 ([which ones](#zombu4s-newer-changes)).

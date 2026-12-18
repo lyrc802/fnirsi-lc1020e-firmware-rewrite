@@ -260,10 +260,13 @@ own_fmt_th:
 @   1.02.12): s0 = value, r0..r2 the vendor interface, r3 = the own_fmt_* to call, r12 = quantity id
 @   1..8 + 0x100 for row 1. The new value is formatted first. At PREC, when the row showed the same
 @   quantity last, its text had digits (N > 0), the new text is as long as the shown one (the digits
-@   did not grow or shrink), the new value is finite with the same sign, and |new - shown| <
-@   0.75 |shown| / N (0.75 counts of the last digit shown), the shown value is formatted again, so
-@   the text stays; otherwise the new value. The row's state = quantity, value, N | length << 16
-@   (fmt_count, strlen of the text). AAPCS.
+@   did not grow or shrink, same decimals), the new value is finite with the same sign, and
+@   |new - shown| < 0.75 counts of the last digit shown, the shown value is formatted again, so
+@   the text stays; otherwise the new value. One count: R, |Z|, C, L, X |shown| / N (no hold on a
+@   text of 0); D, Q, theta (a fixed unit) 10^-decimals of the text, so "0.000" holds too (v1.02.42;
+@   OL, no digit and no point, never holds). A negative D (shown as 0) is taken as +0 here, so its
+@   sign does not break the hold. The row's state = quantity, value, N | length << 16 | decimals
+@   << 24 (fmt_count, strlen of the text). AAPCS.
 @ ----------------------------------------------------------------------------
 	.equ	Q_R, 1
 	.equ	Q_Z, 2
@@ -360,6 +363,14 @@ dfmt_hys:
 	addne	r8, r8, #MF_HYS1 - MF_HYS0
 	and	r9, r12, #0xFF		@ r9 = quantity id
 	vmov.f32	s16, s0		@ s16 = the value to format
+	cmp	r9, #Q_D
+	bne	.Ldh_fmt
+	vcmpe.f32	s16, #0
+	vmrs	APSR_nzcv, fpscr
+	bhi	.Ldh_fmt		@ D above 0 (or NaN): as it is
+	movs	r0, #0
+	vmov	s16, r0			@ D below 0 or -0: +0, the text own_fmt_d shows (v1.02.42)
+.Ldh_fmt:
 	bl	dh_fmt			@ the new value's text
 	bl	dh_nl
 	mov	r10, r0			@ r10 = N | length << 16 of it
@@ -371,11 +382,21 @@ dfmt_hys:
 	cmp	r0, r9
 	bne	.Ldh_new		@ another quantity (or none) shown last
 	ldr	r1, [r8, #HYS_NL]
-	uxth	r0, r1			@ r0 = N of the text shown
-	cbz	r0, .Ldh_new		@ OL or a text of 0 shown: no hold
 	lsr	r2, r1, #16
 	cmp	r2, r10, lsr #16
-	bne	.Ldh_new		@ more or fewer characters: the digits changed, no hold
+	bne	.Ldh_new		@ another length or other decimals: the digits changed, no hold
+	uxth	r0, r1			@ r0 = N of the text shown
+	lsr	r1, r1, #24		@ r1 = its decimals
+	cmp	r9, #Q_D
+	bhs	.Ldh_fix
+	cbz	r0, .Ldh_new		@ R .. X: OL or a text of 0 shown: no hold
+	b	.Ldh_val
+.Ldh_fix:
+	orrs	r2, r0, r1
+	beq	.Ldh_new		@ D, Q, theta: OL shown (no digit, no point): no hold
+	cmp	r1, #4
+	bhi	.Ldh_new		@ more decimals than the vendor's 4: not a display text
+.Ldh_val:
 	vmov	r3, s16
 	and	r2, r3, #0x7F800000
 	cmp	r2, #0x7F800000
@@ -386,10 +407,18 @@ dfmt_hys:
 	bmi	.Ldh_new		@ the sign changed
 	vsub.f32	s2, s16, s1
 	vabs.f32	s2, s2		@ |new - shown|
+	cmp	r9, #Q_D
+	bhs	.Ldh_place
 	vabs.f32	s3, s1
 	vmov	s4, r0
 	vcvt.f32.u32	s4, s4
-	vdiv.f32	s3, s3, s4	@ one count
+	vdiv.f32	s3, s3, s4	@ one count: |shown| / N
+	b	.Ldh_cnt
+.Ldh_place:
+	ldr	r2, =fmt_place
+	add	r2, r2, r1, lsl #2
+	vldr	s3, [r2]		@ one count: 10^-decimals (D, Q, theta)
+.Ldh_cnt:
 	vmov.f32	s5, #0.75
 	vmul.f32	s3, s3, s5	@ 0.75 counts
 	vcmpe.f32	s2, s3
@@ -425,13 +454,14 @@ dh_fmt:
 	str	r1, [r0, #MF_DISP]
 	pop	{r3, pc}
 
-@ dh_nl - dfmt_hys: r0 = N of the text r4 (fmt_count) | its length << 16.
+@ dh_nl - dfmt_hys: r0 = N of the text r4 (fmt_count) | its length << 16 | its decimals << 24.
 	.thumb_func
 	.type	dh_nl, %function
 dh_nl:
 	push	{r3, lr}
 	mov	r0, r4
-	bl	fmt_count
+	bl	fmt_count		@ r0 = N, r1 = decimals
+	lsl	r3, r1, #24
 	movs	r1, #0
 .Ldn_len:
 	ldrb	r2, [r4, r1]
@@ -440,6 +470,7 @@ dh_nl:
 	b	.Ldn_len
 .Ldn_end:
 	orr	r0, r0, r1, lsl #16
+	orr	r0, r0, r3
 	pop	{r3, pc}
 	.ltorg
 
@@ -823,7 +854,10 @@ fmt_reduce:
 @   as before). The display (owner 2026-12-01, the accuracy of the meter): 9,999 counts (4 digits)
 @   for R, C, L, |Z|, X (in PREC fewer when the standard error is larger: at most 1 / (2 PR_SER)
 @   counts, at least 99, v1.02.13); D 3 decimals; Q 1 decimal below 100, none from 100; theta 1
-@   decimal. Changes r0, r1, r12, s0, s1.
+@   decimal. In PREC D, Q and theta follow the standard error too (v1.02.42): D's error is the
+@   phase error in radians, about PR_SER, so D 2 decimals when 2 PR_SER > 0.001; theta none when
+@   2 x 57.3 PR_SER > 0.1 degree; Q (dQ = Q^2 dD) the count rule with Q x PR_SER.
+@   Changes r0, r1, r12, s0..s2.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	fmt_limits, %function
@@ -834,25 +868,38 @@ fmt_limits:
 	cmp	r12, #0
 	beq	.Lfl_set
 	movw	r0, #9999
+	ldr	r12, =OWN_PREC
+	vldr	s0, [r12, #PR_SER]	@ s0 = PR_SER (0: not PREC, or no spread yet)
+	ldr	r12, =fmt_sel
 	cmp	r7, #K_DQ
 	blo	.Lfl_rcl		@ R, C, L: 4 digits
-	mov	r1, #1			@ theta: 0.1 degree (mov: the flags of the cmp kept)
-	bhi	.Lfl_set
-	movs	r1, #3			@ D: 3 decimals
+	bhi	.Lfl_th
 	tst	r10, #F_OL
-	beq	.Lfl_set
+	bne	.Lfl_q
+	movs	r1, #3			@ D: 3 decimals, 2 when 2 PR_SER > 0.001
+	vldr	s1, [r12]
+	b	.Lfl_dec
+.Lfl_th:
+	movs	r1, #1			@ theta: 0.1 degree, none when 2 x 57.3 PR_SER > 0.1
+	vldr	s1, [r12, #4]
+.Lfl_dec:
+	vcmpe.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	it	gt
+	subgt	r1, r1, #1		@ (NaN: unordered, not gt: kept)
+	b	.Lfl_set
+.Lfl_q:
 	movs	r1, #1			@ Q: 1 decimal ...
 	vmov.f32	s1, #10.0
 	vmul.f32	s1, s1, s1	@ 100
-	vabs.f32	s0, s16
-	vcmpe.f32	s0, s1
+	vabs.f32	s2, s16
+	vcmpe.f32	s2, s1
 	vmrs	APSR_nzcv, fpscr
-	blt	.Lfl_set
-	movs	r1, #0			@ ... none from 100
-	b	.Lfl_set
+	it	ge
+	movge	r1, #0			@ ... none from 100
+	vmul.f32	s0, s0, s2	@ Q's relative error: Q x PR_SER
 .Lfl_rcl:				@ PREC (v1.02.13): no digit finer than 2 standard errors,
-	ldr	r12, =OWN_PREC		@ counts <= 1 / (2 PR_SER), at least 99
-	vldr	s0, [r12, #PR_SER]
+					@ counts <= 1 / (2 PR_SER), at least 99
 	vcmp.f32	s0, #0
 	vmrs	APSR_nzcv, fpscr
 	ble	.Lfl_set		@ 0 (not PREC, no spread yet) or NaN: 4 digits
@@ -1383,6 +1430,15 @@ fmt_scale:
 	.byte	0xFF, 0xFF, 0xFF, 0, 1, 2, 0xFF, 0xFF		@ L
 	.byte	0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF	@ D / Q
 	.byte	0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF	@ theta
+
+@ fmt_limits (v1.02.42): the PR_SER above which D drops its 3rd decimal (0.001 / 2) and theta its
+@   decimal (0.1 degree / (2 x 57.2958))
+fmt_sel:
+	.float	5.0e-4, 8.7266e-4
+
+@ dfmt_hys (v1.02.42): one count of a D, Q or theta text with 0 .. 4 decimals
+fmt_place:
+	.float	1.0, 0.1, 0.01, 0.001, 0.0001
 
 @ 1000 and 1e6 (the vendor formatters' divisors, ui_42.s headers)
 fmt_kilo:
