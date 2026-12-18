@@ -276,6 +276,27 @@ def f09_open_as_capacitance():
 
 
 @case
+def f10_redo_drop_record():
+    """1.02.40: a part followed by its drop record (a redone resistor) is not used: a 5 % off copy
+    of part 0 as a new part, then its drop record, fits to the same body as without it."""
+    recs = sweep_records()
+    n = 1 + max(w[0] >> 8 & 0xFF for w in recs)
+    dup = []
+    for w in recs:
+        if w[0] >> 8 & 0xFF != 0:
+            continue
+        w0 = w[0] & ~0xFF00 | n << 8
+        if w[0] >> 24 == 0xF0:
+            dup.append((w0, w[1], w[2], w[3]))
+        else:
+            dup.append((w0, w[1], M.f2u(M.u2f(w[2]) * 1.05), M.f2u(M.u2f(w[3]) * 1.05)))
+    plain = M.fit(recs)['body']
+    _, model = full(recs + dup + [(n << 8 | 0xFF << 16 | 0xF2 << 24, 0, 0, 0)], 'a dropped part')
+    check(model['body'] == plain, 'the dropped part changed the fit')
+    check(M.fit(recs + dup)['body'] != plain, 'the copy without its drop record changes nothing (test too weak)')
+
+
+@case
 def f04_stop():
     rig = Rig(sweep_records())
     rig.run(key_at=40)

@@ -39,9 +39,9 @@ KEY_UP, KEY_RIGHT, KEY_OK, KEY_LEFT, KEY_DOWN = 0x02, 0x04, 0x08, 0x10, 0x20
 OWN_AMP = OWN_OCAL + 0x380
 OWN_AUI = OWN_OCAL + 0x380 + 0x200
 AM_ST, AM_WHY, AM_REC, AM_KNOWN, AM_KOPT = 0x04, 0x08, 0x98, 0x1CC, 0x1E4
-AU_MODE, AU_NEW = 0x00, 0x18
+AU_MODE, AU_NEW, AU_DROP, AU_IDX = 0x00, 0x18, 0xB4, 0x6C
 (M_INTRO, M_RESUME, M_CLIP, M_RUN, M_DONE, M_FAIL, M_PASK, M_PVAL, M_FINISH, M_FIT, M_RES1, M_RES2,
- M_NOSAVE) = range(1, 14)
+ M_NOSAVE, M_REDO) = range(1, 15)
 
 AMP_BASE, AMP_END = _equ('AMP_BASE', INC), _equ('AMP_END', INC)
 AMP_PAGES = frozenset(range(AMP_BASE, AMP_END, 0x800))
@@ -203,7 +203,7 @@ def u03_resume_continue_start_over():
     tx = Texts(rig)
     open_screen(rig, tx)
     check(mode(rig) == M_RESUME, 'mode %d, expected RESUME' % mode(rig))
-    want(tx.take(), 'Resistors done: 2 of 4', 'Next: 10 kΩ', 'Continue', 'Start over')
+    want(tx.take(), 'Resistors done: 2 of 4', 'Next: 10 kΩ', 'Continue', 'Redo')
     tap(rig, KEY_OK)                              # Continue
     check(mode(rig) == M_CLIP and rig.rd(OWN_AUI + AU_NEW) == 0, 'Continue: mode %d' % mode(rig))
     want(tx.take(), 'Resistor 3 of 4', 'Clip in 10 kΩ')
@@ -213,11 +213,49 @@ def u03_resume_continue_start_over():
     rig.run(0.5)
     check(mode(rig) == M_RESUME, 'reopen: mode %d' % mode(rig))
     tap(rig, KEY_RIGHT)
-    tap(rig, KEY_OK)                              # Start over
+    tap(rig, KEY_OK)                              # Redo (1.02.40): the choice screen
+    check(mode(rig) == M_REDO, 'Redo: mode %d' % mode(rig))
+    want(tx.take(), 'Redo a resistor', '47 Ω')
+    tap(rig, KEY_DOWN)                            # around to the last: all four
+    want(tx.take(), 'All four (start over)')
+    tap(rig, KEY_OK)                              # Redo = Start over
     check(mode(rig) == M_CLIP and rig.rd(OWN_AUI + AU_NEW) == 1, 'Start over: mode %d' % mode(rig))
     want(tx.take(), 'Resistor 1 of 4', 'Clip in 47 Ω')
     check(rig.m.uc.mem_read(AMP_BASE, 4) == b'AMPS', 'erased before the start')
     return True
+
+
+@case
+def u06_redo_one():
+    """1.02.40: four stored; Redo -> UP UP = 10 kΩ -> Redo: CLIP of 10 kΩ, AU_DROP = its part + 1
+    (part 2), no new calibration; Back returns to RESUME."""
+    rig, tx = four_stored_resume()
+    tap(rig, KEY_RIGHT)
+    tap(rig, KEY_OK)
+    check(mode(rig) == M_REDO, 'Redo: mode %d' % mode(rig))
+    tap(rig, KEY_RIGHT)
+    tap(rig, KEY_OK)                              # Back
+    check(mode(rig) == M_RESUME, 'Back: mode %d' % mode(rig))
+    tap(rig, KEY_RIGHT)
+    tap(rig, KEY_OK)
+    tap(rig, KEY_UP)
+    tap(rig, KEY_UP)
+    want(tx.take(), '10 kΩ')
+    tap(rig, KEY_OK)
+    check(mode(rig) == M_CLIP and rig.rd(OWN_AUI + AU_NEW) == 0, 'Redo 10k: mode %d' % mode(rig))
+    check(rig.rd(OWN_AUI + AU_IDX) == 2 and rig.rd(OWN_AUI + AU_DROP) == 3,
+          'idx %d drop %d' % (rig.rd(OWN_AUI + AU_IDX), rig.rd(OWN_AUI + AU_DROP)))
+    want(tx.take(), 'Clip in 10 kΩ')
+    return True
+
+
+def four_stored_resume():
+    rig = new_rig()
+    plant(rig, [(46.9, 0.0), (991.0, 0.0), (10020.0, 0.0), (32900.0, 0.0)])
+    tx = Texts(rig)
+    open_screen(rig, tx)
+    check(mode(rig) == M_RESUME, 'mode %d, expected RESUME' % mode(rig))
+    return rig, tx
 
 
 def four_stored():

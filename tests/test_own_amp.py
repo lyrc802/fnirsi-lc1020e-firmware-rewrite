@@ -42,7 +42,7 @@ RAW = O.OWN_OCAL + 0xA0
 LOCK_ON = 0x01000000
 AM = dict(KEY=0x00, ST=0x04, WHY=0x08, PART=0x0C, NPART=0x10, WP=0x14, PG=0x18, FSTEP=0x1C, NC=0x20,
           K=0x28, PH=0x2C, DRV=0x40, KEPT=0x78, FL=0x7C, REC=0x98, COV6=0xD8, COV5=0xDC, LINK=0xE0, FIN=0xE4,
-          KNOWN=0x1CC, KOPT=0x1E4)
+          KNOWN=0x1CC, KOPT=0x1E4, DROP=0x1E8)
 AW_DONE, AW_STOP, AW_LEFT, AW_STALL, AW_LOST, AW_NOAUTO, AW_NOPART, AW_FLASH, AW_FULL = range(1, 10)
 AR_OK, AR_BUSY, AR_NOTNOW, AR_NONEW, AR_FULL = range(5)
 AS_SETTLE, AS_AUTO, AS_POINT = 1, 2, 3
@@ -462,7 +462,7 @@ def a09_stage_fix():
 
 @case
 def a10_full_area():
-    """Room for one point and the factory and end records: one point written, then AW_FULL; less
+    """Room for one point and the factory, drop and end records: one point written, then AW_FULL; less
     room: AR_FULL."""
     sim = Sim()
     m = sim.r.m
@@ -473,12 +473,14 @@ def a10_full_area():
     m.put(AMP_END - 32, b'\xff' * 32)
     check(sim.start(0) == AR_FULL, 'start with two slots left')
     m.put(AMP_END - 48, b'\xff' * 48)
-    check(sim.start(0) == AR_OK, 'start with three slots left')
+    check(sim.start(0) == AR_FULL, 'start with three slots left')
+    m.put(AMP_END - 64, b'\xff' * 64)          # 1.02.40: room for the drop record too
+    check(sim.start(0) == AR_OK, 'start with four slots left')
     sim.run()
     check(sim.am('WHY') == AW_FULL, 'end %d' % sim.am('WHY'))
-    last = sim.records()[-3:]
+    last = sim.records()[-4:]
     check(last[0][0] >> 8 & 0xFF == 1 and last[0][0] >> 24 not in (0xF0, 0xF1), 'the point %r' % (last[0],))
-    check(last[1:] == [(0xFFFFFFFF,) * 4] * 2, 'last slots written')
+    check(last[1:] == [(0xFFFFFFFF,) * 4] * 3, 'last slots written')
     sim.settings_back()
     return True
 
@@ -504,6 +506,30 @@ def a11_precision_1k_only():
     check(got[2 + n] == (0xFFFFFFFF,) * 4, 'a record after the end record (factory record?)')
     check(sim.am('KNOWN') == 0 and sim.am('KOPT') == 0, 'known value / options not cleared')
     sim.settings_back()
+    return True
+
+
+@case
+def a12_redo_drop_record():
+    """1.02.40: a redone resistor (ampui.s REDO): two 1 kHz-only runs; the second with AM_DROP =
+    1 (replaces part 0) writes the drop record of part 0 just before its own end record; AM_FIN
+    then has part 1 only; AM_DROP cleared."""
+    sim = Sim()
+    for part in (0, 1):
+        sim.r.wr(OWN_AMP + AM['KNOWN'], f2u(4990.0))
+        sim.r.wr(OWN_AMP + AM['KOPT'], 8 | 2)
+        if part:
+            sim.r.wr(OWN_AMP + AM['DROP'], 1)
+            sim.gos.clear()
+        full_run(sim, new=1 - part, part=part)
+    got = sim.records()
+    ends = [i for i, x in enumerate(got) if x[0] >> 24 == 0xF0]
+    check(len(ends) == 2, 'end records %r' % ends)
+    check(got[ends[1] - 1] == (0xFF << 16 | 0xF2 << 24, 0, 0, 0), 'drop record %r' % (got[ends[1] - 1],))
+    check(got[ends[1]][0] >> 8 & 0xFF == 1, 'the new part number')
+    check(not any(x[0] >> 24 == 0xF2 for x in got[:ends[0] + 1]), 'a drop record in the first run')
+    check(sim.am('FIN') == 2, 'FIN %d (expected part 1 only)' % sim.am('FIN'))
+    check(sim.am('DROP') == 0, 'AM_DROP not cleared')
     return True
 
 
