@@ -643,11 +643,12 @@ fmt_core:
 	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
 
 @ ----------------------------------------------------------------------------
-@ fmt_lowz - revision 14 rule 2: r0 = 1 when the frequency word 0x20001144 is 60, 100 or 120 and
-@   the published |Z| 0x200050C4 lies above 1e7 ohm (fmt_spec's R upper limit of the 100 Hz
-@   column, the highest impedance the manual specifies at 100 Hz; 120 Hz takes that column and 60
-@   Hz has none), else 0 (an unordered compare, a NaN |Z|, gives 0). A leaf; changes r0, r1, s1,
-@   s2.
+@ fmt_lowz - revision 14 rule 2: r0 = 1 when the published |Z| 0x200050C4 lies above the limit,
+@   else 0 (an unordered compare, a NaN |Z|, gives 0). At 60, 100 and 120 Hz the limit is 1e7 ohm
+@   (fmt_spec's R upper limit of the 100 Hz column, the highest impedance the manual specifies at
+@   100 Hz; 120 Hz takes that column and 60 Hz has none); at any other frequency f (v1.02.44) the
+@   impedance of 1 pF, 1 / (2 pi f 1 pF), the smallest C the manual specifies there: empty clips
+@   read OL in every C part type, not 0.0 pF. A leaf; changes r0, r1, s1, s2.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	fmt_lowz, %function
@@ -660,12 +661,20 @@ fmt_lowz:
 	cmp	r1, #100
 	beq	.Llz_z
 	cmp	r1, #120
-	bne	.Llz_ret		@ 1 kHz .. 100 kHz: the manual specifies down to 1 pF
-.Llz_z:
-	ldr	r1, =V_Z
+	beq	.Llz_z
+	cbz	r1, .Llz_ret		@ no frequency: no limit
+	vmov	s2, r1
+	vcvt.f32.u32	s2, s2		@ f
+	ldr	r1, =fmt_c1p
 	vldr	s1, [r1]
+	vdiv.f32	s2, s1, s2	@ the impedance of 1 pF at f
+	b	.Llz_cmp
+.Llz_z:
 	ldr	r1, =fmt_spec
 	vldr	s2, [r1, #4]		@ 1e7: R upper limit, 100 Hz column
+.Llz_cmp:
+	ldr	r1, =V_Z
+	vldr	s1, [r1]
 	vcmpe.f32	s1, s2
 	vmrs	APSR_nzcv, fpscr
 	it	gt
@@ -1430,6 +1439,10 @@ fmt_scale:
 	.byte	0xFF, 0xFF, 0xFF, 0, 1, 2, 0xFF, 0xFF		@ L
 	.byte	0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF	@ D / Q
 	.byte	0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF	@ theta
+
+@ fmt_lowz (v1.02.44): 1 / (2 pi 1 pF)
+fmt_c1p:
+	.float	1.5915494e11
 
 @ fmt_limits (v1.02.42): the PR_SER above which D drops its 3rd decimal (0.001 / 2) and theta its
 @   decimal (0.1 degree / (2 x 57.2958))
