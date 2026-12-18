@@ -32,7 +32,7 @@ Four of zombu4's later changes are carried over by hand; the others are not in t
 ## What's different from zombu4's version
 
 - **[New look](#new-look):** [one big reading](#one-big-reading), cleaner [digits](#display), [redrawn screens and key help](#redrawn-screens-and-key-help), a [screen saver](#screen-saver).
-- **[Measuring](#measuring):** [part types](#part-types) that set the meter up, [AUTO](#auto-finds-the-part) that recognizes the part, [FAST and PREC](#fast-and-prec) speeds, one safe [0.2 V test level](#test-level-and-dc-offset), [60 / 50 Hz mains](#mains-setting), a [custom frequency](#custom-frequency), a [settle beep](#measuring-and-settle-beep), and zombu4's newer [same timing at every restart](#same-timing-at-every-restart-from-zombu4) and [steadier gain and range choice](#steadier-gain-and-range-choice-from-zombu4).
+- **[Measuring](#measuring):** [part types](#part-types) that set the meter up, [AUTO](#auto-finds-the-part) that recognizes the part, [FAST and PREC](#fast-and-prec) speeds, one safe [0.2 V test level](#test-level-and-dc-offset), [60 / 50 Hz mains](#mains-setting), a [custom frequency](#custom-frequency), and a [settle beep](#measuring-and-settle-beep).
 - **[Checking parts](#checking-parts):** a GOOD / CHECK / BAD [health check](#capacitor-health-check) for capacitors, and a modified [checker](#checker) for sorting parts.
 - **[Calibration](#calibration):** an [on-meter amplitude calibration](#on-meter-amplitude-calibration) with four ordinary resistors (no precision parts or computer needed) that makes every range and frequency agree and replaces bad factory calibration points, plus separate [short and open calibrations](#short-and-open-kelvin-clips-and-pointy-probes) for Kelvin clips and pointy probes.
 
@@ -307,57 +307,6 @@ Long-press **FREQ** and type any test frequency from 20 Hz to 200 kHz. The meter
   you go.
 - It joins the FREQ key's list until power-off (a new one replaces it).
 - The accuracy table only covers the standard frequencies, so custom-frequency readings show in orange.
-
-</details>
-
-### Same timing at every restart (from zombu4)
-
-**This is zombu4's work**, from their newer version (commit
-[798d778](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/798d778), after the revision 17
-this version started from), carried over into mine. Every time the meter restarts its measurement (a new
-frequency, level or speed, each calibration point) the test signal and the sampling now start in the same
-step, so a reading doesn't move by a few parts in 100,000 just because of a restart.
-
-<details>
-<summary>More detail</summary>
-
-- zombu4 found that each restart started the sampling timer and the signal timer with a random offset
-  between them, which moved a 1 kΩ reading at 10 kHz by about 75 ppm from one restart to the next. Their fix:
-  a timer that runs freely from power-on starts both together. On their meter: 6 ppm instead of 75.
-- Carried over as zombu4 wrote it, with one change of mine: the signal timer counts at half speed, the same
-  rate as before, so every [custom frequency](#custom-frequency) keeps exactly the frequency it had.
-- zombu4's gain calibration tool is not in this version; its firmware side is (see
-  [zombu4's newer changes](#zombu4s-newer-changes)).
-
-</details>
-
-### Steadier gain and range choice (from zombu4)
-
-**This is zombu4's work**, from their newer version (commit
-[8c84749](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/8c84749)), carried over into
-mine. The meter picks its gain and range by fixed rules, so the same part lands on the same setting every
-time you connect it, and it doesn't flip back and forth between two settings:
-
-- it changes gain or range only once the signal has settled after the previous change;
-- where the next current range would be 10 times too much, it can take a 1.25 times step instead;
-- at 100 kHz, where the meter takes only 8 samples per wave, the signal size is corrected for that before
-  the gain is chosen.
-
-<details>
-<summary>More detail</summary>
-
-- zombu4's rules (their revision 18): a measurement taken before the settle time is over is never used to
-  change gain or range; from the highest gain of one range the meter can step to the lowest gain of the next
-  range (1.25 times) when the largest recent signal is at most 2800 counts, but not within 2 seconds after
-  it stepped the range down for a large signal; the "largest recent signal" now covers at least 24
-  measurements, so slow signals (60 Hz) are judged on enough of them.
-- My own ranging choices stay as they were: a gain step up is skipped when the signal's DC offset would
-  clip after it (see [OFFSET](#test-level-and-dc-offset)), the higher of two gains that both fit is taken,
-  and a setting picked by hand still stops every automatic change.
-- One change of mine: the sample-count correction is applied at every frequency with 16 or fewer samples per
-  wave (custom frequencies above 18 kHz too), each with its own factor, not only at 100 kHz.
-- Also from the same commit: a fix in the screen code, where 12 drawing routines stored a 16-bit value
-  with a random upper half.
 
 </details>
 
@@ -759,8 +708,8 @@ its own [on-meter amplitude calibration](#on-meter-amplitude-calibration) instea
 
 | zombu4's commit | What it does | In this version? |
 |---|---|---|
-| [798d778](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/798d778) | [same timing at every restart](#same-timing-at-every-restart-from-zombu4) | Yes, since 1.02.27 (one change of mine) |
-| [8c84749](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/8c84749) | [steadier gain and range choice](#steadier-gain-and-range-choice-from-zombu4) | Yes, since 1.02.28 (with my own ranging rules kept) |
+| [798d778](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/798d778) | same timing at every restart: the test signal and the sampling start together | Yes, since 1.02.27; my change: the signal timer counts at half speed, so every [custom frequency](#custom-frequency) keeps its exact value |
+| [8c84749](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/8c84749) | steadier gain and range choice: fixed rules, no flipping between two settings | Yes, since 1.02.28; my changes: my own ranging rules (manual range lock, AUTO finder, faster settle after a switch) stay on top, the few-samples correction applies to custom frequencies too, FAST / PREC keep my window lengths |
 | [7dd73bd](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/7dd73bd) | OCAL_LEVEL: a fixed test signal size over USB | Yes, since 1.02.29 (not the part for their calibration tool) |
 | [6098963](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/6098963) | gain correction that follows the signal size (id 6 tables) | The firmware side, since 1.02.31: the on-meter amplitude calibration saves these tables and the meter applies them as zombu4's firmware does. Their collector and fit tools are not included. |
 | [940b4fb](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite/commit/940b4fb) | `tools/ocal_run.py`, their calibration tool | No |
