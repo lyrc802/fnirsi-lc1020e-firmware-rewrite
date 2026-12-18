@@ -1675,10 +1675,11 @@ vw_lchk:
 	ldr	r0, [r1, #VW_LCK]
 	subs	r0, r0, #1
 	cmp	r0, #2
-	itt	ls
-	movls	r0, #4
-	strls	r0, [r1, #VW_LCK]	@ none (0) or done (4) stays
-	bx	lr
+	bhi	1f			@ none (0) or done (4) stays
+	movs	r0, #4
+	str	r0, [r1, #VW_LCK]
+	vstr	s0, [r1, #VW_RLZ]	@ vw_lcfind's s0 = max(|Z|, 1 ohm): the part's baseline (v1.02.43;
+1:	bx	lr			@   0 made every publish "another part": a restart every 2nd publish)
 
 @ vw_lcfind - the level check in C (the [C] Q PHASE X and D lists, every part type; not ESR /
 @   HEALTH) and L (a band item, once AUTO found it), not in MANUAL: a part's first publish starts
