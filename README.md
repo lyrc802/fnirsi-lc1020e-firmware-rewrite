@@ -1,17 +1,21 @@
-# FNIRSI LC1020E firmware rewrite (lyrc802's version)
+# FNIRSI LC1020E firmware rewrite
+
+*Built in large part on [zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite).*
 
 <p align="center">
   <img src=".github/assets/fork/00-measure-prec.png" alt="Measure screen: R 2.967 kohm in PREC mode" width="320">
 </p>
 
-This is my version of **[zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite)**
-for the FNIRSI LC1020E LCR meter. zombu4 did the hard part: the whole firmware rewritten from scratch,
-a better measurement engine, better calibration, safe updates over USB and full USB control. Full credit
-to them.
+Firmware for the FNIRSI LC1020E LCR meter, built on **[zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite)**.
+zombu4 did the hard part: FNIRSI's firmware turned into assembly source that rebuilds byte for byte, their own
+measurement engine and calibration in place of FNIRSI's, a safe bootloader with updates over USB, and full
+USB control. Everything here stands on that work. Full credit to them.
 
 I built on top of it so the meter works the way I use it. The main additions are one big reading, part
 types that set everything up for you, a capacitor health check, a precision mode, an on-meter amplitude calibration
-with four ordinary resistors (no precision parts or computer needed), and a new look.
+with four ordinary resistors (no precision parts or computer needed), and a new look. Parts of the
+measurement engine and calibration have changed along the way too: the test level, the averaging, the
+ranging rules, the short and open calibrations, and the test signal.
 
 **Current version: 1.02.43.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
@@ -83,7 +87,8 @@ ESR shows as Rp when the meter uses the parallel model.
 
 - **Fewer digits than the factory firmware, on purpose.** The factory firmware shows up to 19,999 counts
   (4½ digits) and up to 4 decimals. This one shows 4 digits (9,999 counts) for R, C, L, |Z| and X,
-  3 decimals for D, 1 decimal for Q below 100 (none above) and 0.1° for θ. The meter's accuracy (see the
+  3 decimals for D, 1 decimal for Q below 100 (none above) and 0.1° for θ, and in PREC fewer when the
+  average hasn't settled that far. The meter's accuracy (see the
   accuracy table in its manual) doesn't reach that fifth digit: on the factory screen it was mostly noise
   that kept changing. The readings sent over USB keep the full 19,999 counts.
 - Capacitance stays in µF up to 9999 µF; values below 1 Ω show in mΩ.
@@ -254,6 +259,9 @@ Two speeds. **SPEED** switches between them.
   same part doesn't restart it.
 - **Digits:** R, C, L, |Z| and X show at most 4 digits, and in PREC only as many as the average has settled to
   (a digit shows once its uncertainty is under half a count). A quiet part reaches 4 digits within seconds.
+  D, Q and θ follow the same rule: D drops its third decimal, Q its decimal and θ its 0.1° while that digit
+  is still noise. On very small signals (a few pF at 1 kHz) the meter can't estimate the uncertainty, and
+  the digits stay as they are.
 - The automatic frequency of CERAMIC and FILM and the L band search run in PREC only. FAST measures with
   the settings as they are (range and AUTO R / C / L still work).
 - **Steady last digit:** in PREC the last digit only changes once the value has moved three quarters of a count,
@@ -743,7 +751,7 @@ shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own co
   `vfonts.py --save` makes it from your own vendor build.
 - The version is in two places: the System page text in `firmware/src/rodata_03.s` and the line near the top
   of this README. The USB INFO text stays `LC1020E V1.1 OWN`, the FNIRSI version it's based on.
-- The application flash is nearly full: about 4.7 KB are left (the old splash pictures and an unused copy of
+- The application flash is nearly full: about 4.6 KB are left (the old splash pictures and an unused copy of
   the selected-field picture were removed to make room for the amplitude calibration).
 
 </details>
