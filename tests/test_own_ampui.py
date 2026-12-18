@@ -6,7 +6,7 @@ and the measurement path running, DutSource the resistor clipped in). The texts 
 label calls (fn_0802285c text, fn_080228d0 format + arguments).
 
   u01 menu: page 1 ends with Cal. amplitude; OK opens the measuring screen with INTRO (nothing
-      stored): the 4 resistors, the 10 % line, Start / Exit.
+      stored): the 4 resistors, the 10 % line, Start / Cancel.
   u02 Start -> CLIP "Resistor 1 of 4" / "Clip in 47 Ω" at the sweep's settings; 1 kOhm clipped:
       "Reads 1.00 kΩ: not 47 Ω", no start; 47 Ohm: the sweep starts by itself (no known value);
       a key stops it -> FAIL "Stopped by a key"; Try again starts it again; long OK leaves with the
@@ -41,7 +41,7 @@ OWN_AUI = OWN_OCAL + 0x380 + 0x200
 AM_ST, AM_WHY, AM_REC, AM_KNOWN, AM_KOPT = 0x04, 0x08, 0x98, 0x1CC, 0x1E4
 AU_MODE, AU_NEW, AU_DROP, AU_IDX = 0x00, 0x18, 0xB4, 0x6C
 (M_INTRO, M_RESUME, M_CLIP, M_RUN, M_DONE, M_FAIL, M_PASK, M_PVAL, M_FINISH, M_FIT, M_RES1, M_RES2,
- M_NOSAVE, M_REDO) = range(1, 15)
+ M_NOSAVE, M_REDO, M_RESUME4, M_DONE4) = range(1, 17)
 
 AMP_BASE, AMP_END = _equ('AMP_BASE', INC), _equ('AMP_END', INC)
 AMP_PAGES = frozenset(range(AMP_BASE, AMP_END, 0x800))
@@ -156,7 +156,7 @@ def u01_menu_and_intro():
     open_screen(rig, tx)
     check(mode(rig) == M_INTRO, 'mode %d, expected INTRO' % mode(rig))
     want(tx.take(), 'Cal. amplitude', 'You need 4 resistors, one of each:', '47 Ω     1 kΩ     10 kΩ     33 kΩ',
-         'Within 10 % of the value is fine.', 'Metal film recommended,', 'Start', 'Exit')
+         'Within 10 % of the value is fine.', 'Metal film recommended,', 'Start', 'Cancel')
     return rig, tx
 
 
@@ -182,7 +182,7 @@ def u02_clip_auto_start_stop():
     tap(rig, KEY_RIGHT, 250)                      # any key: Stop (a pass at precise speed is long)
     wait_mode(rig, M_FAIL, 2.0)
     check(rig.rd(OWN_AMP + AM_WHY) == 2, 'why %d' % rig.rd(OWN_AMP + AM_WHY))
-    want(tx.take(), '47 Ω not kept', 'Stopped by a key', 'Try again', 'Exit')
+    want(tx.take(), '47 Ω not kept', 'Stopped by a key', 'Try again', 'Cancel')
     tap(rig, KEY_OK)                              # Try again: the part is still clipped in
     check(mode(rig) == M_CLIP, 'Try again: mode %d' % mode(rig))
     wait_mode(rig, M_RUN, 8.0)
@@ -235,7 +235,7 @@ def u06_redo_one():
     check(mode(rig) == M_REDO, 'Redo: mode %d' % mode(rig))
     tap(rig, KEY_RIGHT)
     tap(rig, KEY_OK)                              # Back
-    check(mode(rig) == M_RESUME, 'Back: mode %d' % mode(rig))
+    check(mode(rig) == M_RESUME4, 'Back: mode %d' % mode(rig))
     tap(rig, KEY_RIGHT)
     tap(rig, KEY_OK)
     tap(rig, KEY_UP)
@@ -249,24 +249,49 @@ def u06_redo_one():
     return True
 
 
+@case
+def u07_done_with_four():
+    """1.02.41: a resistor ends (AW_DONE) with all 4 stored: DONE4 (Save / Precision / Cancel); after
+    a redo (AU_DROP set) the fit starts by itself (here no points: NOSAVE); RESUME4 Save = the fit."""
+    for drop in (0, 3):
+        rig, tx = four_stored_resume()
+        rig.wr(OWN_AUI + AU_IDX, 2)
+        rig.wr(OWN_AUI + AU_DROP, drop)
+        rig.wr(OWN_AMP + AM_WHY, 1)                 # AW_DONE, not running
+        rig.wr(OWN_AUI + AU_MODE, M_RUN)
+        rig.run(1.0)
+        if drop:
+            check(mode(rig) in (M_FIT, M_NOSAVE), 'redo: mode %d, expected the fit' % mode(rig))
+        else:
+            check(mode(rig) == M_DONE4, 'done: mode %d, expected DONE4' % mode(rig))
+            want(tx.take(), 'Next: save', 'Save', 'Precision', 'Cancel')
+    rig, tx = four_stored_resume()
+    tap(rig, KEY_OK)                              # Save
+    rig.run(1.0)
+    check(mode(rig) in (M_FIT, M_NOSAVE), 'RESUME4 Save: mode %d' % mode(rig))
+    return True
+
+
 def four_stored_resume():
     rig = new_rig()
     plant(rig, [(46.9, 0.0), (991.0, 0.0), (10020.0, 0.0), (32900.0, 0.0)])
     tx = Texts(rig)
     open_screen(rig, tx)
-    check(mode(rig) == M_RESUME, 'mode %d, expected RESUME' % mode(rig))
+    check(mode(rig) == M_RESUME4, 'mode %d, expected RESUME4' % mode(rig))
+    want(tx.take(), 'Resistors done: 4 of 4', 'Next: save', 'Save', 'Redo', 'Cancel')
     return rig, tx
 
 
 def four_stored():
-    rig = new_rig()
-    plant(rig, [(46.9, 0.0), (991.0, 0.0), (10020.0, 0.0), (32900.0, 0.0)])
-    tx = Texts(rig)
-    open_screen(rig, tx)
-    check(mode(rig) == M_RESUME, 'mode %d, expected RESUME' % mode(rig))
-    want(tx.take(), 'Resistors done: 4 of 4', 'Next: precision part (optional)')
-    tap(rig, KEY_OK)                              # Continue
-    check(mode(rig) == M_PASK, 'Continue: mode %d, expected PASK' % mode(rig))
+    """1.02.41: four stored -> RESUME4; precision parts through Redo -> "Add a precision part"."""
+    rig, tx = four_stored_resume()
+    tap(rig, KEY_RIGHT)
+    tap(rig, KEY_OK)                              # Redo
+    tap(rig, KEY_DOWN)
+    tap(rig, KEY_DOWN)                            # around: 5 all four, 4 a precision part
+    want(tx.take(), 'Add a precision part')
+    tap(rig, KEY_OK)
+    check(mode(rig) == M_PASK, 'precision part: mode %d, expected PASK' % mode(rig))
     want(tx.take(), 'Precision resistor', 'Do you have a precision resistor,', 'Yes', 'Skip')
     return rig, tx
 
@@ -310,7 +335,11 @@ def u04_precision_parts():
     rig.run(0.3)
     tap(rig, KEY_OK)
     rig.run(0.5)
-    tap(rig, KEY_OK)                              # Continue -> PASK 0.1 %
+    tap(rig, KEY_RIGHT)
+    tap(rig, KEY_OK)                              # RESUME4: Redo
+    tap(rig, KEY_DOWN)
+    tap(rig, KEY_DOWN)
+    tap(rig, KEY_OK)                              # Add a precision part -> PASK 0.1 %
     tap(rig, KEY_OK)                              # Yes
     check(mode(rig) == M_PVAL, 'Yes (0.1 %%): mode %d' % mode(rig))
     want(tx.take(), 'Value printed on it:', 'Tolerance:', '0.1 %')
@@ -347,7 +376,7 @@ def u05_finish_nothing_and_leave():
     tap(rig, KEY_OK)                              # Try again
     check(mode(rig) == M_FINISH, 'Try again: mode %d' % mode(rig))
     tap(rig, KEY_RIGHT)
-    tap(rig, KEY_OK)                              # Exit
+    tap(rig, KEY_OK)                              # Cancel
     rig.run(0.5)
     check(rig.rd(V_SCREEN) == 3 and rig.rd(V_MENU) == 13 and mode(rig) == 0,
           'leave: screen %d item %d mode %d' % (rig.rd(V_SCREEN), rig.rd(V_MENU), mode(rig)))

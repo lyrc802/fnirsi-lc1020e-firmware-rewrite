@@ -13,7 +13,7 @@ I built on top of it so the meter works the way I use it. The main additions are
 types that set everything up for you, a capacitor health check, a precision mode, an on-meter amplitude calibration
 with four ordinary resistors (no precision parts or computer needed), and a new look.
 
-**Current version: 1.02.38.** Every change is in the commit history.
+**Current version: 1.02.41.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 Four of zombu4's later changes are carried over by hand; the others are not in this version
 ([which ones](#zombu4s-newer-changes)).
@@ -668,9 +668,14 @@ different ranges, levels and frequencies. Metal film is recommended; carbon work
 1. Calibrate the Kelvin clips first: Settings → **Cal. Kelvin clips**, short and open.
 2. Settings → **Cal. amplitude**. The screen asks for each resistor in turn. Clip it in: the measurement
    starts by itself once the meter sees the right value. Keep your hands off until it says done. Any key
-   stops it, and it remembers the finished resistors, so you can continue later.
-3. Optionally, add your own precision resistor (below).
+   stops it, and it remembers the finished resistors, so you can continue later. **Cancel** leaves without
+   saving; the meter keeps its old calibration.
+3. Optionally, add your own precision resistor (below): press **Precision** after the fourth resistor.
 4. **Save.** If you also use the pointy probes, redo **Cal. probes** afterwards.
+
+**Redo one resistor.** Open **Cal. amplitude** → **Redo**, pick the resistor with ▲▼ and clip it in. The old
+reading stays in use until the new one is done; then the meter saves by itself. The same list has **Add a
+precision part** and **All four (start over)**.
 
 **Your own precision resistor (optional).** The four resistors set how the ranges relate to each other. The
 overall scale comes from the factory calibration, unless you give the meter something better. You can add up
@@ -683,7 +688,7 @@ Values from 100 Ω to 33 kΩ. The meter then sets its scale from these, and the 
 Before you save, the screen says which scale it will use.
 
 **Bad factory points.** After saving, the result screen lists the factory calibration points that disagree
-with the new calibration, for example "100 kHz, 10 kΩ point: -12.20 %". On the ranges the amplitude calibration
+with the new calibration, for example "100 kHz, 10 kΩ point: -4.28 %" (a report only: nothing to do). On the ranges the amplitude calibration
 covers, those points are no longer used. On the higher ranges, which still use the factory points, a
 factory point that doesn't look like a proper resistor reading is skipped automatically, and the last good one
 is used in its place.
@@ -700,8 +705,11 @@ kept only when both channels are between 200 and 2047 ADC counts. Points go into
 area as they are measured (up to 1023 points); a power loss keeps the finished resistors.
 
 **The required parts** are recognized by their 1 kHz reading: 42.3-51.7 Ω, 900-1100 Ω, 9-11 kΩ and
-29.7-36.3 kΩ. The order doesn't matter, and a wrong part only blinks its value in orange. **Start over**
-erases the stored points at the next start. A long press on OK leaves the screen from anywhere.
+29.7-36.3 kΩ. The order doesn't matter, and a wrong part only blinks its value in orange. **All four
+(start over)** erases the stored points at the next start. A redone resistor is stored as a new one, and the
+old one is marked unused only once the new one has finished. While a resistor is measured, the saved
+amplitude calibration is switched off, so the factory-point check always sees the factory readings. A long
+press on OK leaves the screen from anywhere.
 
 **The fit** runs on the meter (single-precision least squares). It finds a gain and phase for each range /
 current-gain combination, a gain for each voltage-gain step, and for every gain step on both sides a curve of
@@ -786,8 +794,8 @@ shared (see [LICENSE](LICENSE), section 8), so everyone builds from their own co
   `vfonts.py --save` makes it from your own vendor build.
 - The version is in two places: the System page text in `firmware/src/rodata_03.s` and the line near the top
   of this README. The USB INFO text stays `LC1020E V1.1 OWN`, the FNIRSI version it's based on.
-- The application flash is nearly full: about 700 bytes are left (the old splash pictures were removed to
-  make room for the amplitude calibration).
+- The application flash is nearly full: about 4.7 KB are left (the old splash pictures and an unused copy of
+  the selected-field picture were removed to make room for the amplitude calibration).
 
 </details>
 
