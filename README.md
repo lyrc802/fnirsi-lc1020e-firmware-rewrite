@@ -1,6 +1,9 @@
 # FNIRSI LC1020E firmware rewrite
 
-*Built in large part on [zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite).*
+
+*>>>WORK IN PROGRESS<<<*
+
+*Built on [zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite).*
 
 <p align="center">
   <img src=".github/assets/fork/00-measure-prec.png" alt="Measure screen: R 2.967 kohm in PREC mode" width="320">
@@ -17,7 +20,7 @@ with four ordinary resistors (no precision parts or computer needed), and a new 
 measurement engine and calibration have changed along the way too: the test level, the averaging, the
 ranging rules, the short and open calibrations, and the test signal.
 
-**Current version: 1.02.43.** Every change is in the commit history.
+**Current version: 1.02.44.** Every change is in the commit history.
 Based on zombu4's rewrite, revision 17 (commit 05ecb0f), which is built from FNIRSI's firmware V1.1.
 Four of zombu4's later changes are carried over by hand; the others are not in this version
 ([which ones](#zombu4s-newer-changes)).
@@ -29,8 +32,7 @@ Four of zombu4's later changes are carried over by hand; the others are not in t
 > risk, and keep the backup the install steps make.
 
 > [!NOTE]
-> **Shared as is.** I won't be working on this further, and I'm not taking issues or pull requests. I hope
-> this helps someone. Feel free to fork it and change it however you like. Please don't report problems with
+> **Shared as is.** Feel free to fork it and change it however you like. Please don't report problems with
 > this version to zombu4.
 
 ## What's different from zombu4's version
