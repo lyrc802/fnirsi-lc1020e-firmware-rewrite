@@ -1,7 +1,7 @@
 # FNIRSI LC1020E firmware rewrite
 
 
-*>>>WORK IN PROGRESS<<<*
+**>>>WORK IN PROGRESS<<<**
 
 *Built on [zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite).*
 
@@ -93,7 +93,6 @@ ESR shows as Rp when the meter uses the parallel model.
   average hasn't settled that far. The meter's accuracy (see the
   accuracy table in its manual) doesn't reach that fifth digit: on the factory screen it was mostly noise
   that kept changing. The readings sent over USB keep the full 19,999 counts.
-- Capacitance stays in µF up to 9999 µF; values below 1 Ω show in mΩ.
 - `OL` when nothing is connected or the value is beyond the range, and in C and L `SHORT` for shorted
   probes. `----` shows only for about a second after a change, until the first reading.
 - FAST shows every reading as measured. In PREC the digits grow as the average settles and the last digit
