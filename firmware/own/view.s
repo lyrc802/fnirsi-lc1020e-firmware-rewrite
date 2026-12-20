@@ -806,6 +806,7 @@ vw_slow:
 	.equ	MN_RPIC,	0x2C		@ the RANGE value label made blue (vw_rblue, v1.02.45)
 	.equ	MN_BPART,	0x30		@ 1: a part seen with the offset on (vw_bauto)
 	.equ	MN_BSEQ,	0x34		@ the publish vw_bauto saw last (MF_PSEQ)
+	.equ	BA_MIDOFF,	600		@ vw_bauto: a DC midpoint this far off 2048 = a clipped channel (v1.02.49; p0_runs.py "DC OFF CENTER")
 	.equ	MN_HB,		0x38		@ health window: DC offset 0 OFF, 1 ON (ELCO / TANTAL; until power-off)
 	.equ	MN_WL3,		0x3C		@ health window: its DC offset line (label)
 	.equ	VW_CPIC,	OWN_MAN + MN_CPIC - OWN_PICK
@@ -1018,7 +1019,8 @@ vw_lbg:
 @ vw_bauto - the offset (V_BIAS) by itself (v1.02.17; one measuring mode, owner 2026-12-14): an offset is
 @   only ever set by hand (OFFSET key) or by the health check (vw_hbias). An offset set by hand goes back
 @   to 0 when the part comes off: a publish of a part (MN_BPART), then a publish of open probes (vw_is_open; the overload /
-@   no-reading set counts as neither, v1.02.19),
+@   no-reading set counts as neither, v1.02.19; so do publishes during the bias wait, MF_BIASP != 0, and with
+@   a DC midpoint more than BA_MIDOFF counts off 2048, v1.02.49),
 @   also in MANUAL (the one automatic change MANUAL allows). The health check with its Bias ON sets its own
 @   (B5 while the check runs). Each change: measurement restart, the values redrawn. Changes r0..r3, r12, s0..s2.
 	.thumb_func
@@ -1062,6 +1064,22 @@ vw_bauto:
 	ldr	r1, =0xC3C80000		@ theta -400: the overload / no-reading set (v1.02.19): neither a
 	cmp	r0, r1			@   part nor lifted (0.5 V switched onto a large ELCO overloads while
 	beq	.Lba_out		@   it charges: it took the offset off, owner 2026-12-14)
+	ldr	r0, =OWN_FUNC		@ lyrc802 1.02.49 (owner chose B, 2026-12-20): neither while the DC
+	ldr	r0, [r0, #MF_BIASP]	@   still settles after a bias change (S4.4 wait: the published
+	cbnz	r0, .Lba_out		@   transient looked open at 0.1 V and took the offset off)
+	ldr	r2, =0x200011D0		@ nor with a channel's DC midpoint off center (a locked high gain
+	ldrh	r0, [r2]		@   without headroom for the offset: garbage): ADC1, ADC2 at +8
+	ldrh	r1, [r2, #8]
+	subs	r0, r0, #2048
+	it	mi
+	rsbmi	r0, r0, #0
+	cmp	r0, #BA_MIDOFF
+	bhi	.Lba_out
+	subs	r1, r1, #2048
+	it	mi
+	rsbmi	r1, r1, #0
+	cmp	r1, #BA_MIDOFF
+	bhi	.Lba_out
 	bl	vw_is_open
 	cbnz	r0, .Lba_open
 	movs	r0, #1

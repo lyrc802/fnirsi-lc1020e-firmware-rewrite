@@ -170,6 +170,53 @@ def c06_hand_offset_goes_off_when_lifted():
     return True
 
 
+class Phases(M.OpenGauss):
+    """A part on the probes, open probes (OpenGauss) for times in [opn[0], opn[1]), and both ADC1 / ADC2
+    midpoints moved by mid(t) counts (a DC transient or a channel without headroom), clipped to 0..4095."""
+
+    def __init__(self, part):
+        super().__init__(80.0)
+        self.part, self.opn, self.dmid = part, [1e9, 1e9], lambda t: 0.0
+
+    def samples(self, path, adc, channel, times):
+        if times and self.opn[0] <= times[0] < self.opn[1]:
+            out = super().samples(path, adc, channel, times)
+        else:
+            out = self.part.samples(path, adc, channel, times)
+        if adc not in (1, 2) or isinstance(out, int):
+            return out
+        return [max(0, min(4095, int(round(v + self.dmid(t))))) for v, t in zip(out, times)]
+
+
+@case
+def c08_offset_kept_while_dc_unsettled():
+    """v1.02.49 (owner chose B, 2026-12-20; 0.1 V lost the offset in P0): a publish that looks open does not end a
+    hand offset (a) while the bias wait runs (MF_BIASP != 0: DC midpoints decaying 300 e^(-t / 1 s) counts after the
+    OFFSET press, open from 1 to 2 s after it, then the part again) or (b) while a DC midpoint is more than 600
+    counts off 2048 (+1700 counts, open, 2 s, long after the wait); (c) a real lift (open, midpoints centered)
+    still ends it."""
+    src = Phases(DutSource('R', 1000.0))
+    rig = rig_for(1, 0, src)
+    rig.run(2.5)
+    tb = rig.m.now()
+    src.dmid = lambda t: 300.0 * M.math.exp(-(t - tb)) if t >= tb else 0.0
+    src.opn[:] = [tb + 1.0, tb + 2.0]
+    rig.press(KEY_OFFSET)
+    rig.run(1.9)
+    check(rd(rig, M.OWN_FUNC + 0x80) != 0, '(a) the bias wait (MF_BIASP) already over 1.9 s after the press')
+    rig.run(6.0)
+    check(rd(rig, V_BIAS) == B5, '(a) open during the bias wait: bias %#x, want 0.5 V' % rd(rig, V_BIAS))
+    t1 = rig.m.now()
+    src.dmid = lambda t: 1700.0 if t1 <= t < t1 + 2.0 else 0.0
+    src.opn[:] = [t1, t1 + 2.0]
+    rig.run(1.9)
+    check(rd(rig, V_BIAS) == B5, '(b) open with the DC off center: bias %#x, want 0.5 V' % rd(rig, V_BIAS))
+    src.opn[1] = 1e9
+    rig.run(5.0)
+    check(rd(rig, V_BIAS) == 0, '(c) a lift, DC centered: bias %#x, want 0' % rd(rig, V_BIAS))
+    return True
+
+
 @case
 def c07_z_auto_is_range_only():
     """Func Z (v1.02.25): a hand OFFSET, LEVEL or FREQ keeps AUTO (MANUAL 0) and survives a lift of the part
