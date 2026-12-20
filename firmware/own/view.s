@@ -755,6 +755,7 @@ own_vw_step:
 					@ another way): its first item, C: ELCO (owner, 2026-12-01)
 	bl	vw_bauto		@ the offset: off when the part comes off; the health check's (v1.02.17)
 	bl	vw_bred			@ the OFFSET value white on red while an offset is on
+	bl	vw_rblue		@ the RANGE value on darker blue while a hand-picked type stays
 	bl	vw_mains		@ the Mains setting changed: 100 <-> 120 Hz (v1.02.18)
 	bl	vw_finder		@ Func AUTO: R / C / L by the part (owner 2026-12-02)
 	bl	vw_slow			@ FAST (v1.02.13): no level check, auto frequency, L band hunt
@@ -801,12 +802,14 @@ vw_slow:
 	.equ	MN_PIC,		0x20		@ the tag's picture object
 	.equ	MN_TAG,		0x24		@ the picture in it (vw_apic / vw_mpic)
 	.equ	VW_MPIC,	OWN_MAN + MN_PIC - OWN_PICK	@ (as a vw_obj offset)
-	.equ	MN_CPIC,	0x28		@ the OFFSET value label made red (vw_bred, v1.02.17; 0x2C free)
+	.equ	MN_CPIC,	0x28		@ the OFFSET value label made red (vw_bred, v1.02.17)
+	.equ	MN_RPIC,	0x2C		@ the RANGE value label made blue (vw_rblue, v1.02.45)
 	.equ	MN_BPART,	0x30		@ 1: a part seen with the offset on (vw_bauto)
 	.equ	MN_BSEQ,	0x34		@ the publish vw_bauto saw last (MF_PSEQ)
 	.equ	MN_HB,		0x38		@ health window: DC offset 0 OFF, 1 ON (ELCO / TANTAL; until power-off)
 	.equ	MN_WL3,		0x3C		@ health window: its DC offset line (label)
 	.equ	VW_CPIC,	OWN_MAN + MN_CPIC - OWN_PICK
+	.equ	VW_RPIC,	OWN_MAN + MN_RPIC - OWN_PICK
 	.global	vw_msnap		@ also amp.s (the settings put back after the amplitude sweep)
 	.thumb_func
 	.type	vw_msnap, %function
@@ -937,21 +940,53 @@ vw_mkpic:
 	.thumb_func
 	.type	vw_bred, %function
 vw_bred:
-	push	{r4, r5, r6, lr}
-	ldr	r6, =OWN_MAN
 	ldr	r0, =V_OFFVAL
-	ldr	r4, [r0]
-	cbz	r4, .Lbr_out
-	ldr	r0, =V_BIAS
 	ldr	r0, [r0]
-	cmp	r0, #0
+	ldr	r1, =V_BIAS
+	ldr	r1, [r1]
+	movs	r2, #MN_CPIC
+	ldr	r3, =0xD82020		@ red
+	b	vw_lbg
+
+@ vw_rblue - the RANGE value label (RL_OBJ) on a darker blue while a part type picked by hand stays
+@   (EN_PNAME, Func C; owner 2026-12-17, v1.02.45; shade between the upper row's blue and the
+@   navy). MN_RPIC as MN_CPIC. Changes r0..r3, r12.
+	.thumb_func
+	.type	vw_rblue, %function
+vw_rblue:
+	ldr	r0, =0x20005A04		@ RL_OBJ (rlbl.s)
+	ldr	r0, [r0]
+	ldr	r1, =OWN_ENG
+	ldr	r1, [r1, #EN_PNAME]
+	ldr	r2, =V_FUNC
+	ldr	r2, [r2]
+	cmp	r2, #2
+	it	ne
+	movne	r1, #0
+	movs	r2, #MN_RPIC
+	ldr	r3, =0x1C4A82		@ darker blue, white text
+	b	vw_lbg
+
+@ vw_lbg - r0 = a vendor label (0: none), r1 = wanted (non-zero), r2 = its OWN_MAN word (the label
+@   coloured, 0 none), r3 = 0xRRGGBB: an opaque background of that colour (radius 3, padding 2)
+@   while wanted, a clear one again after. Changes r0..r3, r12.
+	.thumb_func
+	.type	vw_lbg, %function
+vw_lbg:
+	push	{r3, r4, r5, r6, r7, lr}
+	mov	r7, r3
+	movs	r4, r0
+	beq	.Lbr_out
+	cmp	r1, #0
 	ite	ne
 	movne	r5, r4
 	moveq	r5, #0
-	ldr	r1, [r6, #MN_CPIC]
+	ldr	r6, =OWN_MAN
+	add	r6, r6, r2
+	ldr	r1, [r6]
 	cmp	r1, r5
 	beq	.Lbr_out		@ as it is drawn
-	str	r5, [r6, #MN_CPIC]
+	str	r5, [r6]
 	mov	r0, r4
 	cmp	r5, #0
 	ite	ne
@@ -960,9 +995,9 @@ vw_bred:
 	movs	r2, #0
 	bl	fn_08026592		@ background opacity: opaque / none
 	cbz	r5, .Lbr_out
-	movs	r0, #0xD8		@ red
-	movs	r1, #0x20
-	movs	r2, #0x20
+	ubfx	r0, r7, #16, #8
+	ubfx	r1, r7, #8, #8
+	uxtb	r2, r7
 	bl	rgb_to_565_0801d792
 	uxth	r1, r0
 	mov	r0, r4
@@ -977,7 +1012,8 @@ vw_bred:
 	movs	r2, #0
 	bl	fn_0802662a		@ padding 2
 .Lbr_out:
-	pop	{r4, r5, r6, pc}
+	pop	{r3, r4, r5, r6, r7, pc}
+	.ltorg
 
 @ vw_bauto - the offset (V_BIAS) by itself (v1.02.17; one measuring mode, owner 2026-12-14): an offset is
 @   only ever set by hand (OFFSET key) or by the health check (vw_hbias). An offset set by hand goes back
@@ -1872,9 +1908,12 @@ vw_item:
 	ldr	r1, [r4, #VW_LIST]
 	cmp	r1, r0
 	beq	.Li_at
-	str	r0, [r4, #VW_LIST]	@ another list: its AUTO
-	movs	r1, #0
+	str	r0, [r4, #VW_LIST]	@ another list: the part type picked by hand, else item 0
+	bl	vw_pmatch
 	str	r1, [r4, #VW_CH]
+	ldr	r3, =OWN_ENG
+	str	r2, [r3, #EN_PMAT]	@ (vw_enter applies a matched one)
+	movs	r1, #0
 	str	r1, [r4, #VW_HON]
 	str	r1, [r4, #VW_FOUND]
 .Li_at:
@@ -1923,6 +1962,17 @@ vw_step:
 	movs	r1, #IT_SIZE
 	mla	r0, r3, r1, r0
 	adds	r5, r0, #L_ITEMS
+	ldr	r2, =OWN_ENG
+	movs	r1, #0
+	str	r1, [r2, #EN_PMAT]
+	cbz	r6, .Lsp_apply		@ the item again (long RANGE): no hand pick
+	ldr	r1, [r4, #VW_LIST]
+	ldr	r3, =vl_l
+	cmp	r1, r3
+	beq	.Lsp_apply
+	ldr	r1, [r5, #IT_NAME]	@ C: a part type picked by hand stays for every C reading
+	str	r1, [r2, #EN_PNAME]	@   (owner 2026-12-17, v1.02.45)
+.Lsp_apply:
 	mov	r0, r5
 	bl	vw_apply
 	ldr	r0, [r5, #IT_FLAGS]
@@ -2077,6 +2127,14 @@ vw_sec_next:
 vw_enter:
 	push	{r4, lr}
 	ldr	r4, =OWN_PICK
+	ldr	r0, =V_FUNC
+	ldr	r0, [r0]
+	cmp	r0, #2
+	beq	.Len_c
+	ldr	r1, =OWN_ENG		@ Func left C: the part type picked by hand is forgotten
+	movs	r0, #0
+	str	r0, [r1, #EN_PNAME]
+.Len_c:
 	bl	vw_list
 	cbnz	r0, .Len_list
 	ldr	r1, =V_FUNC
@@ -2113,14 +2171,131 @@ vw_enter:
 	cmp	r1, r2
 	beq	.Len_out		@ the same list: as it is
 	str	r1, [r4, #VW_OLDL]
+	ldr	r3, =OWN_ENG
+	ldr	r2, [r3, #EN_PMAT]
+	movs	r1, #0
+	str	r1, [r3, #EN_PMAT]
 	ldr	r1, [r4, #VW_CH]
+	cbnz	r2, .Len_pm		@ the part type picked by hand (vw_pmatch)
 	cbnz	r1, .Len_out		@ (an item picked already)
+.Len_pm:
 	ldr	r1, [r0, #IT_FLAGS]
 	tst	r1, #F_HEALTH
 	bne	.Len_out		@ C:HEALTH applies and asks itself
+	mov	r4, r0
+	bl	vw_keep
+	beq	.Len_kept		@ its settings in force already: no restart (v1.02.45: C, D, Q,
+	mov	r0, r4			@   PHASE, X are views of one reading)
 	bl	vw_apply
+	b	.Len_out
+.Len_kept:
+	ldr	r0, [r4, #IT_CIRC]	@ (series / parallel / auto: the display model only)
+	bl	ds_circuit
+	bl	fn_0800da6c		@ the cursor labels and values redrawn
 .Len_out:
 	pop	{r4, pc}
+	.ltorg
+
+@ vw_keep - r0 = item: eq when the settings in force are its own, so applying it would only restart:
+@   frequency (F_AUTOF items: the one we set last, VW_AFSET, so a found band stays), level and offset
+@   (vw_cval), range AUTO (v1.02.45; the circuit is only the display model: vw_enter sets the item's
+@   without a restart). Changes r0..r3, r12.
+	.thumb_func
+	.type	vw_keep, %function
+vw_keep:
+	push	{r4, lr}
+	mov	r4, r0
+	ldr	r1, [r4, #IT_FLAGS]
+	tst	r1, #F_AUTOF
+	beq	.Lkp_fix
+	ldr	r0, =OWN_PICK
+	ldr	r0, [r0, #VW_AFSET]
+	b	.Lkp_f
+.Lkp_fix:
+	bl	vw_ifreq
+.Lkp_f:
+	ldr	r1, =V_FREQ
+	ldr	r1, [r1]
+	cmp	r1, r0
+	bne	.Lkp_out
+	bl	vw_cval
+	ldr	r2, =V_LEVEL
+	ldr	r3, [r2]
+	cmp	r3, r0
+	bne	.Lkp_out
+	ldr	r2, =V_BIAS
+	ldr	r3, [r2]
+	cmp	r3, r1
+	bne	.Lkp_out
+	ldr	r2, =V_RANGE
+	ldr	r3, [r2]
+	cmp	r3, #0
+.Lkp_out:
+	pop	{r4, pc}
+
+@ vw_pmatch - r0 = list (kept): r1 = the item of the part type picked by hand (EN_PNAME): the same
+@   name, else the first of the same family (vw_fam: ELCO / TANTAL / ceramic / film), r2 = 1; none
+@   (or nothing picked): r1 = 0, r2 = 0 (owner 2026-12-17, v1.02.45). Changes r1..r3, r12.
+	.thumb_func
+	.type	vw_pmatch, %function
+vw_pmatch:
+	push	{r4, r5, r6, lr}
+	movs	r1, #0
+	movs	r2, #0
+	ldr	r12, =OWN_ENG
+	ldr	r4, [r12, #EN_PNAME]
+	cbz	r4, .Lpm_out
+	ldr	r5, [r0, #L_N]
+	add	r6, r0, #L_ITEMS
+.Lpm_ex:
+	ldr	r3, [r6, #IT_NAME]
+	cmp	r3, r4
+	beq	.Lpm_hit
+	adds	r6, r6, #IT_SIZE
+	adds	r1, r1, #1
+	cmp	r1, r5
+	blo	.Lpm_ex
+	mov	r3, r4
+	bl	vw_fam
+	mov	r4, r3			@ r4 = its family
+	movs	r1, #0
+	cmp	r4, #0xFF
+	beq	.Lpm_none
+	add	r6, r0, #L_ITEMS
+.Lpm_fm:
+	ldr	r3, [r6, #IT_NAME]
+	bl	vw_fam
+	cmp	r3, r4
+	beq	.Lpm_hit
+	adds	r6, r6, #IT_SIZE
+	adds	r1, r1, #1
+	cmp	r1, r5
+	blo	.Lpm_fm
+.Lpm_none:
+	movs	r1, #0
+	movs	r2, #0
+	b	.Lpm_out
+.Lpm_hit:
+	movs	r2, #1
+.Lpm_out:
+	pop	{r4, r5, r6, pc}
+
+@ vw_fam - r3 = a part type name -> r3 = its family (vw_fams), 0xFF none. Changes r2, r3, r12.
+	.thumb_func
+	.type	vw_fam, %function
+vw_fam:
+	ldr	r12, =vw_fams
+.Lfm_next:
+	ldr	r2, [r12], #8
+	cmp	r2, #0
+	beq	.Lfm_none
+	cmp	r2, r3
+	bne	.Lfm_next
+	ldr	r3, [r12, #-4]
+	bx	lr
+.Lfm_none:
+	movs	r3, #0xFF
+	bx	lr
 	.ltorg
 
 @ vw_main - r0 = the main quantity 1 R, 2 C, 3 L, 4 Z: Func, or with Func AUTO its class
@@ -2967,6 +3142,7 @@ vw_labels_hide:
 	pop	{r4, pc}
 	.p2align 2
 vw_lbls:	.hword	VW_PG1, VW_PG2, VW_PGL, VW_INFO1, VW_INFO2, VW_HSET, VW_HINT, VW_BUSY, VW_MPIC, VW_CPIC
+	.hword	VW_RPIC			@ (11th: vw_labels_hide's counts stop before it)
 vw_lbls_end:
 
 @ own_vw_root - in place of fn_0800ca2c's fn_08023678 (ui_41.s 0x0800CA66, the measure screen's new
@@ -5280,9 +5456,10 @@ vl_c:	.word	4
 	item	vn_tant, 120, LV2, 0, CS, 0		@ tantalum: as ELCO (owner 2026-12-02)
 	item	vn_ceramic, 1000, LV6, 0, CA, F_AUTOF	@ start at 1 kHz (owner)
 	item	vn_film, 1000, LV6, 0, CA, F_AUTOF
-vl_esr:	.word	3
+vl_esr:	.word	4
 	item	vn_elco, 100000, LV2, 0, CS, 0	@ (level / offset words unused since v1.02.17: vw_cval)
 	item	vn_tant, 100000, LV2, 0, CS, 0
+	item	vn_ceramic, 100000, LV2, 0, CS, 0	@ MLCC ESR (v1.02.45, owner 2026-12-20)
 	item	vn_film, 100000, LV6, 0, CS, 0
 vl_health:	.word	6			@ C:HEALTH: the type (HT_*); RANGE the next + its window
 	item	vn_elco, 100000, LV2, 0, CS, F_HEALTH	@ no offset: Bias ON in the window (vw_hbias)
@@ -5294,14 +5471,17 @@ vl_health:	.word	6			@ C:HEALTH: the type (HT_*); RANGE the next + its window
 vl_d:	.word	4
 	item	vn_elco, 120, LV2, 0, CS, 0
 	item	vn_tant, 120, LV2, 0, CS, 0
-	item	vn_ceramic, 1000, LV6, 0, CA, 0	@ as FILM, by name (owner 2026-12-03)
-	item	vn_film, 1000, LV6, 0, CA, 0
+	item	vn_ceramic, 1000, LV6, 0, CA, F_AUTOF	@ as [C]: frequency from the value (v1.02.45; a
+	item	vn_film, 1000, LV6, 0, CA, F_AUTOF	@   220 pF C0G read D at 1 kHz, 723 kohm)
 vl_l:	.word	5			@ AUTO: a rough reading at 10 kHz, then the band (vw_lfind)
 	item	vt_auto, 10000, LV6, 0, CA, 0
 	item	vn_l1, 100000, LV6, 0, CA, 0
 	item	vn_l2, 10000, LV6, 0, CA, 0
 	item	vn_l3, 1000, LV6, 0, CA, 0
 	item	vn_l4, 100, LV6, 0, CA, 0
+@ vw_fams: part type name, its family (vw_fam; vw_pmatch: a type picked by hand stays, v1.02.45)
+vw_fams:	.word	vn_elco, 0, vn_tant, 1, vn_ceramic, 2, vn_x7r, 2, vn_c0g, 2
+	.word	vn_film, 3, vn_pp, 3, vn_pet, 3, 0
 @ mode cycles by main quantity (0 unused, 1 R, 2 C, 3 L, 4 Z): count (the value alone included),
 @ 0xFF for the value alone, then the secondaries (0 R, 1 X, 2 D, 3 Q, 4 theta)
 vw_cycles:

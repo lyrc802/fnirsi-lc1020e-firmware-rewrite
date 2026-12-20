@@ -677,6 +677,11 @@
         .equ    O_PREC,         0x4C80          @ meas.s / cal.s: Hampel rings and the PREC standard error
         .equ    PREC_SIZE,      0xB4            @ (v1.02.13; from the unused gap below O_OCAL)
         .equ    OWN_PREC,       OWN_RAM + O_PREC
+        .equ    O_ENG,          0x4D40          @ view.s / meas.s: engine review state (v1.02.45; from the
+        .equ    ENG_SIZE,       0x100           @ unused gap below O_OCAL)
+        .equ    OWN_ENG,        OWN_RAM + O_ENG
+        .equ    EN_PNAME,       0x00            @ view.s: name of the part type picked by hand in Func C (0: none)
+        .equ    EN_PMAT,        0x04            @ view.s: 1 = VW_CH came from EN_PNAME at a list change (vw_enter applies)
         .equ    PR_Z,           0x00            @ ring of the last 9 accepted Zm (re, im) of meas.s
         .equ    PR_C,           0x50            @ ring of the last 9 accepted window samples of cal.s
         .equ    RG_CNT,         0x48            @ in a ring: values held (0..9)
@@ -792,8 +797,11 @@
         .if     O_MAN + MAN_SIZE > O_PREC
         .error  "own.inc: O_MAN overlaps O_PREC"
         .endif
-        .if     O_PREC + PREC_SIZE > O_OCAL
-        .error  "own.inc: O_PREC overlaps O_OCAL"
+        .if     O_PREC + PREC_SIZE > O_ENG
+        .error  "own.inc: O_PREC overlaps O_ENG"
+        .endif
+        .if     O_ENG + ENG_SIZE > O_OCAL
+        .error  "own.inc: O_ENG overlaps O_OCAL"
         .endif
         .if     O_OCAL + OCAL_SIZE > O_CAL
         .error  "own.inc: O_OCAL overlaps O_CAL"
