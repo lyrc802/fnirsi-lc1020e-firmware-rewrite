@@ -631,11 +631,20 @@ stage_markers:
 @   offset of 0x20001144) 60 -> 100, and a word that is none of the five of load_freqs (a point
 @   of the sweep, view.s) -> 1000, as load_fix repairs it; so no copy our firmware writes holds
 @   60 or a sweep point and the meter (and V1.1 after a downgrade) starts at 100 Hz / 1 kHz.
+@   Also the range word (+ 0xBD0): the range vw_rfind forced (OWN_PICK VW_RLR, its AUTO lock in R / Z) -> 0 (1.02.51).
 @   Uses r1, r2, r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	stage_freq_fix, %function
 stage_freq_fix:
+	ldr	r1, =OWN_STAGE + (V_RANGE - V_BLOCK)	@ lyrc802 1.02.51: the range our R / Z AUTO lock forced
+	ldr	r2, [r1]			@   (vw_rfind) is saved as AUTO (0): loaded back it was a hand range,
+	ldr	r3, =OWN_PICK + VW_RLR		@   so another part on the probes showed dashes and a lift did
+	ldr	r3, [r3]			@   not free it (owner 2026-12-20, after updates); a range
+	cmp	r2, r3				@   set by hand is kept
+	itt	eq
+	moveq	r2, #0
+	streq	r2, [r1]
 	ldr	r1, =OWN_STAGE + (V_FREQ - V_BLOCK)
 	ldr	r2, [r1]
 	cmp	r2, #60

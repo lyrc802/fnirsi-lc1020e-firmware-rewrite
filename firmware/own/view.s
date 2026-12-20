@@ -1020,7 +1020,7 @@ vw_lbg:
 @   only ever set by hand (OFFSET key) or by the health check (vw_hbias). An offset set by hand goes back
 @   to 0 when the part comes off: a publish of a part (MN_BPART), then a publish of open probes (vw_is_open; the overload /
 @   no-reading set counts as open, 1.02.50); publishes during the bias wait (MF_BIASP != 0) and with a DC
-@   midpoint more than BA_MIDOFF counts off 2048 count as neither (v1.02.49),
+@   midpoint more than BA_MIDOFF counts off 2048 while the codes are locked (OCAL_LOCK, 1.02.51) count as neither (v1.02.49),
 @   also in MANUAL (the one automatic change MANUAL allows). The health check with its Bias ON sets its own
 @   (B5 while the check runs). Each change: measurement restart, the values redrawn. Changes r0..r3, r12, s0..s2.
 	.thumb_func
@@ -1067,7 +1067,11 @@ vw_bauto:
 	ldr	r1, =0xC3C80000		@ theta -400, the overload / no-reading set: open (1.02.50, owner 2026-12-20:
 	cmp	r0, r1			@   a lift with the offset took 3-4 s; 1.02.19 made it neutral for a large
 	beq	.Lba_open		@   ELCO charging after the offset went on: that is inside the bias wait)
-	ldr	r2, =0x200011D0		@ nor with a channel's DC midpoint off center (a locked high gain
+	ldr	r0, =OWN_OCAL		@ only with the codes locked (OCAL_LOCK, 1.02.51: a lift moves the DC
+	ldr	r0, [r0, #OCS_LOCK]	@   off center too, and autorange steps down when the offset lacks room;
+	tst	r0, #LOCK_ON		@   on 1.02.50 a lift still took 3-4 s, owner 2026-12-20):
+	beq	.Lba_judge
+	ldr	r2, =0x200011D0		@ neither with a channel's DC midpoint off center (a locked high gain
 	ldrh	r0, [r2]		@   without headroom for the offset: garbage): ADC1, ADC2 at +8
 	ldrh	r1, [r2, #8]
 	subs	r0, r0, #2048
@@ -1080,6 +1084,7 @@ vw_bauto:
 	rsbmi	r1, r1, #0
 	cmp	r1, #BA_MIDOFF
 	bhi	.Lba_out
+.Lba_judge:
 	bl	vw_is_open
 	cbnz	r0, .Lba_open
 	movs	r0, #1
@@ -5819,7 +5824,6 @@ vv_13:	.asciz	"450"
 	.equ	VW_CKCNT,	0x1F8
 	.equ	CK_END,		0x1FC
 	.equ	VW_RLZ,		0x1FC		@ vw_rfind: max(|Z|, 1 ohm) at our range lock (0: none)
-	.equ	VW_RLR,		0x200		@ vw_rfind: the range it forced (V_RANGE 1..4)
 	.equ	VW_BPCH,	0x204		@ vw_busy: MF_PCHG seen last
 	.equ	VW_LCK,		0x208		@ level check (vw_lchk): 0 none, 1..3 measuring step n, 4 done
 	.equ	VW_LCT,		0x20C		@ vw_lchk: tick of its last level change

@@ -763,6 +763,8 @@
         .equ    OWN_MEAS,       OWN_RAM + O_MEAS
         .equ    OWN_FUNC,       OWN_RAM + O_FUNC
         .equ    OWN_PICK,       OWN_RAM + O_PICK
+        .equ    VW_RLR,         0x200           @ OWN_PICK word: the range view.s vw_rfind forced (V_RANGE 1..4;
+                                                @ save.s saves AUTO instead, 1.02.51)
         .equ    OWN_KEYS,       OWN_RAM + O_KEYS
         .equ    OWN_HTXT,       OWN_RAM + O_HTXT
         .equ    OWN_PRB,        OWN_RAM + O_PRB
