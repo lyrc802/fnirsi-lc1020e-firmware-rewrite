@@ -1019,8 +1019,8 @@ vw_lbg:
 @ vw_bauto - the offset (V_BIAS) by itself (v1.02.17; one measuring mode, owner 2026-12-14): an offset is
 @   only ever set by hand (OFFSET key) or by the health check (vw_hbias). An offset set by hand goes back
 @   to 0 when the part comes off: a publish of a part (MN_BPART), then a publish of open probes (vw_is_open; the overload /
-@   no-reading set counts as neither, v1.02.19; so do publishes during the bias wait, MF_BIASP != 0, and with
-@   a DC midpoint more than BA_MIDOFF counts off 2048, v1.02.49),
+@   no-reading set counts as open, 1.02.50); publishes during the bias wait (MF_BIASP != 0) and with a DC
+@   midpoint more than BA_MIDOFF counts off 2048 count as neither (v1.02.49),
 @   also in MANUAL (the one automatic change MANUAL allows). The health check with its Bias ON sets its own
 @   (B5 while the check runs). Each change: measurement restart, the values redrawn. Changes r0..r3, r12, s0..s2.
 	.thumb_func
@@ -1059,14 +1059,14 @@ vw_bauto:
 	ldr	r0, =V_HOLD
 	ldr	r0, [r0]
 	cbnz	r0, .Lba_out		@ HOLD: the reading is not the probes'
-	ldr	r0, =V_THETA
-	ldr	r0, [r0]
-	ldr	r1, =0xC3C80000		@ theta -400: the overload / no-reading set (v1.02.19): neither a
-	cmp	r0, r1			@   part nor lifted (0.5 V switched onto a large ELCO overloads while
-	beq	.Lba_out		@   it charges: it took the offset off, owner 2026-12-14)
 	ldr	r0, =OWN_FUNC		@ lyrc802 1.02.49 (owner chose B, 2026-12-20): neither while the DC
 	ldr	r0, [r0, #MF_BIASP]	@   still settles after a bias change (S4.4 wait: the published
 	cbnz	r0, .Lba_out		@   transient looked open at 0.1 V and took the offset off)
+	ldr	r0, =V_THETA
+	ldr	r0, [r0]
+	ldr	r1, =0xC3C80000		@ theta -400, the overload / no-reading set: open (1.02.50, owner 2026-12-20:
+	cmp	r0, r1			@   a lift with the offset took 3-4 s; 1.02.19 made it neutral for a large
+	beq	.Lba_open		@   ELCO charging after the offset went on: that is inside the bias wait)
 	ldr	r2, =0x200011D0		@ nor with a channel's DC midpoint off center (a locked high gain
 	ldrh	r0, [r2]		@   without headroom for the offset: garbage): ADC1, ADC2 at +8
 	ldrh	r1, [r2, #8]
