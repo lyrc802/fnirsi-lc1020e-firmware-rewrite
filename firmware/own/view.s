@@ -797,7 +797,8 @@ vw_slow:
 @   own_vw_step (vw_msnap): what differs at the next pass was changed by hand.
 @ vw_msnap - r0 = 1: the snapshot taken; 0: r0 = index in vw_mtab of the first setting that
 @   differs from it (7: none). Changes r0..r3, r12.
-	.equ	MN_ON,		0
+	.equ	MN_ON,		0		@ 0 AUTO, 1 MANUAL, MN_BIAS MANUAL only by the hand offset
+	.equ	MN_BIAS,	2		@   (1.02.53: back to AUTO when the offset goes off)
 	.equ	MN_SNAP,	4		@ 7 words, as vw_mtab
 	.equ	MN_PIC,		0x20		@ the tag's picture object
 	.equ	MN_TAG,		0x24		@ the picture in it (vw_apic / vw_mpic)
@@ -863,8 +864,19 @@ vw_manual:
 	ldr	r1, =V_FUNC		@ Func Z: AUTO is the range only (owner 2026-12-14): its frequency,
 	ldr	r1, [r1]		@ level and offset are the user's test conditions, no MANUAL
 	cmp	r1, #4
-	bne	.Lmn_on
-	b	.Lmn_out
+	beq	.Lmn_out
+	cmp	r0, #6
+	bne	.Lmn_on			@ FREQ / LEVEL: MANUAL (1)
+	ldr	r1, [r4, #MN_ON]	@ OFFSET only (1.02.53, owner 2026-12-20): MN_BIAS, MANUAL until
+	cmp	r1, #1			@   the offset goes off again (a lift, vw_bauto, or OFFSET by hand):
+	beq	.Lmn_out		@   then AUTO; MANUAL from another change stays MANUAL
+	ldr	r3, =V_BIAS
+	ldr	r3, [r3]
+	cbz	r3, .Lmn_off
+	movs	r1, #0
+	str	r1, [r2, #VW_FIND]	@ (as .Lmn_on)
+	movs	r1, #MN_BIAS
+	b	.Lmn_set
 .Lmn_item:
 	ldr	r1, [r2, #VW_LIST]	@ RANGE picked an item: a C part type is a preset (AUTO),
 	ldr	r3, =vl_l		@ an L band is manual, L AUTO is AUTO
@@ -1035,7 +1047,8 @@ vw_bauto:
 	cmp	r3, r1
 	beq	.Lba_out		@ as the check wants it
 	str	r1, [r2]
-	cbz	r1, .Lba_restart
+	cmp	r1, #0
+	beq	.Lba_restart
 	ldr	r2, =V_LEVEL		@ with the offset: at most 0.2 V (as the vendor's OFFSET key, ds_bias)
 	ldr	r3, [r2]
 	ldr	r1, =LV2
@@ -1097,6 +1110,10 @@ vw_bauto:
 	str	r0, [r4, #MN_BPART]
 	ldr	r1, =V_BIAS
 	str	r0, [r1]		@ the part came off: no offset
+	ldr	r1, [r4, #MN_ON]
+	cmp	r1, #MN_BIAS
+	it	eq
+	streq	r0, [r4, #MN_ON]	@ MANUAL only by the offset: AUTO again (1.02.53)
 .Lba_restart:
 	bl	fn_08009f10		@ the measurement restart
 	bl	fn_0800da6c		@ the cursor labels and values redrawn
