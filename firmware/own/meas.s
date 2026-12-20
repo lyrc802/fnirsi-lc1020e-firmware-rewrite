@@ -615,7 +615,8 @@ meas_change:
 @ ----------------------------------------------------------------------------
 @ meas_reset - the window starts again: MO_CLSN..MO_KAH cleared (counts, phase, start slots,
 @   reference channel, drops, sums, mean, spread, first tick), the anchor bit of MO_FL cleared,
-@   0x200011F4 = 0, the reject byte 0x2000000A = 0 and the Hampel ring PR_Z emptied. The class MO_CLS, the overload count and
+@   0x200011F4 = 0, the reject byte 0x2000000A = 0 and the Hampel ring PR_Z emptied; PREC's slow
+@   estimate n = 0 and the window's own sums EN_WS cleared (v1.02.46). The class MO_CLS, the overload count and
 @   the settle state are kept. Changes r0..r2.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -637,7 +638,9 @@ meas_reset:
 	ldr	r1, =OWN_PREC + PR_Z
 	str	r0, [r1, #RG_CNT]	@ the Hampel ring empty (v1.02.13)
 	str	r0, [r1, #RG_HEAD]
-	bx	lr
+	ldr	r1, =OWN_ENG
+	str	r0, [r1, #EN_NS]	@ PREC's slow estimate starts again (v1.02.46)
+	b	eng_wclr
 
 @ ----------------------------------------------------------------------------
 @ meas_arm - step 4 of S1.4, continuous capture (v1.02.20, C1, owner 2026-12-14; before: one 128-sample
@@ -2206,6 +2209,13 @@ meas_add:
 	subs	r2, r2, #1
 	bne	.Lad_kahan
 	add	sp, sp, #16
+	ldr	r0, =OWN_ENG + EN_WS	@ the window's own sums too (v1.02.46, PREC's window means)
+	vldmia	r0, {s0-s3}
+	vadd.f32	s0, s0, s4
+	vadd.f32	s1, s1, s5
+	vadd.f32	s2, s2, s6
+	vadd.f32	s3, s3, s7
+	vstmia	r0, {s0-s3}
 	ldr	r0, [r4, #MO_N]
 	adds	r0, r0, #1
 	str	r0, [r4, #MO_N]
@@ -2470,10 +2480,7 @@ meas_publish:
 	cmp	r0, #1			@ hardly touches the test-frequency bins (meter: the first window
 	bne	.Lpb_reset		@ 0.17 % from the settled one); screens 2 / 3 (judgements, the
 .Lpb_go:				@ calibration store) wait as before
-	vldr	s0, [r4, #MO_SUM]	@ V'r
-	vldr	s1, [r4, #MO_SUM + 4]	@ V'i
-	vldr	s2, [r4, #MO_SUM + 8]	@ I'r
-	vldr	s3, [r4, #MO_SUM + 12]	@ I'i
+	bl	eng_win			@ s0..s3 = V'r, V'i, I'r, I'i: the window's sums, or PREC's slow estimate
 	vcmp.f32	s2, #0
 	vmrs	APSR_nzcv, fpscr
 	bne	.Lpb_div
@@ -2708,6 +2715,7 @@ meas_publish:
 .Lpb_reset:
 	bl	meas_reset
 .Lpb_keep:
+	bl	eng_wclr		@ the next window's own sums from 0 (v1.02.46)
 	ldr	r0, =MS_TICK
 	ldr	r0, [r0]
 	str	r0, [r4, #MO_TFIRST]	@ the next window is timed from this close
@@ -2873,13 +2881,36 @@ prec_hampel:
 	pop	{r4, r5, r6, pc}
 
 @ ----------------------------------------------------------------------------
-@ prec_se - for meas_publish: PR_SER = the relative standard error of the window's mean,
-@   sqrt(MO_M2 / (N (N - 1))) / |mu|, in PREC for a resolved window of N >= 3; else 0 (fmt.s:
-@   no digit limit from it). Changes r0..r2, s0..s4.
+@ prec_se - for meas_publish, the standard errors fmt.s fmt_limits turns into digits (0: no limit
+@   from them). PREC with 4 or more windows in the slow estimate (v1.02.46): from the spread of
+@   the window means, PR_SER = sqrt(EN_VR / n) for |Z| and EN_SEP = sqrt(EN_VP / n) (radians) for
+@   the phase. Else, as before 1.02.46, PR_SER = sqrt(MO_M2 / (N (N - 1))) / |mu| of the
+@   acquisitions, in PREC for a resolved window of N >= 3, else 0; EN_SEP = PR_SER.
+@   Changes r0..r2, s0..s4.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	prec_se, %function
 prec_se:
+	ldr	r2, =OWN_ENG
+	ldr	r1, [r2, #EN_NS]
+	cmp	r1, #4
+	blo	.Lse_old
+	ldr	r0, [r5, #VB_SPEED]
+	cmp	r0, #SPEED_PREC
+	bne	.Lse_old
+	vmov	s1, r1
+	vcvt.f32.u32	s1, s1		@ n
+	vldr	s2, [r2, #EN_VP]
+	vdiv.f32	s2, s2, s1
+	vsqrt.f32	s2, s2
+	vstr	s2, [r2, #EN_SEP]
+	vldr	s0, [r2, #EN_VR]
+	vdiv.f32	s0, s0, s1
+	vsqrt.f32	s0, s0
+	ldr	r2, =OWN_PREC
+	vstr	s0, [r2, #PR_SER]
+	bx	lr
+.Lse_old:
 	ldr	r2, =OWN_PREC
 	movs	r0, #0
 	vmov	s0, r0
@@ -2910,7 +2941,267 @@ prec_se:
 	vdiv.f32	s0, s2, s3
 .Lse_st:
 	vstr	s0, [r2, #PR_SER]
+	ldr	r2, =OWN_ENG
+	vstr	s0, [r2, #EN_SEP]
 	bx	lr
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ PREC's estimate from window means (v1.02.46, engine review option B, owner 2026-12-20; before:
+@   one running sum of every acquisition, halved at N = 8192). meas_add adds each accepted
+@   acquisition's weighted V', I' to the window's own sums EN_WS too. At a close that PREC keeps
+@   (not during the S4.4 wait, the window begun at or after MF_PGATE: the same test as
+@   meas_publish's keep), the window's sums W go into
+@   - the slow estimate EN_SS = the mean of the last n windows' sums, n = EN_NS up to ENG_NMAX
+@     (240 windows = 60 s), after that an exponential mean with the same memory (each window's
+@     weight 1 / 240): the reading follows a slow drift and its weights stay bounded;
+@   - the fast estimate EN_SF += (W - EN_SF) / 4 (about 1 s);
+@   - the spread: q = (W's Z) / (the previous window's Z, EN_WP) - 1, Re q the relative |Z|
+@     difference, Im q the phase difference (rad), each squared / 2 into a mean of the same memory:
+@     EN_VR, EN_VP (prec_se: the standard errors sqrt(EN_VR / n), sqrt(EN_VP / n)). Differences of
+@     neighbors, not deviations from slow: a drift does not swell the spread (it would hide itself
+@     from the drift test below);
+@   - from n = 8: q of fast against slow; |Re q|^2 > 2.25 EN_VR + F^2 or |Im q|^2 > 2.25 EN_VP + F^2
+@     (fast's spread is 1 / 7 of a window's: 4 of its standard errors; F = 5e-5, half a count of
+@     9999) for 3 windows in a row (EN_DC) means the part drifted: slow starts again from fast
+@     with n = 4.
+@   Every meas_reset (FAST's every close, a part change, a setting change, no reading, overload)
+@   sets n = 0; the next kept window starts slow, fast and the spread anew.
+@ eng_win - meas_publish (r4, r5 as there): s0..s3 = the sums to publish, V'r, V'i, I'r, I'i: PREC's
+@   slow estimate after this window, or (FAST, speed 0, a window PREC does not keep) MO_SUM as
+@   before. Changes r0..r2, r12, s0..s15.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	eng_win, %function
+eng_win:
+	push	{r6, lr}
+	ldr	r6, =OWN_ENG
+	ldr	r0, [r5, #VB_SPEED]
+	cmp	r0, #SPEED_PREC
+	bne	.Lew_raw
+	ldr	r1, =OWN_FUNC
+	ldr	r0, [r1, #MF_BIASP]
+	cmp	r0, #0
+	bne	.Lew_raw
+	ldr	r0, [r1, #MF_PGATE]
+	ldr	r2, [r4, #MO_TFIRST]
+	subs	r2, r2, r0
+	bmi	.Lew_raw		@ begun before the gate: reset after this publish, as before
+	add	r0, r6, #EN_WS
+	vldmia	r0, {s0-s3}
+	vmul.f32	s4, s2, s2
+	vmla.f32	s4, s3, s3
+	vcmp.f32	s4, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	.Lew_ret		@ no current in the window: meas_publish's no-reading path
+	ldr	r0, [r6, #EN_NS]
+	adds	r0, r0, #1
+	cmp	r0, #ENG_NMAX
+	it	hi
+	movhi	r0, #ENG_NMAX
+	str	r0, [r6, #EN_NS]
+	cmp	r0, #1
+	bne	.Lew_upd
+	add	r1, r6, #EN_SS		@ the first window: slow = fast = it, no spread yet
+	vstmia	r1, {s0-s3}
+	add	r1, r6, #EN_SF
+	vstmia	r1, {s0-s3}
+	add	r1, r6, #EN_WP
+	vstmia	r1, {s0-s3}
+	movs	r1, #0
+	str	r1, [r6, #EN_VR]
+	str	r1, [r6, #EN_VP]
+	str	r1, [r6, #EN_DC]
+.Lew_ret:
+	pop	{r6, pc}
+.Lew_upd:
+	add	r1, r6, #EN_WP
+	vldmia	r1, {s4-s7}		@ the previous window
+	bl	eng_q			@ s8, s9 = Re q, Im q of this window against it (keeps r1)
+	vstmia	r1, {s0-s3}		@ this window is the previous one of the next
+	vmov	s10, r0
+	vcvt.f32.u32	s10, s10	@ n
+	subs	r1, r0, #1
+	vmov	s11, r1
+	vcvt.f32.u32	s11, s11	@ m = n - 1
+	vmov.f32	s12, #0.5	@ the difference of two windows: twice a window's variance
+	vmul.f32	s8, s8, s8
+	vmul.f32	s8, s8, s12
+	vmul.f32	s9, s9, s9
+	vmul.f32	s9, s9, s12
+	vldr	s13, [r6, #EN_VR]
+	vsub.f32	s8, s8, s13
+	vdiv.f32	s8, s8, s11
+	vadd.f32	s13, s13, s8
+	vstr	s13, [r6, #EN_VR]	@ VR += (d^2 - VR) / m
+	vldr	s13, [r6, #EN_VP]
+	vsub.f32	s9, s9, s13
+	vdiv.f32	s9, s9, s11
+	vadd.f32	s13, s13, s9
+	vstr	s13, [r6, #EN_VP]
+	add	r1, r6, #EN_SS
+	vldmia	r1, {s4-s7}		@ slow before this window
+	vsub.f32	s8, s0, s4	@ slow += (W - slow) / n
+	vdiv.f32	s8, s8, s10
+	vadd.f32	s4, s4, s8
+	vsub.f32	s8, s1, s5
+	vdiv.f32	s8, s8, s10
+	vadd.f32	s5, s5, s8
+	vsub.f32	s8, s2, s6
+	vdiv.f32	s8, s8, s10
+	vadd.f32	s6, s6, s8
+	vsub.f32	s8, s3, s7
+	vdiv.f32	s8, s8, s10
+	vadd.f32	s7, s7, s8
+	add	r1, r6, #EN_SS
+	vstmia	r1, {s4-s7}
+	add	r1, r6, #EN_SF
+	vldmia	r1, {s8-s11}
+	vmov.f32	s12, #0.25	@ fast += (W - fast) / 4
+	vsub.f32	s13, s0, s8
+	vmla.f32	s8, s13, s12
+	vsub.f32	s13, s1, s9
+	vmla.f32	s9, s13, s12
+	vsub.f32	s13, s2, s10
+	vmla.f32	s10, s13, s12
+	vsub.f32	s13, s3, s11
+	vmla.f32	s11, s13, s12
+	vstmia	r1, {s8-s11}
+	cmp	r0, #8
+	blo	.Lew_dc0
+	vmov.f32	s0, s8
+	vmov.f32	s1, s9
+	vmov.f32	s2, s10
+	vmov.f32	s3, s11
+	bl	eng_q			@ fast against slow
+	vmul.f32	s8, s8, s8
+	vmul.f32	s9, s9, s9
+	vmov.f32	s12, #2.25
+	ldr	r2, =eng_f2
+	vldr	s14, [r2]		@ F^2
+	vldr	s13, [r6, #EN_VR]
+	vmul.f32	s13, s13, s12
+	vadd.f32	s13, s13, s14
+	vcmpe.f32	s8, s13
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Lew_hit
+	vldr	s13, [r6, #EN_VP]
+	vmul.f32	s13, s13, s12
+	vadd.f32	s13, s13, s14
+	vcmpe.f32	s9, s13
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lew_dc0
+.Lew_hit:
+	ldr	r1, [r6, #EN_DC]
+	adds	r1, r1, #1
+	cmp	r1, #3
+	blo	.Lew_dc
+	add	r1, r6, #EN_SF		@ drifted: slow starts again from fast, n = 4
+	vldmia	r1, {s0-s3}
+	add	r1, r6, #EN_SS
+	vstmia	r1, {s0-s3}
+	movs	r1, #4
+	str	r1, [r6, #EN_NS]
+.Lew_dc0:
+	movs	r1, #0
+.Lew_dc:
+	str	r1, [r6, #EN_DC]
+	add	r1, r6, #EN_SS
+	vldmia	r1, {s0-s3}
+	pop	{r6, pc}
+.Lew_raw:
+	add	r0, r4, #MO_SUM
+	vldmia	r0, {s0-s3}
+	pop	{r6, pc}
+
+@ eng_q - s0..s3 = A (V re, im, I re, im), s4..s7 = B the same: s8 + j s9 = q = Z_A / Z_B - 1,
+@   Z = V / I (eng_div; the sums reach ~1e15, so no product of two of them). 0 when a Z is 0 or
+@   has no I. Keeps s0..s7. Changes r12, s8..s15.
+	.thumb_func
+	.type	eng_q, %function
+eng_q:
+	push	{lr}
+	vmov.f32	s8, s0
+	vmov.f32	s9, s1
+	vmov.f32	s10, s2
+	vmov.f32	s11, s3
+	bl	eng_div
+	vmov.f32	s14, s8
+	vmov.f32	s15, s9		@ Z_A
+	vmov.f32	s8, s4
+	vmov.f32	s9, s5
+	vmov.f32	s10, s6
+	vmov.f32	s11, s7
+	bl	eng_div			@ s8, s9 = Z_B
+	vmul.f32	s10, s8, s8
+	vmla.f32	s10, s9, s9	@ |Z_B|^2
+	vcmp.f32	s10, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	.Leq_zero
+	vmul.f32	s11, s14, s8
+	vmla.f32	s11, s15, s9
+	vdiv.f32	s11, s11, s10
+	vmov.f32	s12, #1.0
+	vsub.f32	s11, s11, s12	@ Re q
+	vmul.f32	s12, s15, s8
+	vmls.f32	s12, s14, s9
+	vdiv.f32	s9, s12, s10	@ Im q
+	vmov.f32	s8, s11
+	pop	{pc}
+.Leq_zero:
+	movs	r12, #0
+	vmov	s8, r12
+	vmov	s9, r12
+	pop	{pc}
+
+@ eng_div - s8 + j s9 = (s8 + j s9) / (s10 + j s11), both first divided by max(|s10|, |s11|) (no
+@   overflow); 0 when s10 = s11 = 0. Changes r12, s8..s13.
+	.thumb_func
+	.type	eng_div, %function
+eng_div:
+	vabs.f32	s12, s10
+	vabs.f32	s13, s11
+	vcmpe.f32	s12, s13
+	vmrs	APSR_nzcv, fpscr
+	bge	1f
+	vmov.f32	s12, s13	@ s12 = the larger
+1:	vcmp.f32	s12, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	2f
+	vdiv.f32	s8, s8, s12
+	vdiv.f32	s9, s9, s12
+	vdiv.f32	s10, s10, s12
+	vdiv.f32	s11, s11, s12
+	vmul.f32	s12, s10, s10
+	vmla.f32	s12, s11, s11	@ 1 .. 2
+	vmul.f32	s13, s8, s10
+	vmla.f32	s13, s9, s11	@ Re(V conj I)
+	vmul.f32	s9, s9, s10
+	vmls.f32	s9, s8, s11	@ Im(V conj I)
+	vdiv.f32	s8, s13, s12
+	vdiv.f32	s9, s9, s12
+	bx	lr
+2:	movs	r12, #0
+	vmov	s8, r12
+	vmov	s9, r12
+	bx	lr
+
+@ eng_wclr - the window's own sums EN_WS = 0. Changes r0, r1.
+	.thumb_func
+	.type	eng_wclr, %function
+eng_wclr:
+	ldr	r1, =OWN_ENG + EN_WS
+	movs	r0, #0
+	str	r0, [r1]
+	str	r0, [r1, #4]
+	str	r0, [r1, #8]
+	str	r0, [r1, #12]
+	bx	lr
+
+	.p2align 2
+eng_f2:
+	.float	2.5e-9			@ F^2, F = 5e-5
 
 	.ltorg
 

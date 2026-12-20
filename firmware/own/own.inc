@@ -682,6 +682,17 @@
         .equ    OWN_ENG,        OWN_RAM + O_ENG
         .equ    EN_PNAME,       0x00            @ view.s: name of the part type picked by hand in Func C (0: none)
         .equ    EN_PMAT,        0x04            @ view.s: 1 = VW_CH came from EN_PNAME at a list change (vw_enter applies)
+        .equ    EN_WS,          0x08            @ meas.s (v1.02.46): the open window's own sums w V'r, V'i, I'r, I'i
+        .equ    EN_SS,          0x18            @ meas.s: PREC slow estimate, the mean of the windows' sums (4 floats)
+        .equ    EN_SF,          0x28            @ meas.s: PREC fast estimate, memory ~4 windows (4 floats)
+        .equ    EN_NS,          0x38            @ meas.s: windows in the slow estimate (0..ENG_NMAX; 0 = none)
+        .equ    EN_VR,          0x3C            @ meas.s: variance of a window's relative |Z| deviation
+        .equ    EN_VP,          0x40            @ meas.s: variance of a window's phase deviation (rad^2)
+        .equ    EN_DC,          0x44            @ meas.s: windows in a row with fast and slow apart
+        .equ    EN_SEP,         0x48            @ meas.s: standard error of the phase (rad) of the last PREC
+                                                @   publish (0: none; fmt.s fmt_limits; PR_SER the |Z| one)
+        .equ    EN_WP,          0x4C            @ meas.s: the previous kept window's sums (4 floats)
+        .equ    ENG_NMAX,       240             @ meas.s: the slow memory, 240 windows of 250 ms = 60 s
         .equ    PR_Z,           0x00            @ ring of the last 9 accepted Zm (re, im) of meas.s
         .equ    PR_C,           0x50            @ ring of the last 9 accepted window samples of cal.s
         .equ    RG_CNT,         0x48            @ in a ring: values held (0..9)

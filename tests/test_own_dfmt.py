@@ -23,7 +23,8 @@ V_FUNC, V_TICK, V_ZABS, V_THETA = 0x20001148, 0x20000480, 0x200050C4, 0x200050CC
 VW_BCHG = 0x2001C800 + 0x1A0      # OWN_PICK + view.s VW_BCHG
 CHG_QUIET_MS = 1500
 V_SPEED = 0x20001150               # 1 PREC, 2 FAST (0: calibration only)
-PR_SER = 0x20018000 + 0x4C80 + 0xA0  # OWN_PREC + PR_SER: PREC's relative standard error (float)
+PR_SER = 0x20018000 + 0x4C80 + 0xA0  # OWN_PREC + PR_SER: PREC's relative standard error of |Z| (float)
+EN_SEP = 0x20018000 + 0x4D40 + 0x48  # OWN_ENG + EN_SEP: PREC's standard error of the phase, rad (v1.02.46)
 CASES = []
 
 
@@ -172,12 +173,17 @@ def d04_prec_digits():
     """PREC (v1.02.13): R / C / L rows show no more counts than 1 / (2 PR_SER) (at least 99), only by
     dropping decimals; PR_SER 0 (FAST, or no spread yet) or tiny: the 4-digit rule. v1.02.42: D 2 decimals
     when PR_SER > 5e-4 (else 3), theta none when PR_SER > 8.7266e-4 (else 1), Q the count rule with
-    |Q| x PR_SER"""
+    |Q| x PR_SER. v1.02.46: here both errors (PR_SER of |Z|, EN_SEP of the phase) the same and V_D = V_Q = 0
+    for R / C / L / X, so the phase adds nothing to their error (d07 checks that part)"""
     rig = base_rig()
     for ser, cap in ((0.0, 9999), (1e-6, 9999), (1e-3, 500), (2e-2, 99), (0.5, 99)):
         reset(rig, speed=1)
         wf(rig, PR_SER, ser)
+        wf(rig, EN_SEP, ser)
         for name, r3, v in WRAPPERS:
+            if r3 not in (V_D, V_Q):
+                wf(rig, V_D, 0.0)
+                wf(rig, V_Q, 0.0)
             t = show(rig, name, v, r3)
             n = int(''.join(c for c in t if c.isdigit()) or '0')
             dec = len(t.strip().split('.')[1]) if '.' in t else 0
@@ -194,6 +200,40 @@ def d04_prec_digits():
                 ok = n <= lim or '.' not in t
                 check(ok, '%s %g PR_SER %g: %r has %d counts, limit %d' % (name, v, ser, t, n, lim))
         wf(rig, PR_SER, 0.0)
+        wf(rig, EN_SEP, 0.0)
+    return True
+
+
+@case
+def d07_prec_phase_error():
+    """v1.02.46: two errors, r = PR_SER (|Z|) and p = EN_SEP (phase, rad). D / theta / Q follow p alone; |Z| r
+    alone; R sqrt(r^2 + (Q p)^2) (a capacitor's ESR: few digits); C, L, X sqrt(r^2 + (D p)^2)"""
+    rig = base_rig()
+
+    def one(name, r3, v, r, p, d, q):
+        reset(rig, speed=1)
+        rig.wr(OWN_FUNC + 0xA4, bytes(24))
+        wf(rig, PR_SER, r)
+        wf(rig, EN_SEP, p)
+        wf(rig, V_D, d)
+        wf(rig, V_Q, q)
+        t = show(rig, name, v, r3).strip()
+        wf(rig, PR_SER, 0.0)
+        wf(rig, EN_SEP, 0.0)
+        return t
+    want = [(('own_dfmt_rs', V_R, 10.04, 1e-5, 1e-4, 0.0, 0.0), '10.04'),     # resistor: r alone
+            (('own_dfmt_rs', V_R, 10.04, 1e-5, 1e-4, 0.01, 100.0), '10'),     # ESR, Q 100: e = 0.01 -> 99 counts
+            (('own_dfmt_rz', V_Z, 10.04, 1e-5, 1e-4, 0.01, 100.0), '10.04'),  # |Z|: r alone
+            (('own_dfmt_c', None, 47.123, 1e-5, 1e-4, 0.001, 1000.0), '47.12'),  # C, low D: r
+            (('own_dfmt_c', None, 47.123, 1e-5, 1e-3, 10.0, 0.1), '47'),      # C, D 10: e = 0.01
+            (('own_dfmt_x', None, 47.123, 1e-5, 1e-4, 100.0, 0.01), '47'),    # X of a resistor: e = 0.01
+            (('own_dfmt_dqs', V_D, 0.01234, 1e-2, 1e-4, 0.0, 0.0), '0.012'),  # D: p, not r
+            (('own_dfmt_dqs', V_D, 0.01234, 0.0, 1e-3, 0.0, 0.0), '0.01'),
+            (('own_dfmt_th', None, -45.67, 1e-2, 1e-4, 0.0, 0.0), '-45.7'),   # theta: p, not r
+            (('own_dfmt_th', None, -45.67, 0.0, 1e-3, 0.0, 0.0), '-46')]
+    for args, w in want:
+        t = one(*args)
+        check(t == w, '%s %g r %g p %g D %g Q %g: %r, want %r' % ((args[0],) + args[2:] + (t, w)))
     return True
 
 
@@ -206,6 +246,7 @@ def d06_prec_hold_zero():
         reset(rig, speed=speed)
         rig.wr(OWN_FUNC + 0xA4, bytes(24))  # MF_HYS0 / MF_HYS1: no row shown yet (the rig keeps RAM)
         wf(rig, PR_SER, ser)
+        wf(rig, EN_SEP, ser)
         return [show(rig, 'own_dfmt_dqs', v, V_D).strip() for v in seq]
     out = run(1, 0.0, (0.0004, 0.0006, 0.0011, 0.0013))
     check(out == ['0.000', '0.000', '0.000', '0.001'], 'PREC D near 0: %r' % out)

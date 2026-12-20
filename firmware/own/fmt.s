@@ -69,6 +69,7 @@
 	.equ	F_ZERO,		8		@ r3 flag: a finite negative value is shown as 0
 	.equ	F_OL,		16		@ r3 flag: a finite negative value is shown as OL
 	.equ	F_NEG,		F_ZERO + F_OL	@ the two rules for a negative value
+	.equ	F_Z,		64		@ r3 flag: |Z| (fmt_limits: its error is the |Z| one alone)
 	.equ	F_SP,		32		@ r3 flag: F_ZERO / F_OL is the series rule; swapped when
 						@ 0x200011EC is not 0 (parallel values in use)
 	.equ	EXP_MASK,	0x7F800000	@ exponent field: all ones = Inf or NaN
@@ -129,7 +130,7 @@ own_fmt_r:
 	.thumb_func
 	.type	own_fmt_z, %function
 own_fmt_z:
-	movs	r3, #K_R + F_ZERO	@ |Z|: a negative shown as 0
+	movs	r3, #K_R + F_ZERO + F_Z	@ |Z|: a negative shown as 0
 	b	fmt_core
 
 	.global	own_fmt_x
@@ -500,7 +501,7 @@ fmt_core:
 	mov	r5, r1
 	mov	r6, r2
 	and	r7, r3, #K_MASK		@ r7 = kind
-	and	r10, r3, #F_NEG		@ r10 = F_ZERO, F_OL or 0
+	and	r10, r3, #F_NEG + F_Z	@ r10 = F_ZERO, F_OL or 0 (+ F_Z for |Z|)
 	tst	r3, #F_SP
 	beq	.Lfc_rule		@ no series / parallel pair (|Z|, X, D, Q, theta)
 	ldr	r0, =V_SERPAR
@@ -861,11 +862,13 @@ fmt_reduce:
 @ fmt_limits - fmt_core's registers (r7 kind, r10 the rule, s16 value): MF_RMAXC / MF_RMAXD for
 @   fmt_reduce. USB and every caller but the display (MF_DISP 0): 19,999 counts, 4 decimals (S2.4
 @   as before). The display (owner 2026-12-01, the accuracy of the meter): 9,999 counts (4 digits)
-@   for R, C, L, |Z|, X (in PREC fewer when the standard error is larger: at most 1 / (2 PR_SER)
+@   for R, C, L, |Z|, X (in PREC fewer when the standard error is larger: at most 1 / (2 e)
 @   counts, at least 99, v1.02.13); D 3 decimals; Q 1 decimal below 100, none from 100; theta 1
-@   decimal. In PREC D, Q and theta follow the standard error too (v1.02.42): D's error is the
-@   phase error in radians, about PR_SER, so D 2 decimals when 2 PR_SER > 0.001; theta none when
-@   2 x 57.3 PR_SER > 0.1 degree; Q (dQ = Q^2 dD) the count rule with Q x PR_SER.
+@   decimal. In PREC D, Q and theta follow the standard error too (v1.02.42). Two errors (meas.s
+@   prec_se, v1.02.46): r = PR_SER of |Z| (relative), p = EN_SEP of the phase (radians). D's error
+@   is p: D 2 decimals when 2 p > 0.001; theta none when 2 x 57.3 p > 0.1 degree; Q (dQ = Q^2 dD)
+@   the count rule with e = Q p. |Z|: e = r. R: e = sqrt(r^2 + (Q p)^2) (Rs = |Z| cos theta; the
+@   ESR of a capacitor is set by the phase); C, L, X: e = sqrt(r^2 + (D p)^2).
 @   Changes r0, r1, r12, s0..s2.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -877,11 +880,14 @@ fmt_limits:
 	cmp	r12, #0
 	beq	.Lfl_set
 	movw	r0, #9999
+	ldr	r12, =OWN_ENG
+	vldr	s1, [r12, #EN_SEP]	@ s1 = p
 	ldr	r12, =OWN_PREC
-	vldr	s0, [r12, #PR_SER]	@ s0 = PR_SER (0: not PREC, or no spread yet)
+	vldr	s0, [r12, #PR_SER]	@ s0 = r (both 0: not PREC, or no spread yet)
 	ldr	r12, =fmt_sel
 	cmp	r7, #K_DQ
 	blo	.Lfl_rcl		@ R, C, L: 4 digits
+	vmov.f32	s0, s1		@ D, Q, theta: the phase error (flags kept)
 	bhi	.Lfl_th
 	tst	r10, #F_OL
 	bne	.Lfl_q
@@ -906,9 +912,27 @@ fmt_limits:
 	vmrs	APSR_nzcv, fpscr
 	it	ge
 	movge	r1, #0			@ ... none from 100
-	vmul.f32	s0, s0, s2	@ Q's relative error: Q x PR_SER
-.Lfl_rcl:				@ PREC (v1.02.13): no digit finer than 2 standard errors,
-					@ counts <= 1 / (2 PR_SER), at least 99
+	vmul.f32	s0, s0, s2	@ Q's relative error: Q x p
+	b	.Lfl_cnt
+.Lfl_rcl:
+	cmp	r7, #K_R
+	bne	.Lfl_td			@ C, L: t = D
+	tst	r10, #F_Z
+	bne	.Lfl_cnt		@ |Z|: r
+	ldr	r12, =V_Q
+	cmp	r10, #0
+	bne	.Lfl_t			@ R: t = Q
+.Lfl_td:
+	ldr	r12, =V_D		@ X, C, L: t = D
+.Lfl_t:
+	vldr	s2, [r12]
+	vabs.f32	s2, s2
+	vmul.f32	s2, s2, s1	@ t p
+	vmul.f32	s2, s2, s2
+	vmla.f32	s2, s0, s0
+	vsqrt.f32	s0, s2		@ e = sqrt(r^2 + (t p)^2)
+.Lfl_cnt:				@ PREC (v1.02.13): no digit finer than 2 standard errors,
+					@ counts <= 1 / (2 e), at least 99
 	vcmp.f32	s0, #0
 	vmrs	APSR_nzcv, fpscr
 	ble	.Lfl_set		@ 0 (not PREC, no spread yet) or NaN: 4 digits
@@ -1444,7 +1468,7 @@ fmt_scale:
 fmt_c1p:
 	.float	1.5915494e11
 
-@ fmt_limits (v1.02.42): the PR_SER above which D drops its 3rd decimal (0.001 / 2) and theta its
+@ fmt_limits (v1.02.42; p = EN_SEP since 1.02.46): the p above which D drops its 3rd decimal (0.001 / 2) and theta its
 @   decimal (0.1 degree / (2 x 57.2958))
 fmt_sel:
 	.float	5.0e-4, 8.7266e-4

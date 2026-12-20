@@ -270,5 +270,82 @@ ns = [p[1] for p in late]
 check(ns and max(ns) < 2 * min(ns) + 3, 'speed 0: count should restart each publish %r' % ns)
 print('speed 0: N %r' % ns)
 
+# ---- v1.02.46 (engine review option B): PREC's estimate from window means
+ENG = 0x20018000 + 0x4D40           # OWN_ENG
+EN_NS, EN_SEP = ENG + 0x38, ENG + 0x48
+MO_CLS = 0x20018000 + 0x5EE0 + 0x30
+
+
+def eng_run(z, seconds, noise=12, poke=None):
+    # PREC (MANUAL) on z(f, t): (time, EN_NS, PR_SER, EN_SEP) at every publish
+    clk = {}
+    rig = manual(M.own_rig(DutSource(z=lambda f: z(f, clk['rig'].m.now() if 'rig' in clk else 0.0),
+                                     noise_lsb=noise), speed=1))
+    clk['rig'] = rig
+    out = []
+    t = rig.s['meas_tail'] & ~1
+
+    def on_tail(uc_, addr, size, u):
+        out.append((rig.m.now(), rd(rig, EN_NS), rd(rig, PR_SER, '<f'), rd(rig, EN_SEP, '<f')))
+    rig.m.uc.hook_add(UC_HOOK_CODE, on_tail, begin=t, end=t)
+    if poke:
+        rig.run(seconds / 2)
+        poke(rig)
+        rig.run(seconds / 2)
+    else:
+        rig.run(seconds)
+    return rig, out
+
+
+# steady part: the windows count up with no restart, both errors set, the |Z| one shrinking
+rig, out = eng_run(lambda f, t: 1000.0, 8.0)
+ns = [o[1] for o in out]
+late = [o for o in out if o[1] >= 4]
+check(ns and max(ns) >= 20 and all(b == a + 1 for a, b in zip(ns[-20:], ns[-19:])),
+      'B steady: windows should count up by 1, %r' % ns)
+check(late and all(o[2] > 0 and o[3] > 0 for o in late), 'B steady: errors %r' % [(o[2], o[3]) for o in late[:3]])
+check(late and late[-1][2] < late[0][2], 'B steady: |Z| error should shrink, %g -> %g' % (late[0][2], late[-1][2]))
+check(abs(r_after(rig) - 1000) < 1.0, 'B steady: R %.3f' % r_after(rig))
+print('B steady: n %s, PR_SER %.3g -> %.3g, EN_SEP %.3g' % (ns[-1:], late[0][2], late[-1][2], late[-1][3]))
+
+# the memory stops at 240 windows (60 s)
+rig, out = eng_run(lambda f, t: 1000.0, 4.0, poke=lambda r: r.wr(EN_NS, 236))
+ns = [o[1] for o in out]
+check(ns and ns[-1] == 240, 'B cap: n %r (want it to stop at 240)' % ns[-8:])
+print('B cap: n %r' % ns[-6:])
+
+# a part that drifts 0.2 %/s: the reading follows (the slow estimate starts again from the fast one)
+rig, out = eng_run(lambda f, t: 1000.0 * (1 + 0.002 * t), 10.0)
+ns = [o[1] for o in out]
+now_z = 1000.0 * (1 + 0.002 * rig.m.now())
+r = r_after(rig)
+check(abs(r - now_z) < 4.0, 'B drift: R %.3f, part now %.3f (a full average would lag ~10 ohm)' % (r, now_z))
+check(any(b < a for a, b in zip(ns, ns[1:])), 'B drift: no restart of the slow estimate %r' % ns)
+print('B drift: R %.3f, part %.3f, n %r' % (r, now_z, ns[-10:]))
+
+# a noise-limited window (class 0) gets an error too (before 1.02.46: 0, every digit shown). The emulated
+# source gives no class-0 window that still reads, so the class is set to 0 for prec_se and put back after
+rig = manual(M.own_rig(DutSource(z=lambda f: 1000.0, noise_lsb=12), speed=1))
+keep, seen = {}, []
+
+
+def to0(uc_, addr, size, u):
+    keep['c'] = rd(rig, MO_CLS)
+    rig.wr(MO_CLS, 0)
+
+
+def back(uc_, addr, size, u):
+    if 'c' in keep:
+        seen.append((rd(rig, EN_NS), rd(rig, PR_SER, '<f'), rd(rig, EN_SEP, '<f')))
+        rig.wr(MO_CLS, keep.pop('c'))
+rig.m.uc.hook_add(UC_HOOK_CODE, to0, begin=rig.s['prec_se'] & ~1, end=rig.s['prec_se'] & ~1)
+rig.m.uc.hook_add(UC_HOOK_CODE, back, begin=rig.s['meas_tail'] & ~1, end=rig.s['meas_tail'] & ~1)
+rig.run(3.0)
+late = [x for x in seen if x[0] >= 4]
+early = [x for x in seen if x[0] < 4]
+check(late and all(x[1] > 0 and x[2] > 0 for x in late), 'B class 0: errors %r' % late[:3])
+check(early and all(x[1] == 0 and x[2] == 0 for x in early), 'B class 0, under 4 windows: no error yet %r' % early)
+print('B class 0: %r' % [(x[0], '%.3g' % x[1]) for x in seen[-4:]])
+
 print('test_own_prec: %d checks, %d failed' % (checks, fails))
 sys.exit(1 if fails else 0)
