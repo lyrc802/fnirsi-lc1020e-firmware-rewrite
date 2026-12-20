@@ -40,7 +40,7 @@ LOCK = O.OWN_OCAL + 0x48
 DAMP = O.OWN_OCAL + 0x10
 RAW = O.OWN_OCAL + 0xA0
 LOCK_ON = 0x01000000
-AM = dict(KEY=0x00, ST=0x04, WHY=0x08, PART=0x0C, NPART=0x10, WP=0x14, PG=0x18, FSTEP=0x1C, NC=0x20,
+AM = dict(CELLS=0xE8, ACELL=0xCC, KEY=0x00, ST=0x04, WHY=0x08, PART=0x0C, NPART=0x10, WP=0x14, PG=0x18, FSTEP=0x1C, NC=0x20,
           K=0x28, PH=0x2C, DRV=0x40, KEPT=0x78, FL=0x7C, REC=0x98, COV6=0xD8, COV5=0xDC, LINK=0xE0, FIN=0xE4,
           KNOWN=0x1CC, KOPT=0x1E4, DROP=0x1E8)
 AW_DONE, AW_STOP, AW_LEFT, AW_STALL, AW_LOST, AW_NOAUTO, AW_NOPART, AW_FLASH, AW_FULL = range(1, 10)
@@ -98,6 +98,8 @@ def cells_around(c5, c6, c8):
         for k in range(4):
             if 0 <= c8 + d8 <= 3 and 0 <= c6 - d8 * k <= 7:
                 out.append((c5, c6 - d8 * k, c8 + d8))
+    if c5 == 2 and c6 >= 1:             # fix A (2026-12-20): c5 0, the V gain of 0.6 V
+        out.append((0, c6 - 1, c8))
     return out
 
 
@@ -530,6 +532,27 @@ def a12_redo_drop_record():
     check(not any(x[0] >> 24 == 0xF2 for x in got[:ends[0] + 1]), 'a drop record in the first run')
     check(sim.am('FIN') == 2, 'FIN %d (expected part 1 only)' % sim.am('FIN'))
     check(sim.am('DROP') == 0, 'AM_DROP not cleared')
+    return True
+
+
+@case
+def a13_cells_grid():
+    """Fix A (2026-12-20): amp_cells for every auto cell (c5 0..7, c6 0..7, c8 0..3) gives
+    cells_around's list in its order: c5 0 with c6 - 1 only after an auto c5 of 2."""
+    sim = Sim()
+    r = sim.r
+    most = 0
+    for c8 in range(4):
+        for c6 in range(8):
+            for c5 in range(8):
+                r.wr(OWN_AMP + AM['ACELL'], cw((c5, c6, c8)))
+                r.call('amp_cells')
+                n = sim.am('NC')
+                got = [r.rd(OWN_AMP + AM['CELLS'] + 4 * i) for i in range(n)]
+                want = [cw(c) for c in cells_around(c5, c6, c8)]
+                check(got == want, 'auto %r: %r, expected %r' % ((c5, c6, c8), got, want))
+                most = max(most, n)
+    check(most == 14, 'most cells %d (expected 14)' % most)
     return True
 
 

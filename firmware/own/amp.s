@@ -17,7 +17,8 @@
 @ - per frequency (1 kHz, 10 kHz, 100 kHz, 100 Hz): lock released, the frequency set, the first
 @   3 usable windows on the same cell after the change give the auto cell (20 s at most). Cells
 @   as amp_sweep.py cells_around: auto, c5 -1 / +1, c6 -1 / +1, c8 -1 with c6 +0..+3, c8 +1
-@   with c6 -0..-3 (codes in range only; at most 13).
+@   with c6 -0..-3, and for an auto c5 of 2 also c5 0 with c6 -1 (fix A 2026-12-20: the V gain
+@   autorange takes at 0.6 V, never locked before) (codes in range only; at most 14).
 @ - per cell (100 Hz: only the first point): 0.2 V first (the probe). Usable: the lowest ladder
 @   drive k (not the probe's) whose predicted smaller amplitude min(A_V, A_I) x L[k] / 0.2 >=
 @   204 counts, then up (the probe's drive skipped) to the first overload / clip or the ladder's
@@ -128,7 +129,7 @@
 	.equ	AM_COV5,	0xDC		@ bit c5: V codes with >= 3 points
 	.equ	AM_LINK,	0xE0		@ bit i: ranges i and i + 1 linked by one resistor (>= 3 each)
 	.equ	AM_FIN,		0xE4		@ bit p: part p has its end record (amp_cover)
-	.equ	AM_CELLS,	0xE8		@ 13 cells (words)
+	.equ	AM_CELLS,	0xE8		@ NCELL_MAX cells (words)
 	.equ	AM_CNTP,	0x120		@ amp_cover counts: per part (32) and c8 (4), bytes
 	.equ	AM_CNT6,	0x1A0		@   per c8 x 8 + c6 (32 bytes)
 	.equ	AM_CNT5,	0x1C0		@   per c5 (8 bytes)
@@ -177,7 +178,11 @@
 	.equ	REC_FAC_TAG,	0xF1		@ byte 3 of a factory-readings record
 	.equ	REC_DROP_TAG,	0xF2		@ byte 3 of a drop record
 	.equ	KO_1K,		8		@ AM_KOPT: 1 kHz only
-	.equ	NCELL_MAX,	13
+	.equ	NCELL_MAX,	14		@ the auto cell + the amp_d5 / d6 / d8 entries
+	.equ	E_C50,		NCELL_MAX - 2	@ the last entry: kept only when it lands on c5 0
+	.if	AM_CELLS + 4 * NCELL_MAX > AM_CNTP
+	.error	"amp.s: AM_CELLS runs into AM_CNTP"
+	.endif
 	.equ	NLAD,		15		@ ladder drives
 	.equ	K_PROBE,	6		@ 0.2 V
 	.equ	NFSTEP,		4
@@ -933,7 +938,10 @@ amp_cells:
 	bhi	.Lce_skip
 	cmp	r2, #3
 	bhi	.Lce_skip
-	orr	r0, r0, r1, lsl #8
+	cmp	r3, #E_C50
+	bne	1f
+	cbnz	r0, .Lce_skip		@ c5 0 only (an auto c5 of 2)
+1:	orr	r0, r0, r1, lsl #8
 	orr	r0, r0, r2, lsl #16
 	add	r1, r4, #AM_CELLS
 	str	r0, [r1, r8, lsl #2]
@@ -1588,10 +1596,10 @@ amp_freqs:
 amp_fis:
 	.byte	2, 3, 4, 0
 @ cells_around after the auto cell, entry by entry: c5 -1 / +1, c6 -1 / +1, c8 -1 with c6 +0..+3,
-@ c8 +1 with c6 -0..-3 (signed bytes: d5, d6, d8 of each entry)
+@ c8 +1 with c6 -0..-3, then c5 -2 with c6 -1 (E_C50: only onto c5 0) (signed bytes: d5, d6, d8)
 amp_d5:
-	.byte	-1, 1, 0, 0,   0, 0, 0, 0,   0, 0, 0, 0
+	.byte	-1, 1, 0, 0,   0, 0, 0, 0,   0, 0, 0, 0,   -2
 amp_d6:
-	.byte	0, 0, -1, 1,   0, 1, 2, 3,   0, -1, -2, -3
+	.byte	0, 0, -1, 1,   0, 1, 2, 3,   0, -1, -2, -3,   -1
 amp_d8:
-	.byte	0, 0, 0, 0,   -1, -1, -1, -1,   1, 1, 1, 1
+	.byte	0, 0, 0, 0,   -1, -1, -1, -1,   1, 1, 1, 1,   0

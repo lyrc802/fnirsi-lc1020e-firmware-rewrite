@@ -613,7 +613,7 @@ d_080510d0:
 .ifdef OWN
 @ lyrc802's version (the only place it is shown since v1.02.12: no splash); 15 characters + NUL take
 @ V1.1's 13 bytes and its 3 bytes of padding (14 characters: one more zero byte)
-	.asciz "Version:1.02.46"
+	.asciz "Version:1.02.47"
 .else
 	.asciz "Version:V1.1"
 
