@@ -872,7 +872,7 @@ meas_acq:
 	@ 1500 / 1750 / 2800 / 3600 bound 2A as at 32 or 128 samples per period. ADC3 (0x200011DE)
 	@ stays unscaled (the vendor ADC3 rule and rules 3 / 5 read that same word).
 	ldr	r0, [r5, #VB_FREQ]	@ 0x20001144, Hz
-	bl	own_fplan		@ r1 = k (the six from fplan_tab, a custom one from its cache)
+	bl	own_fplan		@ r1 = k (from its cache)
 	cmp	r1, #8
 	blo	.Lac_sat		@ k 1 / 2 / 4: 32 or more samples per period, p-p as sampled
 	movw	r0, #PP_K8		@ k 8: 16 samples per period
@@ -3642,32 +3642,15 @@ meas_rej_inc:
 @ own_fplan - r0 = frequency word (Hz) -> r0 = n, the DAC table entries of one period, r1 = k,
 @   the signal periods in the 128 samples and their DFT bin, r3 = P = n d, d the TIM8 count (72 MHz) of one
 @   DAC entry: the DAC makes 72 MHz / P exactly, and TIM1 counts k P / 64 (whole) a sample, so the
-@   128 samples hold exactly k periods (S1.1). The six frequencies of the FREQ key keep the
-@   vendor's n and k (fplan_tab, S1.1, S2.12). Any other word (the custom frequency, view.s
-@   vw_fed*, 20 Hz .. 200 kHz; clamped to that) gets a computed plan (fp_calc), kept in
-@   MF_FPF / MF_FPP / MF_FPNK so it is worked out once per frequency. Changes r0..r3, r12.
+@   128 samples hold exactly k periods (S1.1). lyrc802 1.02.48: one rule for every frequency, the six
+@   of the FREQ key included (fp_calc; it gives them the same n, k, P as before: 60 / 120 Hz n 150,
+@   100 Hz / 1 kHz / 10 kHz n 180, 100 kHz n 36), kept in MF_FPF / MF_FPP / MF_FPNK so it is worked
+@   out once per frequency. Changes r0..r3, r12.
 @ ============================================================================
 	.global	own_fplan
 	.thumb_func
 	.type	own_fplan, %function
 own_fplan:
-	ldr	r3, =fplan_tab
-.Lfp_next:
-	ldr	r12, [r3]
-	cmp	r12, #0
-	beq	.Lfp_calc		@ the end of the table
-	cmp	r12, r0
-	beq	.Lfp_hit
-	adds	r3, r3, #8
-	b	.Lfp_next
-.Lfp_hit:
-	ldr	r2, =72000000
-	udiv	r2, r2, r0		@ P = 72 MHz / f (whole for the six)
-	ldrh	r0, [r3, #4]		@ n
-	ldrb	r1, [r3, #6]		@ k
-	mov	r3, r2
-	bx	lr
-.Lfp_calc:
 	ldr	r2, =OWN_FUNC
 	cbz	r0, .Lfp_new		@ (0 marks an empty cache)
 	ldr	r12, [r2, #MF_FPF]
@@ -3694,11 +3677,9 @@ own_fplan:
 @   vendor's 100 kHz rate) and f / 4500 (at most 16; a finer grid of P, below), rounded up: 1 below
 @   4.5 kHz, 4 at 10 kHz, 16 at 50 / 100 kHz, 32 from 128 kHz, the vendor's and the old sweep's.
 @   P must be a multiple of q = 64 / k (TIM1 count k P / 64 whole); of those the nearest to
-@   72 MHz / f (either side, the nearer first) that has n in 16 .. 180 dividing it with
-@   d = P / n in 20 .. 65536 (DAC at most 3.6 MS/s, TIM8 AR 16 bits at PSC 1), n the largest such (the
-@   smoothest sine). 20 Hz: P 3600000, n 180, k 1; 1325 Hz: P 54336 = 96 x 566, 1325.09 Hz;
-@   200 kHz: P 360, n 18, k 32. No plan within 200 tries (never seen): the 1 kHz plan.
-@   Changes r2, r12.
+@   72 MHz / f (either side, the nearer first) that has an n of fp_n. 20 Hz: P 3600000, n 180,
+@   k 1; 10100 Hz: P 7120, n 178 (made 10112.4 Hz); 200 kHz: P 360, n 15, k 32. No plan within 200
+@   tries (never: at most 11 for any whole Hz): the 1 kHz plan. Changes r2, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	fp_calc, %function
@@ -3737,6 +3718,7 @@ fp_calc:
 .Lfc_q:
 	movs	r6, #64
 	udiv	r6, r6, r5		@ r6 = q
+	lsl	r10, r6, #1		@ r10 = s = 128 / k, the samples of one period (fp_n)
 	udiv	r7, r4, r6
 	mul	r7, r7, r6		@ r7 = Pa, the multiple of q at or below P0
 	add	r8, r7, r6		@ r8 = Pb, the one above
@@ -3766,12 +3748,18 @@ fp_calc:
 	mov	r1, r5
 	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
 
-@ fp_n - r3 = P -> r0 = the largest n in 16 .. 180 dividing P with d = P / n in 20 .. 65536,
-@   0 when there is none. Changes r1, r2.
+@ fp_n - r3 = P, r10 = s (samples of one period) -> r0 = the largest n in 12 .. 180 dividing P with
+@   d = P / n in 20 .. 65536 whose DAC step images do not alias onto the measured bin, 0 when there
+@   is none. lyrc802 1.02.48 (custom-frequency notes, "Finding"): the zero-order hold repeats the
+@   sine at (j n -+ 1) f, about 1 / (j n) of it; sampled s times a period such an image lands on the
+@   bin when j n mod s is 0, 2 or s - 2 (measured 2026-12-20: n 32 at 10.1 kHz, s 32, read +330 ppm /
+@   -0.18 deg). Orders j 1 .. 4 are checked (higher ones lie far up and are filtered: 10050 Hz,
+@   n 128, read clean); at s 8 or 4 every even order lands for any n, so only the odd ones count
+@   there. n down to 12 lets 150 / 200 kHz keep their own P (n 15). Changes r1, r2, r12.
 	.thumb_func
 	.type	fp_n, %function
 fp_n:
-	cmp	r3, #320
+	cmp	r3, #240
 	blo	.Lfn_none		@ (also a Pa gone below 0)
 	movs	r1, #20
 	udiv	r0, r3, r1
@@ -3779,14 +3767,34 @@ fp_n:
 	it	hi
 	movhi	r0, #180
 .Lfn_loop:
-	cmp	r0, #16
+	cmp	r0, #12
 	blo	.Lfn_none
 	udiv	r1, r3, r0		@ d
 	mls	r2, r1, r0, r3
 	cbnz	r2, .Lfn_down
 	cmp	r1, #65536
-	bls	.Lfn_out
-	b	.Lfn_none		@ d only grows for smaller n
+	bhi	.Lfn_none		@ d only grows for smaller n
+	movs	r1, #0			@ r1 = j, the image order
+	movs	r12, #0			@ r12 = j n
+.Lfn_j:
+	adds	r1, r1, #1
+	add	r12, r12, r0
+	cmp	r1, #4
+	bhi	.Lfn_out		@ no image of order 1 .. 4 lands on the bin: this n
+	tst	r1, #1
+	bne	.Lfn_chk
+	cmp	r10, #8
+	bls	.Lfn_j			@ an even order at s <= 8: lands for every n, not counted
+.Lfn_chk:
+	sub	r2, r10, #1
+	and	r2, r12, r2		@ j n mod s
+	cbz	r2, .Lfn_down
+	cmp	r2, #2
+	beq	.Lfn_down
+	adds	r2, r2, #2
+	cmp	r2, r10			@ j n mod s = s - 2
+	beq	.Lfn_down
+	b	.Lfn_j
 .Lfn_down:
 	subs	r0, r0, #1
 	b	.Lfn_loop

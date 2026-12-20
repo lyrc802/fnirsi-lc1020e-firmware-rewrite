@@ -4,11 +4,11 @@ own_open_lim / own_freq_step and view.s vw_fed* / vw_ftext / own_freq_label.
 
 Checks, calling the functions of the built image in a stopped own_rig (test_own_measure):
   - fp_calc (a Python copy of its rule) finds a plan for every whole frequency 20 .. 200000 Hz: k a power
-    of two, P a multiple of 64 / k, n in 16 .. 180 dividing P, d = P / n in 20 .. 65536, sampling at
+    of two, P a multiple of 64 / k, n in 12 .. 180 dividing P, no DAC step image of order 1..4 on the bin, d = P / n in 20 .. 65536, sampling at
     most 800 kS/s, TIM1 count k P / 64 at most 65535, and the frequency made within 1.2 % up to
     100 kHz, 5 % above (measured: 0.2 % up to 10 kHz, 0.85 % up to 100 kHz, 1.7 % above: the DAC's
     3.6 MS/s and n >= 16 leave few P up there); the firmware's own_fplan gives the same n, k, P on a sample;
-  - the six FREQ-key frequencies keep the vendor's n and k and P = 72 MHz / f;
+  - the six FREQ-key frequencies get the vendor's n and k and P = 72 MHz / f from the same rule (1.02.48);
   - own_fcal: the six their own entry (60 -> 100), w 0; a custom frequency the two nearest entries
     and the log weight; below 100 Hz / above 100 kHz one entry;
   - own_open_lim: the vendor's three values, ~1 / f in between;
@@ -57,13 +57,20 @@ def plan(f):
     while k < kk:
         k *= 2
     q = 64 // k
+    s = 128 // k
+
+    def lands(n):       # a DAC step image of order 1..4 aliases onto the bin (even orders free at s <= 8)
+        return any((j * n) % s in (0, 2, s - 2) for j in range(1, 5) if not (s <= 8 and j % 2 == 0))
 
     def nof(p):
-        if p < 320:
+        if p < 240:
             return 0
-        for n in range(min(180, p // 20), 15, -1):
+        for n in range(min(180, p // 20), 11, -1):
             if p % n == 0:
-                return n if p // n <= 65536 else 0
+                if p // n > 65536:
+                    return 0
+                if not lands(n):
+                    return n
         return 0
     pa = p0 // q * q
     pb = pa + q
@@ -89,10 +96,13 @@ for f in range(20, 200001):
         continue
     n, k, p = r
     d = p // n
-    ok = (p % n == 0 and 16 <= n <= 180 and 20 <= d <= 65536 and (k * p) % 64 == 0 and k * p // 64 <= 65535
+    ok = (p % n == 0 and 12 <= n <= 180 and 20 <= d <= 65536 and (k * p) % 64 == 0 and k * p // 64 <= 65535
           and 128 * 72e6 / p / k <= 800000 * 1.0001 and k in (1, 2, 4, 8, 16, 32))
+    s_ = 128 // k
+    if any((j * n) % s_ in (0, 2, s_ - 2) for j in range(1, 5) if not (s_ <= 8 and j % 2 == 0)):
+        ok = False
     if not ok:
-        check(False, 'plan(%d) = %r breaks a limit' % (f, r))
+        check(False, 'plan(%d) = %r breaks a limit or an image lands on the bin' % (f, r))
     e = abs(72e6 / p / f - 1)
     band = 'hi' if f > 100000 else 'lo'
     worst[band] = max(worst.get(band, 0), e)
@@ -133,6 +143,9 @@ for f, nk in ((60, (150, 1)), (100, (180, 1)), (120, (150, 1)), (1000, (180, 1))
               (100000, (36, 16))):
     n, k, p, _ = call('own_fplan', f)
     check((n, k, p) == nk + (72000000 // f,), 'own_fplan(%d) = %r' % (f, (n, k, p)))
+    check(plan(f) == nk + (72000000 // f,), 'rule(%d) = %r gives the old plan' % (f, plan(f)))
+for f, want in ((10100, (178, 4, 7120)), (200000, (15, 32, 360)), (150000, (15, 32, 480))):
+    check(call('own_fplan', f)[:3] == want, 'own_fplan(%d) = %r, want %r' % (f, call('own_fplan', f)[:3], want))
 for f in [20, 21, 99, 101, 1325, 4499, 4501, 6250, 9999, 10001, 33333, 50000, 99999, 100001, 150000, 199999,
           200000, 5, 0, 300000] + list(range(23, 200000, 7919)):
     n, k, p, _ = call('own_fplan', f)
