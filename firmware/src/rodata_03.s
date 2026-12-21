@@ -293,11 +293,15 @@ d_0804fce0:
 @ ----------------------------------------------------------------------------
 	.global d_0804fcec
 d_0804fcec:
+.ifndef OWN
+@ freed in the own build (lyrc802, on-meter calibration B1): its only user fn_0800a068 is discarded
+@ there (link_own.ld code holes), so this descriptor and its two tables below are not used
 	.short 0x0080
 	.short 0x0000
 	.word d_0804fd74		@ +4 twiddle table
 	.word d_08050174		@ +8 bit-reverse table
 	.word 0x000000d0
+.endif
 
 @ ----------------------------------------------------------------------------
 @ Class records. Word +0 is the parent class record (0 for the base class),
@@ -363,10 +367,15 @@ d_0804fd58:
 	.incbin "assets/vendor/0804fd6c.bin", 0, 8
 	.global d_0804fd74
 d_0804fd74:				@ 256 floats (FFT descriptor +4)
+.ifndef OWN
+@ freed in the own build with the descriptor d_0804fcec (lyrc802, B1)
 	.incbin "assets/vendor/0804fd6c.bin", 8, 0x400
+.endif
 	.global d_08050174
 d_08050174:				@ 208 halfwords (FFT descriptor +8)
+.ifndef OWN
 	.incbin "assets/vendor/0804fd6c.bin", 0x408
+.endif
 
 @ ----------------------------------------------------------------------------
 @ Sine table of sine_radians: 513 floats T[k] = sin(2*pi*k/512), k = 0..512.
@@ -613,7 +622,7 @@ d_080510d0:
 .ifdef OWN
 @ lyrc802's version (the only place it is shown since v1.02.12: no splash); 15 characters + NUL take
 @ V1.1's 13 bytes and its 3 bytes of padding (14 characters: one more zero byte)
-	.asciz "Version:1.02.57"
+	.asciz "Version:1.02.58"
 .else
 	.asciz "Version:V1.1"
 

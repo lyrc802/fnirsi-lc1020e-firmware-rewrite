@@ -34,6 +34,10 @@ with their symbols), placed through the input-section addresses of app_own.map.
       d_08051530, 0x20000000, 0x57C and copy_init_addr
   C4  each freed range left (size mod 4) bytes of 0xFF; the free block from own_image_end to
       0x08062000 is reported
+  C5  code holes (CODE_HOLES, lyrc802): every vendor function section of a hole is discarded in our
+      build, every input section placed in a hole is one of ours (.text.own.* / .rodata.own.*) and
+      lies inside it, and nothing else of ours lies in a hole; C1 / C2 skip the hole bytes. The
+      free bytes of the holes are reported.
 Exit status 0 only when every check passes. check() raises AssertionError; run() returns the
 notes (test_own_lang.py l08 calls it).
 """
@@ -67,11 +71,12 @@ RAM_IMAGE_SIZE = 0x57C
 RAM_IMAGE_SHA256 = '1fda84d6edcc3e8f6535c6351bf73e576655cb3405b312ba23fd2e815185217d'
 FIRST_FREED = 0x0802AFD8
 
-# the 13 freed ranges (first, last), 42968 bytes (the CJK tails, then the vendor fonts whole: redraw;
+# the 15 freed ranges (first, last), 44424 bytes (the CJK tails, then the vendor fonts whole: redraw;
 # the start-up animation's pictures 0x0804499C..0x08048F8B: flash audit 2026-12-15; the duplicate
-# selected-field picture d_08038eb4 + descriptor d_0803a114 0x08038EB4..0x0803A11F: 1.02.41)
+# selected-field picture d_08038eb4 + descriptor d_0803a114 0x08038EB4..0x0803A11F: 1.02.41; the FFT
+# descriptor d_0804fcec and its tables 0x0804FD74..0x08050313, users discarded with the code holes: B1)
 FREED = [(0x0802AFD8, 0x0802CE43), (0x0802CE78, 0x0802F0BF), (0x0802F0F4, 0x0802F5CF), (0x08038EB4, 0x0803A11F), (0x0803C410, 0x0803CBB3),
-         (0x0804499C, 0x08048F8B),
+         (0x0804499C, 0x08048F8B), (0x0804FCEC, 0x0804FCFB), (0x0804FD74, 0x08050313),
          (0x080510E0, 0x080510EB), (0x08051100, 0x0805110F), (0x08051268, 0x080512D7), (0x080512E8, 0x08051413),
          (0x0805144C, 0x080514BB), (0x080514DC, 0x080514EB), (0x08051500, 0x0805150F)]
 
@@ -86,6 +91,45 @@ RAM_OWN = {0x2000002C: 'own_s_settings', 0x20000030: 'own_s_settings',
 TABLES = {0x20000024: 1, 0x2000002C: 1, 0x20000034: 1, 0x2000003C: 1, 0x20000044: 1, 0x20000054: 9,
           0x2000009C: 12, 0x200000FC: 4, 0x2000011C: 5, 0x20000144: 2, 0x20000154: 2, 0x20000164: 2,
           0x20000174: 4, 0x20000194: 2, 0x20000224: 4, 0x20000258: 6, 0x200002A8: 1}
+
+# code holes (lyrc802, on-meter calibration B1, 2026-12-21): vendor code at fixed addresses that nothing
+# reaches in our build (flash audit reach2.py), discarded by link_own.ld; link_units.ld places some of
+# our sections in these bytes. (first, end exclusive, the vendor function sections of the hole; '' = the
+# body of fn_0800ce54 / fn_0800f294 after its entry b.w, left out by .ifndef OWN in the source)
+CODE_HOLES = [
+    (0x08006198, 0x08006258, 'fn_08006198 fn_08006202'),
+    (0x08006308, 0x080070DC, 'complex_magnitude_f32 fn_08006404 fn_08006592 fn_080069dc float_array_max_with_index fn_08006c00'),
+    (0x08007112, 0x08007124, 'fill_bytes_returning_destination'),
+    (0x080074A0, 0x080074FC, 'fn_080074a0'),
+    (0x08007954, 0x080079AC, '__decompress'),
+    (0x08007E24, 0x08007F38, 'fn_08007e24 fn_08007e7c fn_08007efc'),
+    (0x0800811C, 0x08008120, 'fn_0800811c'),
+    (0x08008638, 0x0800863C, 'store_word_offset_4'),
+    (0x08008786, 0x08008794, 'test_bits'),
+    (0x08008814, 0x08008C5C, 'fn_08008814 fn_08008968 fn_08008a1c fn_08008ac0'),
+    (0x08008D14, 0x08008D20, 'write_word_40010414'),
+    (0x08008E04, 0x08008E1C, 'fn_08008e04'),
+    (0x08008E40, 0x080090A4, 'fn_08008e40 fn_08008ea8 fn_08008f94 fn_0800901c'),
+    (0x08009BA0, 0x08009C14, 'fn_08009ba0 fn_08009bfc'),
+    (0x0800A068, 0x0800A9EC, 'fn_0800a068 fn_0800a7ec'),
+    (0x0800ADCC, 0x0800AEA0, 'fn_0800adcc'),
+    (0x0800B634, 0x0800B6DC, 'fn_0800b634 fn_0800b6c4'),
+    (0x0800BECC, 0x0800BFF0, 'fn_0800becc fn_0800bfc8'),
+    (0x0800C00C, 0x0800C270, 'fn_0800c00c fn_0800c034 fn_0800c0c8 fn_0800c100 fn_0800c124 fn_0800c1ac fn_0800c1f4'),
+    (0x0800CE58, 0x0800CF68, ''),
+    (0x0800F298, 0x0800F5E8, ''),
+    (0x0800FB40, 0x0800FB54, 'fn_0800fb40 swap_bytes_16'),
+    (0x0800FC1C, 0x0800FD78, 'fn_0800fc1c'),
+    (0x0800FDEC, 0x0800FEE0, 'fn_0800fdec fn_0800fe80 fn_0800fe84'),
+    (0x0800FEE4, 0x0800FFD8, 'fn_0800fee4 fn_0800ff2c fn_0800ff70'),
+    (0x08011C3C, 0x08011C4C, 'copy_words_ascending return_only_08011c4a'),
+    (0x08014B74, 0x08014BD4, 'copy_flash_block_to_ram fn_08014b94'),
+]
+
+
+def in_hole(a):
+    return any(f <= a < e for f, e, _ in CODE_HOLES)
+
 
 # .ifdef OWN sites outside the data pointers (V1.1 address, length, what): bytes that differ from
 # V1.1 by design. Each is a same-size change at a fixed code address or a patched data field.
@@ -486,8 +530,8 @@ def expected_ram(so, pm=None):
 
 
 def input_sections(map_path):
-    """{(object path, section name): address} from the linker map."""
-    text = open(map_path).read()
+    """{(object path, section name): address} from the linker map (placed sections only)."""
+    text = open(map_path).read().split('Linker script and memory map', 1)[1]
     sec = {}
     for m in re.finditer(r'^ (\.[^\s*]+)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S+\.o)$', text, re.M):
         name, addr, size, obj = m.group(1), int(m.group(2), 16), int(m.group(3), 16), m.group(4)
@@ -499,6 +543,7 @@ def input_sections(map_path):
 def relocations(sections):
     """[(address in our build, type, symbol)] of every R_ARM_ABS32 / R_ARM_REL32 of the objects."""
     out = []
+    discarded = {'.text.' + f for _, _, fs in CODE_HOLES for f in fs.split()}
     objs = sorted({o for o, _ in sections})
     for obj in objs:
         dump = subprocess.run([OBJDUMP, '-r', os.path.join(FW, obj)], capture_output=True, text=True,
@@ -512,6 +557,8 @@ def relocations(sections):
             m = re.match(r'([0-9a-f]{8}) (R_ARM_ABS32|R_ARM_REL32)\s+(\S+)', line)
             if m and name is not None:
                 base = sections.get((obj, name))
+                if base is None and name in discarded:
+                    continue
                 check(base is not None, '%s: section %s not in the map' % (obj, name))
                 sym = re.sub(r'[+-]0x[0-9a-f]+$', '', m.group(3))
                 out.append((base + int(m.group(1), 16), m.group(2), sym))
@@ -525,7 +572,7 @@ def run():
     so, sv = nm(OWN_ELF), nm(V11_ELF)
     pm = PieceMap()
     check(len(v) == V11_END - APP, 'V1.1 size %d' % len(v))
-    check(sum(l - f + 1 for f, l in FREED) == 42968 and pm.total_shift == 42968,
+    check(sum(l - f + 1 for f, l in FREED) == 44424 and pm.total_shift == 44424,
           'freed list: %d bytes, shift %d' % (sum(l - f + 1 for f, l in FREED), pm.total_shift))
     check(so['own_image_end'] == APP + len(o), 'own_image_end 0x%08X, image end 0x%08X'
           % (so['own_image_end'], APP + len(o)))
@@ -567,6 +614,8 @@ def run():
     patched = set()
     for a, n, what in PATCHES:
         patched |= set(range(a, a + n))
+    for f, e, _ in CODE_HOLES:
+        patched |= set(range(f, e))
     for a, want in PATCH_BYTES.items():
         check(o[pm(a) - APP:pm(a) - APP + len(want)] == want, 'C1: %s at 0x%08X' % (hex(a), pm(a)))
     n_abs = n_rel = 0
@@ -614,12 +663,13 @@ def run():
             continue
         x = vword(a)
         if FIRST_FREED <= x < V11_END and pm(a) not in ptr and a not in DATA_WORDS \
-                and not any(pa <= a < pa + pn for pa, pn, _ in PATCHES):   # a patched site (e.g. a font's kerning 0)
+                and not any(pa <= a < pa + pn for pa, pn, _ in PATCHES) \
+                and not in_hole(a):                                         # a patched site (e.g. a font's kerning 0)
             raw.append((a, x))
     check(not raw, 'C2: %d raw words with an address value, first %r'
           % (len(raw), [(hex(a), hex(x)) for a, x in raw[:8]]))
     for a in DATA_WORDS:
-        if any(pa <= a < pa + pn for pa, pn, _ in PATCHES):
+        if any(pa <= a < pa + pn for pa, pn, _ in PATCHES) or in_hole(a):
             continue            # inside a replaced block (e.g. a redraw picture)
         check(FIRST_FREED <= vword(a) < V11_END and pm(a) not in ptr and o[pm(a) - APP:pm(a) - APP + 4] == v[a - APP:a - APP + 4],
               'C2: data word 0x%08X not as listed' % a)
@@ -654,8 +704,30 @@ def run():
         left += r
     check(left == 0, 'C4: %d bytes left of the freed ranges' % left)
     end = so['own_image_end']
-    notes.append('C4: 0 bytes of 0xFF left of 42968 freed; free block 0x%08X..0x%08X, %d bytes'
+    notes.append('C4: 0 bytes of 0xFF left of 44424 freed; free block 0x%08X..0x%08X, %d bytes'
                  % (end, APP_END - 1, APP_END - end))
+
+    # C5
+    text = open(OWN_MAP).read()
+    body = text.split('Linker script and memory map', 1)[1]
+    placed = input_sections(OWN_MAP)
+    used = 0
+    for f, e, fs in CODE_HOLES:
+        check(e > f and (e - f) % 2 == 0, 'C5: hole 0x%08X..0x%08X' % (f, e))
+        for fn in fs.split():
+            check(fn not in so and not any(n == '.text.' + fn for _, n in placed), 'C5: %s is not discarded' % fn)
+    for m in re.finditer(r'^ (\.[^\s*]+)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S+\.o)$', body, re.M):
+        name, addr, size, obj = m.group(1), int(m.group(2), 16), int(m.group(3), 16), m.group(4)
+        if not size:
+            continue
+        hole = [(f, e) for f, e, _ in CODE_HOLES if f <= addr < e or f < addr + size <= e]
+        if not hole:
+            continue
+        check(re.fullmatch(r'\.(text|rodata)\.own\..+', name), 'C5: %s %s in a hole' % (obj, name))
+        check(hole[0][0] <= addr and addr + size <= hole[0][1], 'C5: %s %s crosses a hole end' % (obj, name))
+        used += size
+    room = sum(e - f for f, e, _ in CODE_HOLES)
+    notes.append('C5: %d code holes, %d bytes: %d of ours placed, %d free' % (len(CODE_HOLES), room, used, room - used))
     return notes
 
 

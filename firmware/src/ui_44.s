@@ -56,9 +56,10 @@
 fn_0800f294:
 .ifdef OWN
 	b.w	own_menu		@ our build: the menu without "Language" (own/lang.s)
+@ our build: the rest of the body is left out; its bytes are a code hole for our sections
+@ (link_units.ld, tests/check_pack.py CODE_HOLES)
 .else
 	push.w	{r4, r5, r6, r7, r8, r9, r10, r11, lr}
-.endif
 	ldr	r5, .L0800f5c4
 	sub	sp, #0xcc
 	ldr.w	r2, [r5, #0xc30]
@@ -396,6 +397,7 @@ fn_0800f294:
 	.word d_0804bda4
 .L0800f5e4:
 	.word 0x20000174
+.endif
 
 @ ----------------------------------------------------------------------------
 @ fn_0800f5e8 - key handler of the settings and calibration screens.

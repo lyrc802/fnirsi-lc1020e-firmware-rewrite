@@ -1,9 +1,23 @@
+/* Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md. */
 /* link_units.ld - the code sections of the application in their original address order, one KEEP
  * line per function section .text.<symbol> (a section can also hold the next functions of its
- * group; their own lines then match nothing).  Included by link.ld.
+ * group; their own lines then match nothing).  Included by link.ld and link_own.ld.
+ *
+ * Holes (lyrc802, our build only): the vendor functions nobody reaches in our build are discarded by
+ * link_own.ld (/DISCARD/, ahead of .text, so the linker refuses the build if anything kept still
+ * names one); at each such place the lines "our sections" put some of our own sections into the
+ * freed bytes, and ". = end - 0x08006198" keeps the next vendor function at its fixed address (in
+ * the vendor build nothing matches those lines and the dot is already there). A hole that
+ * overflows stops the link ("cannot move location counter backwards"): move one of its sections
+ * back to .own (delete its line here) or into a hole with room. Placed here are only sections that
+ * rarely change; the free holes are for new code in hole-sized sections. Checked by
+ * tests/check_pack.py C5. Our sections in a hole lose nothing: every call, branch and literal
+ * between sections is a relocation the linker resolves and range-checks.
  */
     KEEP(*(.text.fn_08006198))
     KEEP(*(.text.fn_08006202))
+    /* hole 0x08006198..0x08006257 (192 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x08006258 - 0x08006198;
     KEEP(*(.text.fn_08006258))
     KEEP(*(.text.fn_08006260))
     KEEP(*(.text.Reset_Handler))
@@ -24,10 +38,17 @@
     KEEP(*(.text.fn_080069dc))
     KEEP(*(.text.float_array_max_with_index))
     KEEP(*(.text.fn_08006c00))
+    /* hole 0x08006308..0x080070DB (3540 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.cmp))
+    KEEP(*(.text.own.lang))
+    KEEP(*(.rodata.own.check))
+    . = 0x080070DC - 0x08006198;
     KEEP(*(.text.copy_bytes_080070dc))
     KEEP(*(.text.fill_bytes_08007100))
     KEEP(*(.text.zero_bytes))
     KEEP(*(.text.fill_bytes_returning_destination))
+    /* hole 0x08007112..0x08007123 (18 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x08007124 - 0x08006198;
     KEEP(*(.text.string_length))
     KEEP(*(.text.string_compare))
     KEEP(*(.text.string_copy))
@@ -42,6 +63,8 @@
     KEEP(*(.text.shift_right_64))
     KEEP(*(.text.round_nearest_even))
     KEEP(*(.text.fn_080074a0))
+    /* hole 0x080074A0..0x080074FB (92 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x080074FC - 0x08006198;
     KEEP(*(.text.round_half_even_increment_64))
     KEEP(*(.text.fn_0800751a))
     KEEP(*(.text.double_add))
@@ -57,6 +80,8 @@
     KEEP(*(.text.arithmetic_shift_right_64))
     KEEP(*(.text.double_square_root))
     KEEP(*(.text.__decompress))
+    /* hole 0x08007954..0x080079AB (88 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x080079AC - 0x08006198;
     KEEP(*(.text.fn_080079ac))
     KEEP(*(.text.fn_08007a30))
     KEEP(*(.text.fn_08007ab4))
@@ -71,11 +96,15 @@
     KEEP(*(.text.fn_08007e24))
     KEEP(*(.text.fn_08007e7c))
     KEEP(*(.text.fn_08007efc))
+    /* hole 0x08007E24..0x08007F37 (276 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x08007F38 - 0x08006198;
     KEEP(*(.text.fn_08007f38))
     KEEP(*(.text.fn_08007f84))
     KEEP(*(.text.fn_08007fd4))
     KEEP(*(.text.fn_08008024))
     KEEP(*(.text.fn_0800811c))
+    /* hole 0x0800811C..0x0800811F (4 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x08008120 - 0x08006198;
     KEEP(*(.text.fn_08008120))
     KEEP(*(.text.fn_0800814c))
     KEEP(*(.text.fn_080081c8))
@@ -91,10 +120,14 @@
     KEEP(*(.text.fn_080085a8))
     KEEP(*(.text.fn_080085d0))
     KEEP(*(.text.store_word_offset_4))
+    /* hole 0x08008638..0x0800863B (4 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x0800863C - 0x08006198;
     KEEP(*(.text.set_or_clear_bits))
     KEEP(*(.text.fn_0800864c))
     KEEP(*(.text.fn_08008770))
     KEEP(*(.text.test_bits))
+    /* hole 0x08008786..0x08008793 (14 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x08008794 - 0x08006198;
     KEEP(*(.text.fn_08008794))
     KEEP(*(.text.fn_080087ce))
     KEEP(*(.text.fn_080087d4))
@@ -102,23 +135,39 @@
     KEEP(*(.text.fn_08008968))
     KEEP(*(.text.fn_08008a1c))
     KEEP(*(.text.fn_08008ac0))
+    /* hole 0x08008814..0x08008C5B (1096 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.rodata.own.fmt))
+    KEEP(*(.text.own.fix))
+    KEEP(*(.rodata.own.redraw))
+    KEEP(*(.rodata.own.dset))
+    . = 0x08008C5C - 0x08006198;
     KEEP(*(.text.fn_08008c5c))
     KEEP(*(.text.fn_08008c78))
     KEEP(*(.text.fn_08008cd4))
     KEEP(*(.text.fn_08008d0c))
     KEEP(*(.text.fn_08008d10))
     KEEP(*(.text.write_word_40010414))
+    /* hole 0x08008D14..0x08008D1F (12 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x08008D20 - 0x08006198;
     KEEP(*(.text.fn_08008d20))
     KEEP(*(.text.fn_08008d30))
     KEEP(*(.text.fn_08008d74))
     KEEP(*(.text.fn_08008db0))
     KEEP(*(.text.fn_08008dc0))
     KEEP(*(.text.fn_08008e04))
+    /* hole 0x08008E04..0x08008E1B (24 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x08008E1C - 0x08006198;
     KEEP(*(.text.fn_08008e1c))
     KEEP(*(.text.fn_08008e40))
     KEEP(*(.text.fn_08008ea8))
     KEEP(*(.text.fn_08008f94))
     KEEP(*(.text.fn_0800901c))
+    /* hole 0x08008E40..0x080090A3 (612 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.rodata.own.cmp))
+    KEEP(*(.rodata.own.usb))
+    KEEP(*(.rodata.own.ctl))
+    KEEP(*(.text.own.init))
+    . = 0x080090A4 - 0x08006198;
     KEEP(*(.text.fn_080090a4))
     KEEP(*(.text.fn_0800911c))
     KEEP(*(.text.fn_08009228))
@@ -140,6 +189,8 @@
     KEEP(*(.text.write_76800_halfwords))
     KEEP(*(.text.fn_08009ba0))
     KEEP(*(.text.fn_08009bfc))
+    /* hole 0x08009BA0..0x08009C13 (116 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x08009C14 - 0x08006198;
     KEEP(*(.text.fn_08009c14))
     KEEP(*(.text.fn_08009e30))
     KEEP(*(.text.fn_08009e60))
@@ -149,6 +200,12 @@
     KEEP(*(.text.fn_0800a030))
     KEEP(*(.text.fn_0800a068))
     KEEP(*(.text.fn_0800a7ec))
+    /* hole 0x0800A068..0x0800A9EB (2436 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.rodata.own.keys))
+    KEEP(*(.text.own.xtal))
+    KEEP(*(.text.own.boot))
+    KEEP(*(.rodata.own.xtal))
+    . = 0x0800A9EC - 0x08006198;
     KEEP(*(.text.fn_0800a9ec))
     KEEP(*(.text.copy_words_from_0x08068000_plus_offset))
     KEEP(*(.text.fn_0800aa20))
@@ -168,6 +225,8 @@
     KEEP(*(.text.fn_0800ad50))
     KEEP(*(.text.fn_0800ad68))
     KEEP(*(.text.fn_0800adcc))
+    /* hole 0x0800ADCC..0x0800AE9F (212 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x0800AEA0 - 0x08006198;
     KEEP(*(.text.fn_0800aea0))
     KEEP(*(.text.fn_0800aec0))
     KEEP(*(.text.fn_0800af10))
@@ -194,6 +253,8 @@
     KEEP(*(.text.fn_0800b4c8))
     KEEP(*(.text.fn_0800b634))
     KEEP(*(.text.fn_0800b6c4))
+    /* hole 0x0800B634..0x0800B6DB (168 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x0800B6DC - 0x08006198;
     KEEP(*(.text.fn_0800b6dc))
     KEEP(*(.text.fn_0800b73c))
     KEEP(*(.text.fn_0800b764))
@@ -219,6 +280,8 @@
     KEEP(*(.text.fn_0800bd5c))
     KEEP(*(.text.fn_0800becc))
     KEEP(*(.text.fn_0800bfc8))
+    /* hole 0x0800BECC..0x0800BFEF (292 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x0800BFF0 - 0x08006198;
     KEEP(*(.text.fn_0800bff0))
     KEEP(*(.text.fn_0800c00c))
     KEEP(*(.text.fn_0800c034))
@@ -227,6 +290,8 @@
     KEEP(*(.text.fn_0800c124))
     KEEP(*(.text.fn_0800c1ac))
     KEEP(*(.text.fn_0800c1f4))
+    /* hole 0x0800C00C..0x0800C26F (612 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x0800C270 - 0x08006198;
     KEEP(*(.text.systick_handler))
     KEEP(*(.text.fn_0800c274))
     KEEP(*(.text.set_or_clear_bit_7))
@@ -248,6 +313,8 @@
     KEEP(*(.text.fn_0800c86c))
     KEEP(*(.text.fn_0800ca2c))
     KEEP(*(.text.fn_0800ce54))
+    /* hole 0x0800CE58..0x0800CF67 (272 B, body after the entry b.w, .ifndef OWN in the source): our sections */
+    . = 0x0800CF68 - 0x08006198;
     KEEP(*(.text.fn_0800cf68))
     KEEP(*(.text.fn_0800d14c))
     KEEP(*(.text.fn_0800d294))
@@ -268,6 +335,13 @@
     KEEP(*(.text.fn_0800e4f8))
     KEEP(*(.text.fn_0800e6c8))
     KEEP(*(.text.fn_0800f294))
+    /* hole 0x0800F298..0x0800F5E7 (848 B, body after the entry b.w, .ifndef OWN in the source): our sections */
+    KEEP(*(.rodata.own.rlbl))
+    KEEP(*(.text.own.rlbl))
+    KEEP(*(.rodata.own.save))
+    KEEP(*(.text.own.logo))
+    KEEP(*(.rodata.own.power))
+    . = 0x0800F5E8 - 0x08006198;
     KEEP(*(.text.fn_0800f5e8))
     KEEP(*(.text.fn_0800f854))
     KEEP(*(.text.set_or_clear_halfword_bit_13))
@@ -276,12 +350,16 @@
     KEEP(*(.text.fn_0800fb38))
     KEEP(*(.text.fn_0800fb40))
     KEEP(*(.text.swap_bytes_16))
+    /* hole 0x0800FB40..0x0800FB53 (20 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x0800FB54 - 0x08006198;
     KEEP(*(.text.fn_0800fb54))
     KEEP(*(.text.fn_0800fb7c))
     KEEP(*(.text.fn_0800fba4))
     KEEP(*(.text.copy_halfwords_from_40006000))
     KEEP(*(.text.copy_halfwords_to_40006000))
     KEEP(*(.text.fn_0800fc1c))
+    /* hole 0x0800FC1C..0x0800FD77 (348 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x0800FD78 - 0x08006198;
     KEEP(*(.text.fn_0800fd78))
     KEEP(*(.text.fn_0800fd98))
     KEEP(*(.text.fn_0800fdb8))
@@ -289,10 +367,14 @@
     KEEP(*(.text.fn_0800fdec))
     KEEP(*(.text.fn_0800fe80))
     KEEP(*(.text.fn_0800fe84))
+    /* hole 0x0800FDEC..0x0800FEDF (244 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x0800FEE0 - 0x08006198;
     KEEP(*(.text.return_only_0800fee0))
     KEEP(*(.text.fn_0800fee4))
     KEEP(*(.text.fn_0800ff2c))
     KEEP(*(.text.fn_0800ff70))
+    /* hole 0x0800FEE4..0x0800FFD7 (244 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x0800FFD8 - 0x08006198;
     KEEP(*(.text.fn_0800ffd8))
     KEEP(*(.text.fn_0800ffe8))
     KEEP(*(.text.fn_08010030))
@@ -334,6 +416,8 @@
     KEEP(*(.text.fn_08011ae8))
     KEEP(*(.text.copy_words_ascending))
     KEEP(*(.text.return_only_08011c4a))
+    /* hole 0x08011C3C..0x08011C4B (16 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x08011C4C - 0x08006198;
     KEEP(*(.text.zero_fill_words))
     KEEP(*(.text.set_word_20000578))
     KEEP(*(.text.fn_08011c68))
@@ -425,6 +509,8 @@
     KEEP(*(.text.fn_08014b00))
     KEEP(*(.text.copy_flash_block_to_ram))
     KEEP(*(.text.fn_08014b94))
+    /* hole 0x08014B74..0x08014BD3 (96 B, dead code, discarded in link_own.ld): our sections */
+    . = 0x08014BD4 - 0x08006198;
     KEEP(*(.text.fn_08014bd4))
     KEEP(*(.text.count_shorts_until_0x1fff))
     KEEP(*(.text.fn_08014d90))

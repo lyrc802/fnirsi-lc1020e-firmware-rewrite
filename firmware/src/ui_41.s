@@ -796,10 +796,11 @@ fn_0800ca2c:
 fn_0800ce54:
 .ifdef OWN
 	b.w	own_logo		@ our build: the logo "FU**NIRSI" (own/logo.s, F9)
+@ our build: the rest of the body is left out; its bytes are a code hole for our sections
+@ (link_units.ld, tests/check_pack.py CODE_HOLES)
 .else
 	push	{r1, r2, r3, r4, r5, r6, r7, lr}
 	ldr	r0, .L0800cf50
-.endif
 	movs	r4, #0
 	str	r4, [sp]
 	strd	r4, r0, [sp, #4]
@@ -929,6 +930,7 @@ fn_0800ce54:
 	.word	d_08048f3c
 .L0800cf64:
 	.word	d_0804499c
+.endif
 .endif
 
 @ ----------------------------------------------------------------------------
