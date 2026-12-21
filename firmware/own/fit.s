@@ -37,8 +37,10 @@
 @
 @ Runs as a state of amp.s (AM_ST = AS_FIT: amp_start, OCAL_WRITE / OCAL_LOCK answer busy):
 @ amp_step calls fit_step once per main-loop pass; FIT_CHUNK records per pass (watchdog). Stop
-@ = AM_KEY (any key, ocal_unlock) or the power-off path, at every pass, except the last stage
-@ (build + commit in one pass, shown as "Saving..."). RAM: FIT_RAM (own.inc, no-init, set up by
+@ = AM_KEY (any key, ocal_unlock) or the power-off path, at every pass. B6 (lyrc802 2026-12-21):
+@ the passes and a coverage scan (FG_COVER) end idle with AW_FITRDY / AW_FITCOV and nothing
+@ written; Save (amp_save_start) then runs FG_SAVE (build + commit in one pass) and FG_FQ (fq.s),
+@ both not stoppable, shown as "Saving...". RAM: FIT_RAM (own.inc, no-init, set up by
 @ amp_fit_start), R + z in the parity SRAM PSRAM_BASE (16 KB: up to NMAX = 88 unknowns; it
 @ overwrites OCAL_STG, which is free while ocal_busy refuses OCAL_WRITE), the body in OCAL_STG.
 @ Flash: only read here (the sweep area); the write is ocal_commit's.
@@ -124,7 +126,9 @@
 	.equ	FG_SETB,	2
 	.equ	FG_ROWS,	3
 	.equ	FG_SOLVE,	4
-	.equ	FG_SAVE,	5
+	.equ	FG_SAVE,	5		@ the fit is ready: Save (amp_save_start) writes from here
+	.equ	FG_COVER,	6		@ the coverage scan after the passes (fit_r_cover)
+	.equ	FG_FQ,		7		@ after fit_save: the frequency fit of fq.s (not stoppable)
 	.equ	PM_COMP,	1 << 3		@ pass byte bits
 	.equ	PM_FREE,	1 << 4
 	.equ	PM_CURV,	1 << 5
@@ -142,6 +146,8 @@
 	.equ	AW_FITBIG,	12		@ more than NMAX unknowns (FT_RES = n)
 	.equ	AW_FITBAD,	13		@ ocal_validate refused the body (FT_RES = section | index << 16)
 	.equ	AW_FITWR,	14		@ ocal_commit failed (FT_RES = status | result << 8)
+	.equ	AW_FITRDY,	15		@ the fit is done, not saved (Save: amp_save_start)
+	.equ	AW_FITCOV,	16		@ as AW_FITRDY, but a cell lacks its 1 kHz term (FT_RES = part)
 	.equ	OCS_XON,	0x5C		@ ocal.s: 1 while an OCAL_WRITE transfer is open
 	.equ	OCS_XTOT,	0x54		@ ocal.s: body length of the staged record
 	.equ	OCS_PRES,	0x1C		@ ocal.s: sections present / rejected, section pointers
@@ -204,7 +210,11 @@ fit_atc:					@ -1/11, 1/9, -1/7, 1/5, -1/3
 @ ----------------------------------------------------------------------------
 @ amp_fit_start - the fit starts (step 7's screen; the tests). r0 = AR_OK (running), AR_BUSY (a
 @   sweep or a fit runs), AR_NOTNOW (ocal_busy refuses, an OCAL_WRITE transfer is open or a USB
-@   lock holds), AR_NONEW (no run in the record pool). Changes r0..r3, r12.
+@   lock holds), AR_NONEW (no run in the record pool). The passes end with AW_FITRDY / AW_FITCOV:
+@   nothing is written until amp_save_start. Changes r0..r3, r12.
+@ amp_save_start - Save of a finished fit (AM_WHY AW_FITRDY / AW_FITCOV; any sweep start clears
+@   AM_WHY, a restart zeroes it): FG_SAVE runs (fit_save, then fq.s). r0 = AR_OK, AR_BUSY,
+@   AR_NOTNOW, AR_NONEW (no finished fit). Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.global	amp_fit_start
 	.thumb_func
@@ -212,15 +222,8 @@ fit_atc:					@ -1/11, 1/9, -1/7, 1/5, -1/3
 amp_fit_start:
 	push	{r4, lr}
 	ldr	r4, =OWN_AMP
-	ldr	r0, [r4, #AM_ST]
-	cbnz	r0, .Lfs_busy
-	bl	ocal_busy_key		@ the KEY job of a press over USB may still be active
-	cbnz	r0, .Lfs_notnow
-	ldr	r1, =OWN_OCAL
-	ldr	r0, [r1, #OCS_XON]
-	cbnz	r0, .Lfs_notnow
-	ldr	r0, [r1, #OCS_LOCK]
-	cbnz	r0, .Lfs_notnow
+	bl	fit_free
+	cbnz	r0, .Lfs_out
 	bl	amp_scan
 	cbnz	r0, .Lfs_out		@ AR_NONEW
 	ldr	r0, =FIT_RAM
@@ -232,19 +235,53 @@ amp_fit_start:
 	bl	pool_first		@ the table is amp_scan's
 	ldr	r1, =FIT_RAM
 	str	r0, [r1, #FT_RP]
+	b	.Lfs_go
+
+	.global	amp_save_start
+	.thumb_func
+	.type	amp_save_start, %function
+amp_save_start:
+	push	{r4, lr}
+	ldr	r4, =OWN_AMP
+	bl	fit_free
+	cbnz	r0, .Lfs_out
+	ldr	r1, [r4, #AM_WHY]
+	movs	r0, #AR_NONEW
+	cmp	r1, #AW_FITRDY
+	beq	.Lfs_go			@ FT_STG is FG_SAVE (fit_cover_done)
+	cmp	r1, #AW_FITCOV
+	bne	.Lfs_out
+.Lfs_go:
 	movs	r1, #0
 	str	r1, [r4, #AM_KEY]
 	str	r1, [r4, #AM_WHY]
 	movs	r1, #AS_FIT
 	str	r1, [r4, #AM_ST]
 	movs	r0, #AR_OK
-	b	.Lfs_out
-.Lfs_busy:
-	movs	r0, #AR_BUSY
-	b	.Lfs_out
-.Lfs_notnow:
-	movs	r0, #AR_NOTNOW
 .Lfs_out:
+	pop	{r4, pc}
+
+@ fit_free - r0 = AR_OK (no sweep or fit runs, nothing refuses), AR_BUSY or AR_NOTNOW. Changes
+@   r0..r3, r12.
+	.thumb_func
+	.type	fit_free, %function
+fit_free:
+	push	{r4, lr}
+	ldr	r0, =OWN_AMP
+	ldr	r0, [r0, #AM_ST]
+	cbnz	r0, 2f
+	bl	ocal_busy_key		@ the KEY job of a press over USB may still be active
+	cbnz	r0, 1f
+	ldr	r1, =OWN_OCAL
+	ldr	r0, [r1, #OCS_XON]
+	cbnz	r0, 1f
+	ldr	r0, [r1, #OCS_LOCK]
+	cbnz	r0, 1f
+	movs	r0, #AR_OK
+	pop	{r4, pc}
+1:	movs	r0, #AR_NOTNOW
+	pop	{r4, pc}
+2:	movs	r0, #AR_BUSY
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
@@ -261,8 +298,11 @@ fit_step:
 	ldr	r6, [r4, #FT_STG]
 	cmp	r6, #FG_SAVE
 	beq	.Lfp_save		@ not stoppable ("Saving...")
+	cmp	r6, #FG_FQ
+	beq	.Lfp_fq
 	ldr	r0, [r5, #AM_KEY]
-	cbnz	r0, .Lfp_stop
+	cmp	r0, #0
+	bne	.Lfp_stop
 	ldr	r0, =OWN_CTL
 	ldr	r0, [r0, #CT_FLAGS]
 	tst	r0, #CF_OFF | CF_OFF_WAIT
@@ -271,14 +311,16 @@ fit_step:
 	bne	1f
 	ldr	r0, =fit_r_scan0
 	bl	fit_chunk
-	cbz	r0, .Lfp_out
+	cmp	r0, #0
+	beq	.Lfp_out
 	bl	fit_scan0_done
 	b	.Lfp_out
 1:	cmp	r6, #FG_SETA
 	bne	2f
 	ldr	r0, =fit_r_seta
 	bl	fit_chunk
-	cbz	r0, .Lfp_out
+	cmp	r0, #0
+	beq	.Lfp_out
 	bl	pool_first
 	str	r0, [r4, #FT_RP]
 	movs	r0, #FG_SETB
@@ -288,16 +330,26 @@ fit_step:
 	bne	3f
 	ldr	r0, =fit_r_setb
 	bl	fit_chunk
-	cbz	r0, .Lfp_out
+	cmp	r0, #0
+	beq	.Lfp_out
 	bl	fit_setb_done
 	b	.Lfp_out
 3:	cmp	r6, #FG_ROWS
-	bne	4f
+	bne	6f
 	ldr	r0, =fit_r_row
 	bl	fit_chunk
-	cbz	r0, .Lfp_out
+	cmp	r0, #0
+	beq	.Lfp_out
 	movs	r0, #FG_SOLVE
 	str	r0, [r4, #FT_STG]
+	b	.Lfp_out
+6:	cmp	r6, #FG_COVER
+	bne	4f
+	ldr	r0, =fit_r_cover
+	bl	fit_chunk
+	cmp	r0, #0
+	beq	.Lfp_out
+	bl	fit_cover_done
 	b	.Lfp_out
 4:	bl	fit_solve
 	bl	fit_store
@@ -309,44 +361,97 @@ fit_step:
 5:	bl	fit_next_pass
 	b	.Lfp_out
 .Lfp_save:
-	bl	fit_last
+	bl	fit_save		@ r0 = AW_FITOK / AW_FITBAD / AW_FITWR
+	cmp	r0, #AW_FITOK
+	bne	.Lfp_end
+	movs	r0, #FG_FQ		@ then the frequency terms (fq.s), still "Saving..."
+	str	r0, [r4, #FT_STG]
+	bl	fq_start
+	b	.Lfp_out
+.Lfp_fq:				@ one fq.s step per pass; a power-off ends it (the old
+	ldr	r0, =OWN_CTL		@   terms stay; the amplitude record is in use)
+	ldr	r0, [r0, #CT_FLAGS]
+	tst	r0, #CF_OFF | CF_OFF_WAIT
+	beq	7f
+	bl	fq_end
+	b	.Lfp_out
+7:	bl	fq_step
 	b	.Lfp_out
 .Lfp_stop:
 	movs	r0, #AW_STOP
-	bl	fit_end
-	b	.Lfp_out
+	b	.Lfp_end
 .Lfp_left:
 	movs	r0, #AW_LEFT
+.Lfp_end:
 	bl	fit_end
 .Lfp_out:
 	pop	{r4, r5, r6, pc}
 
 	.ltorg
 
-@ fit_last - FG_SAVE (not stoppable, "Saving..."): fit_save, then the frequency fit of fq.s, one
-@   step per pass (a power-off ends it: the old terms stay). Changes r0..r3, r12, s0..s15.
+@ fit_r_cover - r0 = record: a 1 kHz point (re > 0, |im| <= re / 2) whose cell lacks its zeta or
+@   nu bit in the 1 kHz magnitude or phase set -> FT_RES = the lowest such part (0xFF none).
+@   Keeps r4..r11.
 	.thumb_func
-	.type	fit_last, %function
-fit_last:
-	push	{r4, lr}
-	ldr	r0, =FIT_RAM + FT_SETS	@ fq.s QS_SUB: the frequency fit runs
-	ldr	r0, [r0]
-	cbnz	r0, 6f
-	bl	fit_save		@ r0 = AW_FITOK / AW_FITBAD / AW_FITWR
-	cmp	r0, #AW_FITOK
-	bne	7f
-	bl	fq_start		@ then the frequency terms (fq.s), still "Saving..."
-	pop	{r4, pc}
-6:	ldr	r0, =OWN_CTL
-	ldr	r0, [r0, #CT_FLAGS]
-	tst	r0, #CF_OFF | CF_OFF_WAIT
-	beq	8f
-	bl	fq_end			@ powering off: the old terms stay
-	pop	{r4, pc}
-8:	bl	fq_step
-	pop	{r4, pc}
-7:	bl	fit_end
-	pop	{r4, pc}
+	.type	fit_r_cover, %function
+fit_r_cover:
+	ldr	r1, [r0]
+	lsrs	r2, r1, #24
+	cmp	r2, #REC_END_TAG
+	bhs	.Lcv_out		@ an end / factory record
+	ubfx	r2, r1, #16, #8
+	cmp	r2, #2
+	bne	.Lcv_out		@ not 1 kHz
+	vldr	s0, [r0, #8]		@ re
+	vldr	s1, [r0, #12]		@ im
+	vcmp.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lcv_out		@ re <= 0 or NaN
+	vabs.f32	s1, s1
+	vmov.f32	s2, #0.5
+	vmul.f32	s2, s0, s2
+	vcmp.f32	s1, s2
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Lcv_out
+	ldr	r3, =FIT_RAM + FT_SETS + 2 * CS_SIZE	@ 1 kHz magnitude set (slot 1, comp 0)
+	ldr	r2, [r3, #CS_ZOK]
+	ldr	r12, [r3, #CS_SIZE + CS_ZOK]		@ and its phase set
+	ands	r2, r2, r12
+	ubfx	r12, r1, #3, #5		@ 8 c8 + c6
+	lsrs	r2, r2, r12
+	tst	r2, #1
+	beq	.Lcv_miss
+	ldrb	r2, [r3, #CS_NUOK]
+	ldrb	r12, [r3, #CS_SIZE + CS_NUOK]
+	ands	r2, r2, r12
+	and	r12, r1, #7		@ c5
+	lsrs	r2, r2, r12
+	tst	r2, #1
+	bne	.Lcv_out
+.Lcv_miss:
+	ubfx	r1, r1, #8, #8		@ the part
+	ldr	r3, =FIT_RAM
+	ldr	r2, [r3, #FT_RES]
+	cmp	r1, r2
+	it	lo
+	strlo	r1, [r3, #FT_RES]
+.Lcv_out:
+	bx	lr
+
+@ fit_cover_done - the fit is ready: FG_SAVE waits for amp_save_start; AW_FITRDY, or AW_FITCOV
+@   with FT_RES = the part. Changes r0, r1.
+	.thumb_func
+	.type	fit_cover_done, %function
+fit_cover_done:
+	ldr	r1, =FIT_RAM
+	movs	r0, #FG_SAVE
+	str	r0, [r1, #FT_STG]
+	ldr	r0, [r1, #FT_RES]
+	cmp	r0, #0xFF
+	ite	eq
+	moveq	r0, #AW_FITRDY
+	movne	r0, #AW_FITCOV
+	b	fit_end
 
 @ fit_end - r0 = why: idle, AM_WHY. Changes r1.
 	.global	fit_end
@@ -464,7 +569,7 @@ fit_scan0_done:
 	bl	fit_pass_begin
 	pop	{r4, pc}
 
-@ fit_next_pass - the next pass, or FG_SAVE after the last. Keeps r4..r11.
+@ fit_next_pass - the next pass, or the coverage scan (FG_COVER) after the last. Keeps r4..r11.
 	.thumb_func
 	.type	fit_next_pass, %function
 fit_next_pass:
@@ -475,7 +580,11 @@ fit_next_pass:
 	str	r0, [r4, #FT_PASS]
 	cmp	r0, #NPASS
 	blo	1f
-	movs	r0, #FG_SAVE
+	bl	pool_first		@ the coverage scan
+	str	r0, [r4, #FT_RP]
+	movs	r0, #0xFF
+	str	r0, [r4, #FT_RES]
+	movs	r0, #FG_COVER
 	str	r0, [r4, #FT_STG]
 	pop	{r4, pc}
 1:	bl	fit_pass_begin

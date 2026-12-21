@@ -3,7 +3,7 @@
 @ in the record pool (recs.s), per node frequency the terms T = V[c5] - I[8 c8 + c6] of
 @ tools/ppm/cal_terms.py / leak_fit.py (the reading at f vs the same cell at 1 kHz), written as the
 @ FCT1 record of fcal.s (fc_store). Runs after the amplitude fit's record is committed (fit.s
-@ FG_SAVE, shown as "Saving..."; keys do nothing, a power-off ends it with the old terms kept).
+@ FG_FQ after FG_SAVE, shown as "Saving..."; keys do nothing, a power-off ends it with the old terms kept).
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
 @
 @ Nodes (f ascending): 20, 50, 100 Hz, 1 kHz (zero, every mask bit), 10, 20, 30, 50, 70, 100 kHz.
@@ -122,7 +122,7 @@ fq_fis:
 
 @ ----------------------------------------------------------------------------
 @ fq_start - after fit_save's commit: the body cleared, node 0. fq_step - one main-loop pass
-@   (fit.s fit_step, FG_SAVE with QS_SUB set); ends with fit_end(AW_FITOK). Keep r4..r11, s16..s31.
+@   (fit.s fit_step, stage FG_FQ); ends with fit_end(AW_FITOK). Keep r4..r11, s16..s31.
 @ ----------------------------------------------------------------------------
 	.global	fq_start
 	.thumb_func

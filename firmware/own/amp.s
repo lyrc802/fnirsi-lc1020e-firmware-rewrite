@@ -73,11 +73,11 @@
 @   counts, the axis of ocal_offs); words 2, 3 Z_nom re, im (f32, OCAL_RAW). end of a resistor:
 @   byte 1 part, byte 2 flags (bit 0 not settled, bit 1 a GAIN was applied at the settle end, bit 2
 @   a link part, bit 3 drifted at the recheck twice, bits 4..6 the tolerance code of a known value: 0 measured, 1..4 = 0.1 / 0.05 /
-@   0.02 / 0.01 %), byte 3 0xF0; word 1 the points kept; word 2 the |Z| shown at the settle end
+@   0.02 / 0.01 %, bit 7 always set since 1.02.68: parts of older runs lack it), byte 3 0xF0; word 1 the points kept; word 2 the |Z| shown at the settle end
 @   (V_Z, f32); word 3 the known value AM_KNOWN (f32, 0 none).
 @   A precision part (AM_KOPT bit 3, 1.02.34) is swept at 1 kHz only and has no factory record.
-@   A link part (AM_KOPT bit 4, 1.02.57) too; its end record has flags bit 2 (fit.s: its own 1 kHz
-@   phase constant).
+@   A link part (AM_KOPT bit 4, 1.02.57; the 120k / 470k / 2.2M since 1.02.68, swept like any other
+@   part) has end record flags bit 2 (fit.s: its own 1 kHz phase constant = its stray C).
 @   factory readings (step 6, written just before the end record): byte 0 bit 0 / 1 / 2 a GAIN was
 @   applied at 10 kHz / 100 kHz / 100 Hz, byte 1 part, byte 2 0xFF, byte 3 0xF1; words 1..3 the |Z|
 @   shown (V_Z, f32) when the auto cell was found at 10 kHz, 100 kHz, 100 Hz (0.2 V); 0xFFFFFFFF
@@ -224,6 +224,7 @@
 	.equ	KO_1K,		8		@ AM_KOPT: 1 kHz only
 	.equ	KO_LINK,	16		@ AM_KOPT: a link part (end record flags bit 2)
 	.equ	FL_LINK,	4		@ end record flags: a link part
+	.equ	FL_W7,		0x80		@ end record flags: written by 1.02.68 or later (7-part wizard)
 	.equ	NDELTA,		13		@ amp_d5 / d6 / d8 entries
 	.equ	E_C50,		NDELTA - 1	@ the last entry: kept only when it lands on c5 0
 	.equ	NLVL,		5		@ auto search levels (amp_levels)
@@ -1703,6 +1704,7 @@ amp_nstep:
 	tst	r2, #KO_LINK
 	it	ne
 	orrne	r1, r1, #FL_LINK	@ a link part: its own 1 kHz phase (fit.s)
+	orr	r1, r1, #FL_W7		@ stored by the 7-part wizard (ampui.s au_count)
 	orr	r0, r0, r1, lsl #16
 	orr	r0, r0, #REC_END_TAG << 24
 	ldr	r1, [r4, #AM_KEPT]
