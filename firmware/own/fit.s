@@ -11,7 +11,9 @@
 @       + c_V[c5](a_V) - c_I[c6](a_I),  c(a) = (c1 + c2 a) a,  a = counts / 1000 - 1.141
 @   (1.141 = zombu4's gauge node A[2] = 1141 counts, so nu / zeta are the gains id 1 holds).
 @ Passes (each re-reads the points): 1 kHz magnitude with P free (P[lowest part] = 0, nu[most
-@ used c5] = 0), then the gauge; 1 kHz phase (true phase 0: no P); 10 kHz, 100 kHz magnitude
+@ used c5] = 0), then the gauge; 1 kHz phase (true phase 0: no P, but a free phase constant for
+@ each link part, end record flags bit 2: the 120k / 180k parts, owner's 4a 1.02.57, pinned by the
+@ cells they share with the other parts; immune to the clip-in's own 0.4-2 pF); 10 kHz, 100 kHz magnitude
 @ (P fixed) and phase; 100 Hz magnitude and phase with the 1 kHz curves on the right-hand side.
 @ 100 kHz phase (owner's D2, 2026-12-15): a part above 11 kOhm (its first 1 kHz point) only in
 @ cells that no smaller part reached. Phase rows need Re Z > 0 and |Im Z| <= Re Z / 2.
@@ -98,7 +100,8 @@
 	.equ	FCK_N,		16
 	.equ	FT_FCKE,	FT_FCK + 4 + 8 * FCK_N
 	.equ	FT_KC,		FT_FCKE		@ end record flags bits 4..6 per part: tolerance code (32 bytes)
-	.equ	FT_END,		FT_KC + 32
+	.equ	FT_LK,		FT_KC + 32	@ bit part: a link part (end record flags bit 2, 1.02.57)
+	.equ	FT_END,		FT_LK + 4
 	.if	FT_END > FIT_SIZE
 	.error	"fit.s: the state does not fit FIT_SIZE"
 	.endif
@@ -403,6 +406,12 @@ fit_r_scan0:
 	ubfx	r0, r1, #20, #3		@ the tolerance code
 	ldr	r3, =FIT_RAM + FT_KC
 	strb	r0, [r3, r6]
+	tst	r1, #4 << 16		@ a link part
+	beq	.Lr0_out
+	ldr	r12, =FIT_RAM + FT_LK	@ past the 12-bit offset
+	ldr	r3, [r12]
+	orrs	r3, r3, r2
+	str	r3, [r12]
 	b	.Lr0_out
 .Lr0_pt:
 	ubfx	r3, r1, #16, #8
@@ -753,12 +762,21 @@ fit_cols:
 	str	r3, [r2, r12]
 	bne	2b
 	ldr	r5, [r4, #FT_MODE]
-	tst	r5, #PM_FREE
-	beq	.Lco_nu
 	ldr	r6, [r4, #FT_PM]
+	tst	r5, #PM_FREE
+	beq	9f
 	rbit	r7, r6
 	clz	r7, r7			@ the lowest part
-	movs	r3, #0
+	b	10f
+9:	and	r7, r5, #7 | PM_COMP
+	cmp	r7, #2 | PM_COMP
+	bne	.Lco_nu
+	ldr	r7, =FIT_RAM + FT_LK	@ 1 kHz phase: each link part's own phase constant
+	ldr	r7, [r7]
+	ands	r6, r6, r7
+	beq	.Lco_nu
+	movs	r7, #32			@ none left out
+10:	movs	r3, #0
 3:	lsr	r12, r6, r3
 	tst	r12, #1
 	beq	4f
@@ -848,9 +866,7 @@ fit_r_row:
 	str	r1, [r8, r0, lsl #2]
 	bne	1b
 	mov	r3, #F_ONE
-	tst	r6, #PM_FREE
-	beq	2f
-	ubfx	r0, r7, #8, #8
+	ubfx	r0, r7, #8, #8		@ P: every part (PM_FREE), the link parts (1 kHz phase)
 	add	r0, r0, r4
 	ldrb	r0, [r0, #FT_COLP]
 	cmp	r0, #0xFF

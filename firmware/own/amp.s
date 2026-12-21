@@ -51,6 +51,14 @@
 @   value: 0 measured, 1..4 = 0.1 / 0.05 / 0.02 / 0.01 %), byte 3 0xF0; word 1 the points kept; word 2
 @   the |Z| shown at the settle end (V_Z, f32); word 3 the known value AM_KNOWN (f32, 0 none).
 @   A precision part (AM_KOPT bit 3, 1.02.34) is swept at 1 kHz only and has no factory record.
+@   A link part (AM_KOPT bit 4, 1.02.57: the 120k / 180k required parts) too; its end record has
+@   flags bit 2 (fit.s: its own 1 kHz phase constant).
+@ Compaction (1.02.57, owner's 2a): amp_start of a next resistor with dead records in the area (a
+@   dropped or unfinished part's, the drop records; with a redo and less than ROOM_REDO left also
+@   the part it replaces) copies the live records to the parity SRAM, erases the area one page per
+@   pass, programs them back BACK_CHUNK per pass and the header last: a power loss before the
+@   header leaves no header (nothing stored), never a half area. No stop test until the header is
+@   back (~2 s); a key pressed meanwhile stops right after.
 @   factory readings (step 6, written just before the end record): byte 0 bit 0 / 1 / 2 a GAIN was
 @   applied at 10 kHz / 100 kHz / 100 Hz, byte 1 part, byte 2 0xFF, byte 3 0xF1; words 1..3 the |Z|
 @   shown (V_Z, f32) when the auto cell was found at 10 kHz, 100 kHz, 100 Hz (0.2 V). An empty slot
@@ -141,10 +149,14 @@
 	.equ	AM_FG,		0x1E0		@ bit step: a GAIN was applied to that reading
 	.equ	AM_KOPT,	0x1E4		@ precision part (set with AM_KNOWN before amp_start, then 0):
 						@   bits 0..2 tolerance code (end record flags bits 4..6),
-						@   bit 3 1 kHz only (no 10 kHz / 100 kHz / 100 Hz, no F1 record)
+						@   bit 3 1 kHz only (no 10 kHz / 100 kHz / 100 Hz, no F1 record),
+						@   bit 4 a link part (end record flags bit 2)
 	.equ	AM_DROP,	0x1E8		@ part + 1 a finished resistor replaces (0 none; set with
 						@   AM_KNOWN before amp_start, a drop record before its end record)
-	.equ	AM_END,		0x1EC
+	.equ	AM_CF,		0x1EC		@ 1: compaction (amp_plan) until the header is back
+	.equ	AM_CN,		0x1F0		@ compaction: live records in the parity SRAM
+	.equ	AM_CR,		0x1F4		@   records programmed back
+	.equ	AM_END,		0x1F8
 	.if	AM_END > AMP_SIZE
 	.error	"amp.s: the state does not fit AMP_SIZE"
 	.endif
@@ -178,6 +190,11 @@
 	.equ	REC_FAC_TAG,	0xF1		@ byte 3 of a factory-readings record
 	.equ	REC_DROP_TAG,	0xF2		@ byte 3 of a drop record
 	.equ	KO_1K,		8		@ AM_KOPT: 1 kHz only
+	.equ	KO_LINK,	16		@ AM_KOPT: a link part (end record flags bit 2)
+	.equ	FL_LINK,	4		@ end record flags: a link part
+	.equ	ROOM_REDO,	0x1000		@ a redo with less room (256 records) drops the old part first
+	.equ	BACK_CHUNK,	64		@ compaction: records programmed back per pass
+	.equ	OCS_XON,	0x5C		@ ocal.s: 1 while an OCAL_WRITE transfer is open (staging = parity SRAM)
 	.equ	NCELL_MAX,	14		@ the auto cell + the amp_d5 / d6 / d8 entries
 	.equ	E_C50,		NCELL_MAX - 2	@ the last entry: kept only when it lands on c5 0
 	.if	AM_CELLS + 4 * NCELL_MAX > AM_CNTP
@@ -211,8 +228,9 @@
 @ amp_start - r0 = 1: a new calibration (the area erased, part 0); 0: the next resistor (part =
 @   one above the highest part in the area, read back after a restart by amp_scan). Returns
 @   AR_OK (running), AR_BUSY (already running), AR_NOTNOW (off screen 1, ocal_busy refuses: a
-@   calibration, powered off, a job, a pending rewrite; or a USB OCAL_LOCK holds), AR_NONEW (the
-@   next resistor without a calibration started in the area), AR_FULL.
+@   calibration, powered off, a job other than KEY, a pending rewrite; a USB OCAL_LOCK holds; a
+@   compaction while an OCAL_WRITE transfer is open), AR_NONEW (the next resistor without a
+@   calibration started in the area), AR_FULL.
 @ ----------------------------------------------------------------------------
 	.global	amp_start
 	.thumb_func
@@ -248,6 +266,9 @@ amp_start:
 	bne	.Lst_out		@ AR_NONEW
 	movs	r0, #AMP_PAGES
 	str	r0, [r4, #AM_PG]	@ nothing to erase
+	bl	amp_plan		@ dead records: compaction (AM_PG 0, AM_WP after it)
+	cmp	r0, #0
+	bne	.Lst_notnow
 	ldr	r0, [r4, #AM_WP]
 	adds	r0, r0, #64		@ one point, the factory, drop and end records
 	ldr	r1, =AMP_END
@@ -290,6 +311,8 @@ amp_start:
 	movs	r0, #AR_NOTNOW
 	b	.Lst_out
 .Lst_full:
+	movs	r0, #0
+	str	r0, [r4, #AM_CF]	@ nothing was erased
 	movs	r0, #AR_FULL
 .Lst_out:
 	pop	{r4, r5, r6, pc}
@@ -482,7 +505,10 @@ amp_step:
 	bne	1f
 	bl	fit_step		@ the fit (fit.s, step 5)
 	b	.Lsp_ret
-1:	ldr	r0, =V_SCREEN
+1:	ldr	r0, [r4, #AM_CF]
+	cmp	r0, #0
+	bne	.Lsp_erase		@ compaction: no stop until the header is back
+	ldr	r0, =V_SCREEN
 	ldr	r0, [r0]
 	cmp	r0, #1
 	bne	.Lsp_left
@@ -515,9 +541,14 @@ amp_step:
 .Lsp_erase:
 	ldr	r0, [r4, #AM_PG]
 	cmp	r0, #AMP_PAGES
-	bhs	.Lsp_run
-	bl	amp_erase_one
-	cmp	r0, #FL_OK
+	blo	1f
+	ldr	r0, [r4, #AM_CF]
+	cmp	r0, #0
+	beq	.Lsp_run
+	bl	amp_back		@ compaction: records back, the header last
+	b	2f
+1:	bl	amp_erase_one
+2:	cmp	r0, #FL_OK
 	bne	.Lsp_flash
 	b	.Lsp_ret		@ the state's step at the next pass
 .Lsp_run:
@@ -572,7 +603,12 @@ amp_erase_one:
 	str	r6, [r4, #AM_PG]
 	cmp	r6, #AMP_PAGES
 	blo	.Ler_out
-	ldr	r0, =AMP_BASE
+	ldr	r0, [r4, #AM_CF]
+	cbz	r0, 1f
+	ldr	r0, =AMP_BASE + 16	@ compaction: the records first (amp_back), the header last
+	str	r0, [r4, #AM_WP]
+	b	.Ler_out
+1:	ldr	r0, =AMP_BASE
 	str	r0, [r4, #AM_WP]
 	ldr	r0, =AMP_MAGIC
 	movs	r1, #1			@ format 1
@@ -583,6 +619,157 @@ amp_erase_one:
 .Ler_out:
 	mov	r0, r5
 	pop	{r4, r5, r6, pc}
+
+@ ----------------------------------------------------------------------------
+@ amp_plan - after amp_scan (AM_WP = the end of the records): which parts are dead (records but no
+@   end record, or a drop record names them; with AM_DROP and less than ROOM_REDO left after the
+@   compaction also that part, AM_DROP then 0). None and no drop record: r0 = 0, nothing changed.
+@   Else (r0 = 1 and nothing changed while an OCAL_WRITE transfer is open) the live records (not
+@   a dead part's, not a drop record) copied to the parity SRAM, AM_CN their number, AM_CR 0,
+@   AM_CF 1, AM_PG 0 (erase), AM_WP where they will end; r0 = 0. Keeps r4..r11.
+@ amp_live - r0 = dead parts mask, r1 = copy address (0: count only) -> r0 = live records.
+@   Changes r0..r3, r12.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	amp_plan, %function
+amp_plan:
+	push	{r4, r5, r6, r7, r8, lr}
+	ldr	r4, =OWN_AMP
+	ldr	r5, [r4, #AM_WP]
+	movs	r6, #0			@ r6 = parts with an end record
+	movs	r7, #0			@ r7 = parts a drop record names
+	mov	r8, #0			@ r8 = parts with records
+	ldr	r0, =AMP_BASE + 16
+1:	cmp	r0, r5
+	bhs	2f
+	ldr	r1, [r0], #16
+	ubfx	r2, r1, #8, #8
+	movs	r3, #1
+	lsls	r3, r3, r2		@ 0 for a part >= 32: never dead
+	orr	r8, r8, r3
+	lsrs	r1, r1, #24
+	cmp	r1, #REC_END_TAG
+	it	eq
+	orreq	r6, r6, r3
+	cmp	r1, #REC_DROP_TAG
+	it	eq
+	orreq	r7, r7, r3
+	b	1b
+2:	bic	r6, r8, r6		@ r6 = dead: no end record, or dropped
+	orr	r6, r6, r7
+	mov	r5, r6			@ r5 = 1: compaction needed
+	ldr	r0, [r4, #AM_DROP]
+	cbz	r0, 3f
+	mov	r0, r6
+	movs	r1, #0
+	bl	amp_live
+	ldr	r1, =(AMP_END - AMP_BASE - 16) / 16 - ROOM_REDO / 16
+	cmp	r0, r1
+	bls	3f			@ room enough: the old part stays until the new one is done
+	ldr	r0, [r4, #AM_DROP]
+	subs	r0, r0, #1
+	cmp	r0, #32
+	bhs	3f			@ no mask bit: kept until the new one is done
+	movs	r1, #1
+	lsls	r1, r1, r0
+	orrs	r6, r6, r1
+	orrs	r5, r5, r1
+	movs	r0, #0
+	str	r0, [r4, #AM_DROP]	@ dropped now: no drop record later
+3:	movs	r0, #0
+	cbz	r5, 4f
+	ldr	r1, =OWN_OCAL
+	ldr	r0, [r1, #OCS_XON]
+	cbnz	r0, 5f			@ an OCAL_WRITE transfer holds the parity SRAM
+	mov	r0, r6
+	ldr	r1, =PSRAM_BASE
+	bl	amp_live
+	str	r0, [r4, #AM_CN]
+	ldr	r1, =AMP_BASE + 16
+	add	r1, r1, r0, lsl #4
+	str	r1, [r4, #AM_WP]
+	movs	r0, #0
+	str	r0, [r4, #AM_CR]
+	str	r0, [r4, #AM_PG]
+	movs	r1, #1
+	str	r1, [r4, #AM_CF]
+4:	pop	{r4, r5, r6, r7, r8, pc}
+5:	movs	r0, #1
+	pop	{r4, r5, r6, r7, r8, pc}
+
+	.thumb_func
+	.type	amp_live, %function
+amp_live:
+	push	{r4, r5, lr}
+	mov	r12, r0
+	ldr	r2, =AMP_BASE + 16
+	ldr	r3, =OWN_AMP
+	ldr	r3, [r3, #AM_WP]
+	movs	r0, #0
+1:	cmp	r2, r3
+	bhs	3f
+	ldr	r4, [r2]
+	lsrs	r5, r4, #24
+	cmp	r5, #REC_DROP_TAG
+	beq	2f
+	ubfx	r4, r4, #8, #8
+	movs	r5, #1
+	lsls	r5, r5, r4
+	tst	r5, r12
+	bne	2f
+	adds	r0, r0, #1
+	cbz	r1, 2f
+	ldm	r2, {r4, r5}
+	stm	r1!, {r4, r5}
+	ldr	r4, [r2, #8]
+	ldr	r5, [r2, #12]
+	stm	r1!, {r4, r5}
+2:	adds	r2, r2, #16
+	b	1b
+3:	pop	{r4, r5, pc}
+
+@ ----------------------------------------------------------------------------
+@ amp_back - compaction: up to BACK_CHUNK records from the parity SRAM programmed at AM_WP; after
+@   the last one the header at AMP_BASE, AM_WP back after the records, AM_CF 0. r0 = FL_OK or the
+@   flash result. Keep r4..r11.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	amp_back, %function
+amp_back:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =OWN_AMP
+	movs	r6, #BACK_CHUNK
+1:	ldr	r5, [r4, #AM_CR]
+	ldr	r0, [r4, #AM_CN]
+	cmp	r5, r0
+	bhs	2f
+	ldr	r12, =PSRAM_BASE
+	add	r12, r12, r5, lsl #4
+	ldm	r12, {r0, r1, r2, r3}
+	bl	amp_put
+	cmp	r0, #FL_OK
+	bne	3f
+	adds	r5, r5, #1
+	str	r5, [r4, #AM_CR]
+	subs	r6, r6, #1
+	bne	1b
+	b	3f			@ r0 = FL_OK: more at the next pass
+2:	ldr	r5, [r4, #AM_WP]	@ all back: the header
+	ldr	r0, =AMP_BASE
+	str	r0, [r4, #AM_WP]
+	ldr	r0, =AMP_MAGIC
+	movs	r1, #1			@ format 1
+	movs	r2, #0
+	movs	r3, #0
+	bl	amp_put
+	str	r5, [r4, #AM_WP]
+	cmp	r0, #FL_OK
+	bne	3f
+	movs	r1, #0
+	str	r1, [r4, #AM_CF]
+3:	pop	{r4, r5, r6, pc}
+
+	.ltorg
 
 @ ----------------------------------------------------------------------------
 @ amp_put - r0..r3 = the 4 words of a record, programmed at AM_WP (gate opened and closed);
@@ -1394,6 +1581,10 @@ amp_next:
 	and	r1, r1, #7
 	ldr	r2, [r4, #AM_FL]
 	orr	r1, r2, r1, lsl #4
+	ldr	r2, [r4, #AM_KOPT]
+	tst	r2, #KO_LINK
+	it	ne
+	orrne	r1, r1, #FL_LINK	@ a link part: its own 1 kHz phase (fit.s)
 	orr	r0, r0, r1, lsl #16
 	orr	r0, r0, #REC_END_TAG << 24
 	ldr	r1, [r4, #AM_KEPT]
@@ -1435,6 +1626,7 @@ amp_end:
 	str	r0, [r4, #AM_KNOWN]	@ known value and precision options: used once
 	str	r0, [r4, #AM_KOPT]
 	str	r0, [r4, #AM_DROP]
+	str	r0, [r4, #AM_CF]
 	bl	amp_restore
 	ldr	r0, [r4, #AM_WHY]
 	cmp	r0, #AW_DONE

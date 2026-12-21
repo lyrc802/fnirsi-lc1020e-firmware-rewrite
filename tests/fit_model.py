@@ -254,12 +254,25 @@ def fixture(table, cs=None):
     return fix
 
 
+def links_of(recs):
+    """Parts whose end record has flags bit 2 (a link part, 1.02.57: own 1 kHz phase constant)."""
+    lk = set()
+    for w in recs:
+        if w[0] == 0xFFFFFFFF:
+            break
+        part = (w[0] >> 8) & 0xFF
+        if w[0] >> 24 == 0xF0 and part < 32 and (w[0] >> 18) & 1:
+            lk.add(part)
+    return lk
+
+
 def fit(recs, sections=None, table=None, cs=None):
     """-> dict(body=bytes or None, why=..., P, g, gk, sets). sections: {id: body bytes} of the active
     record to copy (ids 2..5). table: the user table at V_CAL_COPY (0x5A0 bytes) for fit_fix, None =
     no usable short (rows unchanged); cs: see fixture()."""
     fix = fixture(table, cs)
     pts, ends = parse(recs)
+    links = links_of(recs)
     lnz0 = {}
     for p in pts:
         if p['fi'] == 2 and p['part'] not in lnz0:
@@ -304,6 +317,10 @@ def fit(recs, sections=None, table=None, cs=None):
         if free:
             for q in pm[1:]:
                 cols[('P', q)] = len(cols)
+        elif fi == 2 and comp == 1:             # 1 kHz phase: each link part's own constant (fit.s FT_LK)
+            for q in pm:
+                if q in links:
+                    cols[('P', q)] = len(cols)
         for c in range(8):
             if cnt5[c] and c != ref:
                 cols[('nu', c)] = len(cols)
@@ -330,7 +347,7 @@ def fit(recs, sections=None, table=None, cs=None):
         c1k = sets.get((1, comp))
         for p in sel:
             x = [0.0] * n
-            if free and ('P', p['part']) in cols:
+            if ('P', p['part']) in cols:
                 x[cols[('P', p['part'])]] = 1.0
             if ('nu', p['c5']) in cols:
                 x[cols[('nu', p['c5'])]] = 1.0
