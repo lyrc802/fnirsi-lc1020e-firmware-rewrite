@@ -1722,7 +1722,9 @@ ocal_gain_on:
 @   path's; its points are OCAL_RAW, before F). Full coverage P2 (lyrc802 2026-12-20): at any
 @   frequency but 1 kHz, when fcal.s has a term T for the cell (fcal_term) and the cell has its
 @   1 kHz gain, F = F_1k exp(-T) (ocal_gcell of fi 2 at the window's amplitudes, ocal_cexp), flags
-@   those of the 1 kHz cell + bit 7 (GF_FTERM); else the path above. Returns r0 = flags bit 0,
+@   those of the 1 kHz cell + bit 7 (GF_FTERM); else the path above. B5 (lyrc802 2026-12-21):
+@   with the offset on (V_BIAS not 0) and F applied, F *= exp(-O) when fcal.s has the offset
+@   trailer for the cell (fcal_ofs). Returns r0 = flags bit 0,
 @   s0 / s1 = F with r0 = 1.
 @   Changes r1..r3, r12, s0..s3, s8..s15; keeps s4..s7 (meas.s holds the quotient there) and
 @   s16..s31.
@@ -1864,7 +1866,34 @@ ocal_gain:
 	vmov.f32	s0, s10
 	vmov.f32	s1, s11
 .Lgn_out:
-	str	r5, [r4, #OCS_GFL]
+	tst	r5, #1			@ B5 (lyrc802): offset on, F applied, trailer bits: F exp(-O)
+	beq	2f
+	ldr	r0, =V_BIAS
+	ldr	r0, [r0]
+	lsls	r0, r0, #1
+	beq	2f			@ offset 0 V: bit-identical
+	vstr	s0, [sp]
+	vstr	s1, [sp, #4]
+	ldr	r3, [r4, #OCS_RAW + RW_C5]
+	uxtb	r0, r3			@ c5
+	ubfx	r1, r3, #16, #8		@ c8
+	bl	fcal_ofs
+	cbz	r0, 1f
+	vneg.f32	s0, s0
+	vneg.f32	s1, s1
+	bl	ocal_cexp		@ s2 / s3 = exp(-O)
+	vldr	s0, [sp]
+	vldr	s1, [sp, #4]
+	vmul.f32	s8, s0, s2
+	vmls.f32	s8, s1, s3
+	vmul.f32	s9, s0, s3
+	vmla.f32	s9, s1, s2
+	vmov.f32	s0, s8
+	vmov.f32	s1, s9
+	b	2f
+1:	vldr	s0, [sp]
+	vldr	s1, [sp, #4]
+2:	str	r5, [r4, #OCS_GFL]
 	and	r0, r5, #1
 	add	sp, sp, #16
 	pop	{r4, r5, r6, r7, r8, pc}

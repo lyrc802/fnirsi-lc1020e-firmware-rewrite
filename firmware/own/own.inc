@@ -445,19 +445,19 @@
         .equ    AMP_BASE,       0x0807B000      @ record 0 = header; also the only value that opens the gate
         .equ    AMP_END,        0x0807F000      @ end of the area (exclusive) = settings copy A (SET_A)
         .equ    AMP_PAGES,      8
-@ Spare record pages (lyrc802, on-meter calibration): the 4 pages after our program, kept free by
+@ Spare record pages (lyrc802, on-meter calibration): the 3 pages after our program, kept free by
 @ link_own.ld (ASSERT own_image_end <= SPARE_BASE); an update erases only its image's pages. The
-@ sweep records live in 16 pages: the 8 AMP pages, these 4 and the 4 of the OCAL slot that is not
-@ active when the calibration starts (amp.s amp_page; save.s gate_ok refuses the active slot).
-        .equ    SPARE_BASE,     0x08060000
+@ record pool (below) uses them with the AMP pages and both OCAL slots. 1.02.65: 0x08060800 (was
+@ 0x08060000; the 2 KiB below went to code, B5).
+        .equ    SPARE_BASE,     0x08060800
         .equ    SPARE_END,      0x08062000      @ = OCAL_BASE
         .if     SPARE_END != OCAL_BASE
         .error  "own.inc: the spare pages must end at the OCAL area"
         .endif
-@ The record pool (recs.s): 20 pages, page n < 8 at AMP_BASE + n x 2 KiB, page n >= 8 at SPARE_BASE +
+@ The record pool (recs.s): 19 pages, page n < 8 at AMP_BASE + n x 2 KiB, page n >= 8 at SPARE_BASE +
 @ (n - 8) x 2 KiB (the spare pages, then OCAL slot 0, slot 1). Slot 0 of a page is its header, then
 @ REC_SLOTS - 1 records of 12 bytes; the page's last 8 bytes are the header's check words.
-        .equ    REC_NPG,        20
+        .equ    REC_NPG,        19
         .equ    REC_NAMP,       8               @ pages in the AMP area
         .equ    REC_SLOTS,      170             @ 12-byte slots per page (0 the header)
         .equ    REC_HCHK,       0x7F8           @ = 12 x REC_SLOTS: ~run sequence, ~header word 2
@@ -489,6 +489,17 @@
         .equ    FN_MASK,        324
         .equ    FN_SIZE,        356
         .equ    FN_MAX,         11              @ (0x1000 - FH_SIZE) / FN_SIZE
+@ Offset trailer (lyrc802, B5 / fq.s, 1.02.65): body length N x FN_SIZE + OF_SIZE; after the nodes
+@ "OFS1", Vo[c5] 8 x (a re, a im, b re, b im) f32, Io[c8] 4 x the same, mask u32 (bits 0..7 c5,
+@ 8..11 c8). With the offset on: F *= exp(-O), O = Vo[c5] + Io[c8], each a + b f / 100 kHz.
+        .equ    OF_MAGIC,       0x3153464F      @ "OFS1"
+        .equ    OF_VO,          4
+        .equ    OF_IO,          132
+        .equ    OF_MASK,        196
+        .equ    OF_SIZE,        200
+        .if     FH_SIZE + 10 * FN_SIZE + OF_SIZE > FCAL_END - FCAL_BASE
+        .error  "own.inc: 10 nodes and the offset trailer do not fit the terms page"
+        .endif
 
 @ ============================================================================
 @ Save and flash results (save.s)

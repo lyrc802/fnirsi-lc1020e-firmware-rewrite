@@ -80,7 +80,7 @@
 	.endif
 @ parity SRAM
 	.equ	Q_NMAX,		48
-	.equ	Q_BODY,		PSRAM_BASE + 0x1400
+	.equ	Q_BODY,		PSRAM_BASE + 0x1320	@ the nodes, then the offset trailer
 	.equ	Q_ROWS,		PSRAM_BASE + 0x2200	@ 12 B: key part << 8 | cell, count, sum re, sum im
 	.equ	Q_TAB,		PSRAM_BASE + 0x2E00	@ 12 B: key cell | ladder << 8, ln z re, im
 	.equ	Q_NROW,		256
@@ -88,10 +88,15 @@
 	.equ	Q_ROUNDS,	4
 	.equ	Q_NODES,	10
 	.equ	Q_BODYLEN,	Q_NODES * FN_SIZE
+	.equ	Q_RECLEN,	Q_BODYLEN + OF_SIZE
+	.equ	Q_OMAX,		150		@ offset pairs per part (20 B each, at Q_ROWS)
+	.equ	Q_OAGG,		Q_TAB		@ 128 offset rows (c5, c8, frequency): count, sum re, sum im
+	.equ	F_OGATE,	0x3D4CCCCD	@ 0.05: |ln on / off| beyond it is a failed point
+	.equ	F_OLIM,		0x3F000000	@ 0.5: an offset term at or beyond it: no trailer bits
 	.if	(Q_NMAX * (Q_NMAX + 3) / 2) * 4 > Q_BODY - PSRAM_BASE
 	.error	"fq.s: R and z run into the body"
 	.endif
-	.if	Q_BODY + Q_BODYLEN > Q_ROWS || Q_ROWS + 12 * Q_NROW > Q_TAB || Q_TAB + 12 * Q_NTAB > PSRAM_BASE + PSRAM_SIZE
+	.if	Q_BODY + Q_RECLEN > Q_ROWS || Q_OMAX * 20 > 12 * Q_NROW || 128 * 12 > 12 * Q_NTAB || Q_ROWS + 12 * Q_NROW > Q_TAB || Q_TAB + 12 * Q_NTAB > PSRAM_BASE + PSRAM_SIZE
 	.error	"fq.s: the parity SRAM areas overlap"
 	.endif
 @ floats
@@ -129,7 +134,7 @@ fq_start:
 	str	r0, [r4, #QS_NODE]
 	str	r0, [r4, #QS_ST]
 	ldr	r1, =Q_BODY
-	movw	r2, #Q_BODYLEN
+	movw	r2, #Q_RECLEN
 1:	subs	r2, r2, #4
 	str	r0, [r1, r2]
 	bne	1b
@@ -151,11 +156,23 @@ fq_step:
 	bl	fq_cols
 	b	3f
 1:	cmp	r0, #2
-	bne	2f
+	bne	4f
 	bl	fq_solve
 	b	3f
+4:	cmp	r0, #4
+	bne	5f
+	ldr	r0, =fq_orec
+	bl	fit_chunk
+	cbz	r0, 3f
+	bl	fq_oflush		@ the last part's pairs
+	bl	fq_ocols
+	b	3f
+5:	cmp	r0, #5
+	bne	2f
+	bl	fq_osolve
+	b	3f
 2:	ldr	r0, =Q_BODY
-	movw	r1, #Q_BODYLEN
+	movw	r1, #Q_RECLEN
 	bl	fc_store		@ r0 = 0 written, else why
 	orr	r0, r0, #0x80000000
 	str	r0, [r4, #QS_ST]
@@ -178,8 +195,8 @@ fq_end:
 
 	.section .text.own.fq,"ax",%progbits
 
-@ fq_node - node QS_NODE begins (1 kHz: its zero node, every bit, and on); after the last:
-@   QS_SUB = 3 (write). Keeps r4..r11.
+@ fq_node - node QS_NODE begins (1 kHz: its zero node, every bit, and on); after the last: the
+@   offset scan (QS_SUB 4). Keeps r4..r11.
 	.thumb_func
 	.type	fq_node, %function
 fq_node:
@@ -245,7 +262,19 @@ fq_node:
 	movs	r0, #1
 	b	4f
 .Lqn_write:
-	movs	r0, #3
+	ldr	r1, =Q_OAGG		@ the offset rows cleared, no part yet
+	movs	r0, #0
+	mov	r2, #128 * 12
+5:	subs	r2, r2, #4
+	str	r0, [r1, r2]
+	bne	5b
+	str	r0, [r4, #QS_NT]
+	movs	r0, #0xFF
+	str	r0, [r4, #QS_PART]
+	bl	pool_first
+	ldr	r1, =FIT_RAM
+	str	r0, [r1, #FT_RP]
+	movs	r0, #4
 4:	str	r0, [r4, #QS_SUB]
 	pop	{r4, r5, r6, pc}
 
@@ -253,16 +282,16 @@ fq_node:
 
 	.section .text.own.fqP,"ax",%progbits	@ hole-sized piece (link_units.ld)
 	.p2align 2
-@ fq_find - r0 = key, r1 = entries (12 B, key halfword first), r2 = count -> r0 = the entry or 0;
-@   not found: r1 = the slot after the last. Changes r1..r3.
+@ fq_find - r0 = key, r1 = entries (key halfword first), r2 = count, r3 = entry size -> r0 = the
+@   entry or 0; not found: r1 = the slot after the last. Changes r1, r2, r12.
 	.thumb_func
 	.type	fq_find, %function
 fq_find:
 	cbz	r2, 2f
-1:	ldrh	r3, [r1]
-	cmp	r3, r0
+1:	ldrh	r12, [r1]
+	cmp	r12, r0
 	beq	3f
-	adds	r1, r1, #12
+	add	r1, r1, r3
 	subs	r2, r2, #1
 	bne	1b
 2:	movs	r0, #0
@@ -329,6 +358,7 @@ fq_rec:
 	mov	r0, r6
 	ldr	r1, =Q_TAB
 	ldr	r2, [r4, #QS_NT]
+	movs	r3, #12
 	bl	fq_find
 	cmp	r8, #2
 	bne	.Lqr_node
@@ -367,6 +397,7 @@ fq_rec:
 	mov	r0, r6
 	ldr	r1, =Q_ROWS
 	ldr	r2, [r4, #QS_NR]
+	movs	r3, #12
 	bl	fq_find
 	cbnz	r0, 5f
 	ldr	r2, [r4, #QS_NR]
@@ -1074,3 +1105,360 @@ fq_pair:
 	pop	{r4, r5, r6, pc}
 
 	.ltorg
+
+	.section .text.own.fq,"ax",%progbits
+
+@ ----------------------------------------------------------------------------
+@ The offset fit (B5 part B): the B4 offset pass gives per part, at 100 Hz / 1k / 10k / 100k, the
+@ auto cells at 0.2 and 0.1 V with the offset on (fi 11..14), off, on again. An on point opens a
+@ pair (frequency, cell, drive); an off point of that key after it is its partner (the sweep's
+@ earlier off points find no pair). Per pair y = mean ln z_on - ln z_off (failed: |y| > 0.05),
+@ summed into the row (c5, c8, frequency): the model O = Vo[c5] + Io[c8], each a + b f / 100 kHz,
+@ is linear: one solve per part (re, im), fixed columns Vo a [8], Vo b [8], Io a [4], Io b [4], the
+@ c5 with most pairs pinned 0. Trailer bits: identified a columns in both parts (the reference
+@ c5: it has pairs); a term of 0.5 or more: no bits.
+@ ----------------------------------------------------------------------------
+
+@ fq_orec - r0 = record (fit_chunk): offset-on points open / add to their pair, off points close
+@   it; a new part first flushes the pairs of the last. Keeps r4..r11.
+	.p2align 2
+	.thumb_func
+	.type	fq_orec, %function
+fq_orec:
+	push	{r4, r5, r6, r7, r8, lr}
+	vpush	{s16, s17}
+	mov	r5, r0
+	ldr	r4, =FQ
+	ldr	r6, [r5]
+	lsrs	r0, r6, #24
+	cmp	r0, #0xF0
+	bhs	.Lqo_out
+	ubfx	r7, r6, #8, #8		@ r7 = part
+	cmp	r7, #16
+	bhs	.Lqo_out
+	ldr	r1, =FIT_RAM
+	ldr	r1, [r1, #FT_U]
+	lsrs	r1, r1, r7
+	tst	r1, #1
+	beq	.Lqo_out
+	ldr	r0, [r4, #QS_PART]
+	cmp	r0, r7
+	beq	1f
+	bl	fq_oflush
+	str	r7, [r4, #QS_PART]
+1:	ubfx	r1, r6, #16, #8		@ fi
+	movs	r8, #1			@ r8 = 1 on
+	sub	r0, r1, #11
+	cmp	r0, #4
+	blo	2f			@ fi 11..14: on, k = fi - 11
+	movs	r8, #0
+	movs	r0, #0
+	cmp	r1, #0
+	beq	2f			@ fi 0: off, k 0
+	sub	r0, r1, #1
+	sub	r2, r1, #2
+	cmp	r2, #3
+	bhs	.Lqo_out		@ fi 2..4: off, k 1..3; others no pair
+2:	uxtb	r1, r6
+	ubfx	r2, r6, #24, #4		@ ladder
+	orr	r1, r1, r2, lsl #8
+	orr	r6, r1, r0, lsl #12	@ r6 = k << 12 | ladder << 8 | cell
+	vldr	s0, [r5, #8]
+	vldr	s1, [r5, #12]
+	vcmp.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lqo_out
+	vabs.f32	s2, s1
+	vcmp.f32	s2, s0
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Lqo_out
+	mov	r0, r5
+	bl	fit_ymag
+	vmov.f32	s16, s0
+	mov	r0, r5
+	bl	fit_yph
+	vmov.f32	s17, s0
+	mov	r0, r6
+	ldr	r1, =Q_ROWS
+	ldr	r2, [r4, #QS_NT]
+	movs	r3, #20
+	bl	fq_find
+	cmp	r8, #0
+	beq	.Lqo_off
+	cbnz	r0, 3f
+	ldr	r2, [r4, #QS_NT]
+	cmp	r2, #Q_OMAX
+	bhs	.Lqo_out
+	adds	r2, r2, #1
+	str	r2, [r4, #QS_NT]
+	mov	r0, r1
+	movs	r2, #0
+	strh	r6, [r0]
+	strh	r2, [r0, #2]		@ no on point, no off point
+	str	r2, [r0, #4]
+	str	r2, [r0, #8]
+3:	ldrb	r2, [r0, #2]
+	cmp	r2, #255
+	beq	.Lqo_out
+	adds	r2, r2, #1
+	strb	r2, [r0, #2]
+	vldr	s0, [r0, #4]
+	vadd.f32	s0, s0, s16
+	vstr	s0, [r0, #4]
+	vldr	s0, [r0, #8]
+	vadd.f32	s0, s0, s17
+	vstr	s0, [r0, #8]
+	b	.Lqo_out
+.Lqo_off:
+	cbz	r0, .Lqo_out		@ no on point before it
+	vstr	s16, [r0, #12]
+	vstr	s17, [r0, #16]
+	movs	r2, #1
+	strb	r2, [r0, #3]
+.Lqo_out:
+	vpop	{s16, s17}
+	pop	{r4, r5, r6, r7, r8, pc}
+
+@ fq_oflush - the part's pairs with both sides into the offset rows; no pair left. Keeps r4..r11.
+	.thumb_func
+	.type	fq_oflush, %function
+fq_oflush:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =FQ
+	ldr	r5, [r4, #QS_NT]
+	ldr	r6, =Q_ROWS
+	ldr	r0, =F_OGATE
+	vmov	s3, r0
+.Lof_next:
+	cmp	r5, #0
+	beq	.Lof_out
+	ldrb	r0, [r6, #2]
+	ldrb	r1, [r6, #3]
+	cmp	r0, #0
+	it	ne
+	cmpne	r1, #0
+	beq	.Lof_skip		@ no on point or no off point
+	vmov	s2, r0
+	vcvt.f32.u32	s2, s2
+	vldr	s0, [r6, #4]
+	vdiv.f32	s0, s0, s2
+	vldr	s1, [r6, #12]
+	vsub.f32	s0, s0, s1	@ y re
+	vldr	s1, [r6, #8]
+	vdiv.f32	s1, s1, s2
+	vldr	s2, [r6, #16]
+	vsub.f32	s1, s1, s2	@ y im
+	vabs.f32	s2, s0
+	vcmp.f32	s2, s3
+	vmrs	APSR_nzcv, fpscr
+	bhi	.Lof_skip		@ beyond the gate or not ordered
+	vabs.f32	s2, s1
+	vcmp.f32	s2, s3
+	vmrs	APSR_nzcv, fpscr
+	bhi	.Lof_skip
+	ldrh	r0, [r6]
+	and	r1, r0, #7		@ c5
+	ubfx	r2, r0, #6, #2		@ c8
+	orr	r1, r1, r2, lsl #3
+	lsrs	r0, r0, #12		@ k
+	orr	r1, r1, r0, lsl #5	@ the row k << 5 | c8 << 3 | c5
+	add	r1, r1, r1, lsl #1
+	ldr	r0, =Q_OAGG
+	add	r1, r0, r1, lsl #2
+	ldr	r0, [r1]
+	adds	r0, r0, #1
+	str	r0, [r1]
+	vldr	s2, [r1, #4]
+	vadd.f32	s2, s2, s0
+	vstr	s2, [r1, #4]
+	vldr	s2, [r1, #8]
+	vadd.f32	s2, s2, s1
+	vstr	s2, [r1, #8]
+.Lof_skip:
+	adds	r6, r6, #20
+	subs	r5, r5, #1
+	b	.Lof_next
+.Lof_out:
+	movs	r0, #0
+	str	r0, [r4, #QS_NT]
+	pop	{r4, r5, r6, pc}
+
+@ fq_ocols - after the scan: the reference c5 (most pairs); none at all: no trailer, the write.
+@   Keeps r4..r11.
+	.thumb_func
+	.type	fq_ocols, %function
+fq_ocols:
+	push	{r4, lr}
+	ldr	r4, =FQ
+	add	r1, r4, #QS_CNT5
+	movs	r0, #0
+	str	r0, [r1]
+	str	r0, [r1, #4]
+	str	r0, [r1, #8]
+	str	r0, [r1, #12]
+	ldr	r2, =Q_OAGG
+	movs	r3, #0			@ row
+1:	ldr	r0, [r2], #12
+	and	r12, r3, #7
+	add	r12, r1, r12, lsl #1
+	ldrh	r1, [r12]
+	add	r1, r1, r0
+	strh	r1, [r12]
+	add	r1, r4, #QS_CNT5
+	adds	r3, r3, #1
+	cmp	r3, #128
+	blo	1b
+	movs	r0, #0			@ the reference
+	movs	r2, #0			@ its count
+	movs	r3, #0
+2:	ldrh	r12, [r1, r3, lsl #1]
+	cmp	r12, r2
+	itt	hi
+	movhi	r2, r12
+	movhi	r0, r3
+	adds	r3, r3, #1
+	cmp	r3, #8
+	blo	2b
+	str	r0, [r4, #QS_REF]
+	movs	r0, #0
+	str	r0, [r4, #QS_IT]
+	cmp	r2, #0
+	ite	eq
+	moveq	r0, #3			@ no pair: the record without the offset trailer
+	movne	r0, #5
+	str	r0, [r4, #QS_SUB]
+	pop	{r4, pc}
+
+@ fq_osolve - one part (QS_IT 0 re, 1 im) of the offset fit: rows, solve, the trailer's values
+@   and bits; after the im part the check, "OFS1", then the write. Keeps r4..r11, s16..s31.
+	.thumb_func
+	.type	fq_osolve, %function
+fq_osolve:
+	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
+	vpush	{s16, s17}
+	ldr	r4, =FQ
+	ldr	r5, =FIT_RAM
+	ldr	r11, [r4, #QS_IT]
+	movs	r6, #24
+	str	r6, [r5, #FT_N]
+	ldr	r2, =PSRAM_BASE		@ R (300 words) and z (24) cleared
+	add	r3, r2, #300 * 4
+	str	r3, [r5, #FT_ZP]
+	movw	r1, #324
+	movs	r3, #0
+1:	str	r3, [r2], #4
+	subs	r1, r1, #1
+	bne	1b
+	ldr	r7, =Q_OAGG
+	ldr	r9, [r4, #QS_REF]
+	movs	r8, #0			@ row
+.Los_row:
+	ldr	r0, [r7]
+	cmp	r0, #0
+	beq	.Los_next
+	vmov	s16, r0
+	vcvt.f32.u32	s16, s16
+	add	r1, r7, r11, lsl #2
+	vldr	s17, [r1, #4]
+	vdiv.f32	s17, s17, s16	@ mean y (re or im)
+	vsqrt.f32	s16, s16	@ sqrt w
+	add	r1, r5, #FT_X
+	movs	r2, #0
+	movs	r3, #24
+2:	subs	r3, r3, #1
+	str	r2, [r1, r3, lsl #2]
+	bne	2b
+	lsrs	r0, r8, #5
+	ldr	r2, =fq_ofk
+	add	r2, r2, r0, lsl #2
+	vldr	s0, [r2]
+	vmul.f32	s0, s0, s16	@ sqrt w f / 100 kHz
+	and	r0, r8, #7		@ c5
+	cmp	r0, r9
+	beq	3f			@ the reference: Vo 0
+	add	r2, r1, r0, lsl #2
+	vstr	s16, [r2]
+	vstr	s0, [r2, #32]
+3:	ubfx	r0, r8, #3, #2		@ c8
+	add	r2, r1, r0, lsl #2
+	vstr	s16, [r2, #64]
+	vstr	s0, [r2, #80]
+	vmul.f32	s0, s17, s16
+	bl	fit_givens
+.Los_next:
+	adds	r7, r7, #12
+	adds	r8, r8, #1
+	cmp	r8, #128
+	blo	.Los_row
+	bl	fit_solve
+	ldr	r6, =Q_BODY + Q_BODYLEN	@ r6 = the trailer
+	add	r7, r5, #FT_B
+	add	r8, r5, #FT_OK
+	movs	r10, #0			@ bits
+	movs	r3, #0			@ c5
+4:	add	r1, r6, r3, lsl #4
+	add	r1, r1, r11, lsl #2
+	ldr	r0, [r7, r3, lsl #2]
+	str	r0, [r1, #OF_VO]	@ a
+	add	r2, r3, #8
+	ldr	r0, [r7, r2, lsl #2]
+	str	r0, [r1, #OF_VO + 8]	@ b
+	ldrb	r0, [r8, r3]
+	cmp	r3, r9
+	it	eq
+	moveq	r0, #1			@ the reference has pairs
+	lsls	r0, r0, r3
+	orr	r10, r10, r0
+	adds	r3, r3, #1
+	cmp	r3, #8
+	blo	4b
+	movs	r3, #0			@ c8
+5:	add	r1, r6, r3, lsl #4
+	add	r1, r1, r11, lsl #2
+	add	r2, r3, #16
+	ldr	r0, [r7, r2, lsl #2]
+	str	r0, [r1, #OF_IO]
+	add	r2, r3, #20
+	ldr	r0, [r7, r2, lsl #2]
+	str	r0, [r1, #OF_IO + 8]
+	add	r2, r3, #16
+	ldrb	r0, [r8, r2]
+	add	r2, r3, #8
+	lsls	r0, r0, r2
+	orr	r10, r10, r0
+	adds	r3, r3, #1
+	cmp	r3, #4
+	blo	5b
+	cmp	r11, #0
+	bne	6f
+	str	r10, [r6, #OF_MASK]
+	movs	r0, #1
+	str	r0, [r4, #QS_IT]
+	b	.Los_out
+6:	ldr	r0, [r6, #OF_MASK]
+	and	r10, r10, r0
+	add	r1, r6, #OF_VO		@ every term below 0.5, else no bits
+	movs	r2, #48
+	ldr	r3, =F_OLIM
+7:	ldr	r0, [r1], #4
+	bic	r0, r0, #0x80000000
+	cmp	r0, r3
+	it	hs
+	movhs	r10, #0
+	subs	r2, r2, #1
+	bne	7b
+	str	r10, [r6, #OF_MASK]
+	ldr	r0, =OF_MAGIC
+	str	r0, [r6]
+	movs	r0, #3
+	str	r0, [r4, #QS_SUB]
+.Los_out:
+	vpop	{s16, s17}
+	pop	{r3, r4, r5, r6, r7, r8, r9, r10, r11, pc}
+
+	.ltorg
+
+	.section .rodata.own.fq,"a",%progbits
+	.p2align 2
+fq_ofk:						@ f / 100 kHz of the offset frequencies
+	.float	0.001, 0.01, 0.1, 1.0

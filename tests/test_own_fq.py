@@ -58,6 +58,11 @@ def main():
     while rig.rd(FQ + SUB) != 0 and passes < 400:
         passes += 1
         sub = rig.rd(FQ + SUB)
+        if sub == 4:
+            otruth = offset_points(rig, rnd, z1k)
+            rig.call('fq_oflush')
+            rig.call('fq_ocols')
+            continue
         if sub != 1:
             rig.call('fq_step')
             continue
@@ -110,7 +115,70 @@ def main():
     check(nbits >= 9 * 10, 'too few masked cells: %d' % nbits)
     check(worst < 2e-5, 'terms differ from the truth by %.2e' % worst)
     print('q01: PASS (%d passes)' % passes)
+    q03_offset(rig, otruth)
     q02_usb_write(rig, m.get(FCAL, 16 + 10 * FN))
+
+
+OFI = ((11, 0, 100), (12, 2, 1000), (13, 3, 10000), (14, 4, 100000))   # on fi, off fi, Hz
+
+
+def offset_points(rig, rnd, z1k):
+    """The B4 offset pass per part: auto cells (one per part and level) on, off, on at the 4 frequencies;
+    O = Vo[c5] + Io[c8], each a + b f / 100 kHz. Also an earlier off point (the sweep's: no pair) and
+    one failed on point (+20 %: gated)."""
+    Vo = [(complex(rnd.uniform(-3e-3, 3e-3), rnd.uniform(-1e-3, 1e-3)),
+           complex(rnd.uniform(-2e-3, 2e-3), rnd.uniform(-2e-3, 2e-3))) for _ in range(8)]
+    Io = [(complex(rnd.uniform(-3e-3, 3e-3), rnd.uniform(-1e-3, 1e-3)),
+           complex(rnd.uniform(-2e-3, 2e-3), rnd.uniform(-2e-3, 2e-3))) for _ in range(4)]
+    put = lambda w0, z: (rig.wr(REC, struct.pack('<4I', w0, 0, f2u(z.real), f2u(z.imag))), rig.call('fq_orec', REC))
+    for p in range(len(PARTS)):
+        for (c5, c6, c8) in CELLS[p]:
+            for lad in (3, 6):
+                for fon, foff, f in OFI:
+                    cb = c5 | (8 * c8 + c6) << 3
+                    put(cb | p << 8 | foff << 16 | lad << 24, z1k[p] * 1.5)        # earlier: no pair
+        for (c5, c6, c8) in CELLS[p]:
+            cb = c5 | (8 * c8 + c6) << 3
+            for lad in (3, 6):
+                for fon, foff, f in OFI:
+                    k = f / 1e5
+                    o = Vo[c5][0] + Vo[c5][1] * k + Io[c8][0] + Io[c8][1] * k
+                    zoff = z1k[p] * cmath.exp(1j * 1e-3 * lad) * (1 + 1e-4 * fon)
+                    put(cb | p << 8 | fon << 16 | lad << 24, zoff * cmath.exp(o))
+                    put(cb | p << 8 | foff << 16 | lad << 24, zoff)
+                    put(cb | p << 8 | fon << 16 | lad << 24, zoff * cmath.exp(o) * (1.2 if (p, lad, fon) == (2, 3, 13) else 1))
+    return Vo, Io
+
+
+def q03_offset(rig, otruth):
+    """The trailer and fcal_ofs against the offset truth (the gauge: only Vo[c5] + Io[c8] counts)."""
+    from unicorn import arm_const as A
+    m = rig.m
+    Vo, Io = otruth
+    hdr = struct.unpack('<4I', m.get(FCAL, 16))
+    check(hdr[1] == 10 * FN + 200, 'q03: body length %d' % hdr[1])
+    t = m.get(FCAL + 16 + 10 * FN, 200)
+    check(struct.unpack_from('<I', t)[0] == 0x3153464F, 'q03: no OFS1')
+    mask = struct.unpack_from('<I', t, 196)[0]
+    print('  offset mask 0x%x, ref c5 %d' % (mask, rig.rd(FQ + REF)))
+    worst, n = 0.0, 0
+    vfreq = _equ('V_FREQ', INC)
+    for p in range(len(PARTS)):
+        for (c5, c6, c8) in CELLS[p]:
+            check(mask >> c5 & 1 and mask >> (8 + c8) & 1, 'q03: c5 %d / c8 %d without bits' % (c5, c8))
+            for f in (100, 1000, 10000, 100000, 33000):
+                k = f / 1e5
+                o = Vo[c5][0] + Vo[c5][1] * k + Io[c8][0] + Io[c8][1] * k
+                rig.wr(vfreq, f)
+                check(rig.call('fcal_ofs', c5, c8) == 1, 'q03: fcal_ofs refused c5 %d c8 %d' % (c5, c8))
+                s0 = u2f(m.uc.reg_read(A.UC_ARM_REG_S0))
+                s1 = u2f(m.uc.reg_read(A.UC_ARM_REG_S1))
+                worst = max(worst, abs(complex(s0, s1) - o))
+                n += 1
+    check(rig.call('fcal_ofs', 7, 3) == 0, 'q03: fcal_ofs gave a cell with no pairs')
+    print('  offset checks %d, worst |O - O_true| %.2e' % (n, worst))
+    check(worst < 5e-6, 'q03: offset terms differ by %.2e' % worst)
+    print('q03: PASS')
 
 
 def q02_usb_write(rig, rec):
@@ -128,7 +196,8 @@ def q02_usb_write(rig, rec):
         st = rig.call('h_fcal_write', pay, 10 + len(ch), ans)
         check(st == 0, 'q02: status %d at offset %d' % (st, off))
         off += len(ch)
-    check(m.get(FCAL, 16 + len(body)) == rec, 'q02: the record differs from the one fq wrote')
+    want = struct.pack('<4I', 0x31544346, len(body), crc, 10) + body
+    check(m.get(FCAL, 16 + len(body)) == want, 'q02: the record is not the nodes sent')
     print('q02: PASS')
 
 

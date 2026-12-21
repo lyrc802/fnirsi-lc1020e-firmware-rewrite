@@ -1,10 +1,10 @@
 @ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 @ recs.s - the sweep record pool of the on-meter calibration (B1): every reading the amplitude sweep
-@ keeps, 12 bytes each, in 20 flash pages. Part of the FNIRSI LC1020E firmware rewrite (Thumb-2
+@ keeps, 12 bytes each, in 19 flash pages. Part of the FNIRSI LC1020E firmware rewrite (Thumb-2
 @ assembly). Notes: ~/projects/lc1020e/notes/on-meter-calibration-storage.md.
 @
 @ Pages (own.inc REC_*): page n < 8 at AMP_BASE + n x 2 KiB, n >= 8 at SPARE_BASE + (n - 8) x 2 KiB
-@ (4 spare pages after our program, then OCAL slot 0 and slot 1). The OCAL slot that holds the
+@ (3 spare pages after our program, then OCAL slot 0 and slot 1). The OCAL slot that holds the
 @ active calibration record is never written (pool_free skips it, save.s gate_ok refuses it).
 @ Page header (slot 0): word 0 REC_MAGIC (programmed last), word 1 the run sequence, word 2 part |
 @ page index << 4 | copy number << 8; +0x7F8 ~word 1, +0x7FC ~word 2. A page counts only with all

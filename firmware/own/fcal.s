@@ -305,6 +305,81 @@ h_fcal_write:
 	movs	r1, #0
 	pop	{r4, r5, r6, r7, r8, pc}
 
+@ ----------------------------------------------------------------------------
+@ fcal_ofs - r0 = c5, r1 = c8 -> r0 = 1 and s0 / s1 = O = Vo[c5] + Io[c8] at V_FREQ (each a + b f /
+@   100 kHz) when the record has the offset trailer (own.inc OF_*, written by fq.s) with both mask
+@   bits; else r0 = 0. ocal_gain applies exp(-O) while the offset is on. Changes r1..r3, r12,
+@   s0..s3.
+@ ----------------------------------------------------------------------------
+	.global	fcal_ofs
+	.thumb_func
+	.type	fcal_ofs, %function
+fcal_ofs:
+	push	{r4, lr}
+	cmp	r0, #8
+	bhs	.Lfo_no
+	cmp	r1, #4
+	bhs	.Lfo_no
+	ldr	r4, =FCAL_BASE
+	ldr	r2, [r4]
+	ldr	r3, =FCAL_MAGIC
+	cmp	r2, r3
+	bne	.Lfo_no
+	ldr	r2, [r4, #FH_N]
+	cmp	r2, #FN_MAX
+	bhi	.Lfo_no
+	movw	r3, #FN_SIZE
+	mul	r2, r2, r3
+	add	r3, r2, #OF_SIZE
+	ldr	r12, [r4, #FH_LEN]
+	cmp	r3, r12
+	bne	.Lfo_no			@ no trailer
+	add	r4, r4, #FH_SIZE
+	add	r4, r4, r2		@ r4 = the trailer
+	ldr	r2, [r4]
+	ldr	r3, =OF_MAGIC
+	cmp	r2, r3
+	bne	.Lfo_no
+	ldr	r2, [r4, #OF_MASK]
+	lsr	r3, r2, r0
+	tst	r3, #1
+	beq	.Lfo_no
+	add	r3, r1, #8
+	lsr	r3, r2, r3
+	tst	r3, #1
+	beq	.Lfo_no
+	ldr	r2, =V_FREQ
+	vldr	s2, [r2]
+	vcvt.f32.u32	s2, s2
+	ldr	r2, =0x3727C5AC		@ 1e-5
+	vmov	s3, r2
+	vmul.f32	s2, s2, s3	@ s2 = f / 100 kHz
+	add	r2, r4, r0, lsl #4
+	adds	r2, r2, #OF_VO
+	vldr	s0, [r2]
+	vldr	s1, [r2, #4]
+	vldr	s3, [r2, #8]
+	vmla.f32	s0, s3, s2
+	vldr	s3, [r2, #12]
+	vmla.f32	s1, s3, s2
+	add	r2, r4, r1, lsl #4
+	adds	r2, r2, #OF_IO
+	vldr	s3, [r2]
+	vadd.f32	s0, s0, s3
+	vldr	s3, [r2, #4]
+	vadd.f32	s1, s1, s3
+	vldr	s3, [r2, #8]
+	vmla.f32	s0, s3, s2
+	vldr	s3, [r2, #12]
+	vmla.f32	s1, s3, s2
+	movs	r0, #1
+	pop	{r4, pc}
+.Lfo_no:
+	movs	r0, #0
+	pop	{r4, pc}
+
+	.ltorg
+
 @ fc_seal - r0 = body length, r1 = its CRC-32 (body programmed and checked) -> r0 = FL_*: length,
 @   CRC and N programmed, then the magic last. Changes r1..r3, r12.
 	.thumb_func
