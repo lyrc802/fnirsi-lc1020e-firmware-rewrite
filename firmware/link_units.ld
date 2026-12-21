@@ -17,6 +17,7 @@
     KEEP(*(.text.fn_08006198))
     KEEP(*(.text.fn_08006202))
     /* hole 0x08006198..0x08006257 (192 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.fmtR))
     . = 0x08006258 - 0x08006198;
     KEEP(*(.text.fn_08006258))
     KEEP(*(.text.fn_08006260))
@@ -97,6 +98,7 @@
     KEEP(*(.text.fn_08007e7c))
     KEEP(*(.text.fn_08007efc))
     /* hole 0x08007E24..0x08007F37 (276 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.usbF2))
     . = 0x08007F38 - 0x08006198;
     KEEP(*(.text.fn_08007f38))
     KEEP(*(.text.fn_08007f84))
@@ -226,6 +228,7 @@
     KEEP(*(.text.fn_0800ad68))
     KEEP(*(.text.fn_0800adcc))
     /* hole 0x0800ADCC..0x0800AE9F (212 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.usbC1))
     . = 0x0800AEA0 - 0x08006198;
     KEEP(*(.text.fn_0800aea0))
     KEEP(*(.text.fn_0800aec0))
@@ -254,6 +257,7 @@
     KEEP(*(.text.fn_0800b634))
     KEEP(*(.text.fn_0800b6c4))
     /* hole 0x0800B634..0x0800B6DB (168 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.fmtC))
     . = 0x0800B6DC - 0x08006198;
     KEEP(*(.text.fn_0800b6dc))
     KEEP(*(.text.fn_0800b73c))
@@ -281,6 +285,7 @@
     KEEP(*(.text.fn_0800becc))
     KEEP(*(.text.fn_0800bfc8))
     /* hole 0x0800BECC..0x0800BFEF (292 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.usbC2))
     . = 0x0800BFF0 - 0x08006198;
     KEEP(*(.text.fn_0800bff0))
     KEEP(*(.text.fn_0800c00c))
@@ -291,6 +296,8 @@
     KEEP(*(.text.fn_0800c1ac))
     KEEP(*(.text.fn_0800c1f4))
     /* hole 0x0800C00C..0x0800C26F (612 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.usbF1))
+    KEEP(*(.text.own.usbB))
     . = 0x0800C270 - 0x08006198;
     KEEP(*(.text.systick_handler))
     KEEP(*(.text.fn_0800c274))
@@ -314,6 +321,7 @@
     KEEP(*(.text.fn_0800ca2c))
     KEEP(*(.text.fn_0800ce54))
     /* hole 0x0800CE58..0x0800CF67 (272 B, body after the entry b.w, .ifndef OWN in the source): our sections */
+    KEEP(*(.text.own.usbE))
     . = 0x0800CF68 - 0x08006198;
     KEEP(*(.text.fn_0800cf68))
     KEEP(*(.text.fn_0800d14c))
@@ -359,6 +367,7 @@
     KEEP(*(.text.copy_halfwords_to_40006000))
     KEEP(*(.text.fn_0800fc1c))
     /* hole 0x0800FC1C..0x0800FD77 (348 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.usbA))
     . = 0x0800FD78 - 0x08006198;
     KEEP(*(.text.fn_0800fd78))
     KEEP(*(.text.fn_0800fd98))
@@ -368,12 +377,14 @@
     KEEP(*(.text.fn_0800fe80))
     KEEP(*(.text.fn_0800fe84))
     /* hole 0x0800FDEC..0x0800FEDF (244 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.usbD))
     . = 0x0800FEE0 - 0x08006198;
     KEEP(*(.text.return_only_0800fee0))
     KEEP(*(.text.fn_0800fee4))
     KEEP(*(.text.fn_0800ff2c))
     KEEP(*(.text.fn_0800ff70))
     /* hole 0x0800FEE4..0x0800FFD7 (244 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.usbG))
     . = 0x0800FFD8 - 0x08006198;
     KEEP(*(.text.fn_0800ffd8))
     KEEP(*(.text.fn_0800ffe8))

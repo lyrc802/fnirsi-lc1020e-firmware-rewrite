@@ -221,7 +221,7 @@ hex_digits:
 string_table:
 	.word	desc_str0, desc_str1, desc_str2, OWN_USB + UO_SERIAL
 
-	.section .text.own.usb,"ax",%progbits
+	.section .text.own.usbA,"ax",%progbits
 	.p2align 2
 
 @ ----------------------------------------------------------------------------
@@ -328,6 +328,8 @@ usb_start:
 @ ----------------------------------------------------------------------------
 @ usb_irq42_handler - IRQ 42 (USB wake-up): clears EXTI pending bit 18 (writing 1 clears it).
 @ ----------------------------------------------------------------------------
+	.section .text.own.usbB,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
 	.global	usb_irq42_handler
 	.thumb_func
 	.type	usb_irq42_handler, %function
@@ -427,6 +429,8 @@ usb_irq20_handler:
 @   (DATA0), type and address written.
 @ Use r0..r3, r12.
 @ ----------------------------------------------------------------------------
+	.section .text.own.usbC1,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
 	.thumb_func
 	.type	ep_clr, %function
 ep_clr:
@@ -544,6 +548,8 @@ pma_get:
 @   (BUFTAB 0), EP0 control (RX VALID, TX NAK), EP1..3 off (cfg_off), EP0 state idle, no
 @   pending address, the TX ring emptied (tail = head), USB_ADDR = EFUC (address 0).
 @ ----------------------------------------------------------------------------
+	.section .text.own.usbC2,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
 	.thumb_func
 	.type	usb_bus_reset, %function
 usb_bus_reset:
@@ -697,6 +703,8 @@ ep_halt:
 @ ep2_arm - EP2 RX VALID (CNT2_RX written again) when the RX ring has at least 64 bytes free
 @   and EP2 is not halted; with less free space UO_EP2_PAUSED = 1 and EP2 stays NAK.
 @ ----------------------------------------------------------------------------
+	.section .text.own.usbD,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
 	.thumb_func
 	.type	ep2_rx, %function
 ep2_rx:
@@ -837,6 +845,8 @@ usb_kick:
 @   64; ended by a short or zero-length packet when shorter than wLength. RX VALID during the
 @   stage: the host may end it with the status OUT.
 @ ----------------------------------------------------------------------------
+	.section .text.own.usbE,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
 	.thumb_func
 	.type	ep0_stall, %function
 ep0_stall:
@@ -993,6 +1003,8 @@ ep0_out:
 @   dropped, then dispatched. Entry of every request handler: r0 = bmRequestType,
 @   r1 = bRequest; each ends in ep0_send, ep0_recv, ep0_status_in or ep0_stall.
 @ ----------------------------------------------------------------------------
+	.section .text.own.usbF1,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
 	.thumb_func
 	.type	ep0_setup, %function
 ep0_setup:
@@ -1177,6 +1189,8 @@ rq_feature:
 	b	ep0_stall
 
 @ SET_ADDRESS: address 0..127, kept until the status stage is done (ep0_in_done).
+	.section .text.own.usbF2,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
 	.thumb_func
 	.type	rq_set_address, %function
 rq_set_address:
@@ -1318,6 +1332,8 @@ rq_set_interface:
 
 @ usb_rx_get() -> r0 = next byte or -1. When EP2 waits and the ring now has 64 bytes free,
 @   IRQ 20 is pended: the interrupt re-arms EP2 (usb_kick).
+	.section .text.own.usbG,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
 	.global	usb_rx_get
 	.thumb_func
 	.type	usb_rx_get, %function

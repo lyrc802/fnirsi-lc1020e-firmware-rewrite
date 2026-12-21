@@ -990,6 +990,8 @@ fmt_pad:
 @   end (120 mF); the vendor's decimals per decade (fmt_reduce then keeps 4 digits) and its unit
 @   texts / indexes (1 pF, 2 nF, 3 uF, 4 mF: fmt_scale). The vendor's OL rule for a value whose
 @   bits lie above 0xBB03126F, and above the table. AAPCS.
+	.section .text.own.fmtC,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
 	.global	own_c_disp
 	.thumb_func
 	.type	own_c_disp, %function
@@ -1045,6 +1047,8 @@ own_c_disp:
 @   10, "%0.2f" below 100, else "%0.1f", unit "m" + ohm, index 4 (the vendor's unused mohm picture
 @   0x08036b24); the sign word 0x20001198 as the vendor. Else (also NaN): fn_0800e028.
 @ ----------------------------------------------------------------------------
+	.section .text.own.fmtR,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
 	.thumb_func
 	.type	own_r_disp, %function
 own_r_disp:
@@ -1150,6 +1154,8 @@ rdp_unit:
 	.equ	OBJ_HIDDEN,	0x01		@ object flag word +0x1C bit 0: not drawn (fn_08028ed4)
 	.equ	K_BLEND,	0x67		@ style key: blend mode (fn_08028ed4)
 	.equ	BLEND_MUL,	3		@ fn_080283c8 mode 3: fn_08014a9a multiply
+
+	.section .text.own.fmt,"ax",%progbits
 
 	.global	own_row_draw
 	.thumb_func
