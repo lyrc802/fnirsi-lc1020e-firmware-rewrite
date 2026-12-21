@@ -1,15 +1,15 @@
 @ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 @ amp.s - the amplitude sweep engine (idea 2, step 4): with one resistor clipped in, the meter
 @ sweeps the drive level inside locked gain cells at 1 kHz, 10 kHz, 100 kHz and 100 Hz and stores
-@ every usable point in the flash area 0x0807B000..0x0807EFFF, for the fit on the meter (step 5).
+@ every usable point in the record pool of recs.s (12-byte records), for the fit on the meter (step 5).
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
 @
 @ Flow (the Python original: lyrc802's tools/ppm/amp_sweep.py; zombu4's ocal_run ladder):
 @ - amp_start (step 7's screen) records frequency, level, bias, speed, range and MANUAL
 @   (OWN_MAN MN_ON), sets 1 kHz, 0.2 V, bias 0, PREC, range AUTO, MANUAL on (no automatic change of
 @   view.s during the sweep), fn_08009f10, and takes vw_msnap's snapshot after every change of its
-@   own (so view.s never takes one for a change by hand). A new calibration erases the 8 pages,
-@   one per pass, then writes the header record.
+@   own (so view.s never takes one for a change by hand). The resistor's records go to a new copy
+@   in the record pool (recs.s pool_begin: its first page erased; a new calibration = a new run).
 @ - settle: the window's |Z_nom| (OCAL_RAW, unlocked, 1 kHz) averaged over 5 s blocks; a block
 @   with no usable window, or a change of the cell, starts again. Settled when the newest block
 @   differs from the one 20 s before by < 30 ppm; after 5 min it starts anyway with flag bit 0
@@ -42,36 +42,27 @@
 @   amplitude released, the settings back, AM_WHY says why. Every test runs at every pass and no
 @   step waits inside a pass, so a Stop takes effect at the next main-loop pass.
 @
-@ Records (16 bytes, 0x0807B000 + 16 i; record 0 the header: AMP_MAGIC, format 1, 0, 0):
+@ Records (the 16-byte form; recs.s stores them as 12 bytes and gives them back in this form, part by
+@   part; a part counts only with its complete copy, the last one of a redo; AM_NPART = the part the
+@   caller (ampui.s) sets before amp_start):
 @   point: byte 0 cell c5 | c6 << 3 | c8 << 6, byte 1 part, byte 2 fi (0 100 Hz, 2 1 kHz, 3
-@   10 kHz, 4 100 kHz), byte 3 ladder index | phase << 4 (0 probe, 1 up, 2 down); word 1 A_V x 16
-@   (u16) | A_I x 16 << 16 (OCAL_RAW's window means in counts, the axis of ocal_offs); words 2, 3
-@   Z_nom re, im (f32, OCAL_RAW). end of a resistor: byte 1 part, byte 2 flags (bit 0 not
-@   settled, bit 1 a GAIN was applied at the settle end, bits 4..6 the tolerance code of a known
-@   value: 0 measured, 1..4 = 0.1 / 0.05 / 0.02 / 0.01 %), byte 3 0xF0; word 1 the points kept; word 2
-@   the |Z| shown at the settle end (V_Z, f32); word 3 the known value AM_KNOWN (f32, 0 none).
+@   10 kHz, 4 100 kHz), byte 3 ladder index | phase << 4 (0 probe, 1 up, 2 down); word 1 A_V2 << 3
+@   | A_I2 << 19 (A_V2, A_I2 = OCAL_RAW's window means in counts x 2, rounded: word 1 / 16 = the
+@   counts, the axis of ocal_offs); words 2, 3 Z_nom re, im (f32, OCAL_RAW). end of a resistor:
+@   byte 1 part, byte 2 flags (bit 0 not settled, bit 1 a GAIN was applied at the settle end, bit 2
+@   a link part, bits 4..6 the tolerance code of a known value: 0 measured, 1..4 = 0.1 / 0.05 /
+@   0.02 / 0.01 %), byte 3 0xF0; word 1 the points kept; word 2 the |Z| shown at the settle end
+@   (V_Z, f32); word 3 the known value AM_KNOWN (f32, 0 none).
 @   A precision part (AM_KOPT bit 3, 1.02.34) is swept at 1 kHz only and has no factory record.
-@   A link part (AM_KOPT bit 4, 1.02.57: the 120k / 180k required parts) too; its end record has
-@   flags bit 2 (fit.s: its own 1 kHz phase constant).
-@ Compaction (1.02.57, owner's 2a): amp_start of a next resistor with dead records in the area (a
-@   dropped or unfinished part's, the drop records; with a redo and less than ROOM_REDO left also
-@   the part it replaces) copies the live records to the parity SRAM, erases the area one page per
-@   pass, programs them back BACK_CHUNK per pass and the header last: a power loss before the
-@   header leaves no header (nothing stored), never a half area. No stop test until the header is
-@   back (~2 s); a key pressed meanwhile stops right after.
+@   A link part (AM_KOPT bit 4, 1.02.57) too; its end record has flags bit 2 (fit.s: its own 1 kHz
+@   phase constant).
 @   factory readings (step 6, written just before the end record): byte 0 bit 0 / 1 / 2 a GAIN was
 @   applied at 10 kHz / 100 kHz / 100 Hz, byte 1 part, byte 2 0xFF, byte 3 0xF1; words 1..3 the |Z|
-@   shown (V_Z, f32) when the auto cell was found at 10 kHz, 100 kHz, 100 Hz (0.2 V). An empty slot
-@   reads 0xFFFFFFFF. drop (1.02.40, a redone resistor): byte 1 the part replaced, byte 2 0xFF,
-@   byte 3 0xF2, words 1..3 0; written just before the new part's end record (AM_DROP), so the
-@   old part counts until the new one is finished; readers clear the part's end-record bit at it
-@   (amp_cover AM_FIN, fit.s FT_FIN). A resistor counts only with its end record (a power loss keeps the finished
-@   ones); a point is written only with room left for the factory and end records.
-@
-@ Never-brick: every erase and program goes through save.s flash_erase_page / flash_word inside
-@ the gate flash_amp_gate opens for [AMP_BASE, AMP_END) only; every function here that opens it
-@ closes it before it returns. This file holds no flash-controller address and as flash addresses
-@ only AMP_BASE, AMP_END and its own symbols (check_never_brick A7).
+@   shown (V_Z, f32) when the auto cell was found at 10 kHz, 100 kHz, 100 Hz (0.2 V); 0xFFFFFFFF
+@   none. A point is written only with room left for the factory and end records (pool_room).
+
+@ Never-brick: this file erases and programs nothing itself; recs.s does it through the save.s
+@ gate (check_never_brick A7 covers both files).
 @ RAM written: OWN_AMP (own.inc; inside OWN_OCAL's unused end), OCS_LOCK / OCS_DAMP of OWN_OCAL,
 @ the vendor words of the frequency, level, bias, speed and range, OWN_MAN MN_ON, OWN_STAGE
 @ (amp_stage_fix, inside a save). Calling convention: AAPCS; r0..r3, r12, s0..s15 clobbered.
@@ -88,8 +79,7 @@
 						@ 0x08 AM_WHY (own.inc): why the last run ended (AW_*)
 	.equ	AM_PART,	0x0C		@ part number of the resistor in progress
 	.equ	AM_NPART,	0x10		@ part number of the next resistor
-	.equ	AM_WP,		0x14		@ next record address (amp_scan / the erase)
-	.equ	AM_PG,		0x18		@ pages erased (AMP_PAGES: done)
+						@ 0x14, 0x18 unused (were the area's write pointer and erase page)
 	.equ	AM_FSTEP,	0x1C		@ frequency step 0..3 (amp_freqs)
 	.equ	AM_NC,		0x20		@ cells in AM_CELLS
 	.equ	AM_CI,		0x24		@ cell in progress
@@ -151,12 +141,7 @@
 						@   bits 0..2 tolerance code (end record flags bits 4..6),
 						@   bit 3 1 kHz only (no 10 kHz / 100 kHz / 100 Hz, no F1 record),
 						@   bit 4 a link part (end record flags bit 2)
-	.equ	AM_DROP,	0x1E8		@ part + 1 a finished resistor replaces (0 none; set with
-						@   AM_KNOWN before amp_start, a drop record before its end record)
-	.equ	AM_CF,		0x1EC		@ 1: compaction (amp_plan) until the header is back
-	.equ	AM_CN,		0x1F0		@ compaction: live records in the parity SRAM
-	.equ	AM_CR,		0x1F4		@   records programmed back
-	.equ	AM_END,		0x1F8
+	.equ	AM_END,		0x1E8
 	.if	AM_END > AMP_SIZE
 	.error	"amp.s: the state does not fit AMP_SIZE"
 	.endif
@@ -185,16 +170,11 @@
 	.equ	P_LOST,		3
 
 @ numbers
-	.equ	AMP_MAGIC,	0x53504D41	@ "AMPS"
 	.equ	REC_END_TAG,	0xF0		@ byte 3 of an end record
 	.equ	REC_FAC_TAG,	0xF1		@ byte 3 of a factory-readings record
-	.equ	REC_DROP_TAG,	0xF2		@ byte 3 of a drop record
 	.equ	KO_1K,		8		@ AM_KOPT: 1 kHz only
 	.equ	KO_LINK,	16		@ AM_KOPT: a link part (end record flags bit 2)
 	.equ	FL_LINK,	4		@ end record flags: a link part
-	.equ	ROOM_REDO,	0x1000		@ a redo with less room (256 records) drops the old part first
-	.equ	BACK_CHUNK,	64		@ compaction: records programmed back per pass
-	.equ	OCS_XON,	0x5C		@ ocal.s: 1 while an OCAL_WRITE transfer is open (staging = parity SRAM)
 	.equ	NCELL_MAX,	14		@ the auto cell + the amp_d5 / d6 / d8 entries
 	.equ	E_C50,		NCELL_MAX - 2	@ the last entry: kept only when it lands on c5 0
 	.if	AM_CELLS + 4 * NCELL_MAX > AM_CNTP
@@ -218,19 +198,19 @@
 	.equ	F_FS,		0x44FFF000	@ 2047.5 counts
 	.equ	F_200,		0x43480000	@ 200.0 counts
 	.equ	F_PRED,		0x42233333	@ 40.8 = 204 counts x 0.2 V
-	.equ	F_16,		0x41800000	@ 16.0
+	.equ	F_2,		0x40000000	@ 2.0
 	.equ	F_30PPM,	0x37FBA882	@ 30e-6
 
 	.section .text.own.amp,"ax",%progbits
 	.p2align 2
 
 @ ----------------------------------------------------------------------------
-@ amp_start - r0 = 1: a new calibration (the area erased, part 0); 0: the next resistor (part =
-@   one above the highest part in the area, read back after a restart by amp_scan). Returns
-@   AR_OK (running), AR_BUSY (already running), AR_NOTNOW (off screen 1, ocal_busy refuses: a
-@   calibration, powered off, a job other than KEY, a pending rewrite; a USB OCAL_LOCK holds; a
-@   compaction while an OCAL_WRITE transfer is open), AR_NONEW (the next resistor without a
-@   calibration started in the area), AR_FULL.
+@ amp_start - r0 = 1: a new calibration (a new run in the pool); 0: the next resistor of the run
+@   in force. AM_NPART = its part (0..14, set by the caller; a part already stored is replaced
+@   once the new copy is complete). Returns AR_OK (running), AR_BUSY (already running),
+@   AR_NOTNOW (off screen 1, ocal_busy refuses: a calibration, powered off, a job other than KEY,
+@   a pending rewrite; a USB OCAL_LOCK holds; the first page could not be written), AR_NONEW
+@   (the next resistor without a run in the pool), AR_FULL (no page left, a bad part).
 @ ----------------------------------------------------------------------------
 	.global	amp_start
 	.thumb_func
@@ -253,30 +233,22 @@ amp_start:
 	ldr	r0, [r0, #OCS_LOCK]
 	cmp	r0, #0
 	bne	.Lst_notnow		@ a USB lock holds
-	cbz	r6, .Lst_next
-	movs	r0, #0
-	str	r0, [r4, #AM_PG]	@ erase from page 0 (amp_step)
-	str	r0, [r4, #AM_NPART]
-	ldr	r0, =AMP_BASE
-	str	r0, [r4, #AM_WP]
-	b	.Lst_go
-.Lst_next:
-	bl	amp_scan		@ always from the flash (a run stopped in the erase, a restart)
+	cbnz	r6, 1f
+	bl	amp_scan		@ the next resistor: a run must be in the pool
 	cmp	r0, #0
 	bne	.Lst_out		@ AR_NONEW
-	movs	r0, #AMP_PAGES
-	str	r0, [r4, #AM_PG]	@ nothing to erase
-	bl	amp_plan		@ dead records: compaction (AM_PG 0, AM_WP after it)
-	cmp	r0, #0
-	bne	.Lst_notnow
-	ldr	r0, [r4, #AM_WP]
-	adds	r0, r0, #64		@ one point, the factory, drop and end records
-	ldr	r1, =AMP_END
-	cmp	r0, r1
-	bhi	.Lst_full
-.Lst_go:
-	ldr	r0, [r4, #AM_NPART]
+1:	ldr	r0, [r4, #AM_NPART]
 	str	r0, [r4, #AM_PART]
+	mov	r1, r6
+	bl	pool_begin		@ the copy's first page (one erase)
+	cmp	r0, #FL_OK
+	beq	.Lst_go
+	mov	r5, r0
+	bl	pool_end			@ nothing open, the table from the flash
+	cmp	r5, #FL_GATE
+	beq	.Lst_full
+	b	.Lst_notnow
+.Lst_go:
 	movs	r0, #0
 	str	r0, [r4, #AM_KEY]
 	str	r0, [r4, #AM_WHY]
@@ -311,51 +283,25 @@ amp_start:
 	movs	r0, #AR_NOTNOW
 	b	.Lst_out
 .Lst_full:
-	movs	r0, #0
-	str	r0, [r4, #AM_CF]	@ nothing was erased
 	movs	r0, #AR_FULL
 .Lst_out:
 	pop	{r4, r5, r6, pc}
 
 @ ----------------------------------------------------------------------------
-@ amp_scan - at every next resistor: the header must be there (else r0 = AR_NONEW); AM_WP = the first
-@   empty slot (word 0 0xFFFFFFFF; AMP_END when none), AM_NPART = 1 + the highest part of any
-@   record (an unfinished resistor's part is never used again). r0 = 0. Changes r0..r3.
+@ amp_scan - the record pool's table from the flash (recs.s pool_scan). r0 = 0 when a run is there,
+@   else AR_NONEW. Keeps r4..r11.
 @ ----------------------------------------------------------------------------
 	.global	amp_scan
 	.thumb_func
 	.type	amp_scan, %function
 amp_scan:
-	ldr	r1, =AMP_BASE
-	ldr	r0, [r1]
-	ldr	r2, =AMP_MAGIC
-	cmp	r0, r2
-	bne	.Lsc_none
-	adds	r1, r1, #16
-	movs	r3, #0			@ r3 = next part
-.Lsc_next:
-	ldr	r2, =AMP_END
-	cmp	r1, r2
-	bhs	.Lsc_done
-	ldr	r0, [r1]
-	adds	r2, r0, #1
-	beq	.Lsc_done		@ empty
-	ubfx	r0, r0, #8, #8		@ part
-	adds	r0, r0, #1
-	cmp	r0, r3
-	it	hi
-	movhi	r3, r0
-	adds	r1, r1, #16
-	b	.Lsc_next
-.Lsc_done:
-	ldr	r2, =OWN_AMP
-	str	r1, [r2, #AM_WP]
-	str	r3, [r2, #AM_NPART]
-	movs	r0, #0
-	bx	lr
-.Lsc_none:
-	movs	r0, #AR_NONEW
-	bx	lr
+	push	{r4, lr}
+	bl	pool_scan		@ r0 = the run sequence, 0 none
+	cmp	r0, #0
+	ite	ne
+	movne	r0, #0
+	moveq	r0, #AR_NONEW
+	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
 @ amp_record - the settings recorded (not again while recorded: ampui.s sets them already while it
@@ -489,8 +435,8 @@ amp_stage_fix:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ amp_step - once per ctl_loop pass (after cal_step): the stop tests, one page of the erase, then
-@   the state's step. No arguments, no result.
+@ amp_step - once per ctl_loop pass (after cal_step): the stop tests, then the state's step. No
+@   arguments, no result.
 @ ----------------------------------------------------------------------------
 	.global	amp_step
 	.thumb_func
@@ -505,10 +451,7 @@ amp_step:
 	bne	1f
 	bl	fit_step		@ the fit (fit.s, step 5)
 	b	.Lsp_ret
-1:	ldr	r0, [r4, #AM_CF]
-	cmp	r0, #0
-	bne	.Lsp_erase		@ compaction: no stop until the header is back
-	ldr	r0, =V_SCREEN
+1:	ldr	r0, =V_SCREEN
 	ldr	r0, [r0]
 	cmp	r0, #1
 	bne	.Lsp_left
@@ -531,26 +474,13 @@ amp_step:
 	str	r0, [r4, #AM_TG]	@ an acquisition since the last pass
 	bl	now
 	str	r0, [r4, #AM_TGT]
-	b	.Lsp_erase
+	b	.Lsp_run
 .Lsp_still:
 	ldr	r0, [r4, #AM_TGT]
 	bl	since
 	movw	r1, #T_STALL
 	cmp	r0, r1
 	bhi	.Lsp_stall
-.Lsp_erase:
-	ldr	r0, [r4, #AM_PG]
-	cmp	r0, #AMP_PAGES
-	blo	1f
-	ldr	r0, [r4, #AM_CF]
-	cmp	r0, #0
-	beq	.Lsp_run
-	bl	amp_back		@ compaction: records back, the header last
-	b	2f
-1:	bl	amp_erase_one
-2:	cmp	r0, #FL_OK
-	bne	.Lsp_flash
-	b	.Lsp_ret		@ the state's step at the next pass
 .Lsp_run:
 	ldr	r0, [r4, #AM_ST]
 	cmp	r0, #AS_SETTLE
@@ -571,250 +501,10 @@ amp_step:
 	b	.Lsp_end
 .Lsp_stall:
 	movs	r0, #AW_STALL
-	b	.Lsp_end
-.Lsp_flash:
-	movs	r0, #AW_FLASH
 .Lsp_end:
 	bl	amp_end
 .Lsp_ret:
 	pop	{r4, pc}
-
-@ ----------------------------------------------------------------------------
-@ amp_erase_one - page AM_PG erased (gate opened and closed); after the last the header record.
-@   r0 = FL_OK or the flash result. Keep r4..r11.
-@ ----------------------------------------------------------------------------
-	.thumb_func
-	.type	amp_erase_one, %function
-amp_erase_one:
-	push	{r4, r5, r6, lr}
-	ldr	r4, =OWN_AMP
-	ldr	r6, [r4, #AM_PG]
-	ldr	r0, =AMP_BASE
-	bl	flash_amp_gate
-	ldr	r0, =AMP_BASE
-	add	r0, r0, r6, lsl #11	@ page base
-	bl	flash_erase_page
-	mov	r5, r0
-	movs	r0, #0
-	bl	flash_amp_gate		@ closed
-	cmp	r5, #FL_OK
-	bne	.Ler_out
-	adds	r6, r6, #1
-	str	r6, [r4, #AM_PG]
-	cmp	r6, #AMP_PAGES
-	blo	.Ler_out
-	ldr	r0, [r4, #AM_CF]
-	cbz	r0, 1f
-	ldr	r0, =AMP_BASE + 16	@ compaction: the records first (amp_back), the header last
-	str	r0, [r4, #AM_WP]
-	b	.Ler_out
-1:	ldr	r0, =AMP_BASE
-	str	r0, [r4, #AM_WP]
-	ldr	r0, =AMP_MAGIC
-	movs	r1, #1			@ format 1
-	movs	r2, #0
-	movs	r3, #0
-	bl	amp_put
-	mov	r5, r0
-.Ler_out:
-	mov	r0, r5
-	pop	{r4, r5, r6, pc}
-
-@ ----------------------------------------------------------------------------
-@ amp_plan - after amp_scan (AM_WP = the end of the records): which parts are dead (records but no
-@   end record, or a drop record names them; with AM_DROP and less than ROOM_REDO left after the
-@   compaction also that part, AM_DROP then 0). None and no drop record: r0 = 0, nothing changed.
-@   Else (r0 = 1 and nothing changed while an OCAL_WRITE transfer is open) the live records (not
-@   a dead part's, not a drop record) copied to the parity SRAM, AM_CN their number, AM_CR 0,
-@   AM_CF 1, AM_PG 0 (erase), AM_WP where they will end; r0 = 0. Keeps r4..r11.
-@ amp_live - r0 = dead parts mask, r1 = copy address (0: count only) -> r0 = live records.
-@   Changes r0..r3, r12.
-@ ----------------------------------------------------------------------------
-	.thumb_func
-	.type	amp_plan, %function
-amp_plan:
-	push	{r4, r5, r6, r7, r8, lr}
-	ldr	r4, =OWN_AMP
-	ldr	r5, [r4, #AM_WP]
-	movs	r6, #0			@ r6 = parts with an end record
-	movs	r7, #0			@ r7 = parts a drop record names
-	mov	r8, #0			@ r8 = parts with records
-	ldr	r0, =AMP_BASE + 16
-1:	cmp	r0, r5
-	bhs	2f
-	ldr	r1, [r0], #16
-	ubfx	r2, r1, #8, #8
-	movs	r3, #1
-	lsls	r3, r3, r2		@ 0 for a part >= 32: never dead
-	orr	r8, r8, r3
-	lsrs	r1, r1, #24
-	cmp	r1, #REC_END_TAG
-	it	eq
-	orreq	r6, r6, r3
-	cmp	r1, #REC_DROP_TAG
-	it	eq
-	orreq	r7, r7, r3
-	b	1b
-2:	bic	r6, r8, r6		@ r6 = dead: no end record, or dropped
-	orr	r6, r6, r7
-	mov	r5, r6			@ r5 = 1: compaction needed
-	ldr	r0, [r4, #AM_DROP]
-	cbz	r0, 3f
-	mov	r0, r6
-	movs	r1, #0
-	bl	amp_live
-	ldr	r1, =(AMP_END - AMP_BASE - 16) / 16 - ROOM_REDO / 16
-	cmp	r0, r1
-	bls	3f			@ room enough: the old part stays until the new one is done
-	ldr	r0, [r4, #AM_DROP]
-	subs	r0, r0, #1
-	cmp	r0, #32
-	bhs	3f			@ no mask bit: kept until the new one is done
-	movs	r1, #1
-	lsls	r1, r1, r0
-	orrs	r6, r6, r1
-	orrs	r5, r5, r1
-	movs	r0, #0
-	str	r0, [r4, #AM_DROP]	@ dropped now: no drop record later
-3:	movs	r0, #0
-	cbz	r5, 4f
-	ldr	r1, =OWN_OCAL
-	ldr	r0, [r1, #OCS_XON]
-	cbnz	r0, 5f			@ an OCAL_WRITE transfer holds the parity SRAM
-	mov	r0, r6
-	ldr	r1, =PSRAM_BASE
-	bl	amp_live
-	str	r0, [r4, #AM_CN]
-	ldr	r1, =AMP_BASE + 16
-	add	r1, r1, r0, lsl #4
-	str	r1, [r4, #AM_WP]
-	movs	r0, #0
-	str	r0, [r4, #AM_CR]
-	str	r0, [r4, #AM_PG]
-	movs	r1, #1
-	str	r1, [r4, #AM_CF]
-4:	pop	{r4, r5, r6, r7, r8, pc}
-5:	movs	r0, #1
-	pop	{r4, r5, r6, r7, r8, pc}
-
-	.thumb_func
-	.type	amp_live, %function
-amp_live:
-	push	{r4, r5, lr}
-	mov	r12, r0
-	ldr	r2, =AMP_BASE + 16
-	ldr	r3, =OWN_AMP
-	ldr	r3, [r3, #AM_WP]
-	movs	r0, #0
-1:	cmp	r2, r3
-	bhs	3f
-	ldr	r4, [r2]
-	lsrs	r5, r4, #24
-	cmp	r5, #REC_DROP_TAG
-	beq	2f
-	ubfx	r4, r4, #8, #8
-	movs	r5, #1
-	lsls	r5, r5, r4
-	tst	r5, r12
-	bne	2f
-	adds	r0, r0, #1
-	cbz	r1, 2f
-	ldm	r2, {r4, r5}
-	stm	r1!, {r4, r5}
-	ldr	r4, [r2, #8]
-	ldr	r5, [r2, #12]
-	stm	r1!, {r4, r5}
-2:	adds	r2, r2, #16
-	b	1b
-3:	pop	{r4, r5, pc}
-
-@ ----------------------------------------------------------------------------
-@ amp_back - compaction: up to BACK_CHUNK records from the parity SRAM programmed at AM_WP; after
-@   the last one the header at AMP_BASE, AM_WP back after the records, AM_CF 0. r0 = FL_OK or the
-@   flash result. Keep r4..r11.
-@ ----------------------------------------------------------------------------
-	.thumb_func
-	.type	amp_back, %function
-amp_back:
-	push	{r4, r5, r6, lr}
-	ldr	r4, =OWN_AMP
-	movs	r6, #BACK_CHUNK
-1:	ldr	r5, [r4, #AM_CR]
-	ldr	r0, [r4, #AM_CN]
-	cmp	r5, r0
-	bhs	2f
-	ldr	r12, =PSRAM_BASE
-	add	r12, r12, r5, lsl #4
-	ldm	r12, {r0, r1, r2, r3}
-	bl	amp_put
-	cmp	r0, #FL_OK
-	bne	3f
-	adds	r5, r5, #1
-	str	r5, [r4, #AM_CR]
-	subs	r6, r6, #1
-	bne	1b
-	b	3f			@ r0 = FL_OK: more at the next pass
-2:	ldr	r5, [r4, #AM_WP]	@ all back: the header
-	ldr	r0, =AMP_BASE
-	str	r0, [r4, #AM_WP]
-	ldr	r0, =AMP_MAGIC
-	movs	r1, #1			@ format 1
-	movs	r2, #0
-	movs	r3, #0
-	bl	amp_put
-	str	r5, [r4, #AM_WP]
-	cmp	r0, #FL_OK
-	bne	3f
-	movs	r1, #0
-	str	r1, [r4, #AM_CF]
-3:	pop	{r4, r5, r6, pc}
-
-	.ltorg
-
-@ ----------------------------------------------------------------------------
-@ amp_put - r0..r3 = the 4 words of a record, programmed at AM_WP (gate opened and closed);
-@   AM_WP + 16 on success. r0 = FL_OK, FL_GATE (no room) or the flash result. Keep r4..r11.
-@ ----------------------------------------------------------------------------
-	.thumb_func
-	.type	amp_put, %function
-amp_put:
-	push	{r0, r1, r2, r3}
-	push	{r4, r5, r6, lr}
-	ldr	r4, =OWN_AMP
-	ldr	r5, [r4, #AM_WP]
-	adds	r0, r5, #16
-	ldr	r1, =AMP_END
-	cmp	r0, r1
-	bhi	.Lpu_room
-	ldr	r0, =AMP_BASE
-	bl	flash_amp_gate
-	movs	r6, #0			@ r6 = word offset
-.Lpu_word:
-	adds	r0, r5, r6
-	add	r1, sp, #16
-	ldr	r1, [r1, r6]
-	bl	flash_word
-	cmp	r0, #FL_OK
-	bne	.Lpu_close
-	adds	r6, r6, #4
-	cmp	r6, #16
-	blo	.Lpu_word
-	adds	r5, r5, #16
-	str	r5, [r4, #AM_WP]
-.Lpu_close:
-	mov	r6, r0
-	movs	r0, #0
-	bl	flash_amp_gate		@ closed
-	mov	r0, r6
-	b	.Lpu_out
-.Lpu_room:
-	movs	r0, #FL_GATE
-.Lpu_out:
-	pop	{r4, r5, r6, lr}
-	add	sp, sp, #16
-	bx	lr
-
-	.ltorg
 
 @ ----------------------------------------------------------------------------
 @ amp_newwin - r0 = 1 when OCAL_RAW holds a window not looked at yet (AM_LASTW updated), else 0.
@@ -1375,19 +1065,21 @@ amp_done:
 	vcmp.f32	s1, s3
 	vmrs	APSR_nzcv, fpscr
 	bgt	.Ldn_next
-	ldr	r0, [r4, #AM_WP]
-	adds	r0, r0, #64		@ the point, the factory, drop and end records
-	ldr	r1, =AMP_END
-	cmp	r0, r1
-	bhi	.Ldn_full
-	vldr	s2, .Ldn_16
+	bl	pool_room		@ the point, the factory and end records
+	cmp	r0, #0
+	beq	.Ldn_full
+	vldr	s0, [r4, #AM_RAV]
+	vldr	s1, [r4, #AM_RAI]
+	vldr	s2, .Ldn_2
 	vmul.f32	s0, s0, s2
 	vmul.f32	s1, s1, s2
-	vcvtr.u32.f32	s0, s0	@ rounded, <= 32760
+	vcvtr.u32.f32	s0, s0	@ rounded, <= 4095
 	vcvtr.u32.f32	s1, s1
 	vmov	r1, s0
 	vmov	r0, s1
-	orr	r1, r1, r0, lsl #16	@ word 1
+	lsls	r1, r1, #3
+	lsls	r0, r0, #19
+	orrs	r1, r1, r0		@ word 1
 	ldr	r0, [r4, #AM_CELL]	@ word 0: cell byte, part, fi, index | phase << 4
 	uxtb	r2, r0			@ c5
 	ubfx	r3, r0, #8, #8
@@ -1406,9 +1098,10 @@ amp_done:
 	orr	r0, r2, r0, lsl #24
 	ldr	r2, [r4, #AM_RZR]
 	ldr	r3, [r4, #AM_RZI]
-	bl	amp_put
+	bl	pool_put
 	cmp	r0, #FL_OK
 	bne	.Ldn_flash
+	cbz	r1, .Ldn_next		@ outside the record format: left out
 	ldr	r0, [r4, #AM_KEPT]
 	adds	r0, r0, #1
 	str	r0, [r4, #AM_KEPT]
@@ -1433,8 +1126,8 @@ amp_done:
 	.word	F_200
 .Ldn_fs:
 	.word	F_FS
-.Ldn_16:
-	.word	F_16
+.Ldn_2:
+	.word	F_2
 
 @ ----------------------------------------------------------------------------
 @ amp_next - r0 = the point's result (P_OK, P_OVL, P_CLIP): the next point of the cell, the next
@@ -1559,23 +1252,11 @@ amp_next:
 	ldr	r1, [r4, #AM_FV + 4]
 	ldr	r2, [r4, #AM_FV + 8]
 	ldr	r3, [r4, #AM_FV + 12]
-	bl	amp_put
+	bl	pool_put
 	cmp	r0, #FL_OK
 	bne	.Lnx_flash
 .Lnx_end:
-	ldr	r0, [r4, #AM_DROP]	@ a redo: the drop record of the part it replaces
-	cbz	r0, 1f
-	subs	r0, r0, #1
-	lsls	r0, r0, #8
-	orr	r0, r0, #0xFF << 16
-	orr	r0, r0, #REC_DROP_TAG << 24
-	movs	r1, #0
-	movs	r2, #0
-	movs	r3, #0
-	bl	amp_put
-	cmp	r0, #FL_OK
-	bne	.Lnx_flash
-1:	ldr	r0, [r4, #AM_PART]	@ the end record
+	ldr	r0, [r4, #AM_PART]	@ the end record (the copy is complete with it)
 	lsls	r0, r0, #8
 	ldr	r1, [r4, #AM_KOPT]	@ flags: bits 0, 1 and the tolerance code in 4..6
 	and	r1, r1, #7
@@ -1590,12 +1271,9 @@ amp_next:
 	ldr	r1, [r4, #AM_KEPT]
 	ldr	r2, [r4, #AM_FAC]
 	ldr	r3, [r4, #AM_KNOWN]
-	bl	amp_put
+	bl	pool_put
 	cmp	r0, #FL_OK
 	bne	.Lnx_flash
-	ldr	r0, [r4, #AM_PART]
-	adds	r0, r0, #1
-	str	r0, [r4, #AM_NPART]
 	movs	r0, #AW_DONE
 	bl	amp_end
 	b	.Lnx_out
@@ -1611,8 +1289,9 @@ amp_next:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ amp_end - r0 = why (AW_*): the lock and the test amplitude released, idle, the settings back;
-@   after a finished resistor the coverage masks. Keep r4..r11.
+@ amp_end - r0 = why (AW_*): the lock and the test amplitude released, idle, the copy closed and
+@   the pool's table read again (pool_end), the settings back; after a finished resistor the
+@   coverage masks. Keep r4..r11.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	amp_end, %function
@@ -1625,8 +1304,7 @@ amp_end:
 	str	r0, [r4, #AM_ST]
 	str	r0, [r4, #AM_KNOWN]	@ known value and precision options: used once
 	str	r0, [r4, #AM_KOPT]
-	str	r0, [r4, #AM_DROP]
-	str	r0, [r4, #AM_CF]
+	bl	pool_end
 	bl	amp_restore
 	ldr	r0, [r4, #AM_WHY]
 	cmp	r0, #AW_DONE
@@ -1638,9 +1316,8 @@ amp_end:
 @ ----------------------------------------------------------------------------
 @ amp_cover - the coverage masks from the records of finished resistors at 1 kHz (fi 2):
 @   AM_COV6 bit c8 x 8 + c6 and AM_COV5 bit c5 with >= 3 points, AM_LINK bit i when one resistor
-@   has >= 3 points on range i and on i + 1; AM_FIN bit p for parts 0..31 with an end record
-@   and no drop record after it.
-@   Keep r4..r11.
+@   has >= 3 points on range i and on i + 1; AM_FIN bit p for the parts with a complete copy
+@   (recs.s RC_FIN; the table read by pool_scan). Keep r4..r11.
 @ ----------------------------------------------------------------------------
 	.global	amp_cover		@ also ampui.s
 	.thumb_func
@@ -1654,33 +1331,18 @@ amp_cover:
 1:	str	r1, [r0], #4
 	subs	r2, r2, #1
 	bne	1b
-	ldr	r5, [r4, #AM_WP]	@ r5 = end of the records
-	movs	r6, #0			@ r6 = finished parts
-	ldr	r7, =AMP_BASE + 16
-.Lcv_fin:
-	cmp	r7, r5
-	bhs	.Lcv_count
-	ldr	r0, [r7], #16
-	ubfx	r1, r0, #8, #8
-	cmp	r1, #32
-	bhs	.Lcv_fin
-	movs	r2, #1
-	lsls	r2, r2, r1
-	lsrs	r0, r0, #24
-	cmp	r0, #REC_END_TAG
-	it	eq
-	orreq	r6, r6, r2
-	cmp	r0, #REC_DROP_TAG	@ a redone resistor: the old part no longer counts
-	it	eq
-	biceq	r6, r6, r2
-	b	.Lcv_fin
-.Lcv_count:
+	ldr	r6, =OWN_REC
+	ldr	r6, [r6, #RC_FIN]	@ r6 = finished parts
 	str	r6, [r4, #AM_FIN]
-	ldr	r7, =AMP_BASE + 16
+	bl	pool_first
+	mov	r7, r0			@ r7 = cursor
 .Lcv_pt:
-	cmp	r7, r5
-	bhs	.Lcv_masks
-	ldr	r0, [r7], #16
+	cmp	r7, #0
+	beq	.Lcv_masks
+	mov	r0, r7
+	bl	pool_read
+	mov	r7, r1
+	ldr	r0, [r0]
 	lsrs	r1, r0, #24
 	cmp	r1, #REC_END_TAG
 	beq	.Lcv_pt

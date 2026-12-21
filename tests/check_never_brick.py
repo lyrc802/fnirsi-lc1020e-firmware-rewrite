@@ -49,8 +49,10 @@ Application mode (our build, `make own` in firmware/):
       word of an ocal.s data label, lies in the own calibration area 0x08062000..0x08065FFF, or is
       0x08066000 (OCAL_END, the area's exclusive end bound), or is the address of an ocal.s or
       save.s symbol; A5 applies to ocal.s unchanged
-  A7  the same for own/amp.s (lyrc802 idea 2) and the amplitude sweep points 0x0807B000..0x0807EFFF,
-      0x0807F000 (AMP_END) the exclusive end bound; amp.s or save.s symbols allowed
+  A7  the same for own/amp.s and own/recs.s (lyrc802 idea 2, the sweep record pool) and the pool's
+      pages: 0x0807B000..0x0807EFFF (0x0807F000, AMP_END, the exclusive end bound) and
+      0x08060000..0x08065FFF (the spare pages and both OCAL slots, 0x08066000 the end bound);
+      amp.s, recs.s or save.s symbols allowed
   A8  the same for own/fcal.s (lyrc802 full coverage P2) and the frequency terms 0x08067000..
       0x08067FFF, 0x08068000 (FCAL_END) the exclusive end bound; fcal.s or save.s symbols allowed
   W3 / W4 do not apply (the settings pages are this mode's own targets; the application holds
@@ -282,14 +284,15 @@ ALLOWED_OWN_EXTRA = {
 # range table mem_ranges of own/cmd.s (range limits compared with the requested address).
 A1_DATA_SYMBOLS = {'mem_ranges': 32}
 # the gate of save.s gate_ok, each [lo, hi] with hi the exclusive end value of the range
-APP_GATE = ((0x08062000, 0x08066000), (0x08066000, 0x08067000), (0x08067000, 0x08068000), (0x08068000, 0x08069000),
+APP_GATE = ((0x08060000, 0x08062000), (0x08062000, 0x08066000), (0x08066000, 0x08067000), (0x08067000, 0x08068000), (0x08068000, 0x08069000),
             (0x0806F000, 0x0807B000), (0x0807B000, 0x0807F000), (0x0807F000, 0x08080000))
 OCAL_SRC = os.path.join(REPO, 'firmware', 'own', 'ocal.s')
 OCAL_AREA = (0x08062000, 0x08066000)        # [lo, hi]: hi = OCAL_END, the exclusive end bound
 AMP_SRC = os.path.join(REPO, 'firmware', 'own', 'amp.s')
-AMP_AREA = (0x0807B000, 0x0807F000)         # [lo, hi]: hi = AMP_END, the exclusive end bound
+RECS_SRC = os.path.join(REPO, 'firmware', 'own', 'recs.s')
+AMP_AREAS = ((0x0807B000, 0x0807F000), (0x08060000, 0x08066000))   # [lo, hi]: hi the exclusive end bound
 FCAL_SRC = os.path.join(REPO, 'firmware', 'own', 'fcal.s')
-FCAL_AREA = (0x08067000, 0x08068000)        # [lo, hi]: hi = FCAL_END, the exclusive end bound
+FCAL_AREAS = ((0x08067000, 0x08068000),)    # [lo, hi]: hi = FCAL_END, the exclusive end bound
 
 
 def app_classify(v, slot=None):
@@ -349,7 +352,8 @@ def save_symbols(elf, src):
     return found, sorted(labels - set(found))
 
 
-def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC, amp_src=AMP_SRC, fcal_src=FCAL_SRC):
+def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC, amp_src=AMP_SRC, fcal_src=FCAL_SRC,
+              recs_src=RECS_SRC):
     """Application-mode scan; returns (findings, flash-controller users)."""
     data = open(binp, 'rb').read()
     bad = []
@@ -378,12 +382,16 @@ def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC, amp_src
         bad.append('A0 labels of %s missing from the ELF: %s' % (os.path.basename(ocal_src), o_missing))
     ocal_addr = {a for a, t in ocal.values()}
     own_syms = save_addr | ocal_addr
-    areas = []          # (tag, file name, its symbols, their addresses, area): A7 amp.s, A8 fcal.s
-    for tag, asrc, area in (('A7', amp_src, AMP_AREA), ('A8', fcal_src, FCAL_AREA)):
-        syms, a_missing = save_symbols(elf, asrc) if asrc and os.path.exists(asrc) else ({}, [])
-        if a_missing:
-            bad.append('A0 labels of %s missing from the ELF: %s' % (os.path.basename(asrc), a_missing))
-        areas.append((tag, os.path.basename(asrc or ''), syms, {a for a, t in syms.values()}, area))
+    areas = []          # (tag, file name, its symbols, their addresses, areas): A7 amp.s + recs.s, A8 fcal.s
+    for tag, srcs, area in (('A7', (amp_src, recs_src), AMP_AREAS), ('A8', (fcal_src,), FCAL_AREAS)):
+        syms = {}
+        for asrc in srcs:
+            one, a_missing = save_symbols(elf, asrc) if asrc and os.path.exists(asrc) else ({}, [])
+            if a_missing:
+                bad.append('A0 labels of %s missing from the ELF: %s' % (os.path.basename(asrc), a_missing))
+            syms.update(one)
+        names = '+'.join(os.path.basename(x) for x in srcs if x)
+        areas.append((tag, names, syms, {a for a, t in syms.values()}, area))
 
     def in_area(v):
         return OCAL_AREA[0] <= v <= OCAL_AREA[1]
@@ -410,7 +418,7 @@ def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC, amp_src
         if kind != 'store' and fa in ocal_addr and in_flash(v) and not in_area(v) and v not in own_syms:
             bad.append('A6 flash address 0x%08X (%s) in ocal.s %s at %s outside the area' % (v, how, name, where))
         for tag, fn, syms, addr, area in areas:
-            if kind != 'store' and fa in addr and in_flash(v) and not area[0] <= v <= area[1] \
+            if kind != 'store' and fa in addr and in_flash(v) and not any(lo <= v <= hi for lo, hi in area) \
                     and v not in save_addr | addr:
                 bad.append('%s flash address 0x%08X (%s) in %s %s at %s outside the area' % (tag, v, how, fn, name, where))
     bounds = sorted({s[0] for s in elf_symbols(elf)} | {base + len(data)})
@@ -462,6 +470,7 @@ def app_controls():
     open(amp_s, 'w').write(head +
         '.global amp_planted\n.thumb_func\n.type amp_planted, %function\namp_planted:\n'
         ' ldr r0, =0x0807B000\n ldr r1, =0x0807F000\n ldr r2, =0x0807F004\n ldr r3, =0x0807AFFC\n'
+        ' ldr r0, =0x08060000\n ldr r1, =0x08066000\n ldr r3, =0x0805FFFC\n'
         ' ldr r2, =0x0807B000\n str r1, [r2]\n bx lr\n.ltorg\n')
     open(save, 'w').write(head +
         '.global flash_word\n.thumb_func\n.type flash_word, %function\nflash_word:\n'
@@ -477,7 +486,7 @@ def app_controls():
     elf, binp = os.path.join(d, 'ctl.elf'), os.path.join(d, 'ctl.bin')
     subprocess.run(['arm-none-eabi-ld', '-Ttext=0x%08X' % APP_BASE, '-e', 'rogue', '-o', elf] + objs, check=True)
     subprocess.run(['arm-none-eabi-objcopy', '-O', 'binary', elf, binp], check=True)
-    bad, users = check_app(binp, elf, src=save, ocal_src=ocal_s, amp_src=amp_s, fcal_src=None)
+    bad, users = check_app(binp, elf, src=save, ocal_src=ocal_s, amp_src=amp_s, fcal_src=None, recs_src=None)
     expect = ['A3 flash-controller address outside save.s: rogue',
               'A5 store to flash 0x08070000 in rogue',
               'A4 flash address 0x08069800',
@@ -488,6 +497,7 @@ def app_controls():
               'A5 store to flash 0x08062000 in ocal_planted',
               'A7 flash address 0x0807F004',
               'A7 flash address 0x0807AFFC',
+              'A7 flash address 0x0805FFFC',
               'A5 store to flash 0x0807B000 in amp_planted']
     fails = 0
     for e in expect:

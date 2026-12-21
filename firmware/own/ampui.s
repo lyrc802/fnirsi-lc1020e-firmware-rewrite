@@ -14,9 +14,10 @@
 @     (RESUME4, 1.02.41): Save / Redo / Cancel;
 @   REDO (1.02.40): UP / DOWN choose 47 Ohm, 1k, 10k, 33k, 120k, 180k, "Add a precision part" or
 @     "All six (start over)": Redo / Back. A resistor -> its CLIP; the old part (AU_PW, the last end record
-@     in its window) is replaced only when the new one is finished (amp.s AM_DROP, a drop record),
+@     in its window) is replaced only when the new one is finished (the same part number: recs.s
+@     keeps the old copy until the new one is complete; AU_DROP only marks the redo),
 @     and with all 4 stored the fit then runs by itself (1.02.41: a redo saves). A precision part
-@     -> au_next (the questions). All four -> erased at the next start;
+@     -> au_next (the questions). All four -> a new run at the next start;
 @   CLIP: "Clip in 47 Ohm" while the meter measures at the sweep's settings (amp_record): nothing,
 @     a wrong value (the line blinks orange, "Reads x: not 47 Ohm"), or 2 s inside the window
 @     (+-10 %; a precision part +-2 % of the typed value) -> amp_start by itself;
@@ -131,7 +132,7 @@
 	.equ	KEY_DOWN,	0x20
 
 @ ---- amp.s / fit.s words read here (their headers) ----
-	.equ	AM_WP,		0x14
+	.equ	AM_NPART,	0x10		@ the part of the next sweep (set before amp_start)
 	.equ	AM_KEPT,	0x78
 	.equ	AM_FL,		0x7C
 	.equ	AM_FSTEP,	0x1C
@@ -141,8 +142,6 @@
 	.equ	AM_TS,		0x9C
 	.equ	AM_KNOWN,	0x1CC
 	.equ	AM_KOPT,	0x1E4
-	.equ	AM_DROP,	0x1E8
-	.equ	AM_CF,		0x1EC		@ 1: compaction until the header is back (amp.s)
 	.equ	KO_1K,		8
 	.equ	KO_LINK,	16
 	.equ	AS_SETTLE,	1
@@ -601,9 +600,9 @@ au_resume:
 	movne	r0, #M_RESUME
 	b	au_mode
 
-@ au_count - the stored resistors from the flash (amp_scan; the end records): AU_DONE (the settle
-@   reading of an end record without a known value inside a required window), AU_NPREC (end
-@   records with a known value). r0 = 1 when the area holds a calibration's header. Keeps r4..r11.
+@ au_count - the stored resistors from the flash (amp_scan; the end records of the complete copies):
+@   AU_DONE (the settle reading of an end record without a known value inside a required window),
+@   AU_NPREC (end records with a known value). r0 = 1 when the pool holds a run. Keeps r4..r11.
 	.thumb_func
 	.type	au_count, %function
 au_count:
@@ -616,14 +615,17 @@ au_count:
 	str	r0, [r4, #AU_PW]
 	str	r0, [r4, #AU_PW + 4]
 	bl	amp_scan
-	cbnz	r0, .Lcn_none		@ AR_NONEW: no header
-	ldr	r5, =AMP_BASE + 16
-	ldr	r6, =OWN_AMP
-	ldr	r6, [r6, #AM_WP]
+	cbnz	r0, .Lcn_none		@ AR_NONEW: no run
+	bl	pool_first
+	mov	r6, r0			@ r6 = cursor
 .Lcn_rec:
-	cmp	r5, r6
-	bhs	.Lcn_out
-	ldr	r0, [r5], #16
+	cmp	r6, #0
+	beq	.Lcn_out
+	mov	r0, r6
+	bl	pool_read
+	mov	r6, r1
+	add	r5, r0, #16		@ r5 = just after the record (RC_BUF)
+	ldr	r0, [r0]
 	lsrs	r0, r0, #24
 	cmp	r0, #REC_END_TAG
 	bne	.Lcn_rec
@@ -866,8 +868,12 @@ au_start:
 	orrs	r2, r2, r0
 1:	str	r1, [r3, #AM_KNOWN]
 	str	r2, [r3, #AM_KOPT]
-	ldr	r0, [r4, #AU_DROP]
-	str	r0, [r3, #AM_DROP]
+	ldr	r0, [r4, #AU_IDX]	@ the part: a required one's index, a precision part NREQ + its
+	ldr	r1, [r4, #AU_PK]	@   number (a redo writes the same part again: the new copy
+	cmp	r1, #0			@   replaces the old one once complete)
+	it	ne
+	addne	r0, r0, #NREQ
+	str	r0, [r3, #AM_NPART]
 	ldr	r0, [r4, #AU_NEW]
 	bl	amp_start
 	cbz	r0, 2f
@@ -876,9 +882,8 @@ au_start:
 	movs	r2, #0
 	str	r2, [r1, #AM_KNOWN]
 	str	r2, [r1, #AM_KOPT]
-	str	r2, [r1, #AM_DROP]
 	pop	{r4, pc}
-2:	str	r0, [r4, #AU_NEW]	@ the area is erased now
+2:	str	r0, [r4, #AU_NEW]	@ the new run is in force now
 	movs	r0, #M_RUN
 	pop	{r4, lr}
 	b	au_mode
@@ -1816,16 +1821,7 @@ au_live:
 	bl	fn_0802285c
 	b	.Ltx_out
 .Ltx_run:
-	ldr	r0, [r5, #AM_CF]	@ compaction (amp.s): keys wait until it is done
-	cbz	r0, 3f
-	ldr	r0, [r4, #AU_L1]
-	ldr	r1, =s_room
-	bl	fn_0802285c
-	ldr	r0, [r4, #AU_L2]
-	ldr	r1, =s_roomw
-	bl	fn_0802285c
-	b	.Ltx_out
-3:	ldr	r0, [r4, #AU_L1]	@ "n points so far"
+	ldr	r0, [r4, #AU_L1]	@ "n points so far"
 	ldr	r1, =f_sofar
 	ldr	r2, [r5, #AM_KEPT]
 	bl	fn_080228d0
@@ -2111,8 +2107,6 @@ s_f100:		.asciz	"100 Hz"
 f_fitting:	.asciz	"Fitting, pass %d of 8"
 s_anykey:	.asciz	"Any key = Stop"
 s_saving:	.asciz	"Saving..."
-s_room:		.asciz	"Making room in the storage..."
-s_roomw:	.asciz	"A few seconds; keys wait."
 s_wait:		.asciz	"please wait"
 f_xdone:	.asciz	"%s done"
 f_kept:		.asciz	"%d points kept%s"

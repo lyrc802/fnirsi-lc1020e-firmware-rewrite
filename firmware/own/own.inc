@@ -445,6 +445,31 @@
         .equ    AMP_BASE,       0x0807B000      @ record 0 = header; also the only value that opens the gate
         .equ    AMP_END,        0x0807F000      @ end of the area (exclusive) = settings copy A (SET_A)
         .equ    AMP_PAGES,      8
+@ Spare record pages (lyrc802, on-meter calibration): the 4 pages after our program, kept free by
+@ link_own.ld (ASSERT own_image_end <= SPARE_BASE); an update erases only its image's pages. The
+@ sweep records live in 16 pages: the 8 AMP pages, these 4 and the 4 of the OCAL slot that is not
+@ active when the calibration starts (amp.s amp_page; save.s gate_ok refuses the active slot).
+        .equ    SPARE_BASE,     0x08060000
+        .equ    SPARE_END,      0x08062000      @ = OCAL_BASE
+        .if     SPARE_END != OCAL_BASE
+        .error  "own.inc: the spare pages must end at the OCAL area"
+        .endif
+@ The record pool (recs.s): 20 pages, page n < 8 at AMP_BASE + n x 2 KiB, page n >= 8 at SPARE_BASE +
+@ (n - 8) x 2 KiB (the spare pages, then OCAL slot 0, slot 1). Slot 0 of a page is its header, then
+@ REC_SLOTS - 1 records of 12 bytes; the page's last 8 bytes are the header's check words.
+        .equ    REC_NPG,        20
+        .equ    REC_NAMP,       8               @ pages in the AMP area
+        .equ    REC_SLOTS,      170             @ 12-byte slots per page (0 the header)
+        .equ    REC_HCHK,       0x7F8           @ = 12 x REC_SLOTS: ~run sequence, ~header word 2
+        .equ    REC_NPART,      15              @ parts 0..14
+        .equ    REC_NIDX,       15              @ page index 0..14 in a copy (0xFF = no page)
+        .equ    REC_MAGIC,      0x47504D41      @ "AMPG"
+        .if     REC_HCHK != 12 * REC_SLOTS
+        .error  "own.inc: REC_HCHK"
+        .endif
+        .if     SPARE_BASE + (REC_NPG - REC_NAMP) * 0x800 != OCAL_END
+        .error  "own.inc: pool pages 8.. must end at OCAL_END"
+        .endif
 @ Frequency terms (lyrc802, full coverage P2, fcal.s): written by nothing but fcal.s through the
 @ save.s gate (SVO_FCAL); the 2 pages between settings copy B and the record pages (free flash,
 @ read all 0xFF from the meter 2026-12-15, no code names it). Header 16 bytes, then N nodes:
@@ -757,6 +782,29 @@
         .equ    OWN_AUI,        OWN_RAM + O_AUI
         .if     O_AUI + AUI_SIZE > O_OCAL + OCAL_SIZE
         .error  "own.inc: O_AUI does not fit the unused end of O_OCAL"
+        .endif
+@ recs.s (lyrc802, on-meter calibration B1): the sweep record pool's state, after ampui.s's.
+        .equ    O_REC,          O_AUI + AUI_SIZE
+        .equ    REC_SIZE,       0x50
+        .equ    OWN_REC,        OWN_RAM + O_REC
+        .if     O_REC + REC_SIZE > O_OCAL + OCAL_SIZE
+        .error  "own.inc: O_REC does not fit the unused end of O_OCAL"
+        .endif
+        .equ    RC_OWN,         0x00            @ 20 bytes: per pool page part | page index << 4 of a
+                                                @   winning copy, 0xFF none
+        .equ    RC_SEQ,         0x14            @ run sequence in force (the highest in the pool, 0 none)
+        .equ    RC_GEN,         0x18            @ highest copy number in the pool
+        .equ    RC_FIN,         0x1C            @ bit part: the part has a winning copy
+        .equ    RC_BUSY,        0x20            @ bit page: the pages of the copy being written
+        .equ    RC_WP,          0x24            @ next slot of the copy being written (0: none open)
+        .equ    RC_WPG,         0x28            @ its page
+        .equ    RC_WIDX,        0x2C            @ its page index in the copy
+        .equ    RC_PART,        0x30            @ its part
+        .equ    RC_CGEN,        0x34            @ its copy number
+        .equ    RC_BUF,         0x38            @ 16 bytes: the record rec_read decoded
+        .equ    RC_END,         0x48
+        .if     RC_END > REC_SIZE
+        .error  "own.inc: the record pool state does not fit REC_SIZE"
         .endif
         .equ    O_CAL,          0x5BE0          @ cal.s state, 0x200 bytes (the calibration sweep,
                                                 @ stage 3, revision 7):

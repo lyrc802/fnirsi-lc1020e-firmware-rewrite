@@ -1,6 +1,6 @@
 @ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 @ fit.s - the amplitude fit on the meter (idea 2, step 5): from the points the sweep engine amp.s
-@ stored in 0x0807B000..0x0807EFFF, per frequency the gains nu[c5], zeta[c8][c6] and per gain code
+@ stored in the record pool (recs.s), per frequency the gains nu[c5], zeta[c8][c6] and per gain code
 @ a quadratic amplitude curve, magnitude and phase, fitted by a streaming Givens QR in float32;
 @ written as zombu4's record (id 1 GAIN + id 6 OFFS) through ocal.s ocal_validate / ocal_commit.
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
@@ -131,7 +131,6 @@
 	.equ	PM_D2,		1 << 6
 	.equ	REC_END_TAG,	0xF0
 	.equ	REC_FAC_TAG,	0xF1		@ amp.s: factory readings at 10 kHz / 100 kHz / 100 Hz
-	.equ	REC_DROP_TAG,	0xF2		@ amp.s: a redone resistor's old part (clears its FT_FIN)
 	.equ	AR_OK,		0		@ answers of amp_fit_start (amp.s AR_*)
 	.equ	AR_BUSY,	1
 	.equ	AR_NOTNOW,	2
@@ -205,7 +204,7 @@ fit_atc:					@ -1/11, 1/9, -1/7, 1/5, -1/3
 @ ----------------------------------------------------------------------------
 @ amp_fit_start - the fit starts (step 7's screen; the tests). r0 = AR_OK (running), AR_BUSY (a
 @   sweep or a fit runs), AR_NOTNOW (ocal_busy refuses, an OCAL_WRITE transfer is open or a USB
-@   lock holds), AR_NONEW (no sweep header). Changes r0..r3, r12.
+@   lock holds), AR_NONEW (no run in the record pool). Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.global	amp_fit_start
 	.thumb_func
@@ -230,8 +229,9 @@ amp_fit_start:
 1:	subs	r2, r2, #4
 	str	r1, [r0, r2]
 	bne	1b
-	ldr	r1, =AMP_BASE + 16
-	str	r1, [r0, #FT_RP]
+	bl	pool_first		@ the table is amp_scan's
+	ldr	r1, =FIT_RAM
+	str	r0, [r1, #FT_RP]
 	movs	r1, #0
 	str	r1, [r4, #AM_KEY]
 	str	r1, [r4, #AM_WHY]
@@ -279,7 +279,7 @@ fit_step:
 	ldr	r0, =fit_r_seta
 	bl	fit_chunk
 	cbz	r0, .Lfp_out
-	ldr	r0, =AMP_BASE + 16
+	bl	pool_first
 	str	r0, [r4, #FT_RP]
 	movs	r0, #FG_SETB
 	str	r0, [r4, #FT_STG]
@@ -335,8 +335,9 @@ fit_end:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ fit_chunk - r0 = per-record function (r0 = record address; keeps r4..r11): up to FIT_CHUNK
-@   records from FT_RP. r0 = 1 when the area ended (an empty slot or AMP_END), else 0.
+@ fit_chunk - r0 = per-record function (r0 = the record in the 16-byte form, recs.s RC_BUF; keeps
+@   r4..r11): up to FIT_CHUNK records from the cursor FT_RP (recs.s pool_read). r0 = 1 when the
+@   records ended, else 0.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	fit_chunk, %function
@@ -346,16 +347,12 @@ fit_chunk:
 	orr	r5, r0, #1		@ the function (Thumb)
 	movs	r6, #FIT_CHUNK
 	ldr	r7, [r4, #FT_RP]
-	ldr	r8, =AMP_END
 .Lck_next:
-	cmp	r7, r8
-	bhs	.Lck_end
-	ldr	r0, [r7]
-	adds	r0, r0, #1
-	beq	.Lck_end		@ 0xFFFFFFFF: empty
+	cbz	r7, .Lck_end		@ the end
 	mov	r0, r7
+	bl	pool_read
+	mov	r7, r1			@ the next cursor
 	blx	r5
-	adds	r7, r7, #16
 	subs	r6, r6, #1
 	bne	.Lck_next
 	str	r7, [r4, #FT_RP]
@@ -369,9 +366,8 @@ fit_chunk:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ fit_r_scan0 - r0 = record: an end record gives FT_FIN, FT_FAC, FT_KNOWN of its part (the last
-@   one counts), a drop record (1.02.40, a redone resistor) clears the part's FT_FIN; a part's
-@   first 1 kHz point gives FT_LNZ and FT_HAVE.
+@ fit_r_scan0 - r0 = record: an end record gives FT_FIN, FT_FAC, FT_KNOWN of its part (one per
+@   part: only complete copies are read); a part's first 1 kHz point gives FT_LNZ and FT_HAVE.
 @ ----------------------------------------------------------------------------
 	.p2align 2
 	.thumb_func
@@ -387,13 +383,7 @@ fit_r_scan0:
 	movs	r2, #1
 	lsls	r2, r2, r6		@ bit
 	lsrs	r3, r1, #24
-	cmp	r3, #REC_DROP_TAG
-	bne	1f
-	ldr	r3, [r4, #FT_FIN]	@ a drop record (after the part's end record): not used
-	bic	r3, r3, r2
-	str	r3, [r4, #FT_FIN]
-	b	.Lr0_out
-1:	cmp	r3, #REC_END_TAG
+	cmp	r3, #REC_END_TAG
 	bne	.Lr0_pt
 	ldr	r3, [r4, #FT_FIN]
 	orrs	r3, r3, r2
@@ -498,8 +488,10 @@ fit_pass_begin:
 	adds	r2, r2, #4
 	subs	r12, r12, #2
 	bne	1b
-	ldr	r1, =AMP_BASE + 16
-	str	r1, [r4, #FT_RP]
+	push	{r0}
+	bl	pool_first
+	str	r0, [r4, #FT_RP]
+	pop	{r0}
 	tst	r0, #PM_D2
 	ite	ne
 	movne	r1, #FG_SETA
@@ -725,7 +717,7 @@ fit_setb_done:
 6:	str	r3, [r2], #4
 	subs	r1, r1, #1
 	bne	6b
-	ldr	r0, =AMP_BASE + 16
+	bl	pool_first
 	str	r0, [r4, #FT_RP]
 	movs	r0, #FG_ROWS
 	str	r0, [r4, #FT_STG]
@@ -2033,15 +2025,17 @@ fit_fcheck:
 1:	str	r0, [r1], #4
 	subs	r2, r2, #1
 	bne	1b
-	ldr	r5, =AMP_BASE + 16
-	ldr	r6, =AMP_END
 	ldr	r7, [r4, #FT_PM]
+	bl	pool_first
+	mov	r6, r0			@ r6 = cursor
 .Lfc_rec:
-	cmp	r5, r6
-	bhs	.Lfc_out
+	cmp	r6, #0
+	beq	.Lfc_out
+	mov	r0, r6
+	bl	pool_read
+	mov	r5, r0			@ r5 = the record (RC_BUF)
+	mov	r6, r1
 	ldr	r8, [r5]
-	adds	r0, r8, #1
-	beq	.Lfc_out		@ empty
 	ubfx	r9, r8, #8, #8		@ part
 	cmp	r9, #32
 	bhs	.Lfc_next
@@ -2073,7 +2067,6 @@ fit_fcheck:
 	cmp	r10, #3
 	blo	2b
 .Lfc_next:
-	adds	r5, r5, #16
 	b	.Lfc_rec
 .Lfc_out:
 	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
