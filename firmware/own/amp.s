@@ -228,7 +228,7 @@ amp_start:
 	ldr	r0, [r0]
 	cmp	r0, #1
 	bne	.Lst_notnow
-	bl	ocal_busy
+	bl	ocal_busy_key		@ the KEY job of a press over USB may still be active
 	cmp	r0, #0
 	bne	.Lst_notnow
 	ldr	r0, =OWN_OCAL

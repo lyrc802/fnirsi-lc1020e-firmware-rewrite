@@ -212,7 +212,7 @@ amp_fit_start:
 	ldr	r4, =OWN_AMP
 	ldr	r0, [r4, #AM_ST]
 	cbnz	r0, .Lfs_busy
-	bl	ocal_busy
+	bl	ocal_busy_key		@ the KEY job of a press over USB may still be active
 	cbnz	r0, .Lfs_notnow
 	ldr	r1, =OWN_OCAL
 	ldr	r0, [r1, #OCS_XON]

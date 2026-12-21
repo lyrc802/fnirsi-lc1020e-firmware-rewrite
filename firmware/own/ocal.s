@@ -2756,6 +2756,9 @@ ocal_dac_note:
 @   or after the power-off path ran, S_SAFETY while a calibration runs, S_BUSY while another
 @   job runs or a rewrite of copy A is pending (SF_REWRITE_A), else 0. Changes r1.
 @   Also S_BUSY while the amplitude sweep of amp.s runs (AM_ST != 0).
+@ ocal_busy_key - ocal_busy, but a USB KEY job is not a refusal: the wizard's Save / Continue
+@   (amp_start, amp_fit_start) run inside the key handler while the job of the press that
+@   chose them is still active. Changes r1.
 @ ocal_lock_ok - the refusals of OCAL_LOCK: r0 = S_BUSY while the amplitude sweep of amp.s runs,
 @   S_SAFETY while a calibration
 @   runs, S_NOT_NOW in powered-off mode, after the power-off path ran or off screen 1, else 0.
@@ -2782,11 +2785,21 @@ ocal_cal_busy:
 	movs	r0, #1
 	bx	lr
 
+	.global	ocal_busy_key
+	.thumb_func
+	.type	ocal_busy_key, %function
+ocal_busy_key:
+	push	{r2, r4, lr}
+	movs	r2, #1
+	b	.Lbz_go
+
 	.global	ocal_busy
 	.thumb_func
 	.type	ocal_busy, %function
 ocal_busy:
-	push	{r4, lr}
+	push	{r2, r4, lr}
+	movs	r2, #0
+.Lbz_go:
 	ldr	r4, =OWN_CTL
 	ldr	r0, [r4, #CT_FLAGS]
 	tst	r0, #CF_OFF | CF_OFF_WAIT
@@ -2795,8 +2808,12 @@ ocal_busy:
 	cmp	r0, #0
 	bne	.Lbz_6
 	ldr	r0, [r4, #CT_J_ACTIVE]
-	cmp	r0, #0
-	bne	.Lbz_4
+	cbz	r0, .Lbz_amp
+	cbz	r2, .Lbz_4
+	ldr	r0, [r4, #CT_J_CMD]
+	cmp	r0, #C_KEY
+	bne	.Lbz_4			@ ocal_busy_key: only a KEY job passes
+.Lbz_amp:
 	ldr	r0, =OWN_AMP
 	ldr	r0, [r0, #AM_ST]
 	cmp	r0, #0
@@ -2806,16 +2823,16 @@ ocal_busy:
 	tst	r0, #SF_REWRITE_A
 	bne	.Lbz_4
 	movs	r0, #0
-	pop	{r4, pc}
+	pop	{r2, r4, pc}
 .Lbz_3:
 	movs	r0, #S_NOT_NOW
-	pop	{r4, pc}
+	pop	{r2, r4, pc}
 .Lbz_4:
 	movs	r0, #S_BUSY
-	pop	{r4, pc}
+	pop	{r2, r4, pc}
 .Lbz_6:
 	movs	r0, #S_SAFETY
-	pop	{r4, pc}
+	pop	{r2, r4, pc}
 
 	.thumb_func
 	.type	ocal_lock_ok, %function
