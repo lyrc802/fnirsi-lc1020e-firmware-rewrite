@@ -445,6 +445,25 @@
         .equ    AMP_BASE,       0x0807B000      @ record 0 = header; also the only value that opens the gate
         .equ    AMP_END,        0x0807F000      @ end of the area (exclusive) = settings copy A (SET_A)
         .equ    AMP_PAGES,      8
+@ Frequency terms (lyrc802, full coverage P2, fcal.s): written by nothing but fcal.s through the
+@ save.s gate (SVO_FCAL); the 2 pages between settings copy B and the record pages (free flash,
+@ read all 0xFF from the meter 2026-12-15, no code names it). Header 16 bytes, then N nodes:
+@ magic (written last), body length, body CRC-32, N; node = f (Hz, u32), V[c5] 8 x (re, im) f32,
+@ I[8 c8 + c6] 32 x (re, im) f32, mask[c5] 8 x u32 (bit 8 c8 + c6: the cell's term is known).
+@ Term of a cell at node: T = V[c5] - I[8 c8 + c6] = ln (reading at f / reading at 1 kHz).
+        .equ    FCAL_BASE,      0x08067000      @ header; also the only value that opens the gate
+        .equ    FCAL_END,       0x08068000      @ end of the area (exclusive) = record page 0 (REC0)
+        .equ    FCAL_MAGIC,     0x31544346      @ "FCT1"
+        .equ    FH_LEN,         4
+        .equ    FH_CRC,         8
+        .equ    FH_N,           12
+        .equ    FH_SIZE,        16
+        .equ    FN_F,           0
+        .equ    FN_V,           4
+        .equ    FN_I,           68
+        .equ    FN_MASK,        324
+        .equ    FN_SIZE,        356
+        .equ    FN_MAX,         11              @ (0x1000 - FH_SIZE) / FN_SIZE
 
 @ ============================================================================
 @ Save and flash results (save.s)
@@ -566,6 +585,7 @@
         .equ    C_OCAL_TRACE,   0x36
         .equ    C_MONITOR,      0x37
         .equ    C_OCAL_LEVEL,   0x38            @ DAC test amplitude while locked (capability 28)
+        .equ    C_FCAL_WRITE,   0x39            @ frequency terms (lyrc802 P2, fcal.s)
         .equ    E_KEY,          0x90            @ events (type 4, while DTR is set)
         .equ    E_SCREEN,       0x91
         .equ    E_SETTING,      0x93
@@ -1078,6 +1098,12 @@
         .equ    own_gate_slot,   OWN_SAVE + SVO_GATE
         .equ    own_ocal_gate,   OWN_SAVE + SVO_OCAL
         .equ    own_amp_gate,    OWN_SAVE + SVO_AMP
+        .equ    SVO_FCAL,       0x24            @ own_fcal_gate: FCAL_BASE while fcal.s may write the
+                                                @ frequency terms; any other value closed
+        .equ    SVO_FCNXT,      0x28            @ FCAL_WRITE: next expected offset (fcal.s)
+        .equ    SVO_FCTOT,      0x2C            @ FCAL_WRITE: body length of the transfer
+        .equ    SVO_FCCRC,      0x30            @ FCAL_WRITE: CRC-32 of the body
+        .equ    own_fcal_gate,   OWN_SAVE + SVO_FCAL
 
 @ ctl.s words read by other modules (offsets in its area)
         .equ    CTO_INJECTED,   0x00            @ own_injected: != 0 while 0x08009400 handles an

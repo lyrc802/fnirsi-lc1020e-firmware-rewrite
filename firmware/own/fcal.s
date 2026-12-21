@@ -1,0 +1,424 @@
+@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ fcal.s - the frequency terms (full coverage P2 "apply"): per cell, how much the reading at a
+@ frequency f differs from the reading at 1 kHz, computed on the PC from logged resistor runs
+@ (lyrc802's tools/ppm/cal_terms.py --bin) and written over USB (FCAL_WRITE) into the 2 free
+@ pages 0x08067000..0x08067FFF. ocal_gain uses them at every frequency but 1 kHz:
+@ F = F_1k exp(-T(f)), F_1k the cell's 1 kHz gain (GAIN + id 6 at the window's amplitudes), T
+@ interpolated between the two nearest nodes in log f (below the first / above the last node:
+@ that node's term). A cell without a term, or without the 1 kHz gain, keeps the path of before.
+@ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
+@
+@ Record (own.inc FCAL_*, FH_*, FN_*): header magic "FCT1" (programmed last, so a write that
+@ stops early leaves no record), body length, body CRC-32, N; then N nodes of FN_SIZE bytes,
+@ f ascending: f (Hz), V[c5] (re, im) x 8, I[8 c8 + c6] (re, im) x 32, mask[c5] x 8 (bit
+@ 8 c8 + c6). T = V[c5] - I[8 c8 + c6] (ln of the reading's factor, re = magnitude, im = phase
+@ in rad). The 1 kHz node is in the record too (all zero, every bit set), so the interpolation
+@ passes through 1 kHz.
+
+	.syntax unified
+	.arch armv7e-m
+	.fpu fpv4-sp-d16
+	.thumb
+
+	.include "own/own.inc"
+	.include "own/ctl.inc"
+
+	.equ	FC_CHUNK,	500		@ chunk bytes at most (a multiple of 4)
+	.equ	FC_ABSMAX,	0x40800000	@ 4.0f: every V / I value below it in magnitude
+	.equ	FC_FMIN,	20
+	.equ	FC_FMAX,	200000
+
+	.section .text.own.fcal,"ax",%progbits
+
+@ ----------------------------------------------------------------------------
+@ fcal_term - r0 = c5 (0..7), r1 = 8 c8 + c6 (0..31) -> r0 = 1 and s0 / s1 = T at the set
+@   frequency (V_FREQ) for that cell, or r0 = 0 (no record, or a node needed has no term for
+@   the cell). On a node, below the first or above the last: that node alone. Between nodes A
+@   and B: T = T_A + w (T_B - T_A), w = log2 (f / f_A) / log2 (f_B / f_A) (meas_log2), clamped
+@   to 0..1; both nodes must have the cell. Changes r1..r3, r12, s0..s3, s8.
+@ ----------------------------------------------------------------------------
+	.global	fcal_term
+	.thumb_func
+	.type	fcal_term, %function
+fcal_term:
+	push	{r4, r5, r6, r7, r8, lr}
+	mov	r6, r0			@ r6 = c5
+	mov	r7, r1			@ r7 = 8 c8 + c6
+	ldr	r4, =FCAL_BASE
+	ldr	r0, [r4]
+	ldr	r1, =FCAL_MAGIC
+	cmp	r0, r1
+	bne	.Lft_no
+	ldr	r5, [r4, #FH_N]		@ r5 = N
+	subs	r0, r5, #1
+	cmp	r0, #FN_MAX
+	bhs	.Lft_no			@ N 0 or above FN_MAX
+	adds	r4, r4, #FH_SIZE	@ r4 = node 0
+	ldr	r8, =V_FREQ
+	ldr	r8, [r8]		@ r8 = f
+	mov	r0, r4
+	ldr	r1, [r4, #FN_F]
+	cmp	r8, r1
+	bls	.Lft_one		@ at or below the first node: its term
+	movs	r3, #1
+.Lft_find:
+	cmp	r3, r5
+	bhs	.Lft_top
+	movw	r12, #FN_SIZE
+	mla	r0, r3, r12, r4		@ r0 = node r3
+	ldr	r1, [r0, #FN_F]
+	cmp	r8, r1
+	beq	.Lft_one		@ on a node: its term
+	blo	.Lft_pair		@ between node r3 - 1 and node r3
+	adds	r3, r3, #1
+	b	.Lft_find
+.Lft_top:
+	movw	r12, #FN_SIZE
+	subs	r0, r5, #1
+	mla	r0, r0, r12, r4		@ above the last node: its term
+.Lft_one:
+	bl	fc_node
+	pop	{r4, r5, r6, r7, r8, pc}
+.Lft_pair:
+	mov	r4, r0			@ r4 = node B
+	subw	r5, r0, #FN_SIZE	@ r5 = node A
+	ldr	r0, [r4, #FN_F]
+	ldr	r1, [r5, #FN_F]
+	vmov	s0, r0
+	vmov	s1, r1
+	vcvt.f32.u32	s0, s0
+	vcvt.f32.u32	s1, s1
+	vdiv.f32	s0, s0, s1	@ f_B / f_A
+	bl	meas_log2
+	vmov	r3, s0			@ r3 = log2 (f_B / f_A)
+	ldr	r1, [r5, #FN_F]
+	vmov	s0, r8
+	vmov	s1, r1
+	vcvt.f32.u32	s0, s0
+	vcvt.f32.u32	s1, s1
+	vdiv.f32	s0, s0, s1	@ f / f_A
+	bl	meas_log2		@ keeps r3
+	vmov	s1, r3
+	vdiv.f32	s0, s0, s1	@ w
+	vmov.f32	s1, #1.0
+	vcmpe.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	it	gt
+	vmovgt.f32	s0, s1
+	vcmpe.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	it	lt
+	vsublt.f32	s0, s0, s0	@ w = 0 (log2 is approximate near A)
+	vmov	r8, s0			@ r8 = w
+	mov	r0, r4
+	bl	fc_node			@ T_B (keeps r3, r12)
+	cbz	r0, .Lft_out
+	vmov	r3, s0
+	vmov	r12, s1
+	mov	r0, r5
+	bl	fc_node			@ T_A
+	cbz	r0, .Lft_out
+	vmov	s2, r3
+	vmov	s3, r12
+	vmov	s8, r8
+	vsub.f32	s2, s2, s0
+	vsub.f32	s3, s3, s1
+	vmla.f32	s0, s8, s2	@ T = T_A + w (T_B - T_A)
+	vmla.f32	s1, s8, s3
+.Lft_out:
+	pop	{r4, r5, r6, r7, r8, pc}
+.Lft_no:
+	movs	r0, #0
+	pop	{r4, r5, r6, r7, r8, pc}
+
+@ fc_node - r0 = node, r6 = c5, r7 = 8 c8 + c6 -> r0 = 1 and s0 / s1 = V[c5] - I[8 c8 + c6]
+@   when the node's mask has the cell, else r0 = 0. Changes r1, s0..s3.
+	.thumb_func
+	.type	fc_node, %function
+fc_node:
+	add	r1, r0, #FN_MASK
+	ldr	r1, [r1, r6, lsl #2]
+	lsrs	r1, r1, r7
+	tst	r1, #1
+	beq	.Lfn_no
+	add	r1, r0, r6, lsl #3
+	vldr	s0, [r1, #FN_V]
+	vldr	s1, [r1, #FN_V + 4]
+	add	r1, r0, r7, lsl #3
+	vldr	s2, [r1, #FN_I]
+	vldr	s3, [r1, #FN_I + 4]
+	vsub.f32	s0, s0, s2
+	vsub.f32	s1, s1, s3
+	movs	r0, #1
+	bx	lr
+.Lfn_no:
+	movs	r0, #0
+	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ h_fcal_write - FCAL_WRITE: confirmation u16 0x4F4B, offset u16, total u16, body CRC-32 u32
+@   (the header of OCAL_WRITE), then a chunk of at most 500 bytes; offset and chunk length
+@   multiples of 4. The refusals of ocal_busy (3 / 4 / 6) come first.
+@   total 0 with no chunk: both pages erased (no terms: every reading as before). Answer N = 0.
+@   Otherwise total = N x FN_SIZE, N 1..FN_MAX. Offset 0 starts a transfer: both pages erased
+@   (the magic first: the old terms stop at once); each chunk is programmed at FCAL_BASE +
+@   FH_SIZE + offset; answer the next offset u16. After the last chunk: the CRC-32 of the
+@   programmed body (7 when it differs), the node check fc_check (status 2 with u8 1 + the bad
+@   node), then length, CRC, N and last the magic programmed; answer N u8.
+@   Status 2 with no data: bad length / argument or not the chunk expected (the transfer is
+@   closed); 5 with u8 FL_*: an erase or program failed (no record then).
+@ ----------------------------------------------------------------------------
+	.global	h_fcal_write
+	.thumb_func
+	.type	h_fcal_write, %function
+h_fcal_write:
+	push	{r4, r5, r6, r7, r8, lr}
+	mov	r7, r2			@ r7 = answer
+	mov	r8, r0			@ r8 = payload
+	cmp	r1, #10
+	blo	.Lfw_bad
+	sub	r6, r1, #10		@ r6 = chunk length
+	cmp	r6, #FC_CHUNK
+	bhi	.Lfw_bad
+	tst	r6, #3
+	bne	.Lfw_bad
+	ldrh	r0, [r8, #0]
+	movw	r1, #CONFIRM_OK
+	cmp	r0, r1
+	bne	.Lfw_bad
+	ldrh	r4, [r8, #2]		@ r4 = offset
+	ldrh	r5, [r8, #4]		@ r5 = total
+	tst	r4, #3
+	bne	.Lfw_bad
+	bl	ocal_busy
+	cmp	r0, #0
+	bne	.Lfw_busy
+	cmp	r5, #0
+	bne	.Lfw_body
+	cmp	r6, #0
+	bne	.Lfw_bad		@ total 0: erase only, no chunk
+	bl	fc_erase
+	cmp	r0, #FL_OK
+	bne	.Lfw_flash
+	movs	r0, #0
+	strb	r0, [r7, #0]		@ N = 0
+	movs	r0, #S_OK
+	movs	r1, #1
+	pop	{r4, r5, r6, r7, r8, pc}
+.Lfw_body:
+	movw	r0, #FN_SIZE
+	udiv	r1, r5, r0
+	mls	r2, r1, r0, r5
+	cmp	r2, #0
+	bne	.Lfw_bad		@ not a whole number of nodes
+	subs	r1, r1, #1
+	cmp	r1, #FN_MAX
+	bhs	.Lfw_bad		@ N 1..FN_MAX
+	add	r0, r4, r6
+	cmp	r0, r5
+	bhi	.Lfw_bad		@ beyond the total
+	ldr	r2, [r8, #6]		@ r2 = body CRC
+	ldr	r3, =OWN_SAVE
+	cbz	r4, .Lfw_new
+	ldr	r0, [r3, #SVO_FCNXT]
+	cmp	r0, r4
+	bne	.Lfw_bad
+	ldr	r0, [r3, #SVO_FCTOT]
+	cmp	r0, r5
+	bne	.Lfw_bad
+	ldr	r0, [r3, #SVO_FCCRC]
+	cmp	r0, r2
+	bne	.Lfw_bad
+	b	.Lfw_prog
+.Lfw_new:
+	str	r5, [r3, #SVO_FCTOT]
+	str	r2, [r3, #SVO_FCCRC]
+	bl	fc_erase
+	cmp	r0, #FL_OK
+	bne	.Lfw_flash
+.Lfw_prog:
+	ldr	r0, =FCAL_BASE + FH_SIZE
+	add	r0, r0, r4
+	add	r1, r8, #10
+	mov	r2, r6
+	bl	fc_prog
+	cmp	r0, #FL_OK
+	bne	.Lfw_flash
+	add	r0, r4, r6
+	ldr	r3, =OWN_SAVE
+	str	r0, [r3, #SVO_FCNXT]
+	cmp	r0, r5
+	beq	.Lfw_last
+	strh	r0, [r7, #0]		@ the next expected offset
+	movs	r0, #S_OK
+	movs	r1, #2
+	pop	{r4, r5, r6, r7, r8, pc}
+.Lfw_last:
+	mvn	r0, #0
+	str	r0, [r3, #SVO_FCNXT]	@ the transfer is closed
+	ldr	r0, =FCAL_BASE + FH_SIZE
+	mov	r1, r5
+	bl	own_crc32
+	ldr	r3, =OWN_SAVE
+	ldr	r1, [r3, #SVO_FCCRC]
+	cmp	r0, r1
+	bne	.Lfw_crc
+	mov	r0, r5
+	bl	fc_check
+	cmp	r0, #0
+	bne	.Lfw_inval
+	sub	sp, sp, #16		@ length, CRC, N, magic
+	str	r5, [sp, #0]
+	ldr	r3, =OWN_SAVE
+	ldr	r0, [r3, #SVO_FCCRC]
+	str	r0, [sp, #4]
+	movw	r0, #FN_SIZE
+	udiv	r8, r5, r0		@ r8 = N
+	str	r8, [sp, #8]
+	ldr	r0, =FCAL_MAGIC
+	str	r0, [sp, #12]
+	ldr	r0, =FCAL_BASE + FH_LEN
+	mov	r1, sp
+	movs	r2, #12
+	bl	fc_prog
+	cmp	r0, #FL_OK
+	bne	.Lfw_hdr
+	ldr	r0, =FCAL_BASE
+	add	r1, sp, #12
+	movs	r2, #4
+	bl	fc_prog			@ the magic last
+.Lfw_hdr:
+	add	sp, sp, #16
+	cmp	r0, #FL_OK
+	bne	.Lfw_flash
+	strb	r8, [r7, #0]		@ N
+	movs	r0, #S_OK
+	movs	r1, #1
+	pop	{r4, r5, r6, r7, r8, pc}
+.Lfw_inval:
+	strb	r0, [r7, #0]		@ 1 + the bad node
+	movs	r0, #S_BAD_ARG
+	movs	r1, #1
+	pop	{r4, r5, r6, r7, r8, pc}
+.Lfw_crc:
+	movs	r0, #S_XFER_CRC
+	movs	r1, #0
+	pop	{r4, r5, r6, r7, r8, pc}
+.Lfw_flash:
+	strb	r0, [r7, #0]		@ FL_* result
+	ldr	r3, =OWN_SAVE
+	mvn	r0, #0
+	str	r0, [r3, #SVO_FCNXT]
+	movs	r0, #S_STORAGE
+	movs	r1, #1
+	pop	{r4, r5, r6, r7, r8, pc}
+.Lfw_bad:
+	ldr	r3, =OWN_SAVE
+	mvn	r0, #0
+	str	r0, [r3, #SVO_FCNXT]
+	movs	r0, #S_BAD_ARG
+.Lfw_busy:
+	movs	r1, #0
+	pop	{r4, r5, r6, r7, r8, pc}
+
+@ fc_erase - both pages of the terms erased, the one with the header first -> r0 = FL_*.
+@   The gate is opened and closed here. Changes r1..r3, r12.
+	.thumb_func
+	.type	fc_erase, %function
+fc_erase:
+	push	{r4, lr}
+	ldr	r0, =FCAL_BASE
+	bl	flash_fcal_gate
+	ldr	r0, =FCAL_BASE
+	bl	flash_erase_page
+	cmp	r0, #FL_OK
+	bne	1f
+	ldr	r0, =FCAL_BASE + FLASH_PAGE
+	bl	flash_erase_page
+1:	mov	r4, r0
+	movs	r0, #0
+	bl	flash_fcal_gate
+	mov	r0, r4
+	pop	{r4, pc}
+
+@ fc_prog - r0 = flash address (multiple of 4), r1 = source (any alignment), r2 = bytes (a
+@   multiple of 4) -> r0 = FL_* (the first failure ends it). The gate is opened and closed
+@   here. Changes r1..r3, r12.
+	.thumb_func
+	.type	fc_prog, %function
+fc_prog:
+	push	{r4, r5, r6, lr}
+	mov	r4, r0
+	mov	r5, r1
+	add	r6, r0, r2		@ r6 = end
+	ldr	r0, =FCAL_BASE
+	bl	flash_fcal_gate
+.Lfp_next:
+	cmp	r4, r6
+	bhs	.Lfp_ok
+	ldrb	r1, [r5, #3]
+	ldrb	r0, [r5, #2]
+	orr	r1, r0, r1, lsl #8
+	ldrb	r0, [r5, #1]
+	orr	r1, r0, r1, lsl #8
+	ldrb	r0, [r5], #4
+	orr	r1, r0, r1, lsl #8
+	mov	r0, r4
+	bl	flash_word
+	cmp	r0, #FL_OK
+	bne	.Lfp_out
+	adds	r4, r4, #4
+	b	.Lfp_next
+.Lfp_ok:
+	movs	r0, #FL_OK
+.Lfp_out:
+	mov	r4, r0
+	movs	r0, #0
+	bl	flash_fcal_gate
+	mov	r0, r4
+	pop	{r4, r5, r6, pc}
+
+@ fc_check - r0 = body length (N x FN_SIZE, programmed) -> r0 = 0 when every node passes, else
+@   1 + the first bad node: f above the previous node's (the first at least 20 Hz), at most
+@   200 kHz; every V / I word finite with magnitude below 4. Masks: any value.
+@   Changes r1..r3, r12.
+	.thumb_func
+	.type	fc_check, %function
+fc_check:
+	push	{r4, r5, r6, lr}
+	movw	r1, #FN_SIZE
+	udiv	r5, r0, r1		@ r5 = N
+	ldr	r4, =FCAL_BASE + FH_SIZE
+	movs	r6, #0			@ r6 = node index
+	movs	r12, #FC_FMIN - 1	@ r12 = the previous f
+.Lfc_node:
+	cmp	r6, r5
+	bhs	.Lfc_ok
+	ldr	r0, [r4, #FN_F]
+	cmp	r0, r12
+	bls	.Lfc_bad		@ not above the previous (the first: below 20 Hz)
+	ldr	r1, =FC_FMAX
+	cmp	r0, r1
+	bhi	.Lfc_bad
+	mov	r12, r0
+	add	r1, r4, #FN_V
+	add	r2, r4, #FN_MASK	@ V and I end where the masks begin
+	ldr	r3, =FC_ABSMAX
+.Lfc_val:
+	ldr	r0, [r1], #4
+	bic	r0, r0, #0x80000000
+	cmp	r0, r3
+	bhs	.Lfc_bad		@ |x| >= 4, infinite or NaN
+	cmp	r1, r2
+	blo	.Lfc_val
+	adds	r6, r6, #1
+	addw	r4, r4, #FN_SIZE
+	b	.Lfc_node
+.Lfc_ok:
+	movs	r0, #0
+	pop	{r4, r5, r6, pc}
+.Lfc_bad:
+	adds	r0, r6, #1
+	pop	{r4, r5, r6, pc}
+
+	.ltorg

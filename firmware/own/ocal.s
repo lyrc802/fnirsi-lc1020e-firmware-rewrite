@@ -238,6 +238,8 @@
 	.equ	GE_IDX,		41		@ entry index of a GAIN error: 41 fi + k (k 0..31 zeta,
 						@ 32..39 nu, 40 the pad halfword)
 	.equ	NFREQ,		6
+	.equ	FI_1K,		2		@ index of 1000 in ocal_freqs
+	.equ	GF_FTERM,	0x80		@ OCS_GFL / MEASURE byte 65 bit 7: F_1k exp(-T), fcal.s (P2)
 
 @ OCAL_RAW record: RW_* in own.inc (amp.s reads it too)
 @ trace entry (the OCAL_TRACE answer layout)
@@ -1540,7 +1542,8 @@ ocal_flags:
 @   this reading (zeta nu with the reference term, no amplitude correction), bit 6 the class
 @   of the published window (1 resolved), set only where the gain is applied at the cell and
 @   id 6 covers the frequency (ocal_offs runs only after the GAIN masks passed; elsewhere
-@   bits 4..6 are 0). Changes r1..r3, r12.
+@   bits 4..6 are 0); bit 7 (lyrc802 P2) the 1 kHz gain times the frequency term of fcal.s was
+@   applied (bits 0 / 4..6 are then those of the 1 kHz cell). Changes r1..r3, r12.
 @ ----------------------------------------------------------------------------
 	.global	ocal_meas_flags
 	.thumb_func
@@ -1551,7 +1554,7 @@ ocal_meas_flags:
 	bl	ocal_retake
 	lsls	r0, r0, #3		@ bit 3
 	ldr	r1, [r4, #OCS_GFL]
-	and	r1, r1, #0x73		@ bits 0, 1, 4, 5, 6
+	and	r1, r1, #0xF3		@ bits 0, 1, 4, 5, 6, 7
 	orrs	r0, r0, r1
 	ldr	r1, [r4, #OCS_LOCK]
 	cmp	r1, #0
@@ -1716,7 +1719,11 @@ ocal_gain_on:
 @   one not applied -> flags bit 1 alone (A's bit 1 when A is not applied), r0 = 0, OCS_MZN /
 @   OCS_MNU 1. OCS_MFI stays 0xFF there. While the amplitude sweep of amp.s runs (AM_ST != 0,
 @   1.02.39) no GAIN is applied: flags 0, r0 = 0 (its settle and F1 readings must be the factory
-@   path's; its points are OCAL_RAW, before F). Returns r0 = flags bit 0, s0 / s1 = F with r0 = 1.
+@   path's; its points are OCAL_RAW, before F). Full coverage P2 (lyrc802 2026-12-20): at any
+@   frequency but 1 kHz, when fcal.s has a term T for the cell (fcal_term) and the cell has its
+@   1 kHz gain, F = F_1k exp(-T) (ocal_gcell of fi 2 at the window's amplitudes, ocal_cexp), flags
+@   those of the 1 kHz cell + bit 7 (GF_FTERM); else the path above. Returns r0 = flags bit 0,
+@   s0 / s1 = F with r0 = 1.
 @   Changes r1..r3, r12, s0..s3, s8..s15; keeps s4..s7 (meas.s holds the quotient there) and
 @   s16..s31.
 @ ocal_gcell - r0 = fi 0..5 or 0xFF -> r0 = flags, s10 / s11 = F: when the GAIN pointer is set, fi
@@ -1759,7 +1766,42 @@ ocal_gain:
 	cbz	r1, 1f
 	movs	r5, #0			@ an amplitude sweep runs: no GAIN (1.02.39), so its
 	b	.Lgn_out		@   factory readings use the factory path (step 6 check, G2)
-1:	cmp	r0, #NFREQ
+1:	mov	r6, r0			@ r6 = fi
+	cmp	r0, #FI_1K
+	beq	.Lgn_list		@ 1 kHz: its own entry, as before
+	ldr	r3, [r4, #OCS_RAW + RW_C5]
+	uxtb	r0, r3			@ c5
+	ubfx	r1, r3, #8, #8		@ c6
+	ubfx	r3, r3, #16, #8		@ c8
+	cmp	r0, #8
+	bhs	.Lgn_list
+	cmp	r1, #8
+	bhs	.Lgn_list
+	cmp	r3, #4
+	bhs	.Lgn_list
+	add	r1, r1, r3, lsl #3
+	bl	fcal_term		@ P2: r0 = 1, s0 / s1 = T of the cell at the frequency
+	cbz	r0, .Lgn_list
+	vneg.f32	s0, s0
+	vneg.f32	s1, s1
+	bl	ocal_cexp		@ s2 / s3 = exp(-T)
+	vstr	s2, [sp]
+	vstr	s3, [sp, #4]
+	movs	r0, #FI_1K
+	bl	ocal_gcell		@ s10 / s11 = F of 1 kHz at the window's amplitudes
+	tst	r0, #1
+	beq	.Lgn_list		@ no 1 kHz gain for the cell: as before
+	orr	r5, r0, #GF_FTERM
+	vldr	s2, [sp]
+	vldr	s3, [sp, #4]
+	vmul.f32	s0, s10, s2
+	vmls.f32	s0, s11, s3	@ Re F = Re (F_1k exp(-T))
+	vmul.f32	s1, s10, s3
+	vmla.f32	s1, s11, s2	@ Im F
+	b	.Lgn_out
+.Lgn_list:
+	mov	r0, r6
+	cmp	r0, #NFREQ
 	blo	.Lgn_last		@ one of the six: its own entry
 	ldr	r0, =V_FREQ
 	ldr	r0, [r0]

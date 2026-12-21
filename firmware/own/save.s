@@ -22,7 +22,8 @@
 @ 0x08068000..0x08068FFF, and, only while ocal.s has opened it with flash_ocal_gate (SVO_OCAL =
 @ OCAL_BASE exactly), the own calibration area 0x08062000..0x08065FFF, and, only while amp.s has
 @ opened it with flash_amp_gate (SVO_AMP = AMP_BASE exactly), the amplitude sweep points
-@ 0x0807B000..0x0807EFFF.
+@ 0x0807B000..0x0807EFFF, and, only while fcal.s has opened it with flash_fcal_gate (SVO_FCAL =
+@ FCAL_BASE exactly), the frequency terms 0x08067000..0x08067FFF.
 @ Page 0, the application area, slot F and the option bytes are never reachable. FLASH_CTRL is written as a whole value (SMPSEL 0: SMP1 refuses a word that is not
 @ erased; no interrupt enable: the vendor code sets none, it only ORs PG / PER / START / LOCK
 @ and ANDs them away, periph_34.s fn_08008d30 / fn_08008dc0 / fn_08008db0). Each primitive
@@ -160,8 +161,9 @@ own_crc32:
 @   copy, or, while own_gate_slot holds SLOT_A or SLOT_B, inside that slot or
 @   inside the record pages; or, while own_ocal_gate holds OCAL_BASE, inside
 @   [OCAL_BASE, OCAL_END); or, while own_amp_gate holds AMP_BASE, inside [AMP_BASE, AMP_END);
-@   otherwise FL_GATE. Any other value of own_gate_slot / own_ocal_gate / own_amp_gate counts as
-@   closed. Uses r1..r3.
+@   or, while own_fcal_gate holds FCAL_BASE, inside [FCAL_BASE, FCAL_END);
+@   otherwise FL_GATE. Any other value of own_gate_slot / own_ocal_gate / own_amp_gate /
+@   own_fcal_gate counts as closed. Uses r1..r3.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	gate_ok, %function
@@ -198,12 +200,23 @@ gate_ok:
 	ldr	r2, [r2]		@ r2 = AMP_BASE while amp.s may write the points
 	ldr	r3, =AMP_BASE
 	cmp	r2, r3
-	bne	.Lg_boot		@ any other value counts as closed
+	bne	.Lg_fcal		@ any other value counts as closed
 	cmp	r0, r3
-	blo	.Lg_boot
+	blo	.Lg_fcal
 	ldr	r3, =AMP_END
 	cmp	r1, r3
 	bls	.Lg_yes			@ [start, end) inside 0x0807B000..0x0807EFFF
+.Lg_fcal:
+	ldr	r2, =own_fcal_gate
+	ldr	r2, [r2]		@ r2 = FCAL_BASE while fcal.s may write the terms
+	ldr	r3, =FCAL_BASE
+	cmp	r2, r3
+	bne	.Lg_boot		@ any other value counts as closed
+	cmp	r0, r3
+	blo	.Lg_boot
+	ldr	r3, =FCAL_END
+	cmp	r1, r3
+	bls	.Lg_yes			@ [start, end) inside 0x08067000..0x08067FFF
 .Lg_boot:
 	ldr	r2, =own_gate_slot
 	ldr	r2, [r2]		@ r2 = slot the BOOT writer may write
@@ -318,6 +331,34 @@ flash_amp_gate:
 	movs	r0, #FL_GATE
 	bx	lr
 .Lag_open:
+	str	r0, [r1]
+	movs	r0, #FL_OK
+	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ flash_fcal_gate - open or close the frequency terms (lyrc802, full coverage P2).
+@   r0 = FCAL_BASE: 0x08067000..0x08067FFF becomes writable; r0 = 0: closed.
+@   Returns r0 = FL_OK; any other r0 closes the gate and returns FL_GATE. Only
+@   fcal.s calls it, closing it before it returns. Uses r1, r2.
+@ ----------------------------------------------------------------------------
+	.global	flash_fcal_gate
+	.thumb_func
+	.type	flash_fcal_gate, %function
+flash_fcal_gate:
+	ldr	r1, =own_fcal_gate
+	ldr	r2, =FCAL_BASE
+	cmp	r0, r2
+	beq	.Lfg_open
+	movs	r2, #0
+	str	r2, [r1]
+	cmp	r0, #0
+	bne	.Lfg_bad
+	movs	r0, #FL_OK
+	bx	lr
+.Lfg_bad:
+	movs	r0, #FL_GATE
+	bx	lr
+.Lfg_open:
 	str	r0, [r1]
 	movs	r0, #FL_OK
 	bx	lr

@@ -59,7 +59,7 @@ C = dict(
     SETTINGS_WRITE_BLOCK=0x57, SETTINGS_ACCEPT_B=0x59,
     SETTINGS_ACCEPT_DEFAULTS=0x5A, SCREENSHOT=0x60, MEM_READ=0xF0,
     OCAL_INFO=0x30, OCAL_READ=0x31, OCAL_WRITE=0x32, OCAL_ROLLBACK=0x33, OCAL_LOCK=0x34,
-    OCAL_RAW=0x35, OCAL_TRACE=0x36, MONITOR=0x37, OCAL_LEVEL=0x38,
+    OCAL_RAW=0x35, OCAL_TRACE=0x36, MONITOR=0x37, OCAL_LEVEL=0x38, FCAL_WRITE=0x39,
     UPDATE_MODE=0x84, BOOT_BEGIN=0x85, BOOT_DATA=0x86, BOOT_END=0x87, BOOT_INSTALL=0x88,
     BOOT_STATUS=0x89)
 CMD_NAME = {v: k for k, v in C.items()}
@@ -1220,6 +1220,45 @@ class Meter:
             if struct.unpack_from('<H', d, 0)[0] != off:
                 raise MeterError('OCAL_WRITE: meter expects offset %d, sent up to %d' % (d[0] | d[1] << 8, off))
 
+    FCAL_BASE, FCAL_NODE = 0x08067000, 356
+
+    def fcal_write(self, body, chunk=500):
+        """FCAL_WRITE (lyrc802, full coverage P2: firmware/own/fcal.s) of the frequency terms body
+        (N nodes of 356 bytes, tools/ppm/cal_terms.py --bin); an empty body erases them. Returns N."""
+        if len(body) % self.FCAL_NODE or len(body) > 11 * self.FCAL_NODE:
+            raise MeterError('body of %d bytes: 0..11 nodes of %d' % (len(body), self.FCAL_NODE))
+        crc = crc32(body) if body else 0
+        off = 0
+        while True:
+            part = body[off:off + chunk]
+            st, d = self.request(C['FCAL_WRITE'], struct.pack('<HHHI', CONFIRM_OK, off, len(body), crc) + part)
+            if st != 0:
+                raise StatusError(C['FCAL_WRITE'], st, d)
+            off += len(part)
+            if off == len(body):
+                return d[0]
+            if struct.unpack_from('<H', d, 0)[0] != off:
+                raise MeterError('FCAL_WRITE: meter expects offset %d, sent up to %d' % (d[0] | d[1] << 8, off))
+
+    def fcal_read(self):
+        """The frequency terms as stored: None, or [(f, V[8] complex, I[32] complex, mask[8])]."""
+        hdr = self.mem_read(self.FCAL_BASE, 16)
+        magic, length, crc, n = struct.unpack('<4I', hdr)
+        if magic != 0x31544346:
+            return None
+        body = b''
+        while len(body) < length:
+            body += self.mem_read(self.FCAL_BASE + 16 + len(body), min(256, length - len(body)))
+        if crc32(body) != crc:
+            raise MeterError('FCAL: body CRC differs')
+        out = []
+        for k in range(n):
+            w = struct.unpack_from('<I80f8I', body, k * self.FCAL_NODE)
+            v = [complex(w[1 + 2 * i], w[2 + 2 * i]) for i in range(8)]
+            i_ = [complex(w[17 + 2 * i], w[18 + 2 * i]) for i in range(32)]
+            out.append((w[0], v, i_, list(w[81:89])))
+        return out
+
     def ocal_rollback(self, mode):
         d = self._ok(C['OCAL_ROLLBACK'], struct.pack('<HB', CONFIRM_OK, mode))
         return struct.unpack_from('<BII', d, 0)
@@ -1663,6 +1702,21 @@ def cmd_main(a, m):
         with open(a.file, 'rb') as f:
             body = f.read()
         print('result %d slot %d sequence %d' % m.ocal_write(body))
+    elif c == 'fcal-write':
+        need_yes(a, 'write the frequency terms')
+        with open(a.file, 'rb') as f:
+            body = f.read()
+        print('frequency terms written: %d nodes' % m.fcal_write(body))
+    elif c == 'fcal-erase':
+        need_yes(a, 'erase the frequency terms')
+        m.fcal_write(b'')
+        print('frequency terms erased')
+    elif c == 'fcal-show':
+        nodes = m.fcal_read()
+        if nodes is None:
+            print('no frequency terms')
+        for f, v, i_, mask in nodes or ():
+            print('%6d Hz: %3d cells' % (f, sum(bin(x).count('1') for x in mask)))
     elif c == 'ocal-rollback':
         need_yes(a, 'revoke calibration records')
         print('slot %d sequence %d flags 0x%X' % m.ocal_rollback(a.mode))
@@ -1850,6 +1904,12 @@ def build_parser():
     x = sp.add_parser('ocal-write', help='OCAL_WRITE of a body file (typed yes)')
     x.add_argument('file')
     x.add_argument('--yes', action='store_true')
+    x = sp.add_parser('fcal-write', help='FCAL_WRITE of a frequency terms body (cal_terms.py --bin; typed yes)')
+    x.add_argument('file')
+    x.add_argument('--yes', action='store_true')
+    x = sp.add_parser('fcal-erase', help='FCAL_WRITE with no body: the frequency terms erased (typed yes)')
+    x.add_argument('--yes', action='store_true')
+    sp.add_parser('fcal-show', help='the frequency terms stored (nodes, cells with a term)')
     x = sp.add_parser('ocal-rollback', help='OCAL_ROLLBACK: 0 the active record, 1 every own record')
     x.add_argument('mode', type=int, choices=(0, 1))
     x.add_argument('--yes', action='store_true')

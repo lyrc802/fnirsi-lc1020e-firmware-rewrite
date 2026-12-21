@@ -3908,6 +3908,7 @@ own_fcal:
 
 @ meas_log2 - s0 = x > 0: s0 = log2 x (exponent + m (1.3466 - 0.3466 m), m the mantissa - 1;
 @   within 0.005). Changes r0, r1, s0, s1, s2.
+	.global	meas_log2
 	.thumb_func
 	.type	meas_log2, %function
 meas_log2:
