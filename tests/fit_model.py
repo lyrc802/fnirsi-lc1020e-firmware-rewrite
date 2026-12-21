@@ -196,14 +196,26 @@ def co_load(z, th):
 TAN10 = u2f(0x3E348F0F)     # meas.s CK_TAN10
 
 
-def co_cap(yo):
-    """meas.s co_cap (1.02.38): an open further than 10 deg from a pure capacitance -> (0, |Yo|)."""
+def co_cap(yo, yn=None):
+    """meas.s co_cap: an open further than 10 deg from a pure capacitance keeps |Yo| and takes the loss
+    angle t = Re / Im of the neighbour entry's open yn (same level, fi - 1; fi 0: fi 1; 1.02.55) when yn
+    passes the 10 deg rule with Re > 0: Yo = |Yo| (t + j) / sqrt(1 + t^2); else (0, |Yo|) (1.02.38)."""
     if yo is None:
         return None
     g, b = yo
     if abs(g) <= f32(TAN10 * b):
         return yo
-    return 0.0, f32(math.sqrt(f32(f32(g * g) + f32(b * b))))
+    m = f32(math.sqrt(f32(f32(g * g) + f32(b * b))))
+    if yn is None or not yn[0] > 0.0 or not yn[0] <= f32(TAN10 * yn[1]):
+        return 0.0, m
+    t = f32(yn[0] / yn[1])
+    im = f32(m / f32(math.sqrt(f32(1.0 + f32(t * t)))))
+    return f32(im * t), im
+
+
+def co_nb(fi):
+    """co_cap's neighbour entry of frequency index fi."""
+    return fi - 1 if fi > 0 else 1
 
 
 def fixture(table, cs=None):
@@ -212,7 +224,7 @@ def fixture(table, cs=None):
     (the vendor's cosine / sine can differ from math.cos / sin by 1 ulp; test_own_fit passes them so the
     body compares byte for byte)."""
     sets = dict(cs) if cs is not None else {}
-    for fi in ((0, 2, 3, 4) if table and cs is None else ()):
+    for fi in ((0, 1, 2, 3, 4) if table and cs is None else ()):
         off = 0x90 * fi + 0x30
         sets[fi] = co_load(struct.unpack_from('<12f', table, off), struct.unpack_from('<12f', table, off + 0x2D0))
 
@@ -221,7 +233,8 @@ def fixture(table, cs=None):
         if cs is None:
             return y
         zr, zi, yo = cs
-        yo = co_cap(yo)         # fit_fix calls co_cap after co_act / co_kel (1.02.38)
+        nb = sets.get(co_nb(p['fi']))
+        yo = co_cap(yo, nb[2] if nb else None)   # fit_fix calls co_cap after co_act / co_kel (1.02.38, 1.02.55)
         r = f32(math.sqrt(f32(f32(p['re'] * p['re']) + f32(p['im'] * p['im']))))
         if not r > 0.0:
             return y

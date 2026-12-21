@@ -956,7 +956,7 @@ fit_r_row:
 @ fit_fix - r0 = point record, r1 = 1 phase / 0 magnitude, s0 = y -> s0 = y without the fixture:
 @   the short / open of the point's frequency (byte 2 fi) at 0.2 V, the Kelvin set (meas.s co_kel,
 @   else co_act: meas_comp's own parse and rules), R = |Z_nom|, q = Zm / R = Zs / R + 1 / (1 + R Yo)
-@   (Yo = 0 when the open is unusable; co_cap's capacitance rule as meas_comp's gain path); magnitude y - ln |q|, phase y - arg q. No usable short,
+@   (Yo = 0 when the open is unusable; co_cap's rule as meas_comp's gain path); magnitude y - ln |q|, phase y - arg q. No usable short,
 @   R <= 0, Re q <= 0, Re q >= 2, |Im q| > Re q / 2 or not ordered: y unchanged. Keeps r4..r11,
 @   s16..s31; changes r0..r3, r12, s0..s15.
 @ ----------------------------------------------------------------------------
@@ -973,11 +973,13 @@ fit_fix:
 	ldr	r7, =V_CAL_COPY + 0x30	@ level index 1 = 0.2 V
 	mla	r7, r0, r1, r7
 	bl	co_kel
+	mov	r9, r0			@ r9 = 1: the Kelvin set by co_kel (co_cap's neighbour too)
 	cbnz	r0, 1f
 	bl	co_act
 	cmp	r0, #0
 	beq	.Lfx_out		@ no usable short
-1:	bl	co_cap			@ the open as the corrected readings see it (1.02.38)
+1:	mov	r0, r9
+	bl	co_cap			@ the open as the corrected readings see it (1.02.38, 1.02.55)
 	vldr	s0, [r4, #8]
 	vldr	s1, [r4, #12]
 	vmul.f32	s0, s0, s0
