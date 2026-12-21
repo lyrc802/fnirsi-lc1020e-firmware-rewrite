@@ -1033,7 +1033,7 @@ vw_lbg:
 @   to 0 when the part comes off: a publish of a part (MN_BPART), then a publish of open probes (vw_is_open; the overload /
 @   no-reading set counts as open, 1.02.50); publishes during the bias wait (MF_BIASP != 0) and with a DC
 @   midpoint more than BA_MIDOFF counts off 2048 while the codes are locked (OCAL_LOCK, 1.02.51) count as neither (v1.02.49),
-@   also in MANUAL (the one automatic change MANUAL allows). The health check with its Bias ON sets its own
+@   also in MANUAL (the one automatic change MANUAL allows); never while the amplitude sweep runs (AM_ST, B4). The health check with its Bias ON sets its own
 @   (B5 while the check runs). Each change: measurement restart, the values redrawn. Changes r0..r3, r12, s0..s2.
 	.thumb_func
 	.type	vw_bauto, %function
@@ -1057,6 +1057,10 @@ vw_bauto:
 	strgt	r1, [r2]
 	b	.Lba_restart
 .Lba_hand:
+	ldr	r0, =OWN_AMP		@ lyrc802 B4 2026-12-21: the amplitude sweep sets the offset itself
+	ldr	r0, [r0, #AM_ST]	@   (offset pass): never turned off here while it runs
+	cmp	r0, #0
+	bne	.Lba_out
 	ldr	r0, =V_BIAS
 	ldr	r0, [r0]
 	cbnz	r0, .Lba_on

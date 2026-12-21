@@ -146,6 +146,7 @@
 	.equ	KO_LINK,	16
 	.equ	AS_SETTLE,	1
 	.equ	AS_AUTO,	2
+	.equ	AS_DC,		4		@ amp.s: the DC wait after an offset change
 	.equ	AW_DONE,	1
 	.equ	AW_FULL,	9
 	.equ	AW_FITOK,	10
@@ -1845,7 +1846,14 @@ au_live:
 	ldr	r1, =f_warm
 	bl	fn_080228d0
 	b	.Ltx_out
-1:	cmp	r0, #AS_AUTO
+1:	cmp	r0, #AS_DC
+	bne	3f
+	ldr	r0, [r4, #AU_L2]	@ the offset's DC settling
+	ldr	r1, =f_dc
+	mov	r2, r6
+	bl	fn_080228d0
+	b	.Ltx_out
+3:	cmp	r0, #AS_AUTO
 	bne	2f
 	ldr	r0, [r4, #AU_L2]	@ finding the auto cell
 	ldr	r1, =f_auto
@@ -2032,7 +2040,8 @@ ln_redo:	.word	s_rd1
 		.word	s_rd4
 		.hword	12, 172 | MUTED
 		.word	0
-fstep_names:	.word	s_f1k, s_f10k, s_f100k, s_f100, s_f20, s_f50, s_f20k, s_f30k, s_f50k, s_f70k, s_fchk
+fstep_names:	.word	s_f1k, s_f10k, s_f100k, s_f100, s_f20, s_f50, s_f20k, s_f30k, s_f50k, s_f70k
+		.word	s_o100, s_o1k, s_o10k, s_o100k, s_fchk
 fi_names:	.word	s_f100, cs_empty, s_f1k, s_f10k, s_f100k
 point_names:	.word	cs_empty, s_p1, s_p2, s_p3, s_p4, s_p5, s_p6, s_p7, s_p8, s_p9, s_p10
 gauge_names:	.word	cs_empty, s_gk1, s_gk2, s_gk3
@@ -2111,6 +2120,11 @@ s_f30k:		.asciz	"30 kHz"
 s_f50k:		.asciz	"50 kHz"
 s_f70k:		.asciz	"70 kHz"
 s_fchk:		.asciz	"1 kHz check"
+s_o100:		.asciz	"100 Hz offset"
+s_o1k:		.asciz	"1 kHz offset"
+s_o10k:		.asciz	"10 kHz offset"
+s_o100k:	.asciz	"100 kHz offset"
+f_dc:		.asciz	"%s: DC settling"
 f_fitting:	.asciz	"Fitting, pass %d of 8"
 s_anykey:	.asciz	"Any key = Stop"
 s_saving:	.asciz	"Saving..."
