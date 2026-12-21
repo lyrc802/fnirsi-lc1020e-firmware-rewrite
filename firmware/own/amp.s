@@ -14,12 +14,21 @@
 @   with no usable window, or a change of the cell, starts again. Settled when the newest block
 @   differs from the one 20 s before by < 30 ppm; after 5 min it starts anyway with flag bit 0
 @   ("not settled", owner 2026-12-15), or ends with AW_NOPART when no block was ever filled.
-@ - per frequency (1 kHz, 10 kHz, 100 kHz, 100 Hz): lock released, the frequency set, the first
-@   3 usable windows on the same cell after the change give the auto cell (20 s at most). Cells
-@   as amp_sweep.py cells_around: auto, c5 -1 / +1, c6 -1 / +1, c8 -1 with c6 +0..+3, c8 +1
-@   with c6 -0..-3, and for an auto c5 of 2 also c5 0 with c6 -1 (fix A 2026-12-20: the V gain
-@   autorange takes at 0.6 V, never locked before) (codes in range only; at most 14).
-@ - per cell (100 Hz: only the first point): 0.2 V first (the probe). Usable: the lowest ladder
+@ - steps (amp_freqs / amp_fis): 0..2 = 1 kHz, 10 kHz, 100 kHz (ladder sweep per cell), 3 = 100 Hz
+@   (one 0.2 V point per cell), 4..9 = 20 Hz, 50 Hz, 20 kHz, 30 kHz, 50 kHz, 70 kHz (one point per
+@   entry), 10 = the 1 kHz recheck. Per step: lock released, the frequency set; the auto cell =
+@   the first 3 usable windows on one cell after the change, found at 0.2, 0.1, 0.6, 1.0 and 1.1 V
+@   in turn (V_LEVEL, T_AUTO each; only 0.2 V in steps 0..3 is required), then 0.2 V again.
+@   Cells of steps 0..3 as amp_sweep.py cells_around the 0.2 V auto cell: auto, c5 -1 / +1, c6 -1
+@   / +1, c8 -1 with c6 +0..+3, c8 +1 with c6 -0..-3, and for an auto c5 of 2 also c5 0 with c6
+@   -1 (fix A 2026-12-20: the V gain autorange takes at 0.6 V, never locked before) (codes in
+@   range only), then the other levels' auto cells (at most 18). Step 0 keeps each cell's
+@   usable drives (AM_L1: k = top - 1, low). Steps 4..9: each level's auto cell at that level's
+@   ladder drive, then every AM_L1 cell at its k (the same cell and drive as at 1 kHz). One-point
+@   entries: overload / clip -> one drive lower while >= low.
+@ - recheck: step 0's first probe again; |Z| moved > 100 ppm: the copy is dropped and the
+@   resistor starts over at once (once; the second time it is kept with flag bit 3).
+@ - per cell of a sweep: 0.2 V first (the probe). Usable: the lowest ladder
 @   drive k (not the probe's) whose predicted smaller amplitude min(A_V, A_I) x L[k] / 0.2 >=
 @   204 counts, then up (the probe's drive skipped) to the first overload / clip or the ladder's
 @   end; then down on every third drive from the top - 3 while k >= that lowest drive (the
@@ -32,11 +41,13 @@
 @   the cell. Started when its N is not above the N before (a window only grows until it restarts;
 @   the script's "below" misses a restart that lands on the same N, 256 / 512) or the N at the
 @   change was below 300. A started window with N > 0 and a finite Z is taken (the last one counts). Ends:
-@   N >= 3000 (ok), 12 s after the change (ok with a window taken, else lost: the sweep ends
+@   N >= 3000 or the adaptive stop (ok: blocks of >= 64 samples between taken windows give the
+@   per-sample variance; done when 8 blocks say the window mean is within ~10 ppm / 10 urad,
+@   amp_seacc / amp_seok), 12 s after the change (ok with a window taken, else lost: the sweep ends
 @   AW_LOST), overload flags 0 + 1 with N 0 for 1.5 s (overload), clip: ADC max >= 4094 or min
 @   <= 1, flags bit 0 / 2 (not on the first window taken: they cover the time before it), or
 @   A_V / A_I > 2047.5 counts. Kept (written) when ok and both A_V and A_I within 200..2047.5.
-@ - after 100 Hz the factory-readings record (step 6), the end record, settings back, the coverage masks (amp_cover).
+@ - after the last step the factory-readings record (step 6), the end record, settings back, the coverage masks (amp_cover).
 @ - Stop: any key and a USB lock release (ocal_unlock sets AM_KEY), screen not 1, a
 @   calibration, the power-off path, no acquisition for 1.5 s (stall): the lock and the test
 @   amplitude released, the settings back, AM_WHY says why. Every test runs at every pass and no
@@ -46,11 +57,11 @@
 @   part; a part counts only with its complete copy, the last one of a redo; AM_NPART = the part the
 @   caller (ampui.s) sets before amp_start):
 @   point: byte 0 cell c5 | c6 << 3 | c8 << 6, byte 1 part, byte 2 fi (0 100 Hz, 2 1 kHz, 3
-@   10 kHz, 4 100 kHz), byte 3 ladder index | phase << 4 (0 probe, 1 up, 2 down); word 1 A_V2 << 3
+@   10 kHz, 4 100 kHz, 5..10 20 Hz, 50 Hz, 20 kHz, 30 kHz, 50 kHz, 70 kHz), byte 3 ladder index | phase << 4 (0 probe, 1 up, 2 down); word 1 A_V2 << 3
 @   | A_I2 << 19 (A_V2, A_I2 = OCAL_RAW's window means in counts x 2, rounded: word 1 / 16 = the
 @   counts, the axis of ocal_offs); words 2, 3 Z_nom re, im (f32, OCAL_RAW). end of a resistor:
 @   byte 1 part, byte 2 flags (bit 0 not settled, bit 1 a GAIN was applied at the settle end, bit 2
-@   a link part, bits 4..6 the tolerance code of a known value: 0 measured, 1..4 = 0.1 / 0.05 /
+@   a link part, bit 3 drifted at the recheck twice, bits 4..6 the tolerance code of a known value: 0 measured, 1..4 = 0.1 / 0.05 /
 @   0.02 / 0.01 %), byte 3 0xF0; word 1 the points kept; word 2 the |Z| shown at the settle end
 @   (V_Z, f32); word 3 the known value AM_KNOWN (f32, 0 none).
 @   A precision part (AM_KOPT bit 3, 1.02.34) is swept at 1 kHz only and has no factory record.
@@ -127,7 +138,7 @@
 	.equ	AM_COV5,	0xDC		@ bit c5: V codes with >= 3 points
 	.equ	AM_LINK,	0xE0		@ bit i: ranges i and i + 1 linked by one resistor (>= 3 each)
 	.equ	AM_FIN,		0xE4		@ bit p: part p has its end record (amp_cover)
-	.equ	AM_CELLS,	0xE8		@ NCELL_MAX cells (words)
+						@ 0xE8..0x11F unused
 	.equ	AM_CNTP,	0x120		@ amp_cover counts: per part (32) and c8 (4), bytes
 	.equ	AM_CNT6,	0x1A0		@   per c8 x 8 + c6 (32 bytes)
 	.equ	AM_CNT5,	0x1C0		@   per c5 (8 bytes)
@@ -141,7 +152,28 @@
 						@   bits 0..2 tolerance code (end record flags bits 4..6),
 						@   bit 3 1 kHz only (no 10 kHz / 100 kHz / 100 Hz, no F1 record),
 						@   bit 4 a link part (end record flags bit 2)
-	.equ	AM_END,		0x1E8
+	.equ	AM_COVEND,	0x1E8		@ amp_cover clears AM_CNTP..here
+	.equ	AM_LI,		0x1E8		@ auto search: level index 0..4 (amp_levels)
+	.equ	AM_ACL,		0x1EC		@ auto cell per level (5 words; -1 none)
+	.equ	AM_PZR,		0x200		@ recheck reference: step 0's first probe, Z re, im (f32; re 0 none)
+	.equ	AM_PZI,		0x204
+	.equ	AM_RETRY,	0x208		@ 1: the resistor was started over once (drift)
+	.equ	AM_ZIR,		0x20C		@ adaptive stop: conj(Z0) / |Z0|^2 (f32)
+	.equ	AM_ZII,		0x210
+	.equ	AM_NP,		0x214		@   N at the last block
+	.equ	AM_UPR,		0x218		@   u = Z / Z0 - 1 at the last block (f32)
+	.equ	AM_UPI,		0x21C
+	.equ	AM_S0,		0x220		@   sum n (f32)
+	.equ	AM_S1R,		0x224		@   sum n d (f32)
+	.equ	AM_S1I,		0x228
+	.equ	AM_S2,		0x22C		@   sum n |d|^2 (f32)
+	.equ	AM_J,		0x230		@   blocks
+	.equ	AM_NL1,		0x234		@ entries in AM_L1
+	.equ	NCELL_MAX,	24		@ AM_CELLS: steps 4..9 = 5 level points + AM_L1
+	.equ	NL1_MAX,	18		@ the auto cell, its 13 neighbours, 4 other level cells
+	.equ	AM_CELLS,	0x238		@ NCELL_MAX entries: cell c5 | c6 << 8 | c8 << 16 | k << 24 | low << 28
+	.equ	AM_L1,		AM_CELLS + 4 * NCELL_MAX	@ the 1 kHz list (step 0), NL1_MAX entries, same form
+	.equ	AM_END,		AM_L1 + 4 * NL1_MAX
 	.if	AM_END > AMP_SIZE
 	.error	"amp.s: the state does not fit AMP_SIZE"
 	.endif
@@ -175,22 +207,26 @@
 	.equ	KO_1K,		8		@ AM_KOPT: 1 kHz only
 	.equ	KO_LINK,	16		@ AM_KOPT: a link part (end record flags bit 2)
 	.equ	FL_LINK,	4		@ end record flags: a link part
-	.equ	NCELL_MAX,	14		@ the auto cell + the amp_d5 / d6 / d8 entries
-	.equ	E_C50,		NCELL_MAX - 2	@ the last entry: kept only when it lands on c5 0
-	.if	AM_CELLS + 4 * NCELL_MAX > AM_CNTP
-	.error	"amp.s: AM_CELLS runs into AM_CNTP"
-	.endif
+	.equ	NDELTA,		13		@ amp_d5 / d6 / d8 entries
+	.equ	E_C50,		NDELTA - 1	@ the last entry: kept only when it lands on c5 0
+	.equ	NLVL,		5		@ auto search levels (amp_levels)
 	.equ	NLAD,		15		@ ladder drives
 	.equ	K_PROBE,	6		@ 0.2 V
-	.equ	NFSTEP,		4
-	.equ	FSTEP_100,	3		@ 100 Hz: the probe only
+	.equ	K_NONE,		15		@ AM_L1: no ok point going up
+	.equ	NFSTEP,		11		@ steps (amp_freqs)
+	.equ	FSTEP_100,	3		@ 100 Hz; from here one point per entry
+	.equ	FSTEP_NODE,	4		@ the in-between nodes 4..9
+	.equ	FSTEP_CHK,	10		@ the 1 kHz recheck
+	.equ	FL_DRIFT,	8		@ end record flags: drifted after one start over
 	.equ	N_NEED,		3000
+	.equ	N_BLK,		64		@ adaptive stop: smallest block
+	.equ	J_MIN,		8		@   blocks before it may stop
 	.equ	N_FRESH,	300
 	.equ	ADC_HI,		4094
 	.equ	T_STALL,	1500
 	.equ	T_OVL,		1500
 	.equ	T_POINT,	12000
-	.equ	T_AUTO,		20000
+	.equ	T_AUTO,		30000
 	.equ	T_BLOCK,	5000
 	.equ	T_SETTLE,	300000
 	.equ	N_RING,		5
@@ -200,6 +236,8 @@
 	.equ	F_PRED,		0x42233333	@ 40.8 = 204 counts x 0.2 V
 	.equ	F_2,		0x40000000	@ 2.0
 	.equ	F_30PPM,	0x37FBA882	@ 30e-6
+	.equ	F_SE2,		0x2F5BE6FF	@ 2e-10: (10 ppm)^2 in |Z| plus (10 urad)^2 in phase
+	.equ	F_DRIFT2,	0x3951B717	@ 200e-6: |Z|^2 ratio limit (100 ppm in |Z|)
 
 	.section .text.own.amp,"ax",%progbits
 	.p2align 2
@@ -252,13 +290,42 @@ amp_start:
 	movs	r0, #0
 	str	r0, [r4, #AM_KEY]
 	str	r0, [r4, #AM_WHY]
+	str	r0, [r4, #AM_FG]
+	str	r0, [r4, #AM_RETRY]
+	bl	amp_init
+	movs	r0, #AR_OK
+	b	.Lst_out
+.Lst_busy:
+	movs	r0, #AR_BUSY
+	b	.Lst_out
+.Lst_notnow:
+	movs	r0, #AR_NOTNOW
+	b	.Lst_out
+.Lst_full:
+	movs	r0, #AR_FULL
+.Lst_out:
+	pop	{r4, r5, r6, pc}
+
+@ ----------------------------------------------------------------------------
+@ amp_init - the resistor from its start (amp_start, the drift start over): the lock and the test
+@   amplitude released, step, points, flags, settle ring, AM_L1 and the recheck reference cleared,
+@   the sweep's settings (amp_record), the settle check (AS_SETTLE). Keep r4..r11.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	amp_init, %function
+amp_init:
+	push	{r4, lr}
+	ldr	r4, =OWN_AMP
+	bl	amp_unlock		@ also AM_DRV = 0
+	movs	r0, #0
 	str	r0, [r4, #AM_FSTEP]
 	str	r0, [r4, #AM_KEPT]
 	str	r0, [r4, #AM_FL]
-	str	r0, [r4, #AM_DRV]
 	str	r0, [r4, #AM_RN]
 	str	r0, [r4, #AM_BN]
 	str	r0, [r4, #AM_BSUM]	@ +0.0
+	str	r0, [r4, #AM_NL1]
+	str	r0, [r4, #AM_PZR]
 	mvn	r0, #0
 	str	r0, [r4, #AM_BCELL]
 	bl	amp_record
@@ -274,18 +341,7 @@ amp_start:
 	str	r0, [r4, #AM_LASTW]
 	movs	r0, #AS_SETTLE
 	str	r0, [r4, #AM_ST]
-	movs	r0, #AR_OK
-	b	.Lst_out
-.Lst_busy:
-	movs	r0, #AR_BUSY
-	b	.Lst_out
-.Lst_notnow:
-	movs	r0, #AR_NOTNOW
-	b	.Lst_out
-.Lst_full:
-	movs	r0, #AR_FULL
-.Lst_out:
-	pop	{r4, r5, r6, pc}
+	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
 @ amp_scan - the record pool's table from the flash (recs.s pool_scan). r0 = 0 when a run is there,
@@ -673,8 +729,9 @@ amp_settle:
 	.word	F_30PPM
 
 @ ----------------------------------------------------------------------------
-@ amp_freq_go - the lock and the test amplitude released, the frequency of AM_FSTEP set,
-@   fn_08009f10, the snapshot; the auto-cell search starts (AS_AUTO). Keep r4..r11.
+@ amp_freq_go - the lock and the test amplitude released, the frequency of AM_FSTEP set at 0.2 V;
+@   the auto-cell search starts (AS_AUTO, level 0). The recheck step instead locks step 0's first
+@   cell at 0.2 V (one entry). Keep r4..r11.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	amp_freq_go, %function
@@ -687,9 +744,43 @@ amp_freq_go:
 	ldr	r0, [r1, r0, lsl #2]
 	ldr	r1, =V_FREQ
 	str	r0, [r1]
-	bl	fn_08009f10		@ the measurement restart (the normal table: no lock)
+	movs	r0, #0
+	str	r0, [r4, #AM_LI]
+	bl	amp_level		@ 0.2 V, the restart (the normal table: no lock), the search state
+	ldr	r0, [r4, #AM_FSTEP]
+	cmp	r0, #FSTEP_CHK
+	beq	.Lfg_chk
+	movs	r0, #AS_AUTO
+	str	r0, [r4, #AM_ST]
+	pop	{r4, pc}
+.Lfg_chk:
+	ldr	r0, [r4, #AM_L1]	@ step 0's first cell (the 0.2 V auto cell), at the probe only
+	movs	r1, #K_PROBE | K_PROBE << 4
+	bfi	r0, r1, #24, #8
+	str	r0, [r4, #AM_CELLS]
 	movs	r0, #1
-	bl	vw_msnap
+	str	r0, [r4, #AM_NC]
+	movs	r0, #0
+	str	r0, [r4, #AM_CI]
+	bl	amp_cell_start
+	pop	{r4, pc}
+
+@ ----------------------------------------------------------------------------
+@ amp_level - r0 = level index (amp_levels): V_LEVEL set, fn_08009f10, the snapshot; the auto search
+@   from now (window number, count, cell, tick). Keep r4..r11.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	amp_level, %function
+amp_level:
+	push	{r4, lr}
+	ldr	r4, =OWN_AMP
+	ldr	r1, =amp_levels
+	ldr	r0, [r1, r0, lsl #2]
+	ldr	r1, =V_LEVEL
+	str	r0, [r1]
+	bl	fn_08009f10		@ the measurement restart
+	movs	r0, #1
+	bl	vw_msnap		@ our change is no change by hand
 	ldr	r1, =OWN_OCAL + OCS_RAW
 	ldr	r0, [r1, #RW_WIN]
 	str	r0, [r4, #AM_REFW]
@@ -700,8 +791,6 @@ amp_freq_go:
 	str	r0, [r4, #AM_ACELL]
 	bl	now
 	str	r0, [r4, #AM_T0]
-	movs	r0, #AS_AUTO
-	str	r0, [r4, #AM_ST]
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
@@ -720,9 +809,10 @@ amp_unlock:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ amp_auto - the auto cell after a frequency change: 3 usable windows in a row on one cell, all
-@   after the change; then the cell list and its first cell. 20 s at most (AW_NOAUTO).
-@   Keep r4..r11.
+@ amp_auto - the auto cell after a frequency or level change: 3 usable windows in a row on one
+@   cell, all after the change, = AM_ACL[AM_LI]; then the next level (amp_levels), after the last
+@   back to 0.2 V, the cell list and its first entry. T_AUTO at most per level: AW_NOAUTO at 0.2 V
+@   in steps 0..3, else that level is skipped (-1). Keep r4..r11.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	amp_auto, %function
@@ -733,9 +823,10 @@ amp_auto:
 	bl	since
 	movw	r1, #T_AUTO
 	cmp	r0, r1
-	bhs	.Lau_fail
+	bhs	.Lau_tout
 	bl	amp_newwin
-	cbz	r0, .Lau_out
+	cmp	r0, #0
+	beq	.Lau_out
 	ldr	r1, =OWN_OCAL + OCS_RAW
 	ldr	r0, [r1, #RW_WIN]
 	ldr	r1, [r4, #AM_REFW]
@@ -760,7 +851,11 @@ amp_auto:
 	str	r0, [r4, #AM_ACNT]
 	cmp	r0, #3
 	blo	.Lau_out
+	ldr	r0, [r4, #AM_LI]
+	cbnz	r0, .Lau_lvl		@ the factory reading at 0.2 V only (level 0)
 	ldr	r1, [r4, #AM_FSTEP]	@ the reading shown now at 0.2 V, auto cell (step 6)
+	cmp	r1, #FSTEP_NODE
+	bhs	.Lau_lvl		@ steps 0..3 only (AM_FV x 4)
 	ldr	r0, =V_Z
 	ldr	r0, [r0]
 	add	r2, r4, r1, lsl #2
@@ -772,11 +867,38 @@ amp_auto:
 	ldr	r2, [r4, #AM_FG]
 	orrs	r2, r2, r0
 	str	r2, [r4, #AM_FG]
+.Lau_lvl:
+	ldr	r0, [r4, #AM_LI]	@ this level's cell (-1: none)
+	ldr	r1, [r4, #AM_ACELL]
+	add	r2, r4, #AM_ACL
+	str	r1, [r2, r0, lsl #2]
+	adds	r0, r0, #1
+	cmp	r0, #NLVL
+	bhs	.Lau_list
+	str	r0, [r4, #AM_LI]
+	bl	amp_level		@ the next level, the search again
+	b	.Lau_out
+.Lau_list:
+	movs	r0, #0
+	bl	amp_level		@ back to 0.2 V
 	bl	amp_cells
 	movs	r0, #0
 	str	r0, [r4, #AM_CI]
+	ldr	r0, [r4, #AM_NC]
+	cbz	r0, 1f
 	bl	amp_cell_start
 	b	.Lau_out
+1:	bl	amp_nstep		@ nothing to measure here: the next step
+	b	.Lau_out
+.Lau_tout:
+	ldr	r0, [r4, #AM_LI]
+	cbnz	r0, 2f			@ another level: skipped
+	ldr	r0, [r4, #AM_FSTEP]
+	cmp	r0, #FSTEP_NODE
+	blo	.Lau_fail		@ 0.2 V in steps 0..3: the cell list needs it
+2:	mvn	r0, #0
+	str	r0, [r4, #AM_ACELL]
+	b	.Lau_lvl
 .Lau_fail:
 	movs	r0, #AW_NOAUTO
 	bl	amp_end
@@ -784,20 +906,26 @@ amp_auto:
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ amp_cells - AM_CELLS / AM_NC from AM_ACELL (cells_around of amp_sweep.py: amp_d5 / d6 / d8).
-@   Keep r4..r11.
+@ amp_cells - AM_CELLS / AM_NC for AM_FSTEP (entries cell | k << 24 | low << 28). Steps 0..3:
+@   cells_around of the 0.2 V auto cell AM_ACL[0] (amp_sweep.py: amp_d5 / d6 / d8), then the other
+@   levels' auto cells not in the list yet; k = low = the probe (used at 100 Hz). Steps 4..9: the
+@   level points (each found level's auto cell, k = amp_lvk, low = k - 1), then the AM_L1 entries
+@   with a k. Keep r4..r11.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	amp_cells, %function
 amp_cells:
 	push	{r4, r5, r6, r7, r8, lr}
 	ldr	r4, =OWN_AMP
-	ldr	r0, [r4, #AM_ACELL]
+	movs	r8, #0			@ r8 = count
+	ldr	r0, [r4, #AM_FSTEP]
+	cmp	r0, #FSTEP_NODE
+	bhs	.Lce_node
+	ldr	r0, [r4, #AM_ACL]	@ the 0.2 V auto cell (always found in steps 0..3)
 	uxtb	r5, r0			@ r5 = c5
 	ubfx	r6, r0, #8, #8		@ r6 = c6
 	ubfx	r7, r0, #16, #8		@ r7 = c8
-	str	r0, [r4, #AM_CELLS]	@ the auto cell first
-	movs	r8, #1			@ r8 = count
+	bl	amp_cadd		@ the auto cell first
 	movs	r3, #0			@ r3 = entry
 .Lce_next:
 	ldr	r12, =amp_d5
@@ -820,20 +948,82 @@ amp_cells:
 	cbnz	r0, .Lce_skip		@ c5 0 only (an auto c5 of 2)
 1:	orr	r0, r0, r1, lsl #8
 	orr	r0, r0, r2, lsl #16
+	bl	amp_cadd
+.Lce_skip:
+	adds	r3, r3, #1
+	cmp	r3, #NDELTA
+	blo	.Lce_next
+	movs	r3, #1			@ the other levels' auto cells
+2:	add	r0, r4, #AM_ACL
+	ldr	r0, [r0, r3, lsl #2]
+	adds	r1, r0, #1
+	beq	3f			@ -1: not found
+	bl	amp_cadd
+3:	adds	r3, r3, #1
+	cmp	r3, #NLVL
+	blo	2b
+	b	.Lce_out
+.Lce_node:
+	movs	r3, #0			@ the level points
+4:	add	r0, r4, #AM_ACL
+	ldr	r0, [r0, r3, lsl #2]
+	adds	r1, r0, #1
+	beq	5f
+	ldr	r1, =amp_lvk
+	ldrb	r1, [r1, r3]
+	orr	r0, r0, r1, lsl #24
+	subs	r1, r1, #1
+	orr	r0, r0, r1, lsl #28
 	add	r1, r4, #AM_CELLS
 	str	r0, [r1, r8, lsl #2]
 	adds	r8, r8, #1
-.Lce_skip:
-	adds	r3, r3, #1
-	cmp	r3, #NCELL_MAX - 1
-	blo	.Lce_next
+5:	adds	r3, r3, #1
+	cmp	r3, #NLVL
+	blo	4b
+	movs	r3, #0			@ the 1 kHz list
+6:	ldr	r1, [r4, #AM_NL1]
+	cmp	r3, r1
+	bhs	.Lce_out
+	add	r0, r4, #AM_L1
+	ldr	r0, [r0, r3, lsl #2]
+	ubfx	r1, r0, #24, #4
+	cmp	r1, #K_NONE
+	beq	7f
+	add	r1, r4, #AM_CELLS
+	str	r0, [r1, r8, lsl #2]
+	adds	r8, r8, #1
+7:	adds	r3, r3, #1
+	b	6b
+.Lce_out:
 	str	r8, [r4, #AM_NC]
 	pop	{r4, r5, r6, r7, r8, pc}
 
+@ amp_cadd - inside amp_cells: r0 = cell (24 bits), r4 = OWN_AMP, r8 = count: the cell added with
+@   k = low = the probe unless AM_CELLS[0..r8) has it already. Changes r0..r2, r12; keeps r3.
+	.thumb_func
+	.type	amp_cadd, %function
+amp_cadd:
+	add	r1, r4, #AM_CELLS
+	movs	r2, #0
+1:	cmp	r2, r8
+	bhs	2f
+	ldr	r12, [r1, r2, lsl #2]
+	bic	r12, r12, #0xFF000000
+	cmp	r12, r0
+	it	eq
+	bxeq	lr			@ in the list already
+	adds	r2, r2, #1
+	b	1b
+2:	orr	r0, r0, #(K_PROBE | K_PROBE << 4) << 24
+	str	r0, [r1, r8, lsl #2]
+	adds	r8, r8, #1
+	bx	lr
+
 @ ----------------------------------------------------------------------------
-@ amp_cell_start - cell AM_CI from its probe (0.2 V). amp_go_k - the point of AM_K on cell
-@   AM_CI. amp_go - r0 = cell, r1 = drive (f32 bits): the lock and the test amplitude, the
-@   point's state from OCAL_RAW's window (AS_POINT). Keep r4..r11.
+@ amp_cell_start - entry AM_CI: a sweep (steps 0..2) from its probe (0.2 V), else its one point at
+@   the entry's k (AM_LOW = the entry's low). amp_go_k - the point of AM_K on entry AM_CI.
+@   amp_go - r0 = cell, r1 = drive (f32 bits): the lock and the test amplitude, the point's state
+@   from OCAL_RAW's window (AS_POINT). Keep r4..r11.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	amp_cell_start, %function
@@ -847,6 +1037,16 @@ amp_cell_start:
 	str	r0, [r1, #AM_TOP]
 	movs	r0, #K_PROBE
 	str	r0, [r1, #AM_K]
+	ldr	r2, [r1, #AM_FSTEP]
+	cmp	r2, #FSTEP_100
+	blo	amp_go_k		@ a sweep: from the probe
+	ldr	r2, [r1, #AM_CI]	@ one point: the entry's k and low
+	add	r0, r1, #AM_CELLS
+	ldr	r0, [r0, r2, lsl #2]
+	ubfx	r2, r0, #24, #4
+	str	r2, [r1, #AM_K]
+	lsrs	r0, r0, #28
+	str	r0, [r1, #AM_LOW]
 	@ fall through to amp_go_k
 
 	.thumb_func
@@ -856,6 +1056,7 @@ amp_go_k:
 	ldr	r0, [r2, #AM_CI]
 	add	r1, r2, #AM_CELLS
 	ldr	r0, [r1, r0, lsl #2]
+	bic	r0, r0, #0xFF000000	@ the cell
 	ldr	r1, [r2, #AM_K]
 	ldr	r3, =amp_ladder
 	ldr	r1, [r3, r1, lsl #2]
@@ -991,6 +1192,10 @@ amp_point:
 	ldr	r0, [r4, #AM_NREC]
 	adds	r0, r0, #1
 	str	r0, [r4, #AM_NREC]
+	mov	r1, r0
+	mov	r0, r6
+	bl	amp_seacc		@ the adaptive stop's blocks
+	ldr	r0, [r4, #AM_NREC]
 	cmp	r0, #1
 	beq	.Lpt_adc		@ the first window: its flags cover the time before it
 	ldrb	r0, [r5, #RW_FL]
@@ -1021,8 +1226,12 @@ amp_point:
 	bgt	.Lpt_clip
 	movw	r0, #N_NEED
 	cmp	r6, r0
-	blo	.Lpt_out
-	movs	r0, #P_OK
+	bhs	1f
+	mov	r0, r6
+	bl	amp_seok		@ the adaptive stop
+	cmp	r0, #0
+	beq	.Lpt_out
+1:	movs	r0, #P_OK
 	b	.Lpt_done
 .Lpt_clip:
 	movs	r0, #P_CLIP
@@ -1090,7 +1299,7 @@ amp_done:
 	orr	r2, r2, r0, lsl #8
 	ldr	r0, [r4, #AM_FSTEP]
 	ldr	r3, =amp_fis
-	ldrb	r0, [r3, r0]
+	ldrh	r0, [r3, r0, lsl #1]
 	orr	r2, r2, r0, lsl #16
 	ldr	r0, [r4, #AM_K]
 	ldr	r3, [r4, #AM_PH]
@@ -1141,7 +1350,7 @@ amp_next:
 	mov	r6, r0			@ r6 = result
 	ldr	r0, [r4, #AM_FSTEP]
 	cmp	r0, #FSTEP_100
-	beq	.Lnx_cell		@ 100 Hz: the probe only
+	bhs	.Lnx_single		@ one point per entry
 	ldr	r0, [r4, #AM_PH]
 	cmp	r0, #1
 	beq	.Lnx_up
@@ -1149,6 +1358,15 @@ amp_next:
 	@ the probe
 	cmp	r6, #P_OK
 	bne	.Lnx_pfail
+	ldr	r0, [r4, #AM_FSTEP]
+	ldr	r1, [r4, #AM_CI]
+	orrs	r0, r0, r1
+	bne	1f
+	ldr	r0, [r4, #AM_RZR]	@ step 0, entry 0: the recheck's reference
+	str	r0, [r4, #AM_PZR]
+	ldr	r0, [r4, #AM_RZI]
+	str	r0, [r4, #AM_PZI]
+1:
 	vldr	s0, [r4, #AM_RAV]
 	vldr	s1, [r4, #AM_RAI]
 	vcmp.f32	s1, s0
@@ -1222,8 +1440,36 @@ amp_next:
 .Lnx_go:
 	bl	amp_go_k
 	b	.Lnx_out
+.Lnx_single:
+	cmp	r6, #P_OK
+	beq	.Lnx_sok
+	ldr	r0, [r4, #AM_K]		@ overload / clip: one drive down while >= low
+	subs	r0, r0, #1
+	ldr	r1, [r4, #AM_LOW]
+	cmp	r0, r1
+	blt	.Lnx_cell
+	str	r0, [r4, #AM_K]
+	b	.Lnx_go
+.Lnx_sok:
+	ldr	r0, [r4, #AM_FSTEP]
+	cmp	r0, #FSTEP_CHK
+	bne	.Lnx_cell
+	bl	amp_drift		@ the recheck
+	cbz	r0, .Lnx_cell
+	ldr	r0, [r4, #AM_RETRY]
+	cbnz	r0, 2f
+	movs	r0, #1
+	str	r0, [r4, #AM_RETRY]
+	bl	amp_again		@ drifted the first time: the resistor again at once
+	b	.Lnx_out
+2:	ldr	r0, [r4, #AM_FL]	@ drifted again: kept, flagged
+	orr	r0, r0, #FL_DRIFT
+	str	r0, [r4, #AM_FL]
 .Lnx_cell:
-	ldr	r0, [r4, #AM_CI]
+	ldr	r0, [r4, #AM_FSTEP]
+	cbnz	r0, 3f
+	bl	amp_l1put		@ step 0: the cell's 1 kHz drives into AM_L1
+3:	ldr	r0, [r4, #AM_CI]
 	adds	r0, r0, #1
 	str	r0, [r4, #AM_CI]
 	ldr	r1, [r4, #AM_NC]
@@ -1232,17 +1478,41 @@ amp_next:
 	bl	amp_cell_start
 	b	.Lnx_out
 .Lnx_freq:
+	bl	amp_nstep
+.Lnx_out:
+	pop	{r4, r5, r6, pc}
+	.p2align 2
+.Lnx_pred:
+	.word	F_PRED
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ amp_nstep - the entries of the step are done: the next step (amp_freq_go; the recheck only with
+@   a reference), or the resistor's end: the factory-readings record (not for a 1 kHz-only part),
+@   the end record, AW_DONE. Keep r4..r11.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	amp_nstep, %function
+amp_nstep:
+	push	{r4, lr}
+	ldr	r4, =OWN_AMP
 	ldr	r0, [r4, #AM_KOPT]
 	tst	r0, #KO_1K
-	bne	.Lnx_end		@ a precision part: 1 kHz only, no factory record
+	bne	.Lns_end		@ a precision / link part: 1 kHz only, no factory record
 	ldr	r0, [r4, #AM_FSTEP]
 	adds	r0, r0, #1
-	str	r0, [r4, #AM_FSTEP]
+	cmp	r0, #FSTEP_CHK
+	bne	1f
+	ldr	r1, [r4, #AM_PZR]
+	cbnz	r1, 1f
+	adds	r0, r0, #1		@ no reference: no recheck
+1:	str	r0, [r4, #AM_FSTEP]
 	cmp	r0, #NFSTEP
-	bhs	.Lnx_fin
+	bhs	.Lns_fin
 	bl	amp_freq_go
-	b	.Lnx_out
-.Lnx_fin:
+	pop	{r4, pc}
+.Lns_fin:
 	ldr	r0, [r4, #AM_FG]	@ the factory-readings record (room kept by every point)
 	ubfx	r0, r0, #1, #3		@ byte 0: GAIN applied at 10 kHz / 100 kHz / 100 Hz
 	ldr	r1, [r4, #AM_PART]
@@ -1254,11 +1524,11 @@ amp_next:
 	ldr	r3, [r4, #AM_FV + 12]
 	bl	pool_put
 	cmp	r0, #FL_OK
-	bne	.Lnx_flash
-.Lnx_end:
+	bne	.Lns_flash
+.Lns_end:
 	ldr	r0, [r4, #AM_PART]	@ the end record (the copy is complete with it)
 	lsls	r0, r0, #8
-	ldr	r1, [r4, #AM_KOPT]	@ flags: bits 0, 1 and the tolerance code in 4..6
+	ldr	r1, [r4, #AM_KOPT]	@ flags: bits 0, 1, 3 and the tolerance code in 4..6
 	and	r1, r1, #7
 	ldr	r2, [r4, #AM_FL]
 	orr	r1, r2, r1, lsl #4
@@ -1273,18 +1543,238 @@ amp_next:
 	ldr	r3, [r4, #AM_KNOWN]
 	bl	pool_put
 	cmp	r0, #FL_OK
-	bne	.Lnx_flash
+	bne	.Lns_flash
 	movs	r0, #AW_DONE
 	bl	amp_end
-	b	.Lnx_out
-.Lnx_flash:
+	pop	{r4, pc}
+.Lns_flash:
 	movs	r0, #AW_FLASH
 	bl	amp_end
-.Lnx_out:
-	pop	{r4, r5, r6, pc}
+	pop	{r4, pc}
+
+@ ----------------------------------------------------------------------------
+@ amp_l1put - step 0, entry AM_CI ended: AM_L1[AM_CI] = its cell | k << 24 | low << 28 with low =
+@   AM_LOW and k = AM_TOP - 1 (AM_TOP when that is below low; K_NONE when no point going up was
+@   ok), AM_NL1 = AM_CI + 1. Every drive low..top was measured going up. Changes r0..r3, r12.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	amp_l1put, %function
+amp_l1put:
+	ldr	r3, =OWN_AMP
+	ldr	r0, [r3, #AM_CI]
+	cmp	r0, #NL1_MAX
+	bhs	9f
+	ldr	r1, [r3, #AM_TOP]	@ signed
+	ldr	r2, [r3, #AM_LOW]
+	cmp	r1, r2
+	blt	1f
+	subs	r1, r1, #1
+	cmp	r1, r2
+	it	lt
+	addlt	r1, r1, #1		@ the top itself
+	b	2f
+1:	movs	r1, #K_NONE
+2:	add	r12, r3, #AM_CELLS
+	ldr	r12, [r12, r0, lsl #2]
+	bic	r12, r12, #0xFF000000
+	orr	r12, r12, r1, lsl #24
+	orr	r12, r12, r2, lsl #28
+	add	r1, r3, #AM_L1
+	str	r12, [r1, r0, lsl #2]
+	adds	r0, r0, #1
+	str	r0, [r3, #AM_NL1]
+9:	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ amp_drift - the recheck point (AM_RZR / RZI) against step 0's (AM_PZR / PZI): r0 = 1 when the
+@   |Z|^2 ratio is more than F_DRIFT2 from 1 (100 ppm in |Z|), else 0 (also without a reference).
+@   Changes r0, r1, s0..s3.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	amp_drift, %function
+amp_drift:
+	ldr	r1, =OWN_AMP
+	ldr	r0, [r1, #AM_PZR]
+	cbz	r0, 9f
+	vldr	s0, [r1, #AM_RZR]
+	vldr	s1, [r1, #AM_RZI]
+	vmul.f32	s0, s0, s0
+	vmla.f32	s0, s1, s1
+	vldr	s2, [r1, #AM_PZR]
+	vldr	s3, [r1, #AM_PZI]
+	vmul.f32	s2, s2, s2
+	vmla.f32	s2, s3, s3
+	vdiv.f32	s0, s0, s2
+	vmov.f32	s1, #1.0
+	vsub.f32	s0, s0, s1
+	vabs.f32	s0, s0
+	vldr	s1, .Ldr_lim
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	ble	9f			@ within (or not a number)
+	movs	r0, #1
+	bx	lr
+9:	movs	r0, #0
+	bx	lr
 	.p2align 2
-.Lnx_pred:
-	.word	F_PRED
+.Ldr_lim:
+	.word	F_DRIFT2
+
+@ ----------------------------------------------------------------------------
+@ amp_again - drifted at the recheck: the copy closed without its end record (free again), a new
+@   copy of the same part, the resistor from the settle check (amp_init); no page / a flash
+@   failure: AW_FULL / AW_FLASH. Keep r4..r11.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	amp_again, %function
+amp_again:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =OWN_AMP
+	bl	amp_unlock
+	bl	pool_end
+	ldr	r0, [r4, #AM_PART]
+	movs	r1, #0
+	bl	pool_begin
+	cmp	r0, #FL_OK
+	beq	1f
+	mov	r5, r0
+	cmp	r5, #FL_GATE
+	ite	eq
+	moveq	r0, #AW_FULL
+	movne	r0, #AW_FLASH
+	bl	amp_end			@ also pool_end
+	pop	{r4, r5, r6, pc}
+1:	bl	amp_init
+	pop	{r4, r5, r6, pc}
+
+@ ----------------------------------------------------------------------------
+@ amp_seacc - r0 = N of the window just taken (AM_RZR / RZI), r1 = windows taken in the point (1 =
+@   the first): the adaptive stop's blocks (file header). The first window is the reference Z0;
+@   u = Z / Z0 - 1; a block closes when N has grown by N_BLK since the last one; N falling (a
+@   restart) starts the blocks again. Changes r0..r3, r12, s0..s7.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	amp_seacc, %function
+amp_seacc:
+	ldr	r3, =OWN_AMP
+	vldr	s0, [r3, #AM_RZR]
+	vldr	s1, [r3, #AM_RZI]
+	cmp	r1, #1
+	bne	.Lsa_u
+	vmul.f32	s2, s0, s0	@ the reference: conj(Z0) / |Z0|^2
+	vmla.f32	s2, s1, s1
+	vdiv.f32	s3, s0, s2
+	vneg.f32	s4, s1
+	vdiv.f32	s4, s4, s2
+	vstr	s3, [r3, #AM_ZIR]
+	vstr	s4, [r3, #AM_ZII]
+	movs	r1, #0
+	str	r1, [r3, #AM_UPR]	@ u(Z0) = 0
+	str	r1, [r3, #AM_UPI]
+	b	.Lsa_zero
+.Lsa_u:
+	vldr	s2, [r3, #AM_ZIR]	@ u = Z (ZIR + j ZII) - 1
+	vldr	s3, [r3, #AM_ZII]
+	vmul.f32	s4, s0, s2
+	vmls.f32	s4, s1, s3	@ re: zr ir - zi ii
+	vmov.f32	s6, #1.0
+	vsub.f32	s4, s4, s6
+	vmul.f32	s5, s0, s3
+	vmla.f32	s5, s1, s2	@ im: zr ii + zi ir
+	ldr	r2, [r3, #AM_NP]
+	cmp	r0, r2
+	blo	.Lsa_rst		@ the window restarted
+	subs	r12, r0, r2		@ r12 = n
+	cmp	r12, #N_BLK
+	blo	.Lsa_out		@ the block is not full yet
+	vmov	s6, r0
+	vcvt.f32.u32	s6, s6		@ N
+	vmov	s7, r2
+	vcvt.f32.u32	s7, s7		@ Np
+	vldr	s0, [r3, #AM_UPR]
+	vldr	s1, [r3, #AM_UPI]
+	vmul.f32	s0, s0, s7
+	vmul.f32	s1, s1, s7
+	vmul.f32	s2, s4, s6
+	vsub.f32	s2, s2, s0	@ n d re = N u - Np up
+	vmul.f32	s3, s5, s6
+	vsub.f32	s3, s3, s1	@ n d im
+	vmov	s7, r12
+	vcvt.f32.u32	s7, s7		@ n
+	vldr	s0, [r3, #AM_S0]
+	vadd.f32	s0, s0, s7
+	vstr	s0, [r3, #AM_S0]
+	vldr	s0, [r3, #AM_S1R]
+	vadd.f32	s0, s0, s2
+	vstr	s0, [r3, #AM_S1R]
+	vldr	s0, [r3, #AM_S1I]
+	vadd.f32	s0, s0, s3
+	vstr	s0, [r3, #AM_S1I]
+	vmul.f32	s2, s2, s2
+	vmla.f32	s2, s3, s3
+	vdiv.f32	s2, s2, s7	@ n |d|^2
+	vldr	s0, [r3, #AM_S2]
+	vadd.f32	s0, s0, s2
+	vstr	s0, [r3, #AM_S2]
+	ldr	r1, [r3, #AM_J]
+	adds	r1, r1, #1
+	str	r1, [r3, #AM_J]
+	vstr	s4, [r3, #AM_UPR]
+	vstr	s5, [r3, #AM_UPI]
+	str	r0, [r3, #AM_NP]
+	bx	lr
+.Lsa_rst:
+	vstr	s4, [r3, #AM_UPR]
+	vstr	s5, [r3, #AM_UPI]
+.Lsa_zero:
+	str	r0, [r3, #AM_NP]
+	movs	r1, #0
+	str	r1, [r3, #AM_S0]	@ +0.0
+	str	r1, [r3, #AM_S1R]
+	str	r1, [r3, #AM_S1I]
+	str	r1, [r3, #AM_S2]
+	str	r1, [r3, #AM_J]
+.Lsa_out:
+	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ amp_seok - r0 = N: r0 = 1 when the adaptive stop is reached: J >= J_MIN blocks and the variance
+@   of the window mean v / N <= F_SE2, v = (S2 - |S1|^2 / S0) / (J - 1) per sample. Else 0.
+@   Changes r0..r3, s0..s2.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	amp_seok, %function
+amp_seok:
+	ldr	r3, =OWN_AMP
+	ldr	r1, [r3, #AM_J]
+	cmp	r1, #J_MIN
+	blo	9f
+	vldr	s0, [r3, #AM_S1R]
+	vldr	s1, [r3, #AM_S1I]
+	vmul.f32	s0, s0, s0
+	vmla.f32	s0, s1, s1
+	vldr	s1, [r3, #AM_S0]
+	vdiv.f32	s0, s0, s1	@ |S1|^2 / S0
+	vldr	s1, [r3, #AM_S2]
+	vsub.f32	s0, s1, s0	@ (J - 1) v
+	subs	r1, r1, #1
+	vmov	s1, r1
+	vcvt.f32.u32	s1, s1
+	vmov	s2, r0
+	vcvt.f32.u32	s2, s2
+	vmul.f32	s1, s1, s2	@ (J - 1) N
+	vldr	s2, .Lso_lim
+	vmul.f32	s1, s1, s2
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	bls	8f			@ (J - 1) v <= (J - 1) N F_SE2 (not a number: no)
+9:	movs	r0, #0
+	bx	lr
+8:	movs	r0, #1
+	bx	lr
+	.p2align 2
+.Lso_lim:
+	.word	F_SE2
 
 	.ltorg
 
@@ -1327,7 +1817,7 @@ amp_cover:
 	ldr	r4, =OWN_AMP
 	add	r0, r4, #AM_CNTP
 	movs	r1, #0
-	movs	r2, #(AM_END - AM_CNTP) / 4
+	movs	r2, #(AM_COVEND - AM_CNTP) / 4
 1:	str	r1, [r0], #4
 	subs	r2, r2, #1
 	bne	1b
@@ -1446,9 +1936,16 @@ amp_ladder:
 	.word	0x3F01040C, 0x3F228CBD, 0x3F4CCCCD, 0x3F810414, 0x3F8CCCCD
 @ the frequency steps: Hz and frequency index
 amp_freqs:
-	.word	1000, 10000, 100000, 100
-amp_fis:
-	.byte	2, 3, 4, 0
+	.word	1000, 10000, 100000, 100, 20, 50, 20000, 30000, 50000, 70000, 1000
+amp_fis:					@ halfwords: no word of the table looks like a flash address
+	.hword	2, 3, 4, 0, 5, 6, 7, 8, 9, 10, 2
+	.p2align 2
+@ the auto search levels: 0.2, 0.1, 0.6, 1.0, 1.1 V (f32), level 0 first (the cell list's centre)
+amp_levels:
+	.word	0x3E4CCCCD, 0x3DCCCCCD, 0x3F19999A, 0x3F800000, 0x3F8CCCCD
+@ their ladder drives for the level points at the nodes: 0.2, 0.1, 0.635, 1.008, 1.1 V
+amp_lvk:
+	.byte	6, 3, 11, 13, 14
 @ cells_around after the auto cell, entry by entry: c5 -1 / +1, c6 -1 / +1, c8 -1 with c6 +0..+3,
 @ c8 +1 with c6 -0..-3, then c5 -2 with c6 -1 (E_C50: only onto c5 0) (signed bytes: d5, d6, d8)
 amp_d5:

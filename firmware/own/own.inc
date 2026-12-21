@@ -760,7 +760,7 @@
 @ amp.s (lyrc802 idea 2, the amplitude sweep engine): its state in the unused end of OWN_OCAL
 @ (0x374..0xCDF free since the id 6 port); ocal.s writes only AM_KEY (ocal_unlock) and reads AM_ST.
         .equ    O_AMP,          O_OCAL + 0x380
-        .equ    AMP_SIZE,       0x200
+        .equ    AMP_SIZE,       0x300
         .equ    AM_KEY,         0x00            @ 1: a key / USB release since amp_start (ocal_unlock): Stop
         .equ    AM_ST,          0x04            @ state: 0 idle, else running (amp.s AS_*)
         .equ    AM_WHY,         0x08            @ why the last sweep / fit ended (amp.s AW_*, fit.s AW_FIT*)

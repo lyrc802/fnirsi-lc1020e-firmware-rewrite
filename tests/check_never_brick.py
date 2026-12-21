@@ -445,7 +445,7 @@ def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC, amp_src
             end = next((b for b in bounds if b > a), base + len(data))
             for w in range(a, min(end, base + len(data)) - 3, 4):
                 v = struct.unpack_from('<I', data, w - base)[0]
-                if in_flash(v) and not area[0] <= v <= area[1] and v not in save_addr | addr:
+                if in_flash(v) and not any(lo <= v <= hi for lo, hi in area) and v not in save_addr | addr:
                     bad.append('%s word 0x%08X in %s data %s at 0x%08X outside the area' % (tag, v, fn, name, w))
     return bad, users
 

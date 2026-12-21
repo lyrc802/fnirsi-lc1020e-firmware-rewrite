@@ -1826,7 +1826,7 @@ au_live:
 	ldr	r2, [r5, #AM_KEPT]
 	bl	fn_080228d0
 	ldr	r0, [r5, #AM_FSTEP]	@ r6 = the frequency's name
-	cmp	r0, #3
+	cmp	r0, #10
 	it	hi
 	movhi	r0, #0
 	ldr	r1, =fstep_names
@@ -2032,7 +2032,7 @@ ln_redo:	.word	s_rd1
 		.word	s_rd4
 		.hword	12, 172 | MUTED
 		.word	0
-fstep_names:	.word	s_f1k, s_f10k, s_f100k, s_f100
+fstep_names:	.word	s_f1k, s_f10k, s_f100k, s_f100, s_f20, s_f50, s_f20k, s_f30k, s_f50k, s_f70k, s_fchk
 fi_names:	.word	s_f100, cs_empty, s_f1k, s_f10k, s_f100k
 point_names:	.word	cs_empty, s_p1, s_p2, s_p3, s_p4, s_p5, s_p6, s_p7, s_p8, s_p9, s_p10
 gauge_names:	.word	cs_empty, s_gk1, s_gk2, s_gk3
@@ -2104,6 +2104,13 @@ s_f1k:		.asciz	"1 kHz"
 s_f10k:		.asciz	"10 kHz"
 s_f100k:	.asciz	"100 kHz"
 s_f100:		.asciz	"100 Hz"
+s_f20:		.asciz	"20 Hz"
+s_f50:		.asciz	"50 Hz"
+s_f20k:		.asciz	"20 kHz"
+s_f30k:		.asciz	"30 kHz"
+s_f50k:		.asciz	"50 kHz"
+s_f70k:		.asciz	"70 kHz"
+s_fchk:		.asciz	"1 kHz check"
 f_fitting:	.asciz	"Fitting, pass %d of 8"
 s_anykey:	.asciz	"Any key = Stop"
 s_saving:	.asciz	"Saving..."
