@@ -1723,7 +1723,9 @@ ocal_gain_on:
 @   frequency but 1 kHz, when fcal.s has a term T for the cell (fcal_term) and the cell has its
 @   1 kHz gain, F = F_1k exp(-T) (ocal_gcell of fi 2 at the window's amplitudes, ocal_cexp), flags
 @   those of the 1 kHz cell + bit 7 (GF_FTERM); else the path above. B5 (lyrc802 2026-12-21):
-@   with the offset on (V_BIAS not 0) and F applied, F *= exp(-O) when fcal.s has the offset
+@   on the fterm path with 1 kHz's id-6 curve applied (flags bit 4), F *= L_f / L_1k at the
+@   window's amplitudes (ocal_lvlf / ocal_lvl: the curve of the actual frequency, blended in log
+@   f, in place of 1 kHz's); with the offset on (V_BIAS not 0) and F applied, F *= exp(-O) when fcal.s has the offset
 @   trailer for the cell (fcal_ofs). Returns r0 = flags bit 0,
 @   s0 / s1 = F with r0 = 1.
 @   Changes r1..r3, r12, s0..s3, s8..s15; keeps s4..s7 (meas.s holds the quotient there) and
@@ -1783,7 +1785,8 @@ ocal_gain:
 	bhs	.Lgn_list
 	add	r1, r1, r3, lsl #3
 	bl	fcal_term		@ P2: r0 = 1, s0 / s1 = T of the cell at the frequency
-	cbz	r0, .Lgn_list
+	cmp	r0, #0
+	beq	.Lgn_list
 	vneg.f32	s0, s0
 	vneg.f32	s1, s1
 	bl	ocal_cexp		@ s2 / s3 = exp(-T)
@@ -1800,6 +1803,36 @@ ocal_gain:
 	vmls.f32	s0, s11, s3	@ Re F = Re (F_1k exp(-T))
 	vmul.f32	s1, s10, s3
 	vmla.f32	s1, s11, s2	@ Im F
+	tst	r5, #0x10
+	beq	.Lgn_out		@ 1 kHz's curve not applied: no level term
+	vstr	s0, [sp]		@ B5 C: F *= exp(ln L_f - ln L_1k), the window's amplitudes
+	vstr	s1, [sp, #4]
+	ldr	r0, =V_FREQ
+	ldr	r0, [r0]
+	ldr	r1, [r4, #OCS_RAW + RW_C5]
+	vldr	s0, [r4, #OCS_RAW + RW_AV]
+	vldr	s1, [r4, #OCS_RAW + RW_AI]
+	bl	ocal_lvlf
+	vstr	s0, [sp, #8]
+	vstr	s1, [sp, #12]
+	movs	r0, #FI_1K
+	ldr	r1, [r4, #OCS_RAW + RW_C5]
+	vldr	s0, [r4, #OCS_RAW + RW_AV]
+	vldr	s1, [r4, #OCS_RAW + RW_AI]
+	bl	ocal_lvl
+	vldr	s2, [sp, #8]
+	vsub.f32	s0, s2, s0
+	vldr	s3, [sp, #12]
+	vsub.f32	s1, s3, s1
+	bl	ocal_cexp		@ s2 / s3 = L_f / L_1k
+	vldr	s0, [sp]
+	vldr	s1, [sp, #4]
+	vmul.f32	s8, s0, s2
+	vmls.f32	s8, s1, s3
+	vmul.f32	s9, s0, s3
+	vmla.f32	s9, s1, s2
+	vmov.f32	s0, s8
+	vmov.f32	s1, s9
 	b	.Lgn_out
 .Lgn_list:
 	mov	r0, r6
@@ -1973,6 +2006,146 @@ ocal_gcell:
 .Lgc_out:
 	mov	r0, r5
 	pop	{r4, r5, r6, pc}
+
+@ ----------------------------------------------------------------------------
+@ ocal_lvl - B5 part C (lyrc802 2026-12-21): the level term of the id-6 curves alone, for any
+@   amplitudes: r0 = fi, r1 = c5 | c6 << 8 | c8 << 16, s0 = A_V, s1 = A_I (counts) -> r0 = 1 and
+@   s0 / s1 = ln L = d_I - d_V (ocal_offs's g_I g_V = exp of it) when id 6 is in use, covers fi
+@   and ocal_offs's tests 2..4 pass for that cell and these amplitudes; else r0 = 0, s0 = s1 = 0.
+@   No bias test and no reference term (ocal_gain calls it only where ocal_offs applied 1 kHz's
+@   curve). Used by fq.s (each point at its own amplitudes) and ocal_gain (the window's), so the
+@   frequency terms hold no level part. Changes r1..r3, r12, s0..s3, s12..s15.
+@ ocal_lvlf - r0 = frequency (Hz), r1 / s0 / s1 as ocal_lvl -> s0 / s1 = ln L at that frequency:
+@   ocal_lvl of own_fcal's entry A, blended with B's by the log weight w (a fi without its
+@   curve counts 0). Changes r0..r3, r12, s0..s3, s12..s15.
+@ ----------------------------------------------------------------------------
+	.global	ocal_lvl
+	.thumb_func
+	.type	ocal_lvl, %function
+ocal_lvl:
+	push	{r4, r5, r6, r7, r8, lr}
+	vpush	{s16, s17, s18, s19}
+	ldr	r4, =OWN_OCAL
+	cmp	r0, #NFREQ
+	bhs	.Llv_no
+	ldr	r2, [r4, #OCS_OFF]
+	cmp	r2, #0
+	beq	.Llv_no
+	ldr	r3, [r4, #OCS_OFREQ]
+	lsrs	r3, r3, r0
+	tst	r3, #1
+	beq	.Llv_no
+	movw	r3, #OB_SIZE
+	mla	r5, r0, r3, r2
+	add	r5, r5, #OH_SIZE	@ r5 = the block of fi
+	ldrb	r6, [r5, #OB_VALID]
+	ubfx	r0, r1, #16, #8		@ c8
+	adds	r0, r0, #OV_XC8
+	lsr	r2, r6, r0
+	tst	r2, #1
+	bne	.Llv_no			@ c8 excluded
+	uxtb	r0, r1			@ c5
+	cmp	r0, #8
+	bhs	.Llv_no
+	ldrb	r2, [r5, #OB_MV]
+	lsrs	r2, r2, r0
+	tst	r2, #1
+	beq	.Llv_no
+	ubfx	r2, r1, #8, #8		@ c6
+	cmp	r2, #8
+	bhs	.Llv_no
+	ldrb	r3, [r5, #OB_MI]
+	lsrs	r3, r3, r2
+	tst	r3, #1
+	beq	.Llv_no
+	movs	r3, #OE_SIZE
+	adds	r1, r5, #OB_ENT
+	mla	r7, r0, r3, r1		@ r7 = V entry c5
+	adds	r2, r2, #8
+	mla	r8, r2, r3, r1		@ r8 = I entry c6
+	vmov.f32	s16, s0
+	vmov.f32	s17, s1
+	vldr	s2, [r7, #OE_LO]
+	vcvt.f32.u16	s2, s2, #4
+	vcmpe.f32	s16, s2
+	vmrs	APSR_nzcv, fpscr
+	blt	.Llv_no			@ below A_lo / 16, or NaN
+	ldrh	r0, [r7, #OE_HI]
+	vmov	s2, r0
+	vcvt.f32.u16	s2, s2, #4
+	vcmpe.f32	s2, s16
+	vmrs	APSR_nzcv, fpscr
+	blt	.Llv_no
+	vldr	s2, [r8, #OE_LO]
+	vcvt.f32.u16	s2, s2, #4
+	vcmpe.f32	s17, s2
+	vmrs	APSR_nzcv, fpscr
+	blt	.Llv_no
+	ldrh	r0, [r8, #OE_HI]
+	vmov	s2, r0
+	vcvt.f32.u16	s2, s2, #4
+	vcmpe.f32	s2, s17
+	vmrs	APSR_nzcv, fpscr
+	blt	.Llv_no
+	mov	r0, r7
+	vmov.f32	s0, s16
+	bl	ocal_dlook		@ d_V
+	vmov.f32	s18, s0
+	vmov.f32	s19, s1
+	mov	r0, r8
+	vmov.f32	s0, s17
+	bl	ocal_dlook		@ d_I
+	vsub.f32	s0, s0, s18
+	vsub.f32	s1, s1, s19
+	movs	r0, #1
+	b	.Llv_out
+.Llv_no:
+	movs	r0, #0
+	vmov	s0, r0
+	vmov	s1, r0
+.Llv_out:
+	vpop	{s16, s17, s18, s19}
+	pop	{r4, r5, r6, r7, r8, pc}
+
+	.global	ocal_lvlf
+	.thumb_func
+	.type	ocal_lvlf, %function
+ocal_lvlf:
+	push	{r4, r5, r6, lr}
+	vpush	{s16-s21}
+	mov	r4, r1			@ r4 = the cell
+	vmov.f32	s16, s0
+	vmov.f32	s17, s1
+	bl	own_fcal		@ r0 / r1 = A / B, s0 = w
+	mov	r5, r1
+	vmov.f32	s18, s0
+	mov	r1, r0
+	bl	ocal_fi_of
+	mov	r1, r4
+	vmov.f32	s0, s16
+	vmov.f32	s1, s17
+	bl	ocal_lvl
+	vcmp.f32	s18, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	1f			@ A alone
+	vmov.f32	s20, s0
+	vmov.f32	s21, s1
+	mov	r1, r5
+	bl	ocal_fi_of
+	mov	r1, r4
+	vmov.f32	s0, s16
+	vmov.f32	s1, s17
+	bl	ocal_lvl
+	vsub.f32	s0, s0, s20
+	vsub.f32	s1, s1, s21
+	vmla.f32	s20, s18, s0	@ A + w (B - A)
+	vmla.f32	s21, s18, s1
+	vmov.f32	s0, s20
+	vmov.f32	s1, s21
+1:	vpop	{s16-s21}
+	pop	{r4, r5, r6, pc}
+
+	.ltorg
 
 @ ----------------------------------------------------------------------------
 @ ocal_offs - the amplitude correction of id 6 (OWN_CAL_DESIGN.md R8.5 item 3 with R8b.6

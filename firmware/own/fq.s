@@ -352,6 +352,16 @@ fq_rec:
 	mov	r0, r5
 	bl	fit_yph
 	vmov.f32	s17, s0		@ arg Z
+	mov	r0, #1000		@ + ln L: the level term out (part C)
+	cmp	r8, #2
+	beq	1f
+	ldr	r0, [r4, #QS_NODE]
+	ldr	r1, =fq_hz
+	ldr	r0, [r1, r0, lsl #2]
+1:	mov	r1, r5
+	bl	fq_lnl
+	vadd.f32	s16, s16, s0
+	vadd.f32	s17, s17, s1
 	uxtb	r0, r6
 	ubfx	r1, r6, #24, #4
 	orr	r6, r0, r1, lsl #8	@ r6 = cell | ladder << 8
@@ -1462,3 +1472,28 @@ fq_osolve:
 	.p2align 2
 fq_ofk:						@ f / 100 kHz of the offset frequencies
 	.float	0.001, 0.01, 0.1, 1.0
+
+	.section .text.own.fq,"ax",%progbits
+
+@ fq_lnl - r0 = frequency (Hz), r1 = record -> s0 / s1 = ln L of the point (ocal.s ocal_lvlf at its
+@   cell and amplitudes A_V / A_I = the record's halfwords / 16): ln z + ln L is the reading with
+@   the id-6 level curve applied, as ocal_gain applies it. Changes r0..r3, r12, s0..s3, s12..s15.
+	.thumb_func
+	.type	fq_lnl, %function
+fq_lnl:
+	push	{r4, lr}
+	ldrb	r2, [r1]		@ c5 | (8 c8 + c6) << 3
+	and	r3, r2, #7
+	ubfx	r12, r2, #3, #3
+	orr	r3, r3, r12, lsl #8
+	lsrs	r2, r2, #6
+	orr	r4, r3, r2, lsl #16	@ c5 | c6 << 8 | c8 << 16
+	ldrh	r2, [r1, #4]
+	vmov	s0, r2
+	vcvt.f32.u16	s0, s0, #4	@ A_V
+	ldrh	r2, [r1, #6]
+	vmov	s1, r2
+	vcvt.f32.u16	s1, s1, #4	@ A_I
+	mov	r1, r4
+	bl	ocal_lvlf
+	pop	{r4, pc}

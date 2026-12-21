@@ -201,5 +201,112 @@ def q02_usb_write(rig, rec):
     print('q02: PASS')
 
 
+def q04_level():
+    """ocal_lvl / ocal_lvlf (part C) against test_own_ocal's float32 model of the id-6 lookup: ln L = d_I - d_V
+    for the cell at the given amplitudes; out of the extent or a c5 without its bit: 0."""
+    from unicorn import arm_const as A
+    blocks = O.r8_blocks(mv=0x7F)                       # c5 7 has no V entry
+    rig = O.DRig(O.record(O.r8_body(blocks), 1))
+    rig.load()
+    m = rig.m
+    md = O.OffsModel(blocks)
+    fr = O.fr
+    sreg = lambda k: u2f(m.uc.reg_read(getattr(A, 'UC_ARM_REG_S%d' % k)))
+
+    def lvl(fi, cell, av, ai):
+        m.uc.reg_write(A.UC_ARM_REG_S0, f2u(av))
+        m.uc.reg_write(A.UC_ARM_REG_S1, f2u(ai))
+        r = rig.call('ocal_lvl', fi, cell[0] | cell[1] << 8 | cell[2] << 16)
+        return r, (sreg(0), sreg(1))
+    n = 0
+    for fi in range(6):
+        for cell in ((0, 0, 0), (3, 5, 1), (6, 7, 3)):
+            for av, ai in ((900.0, 1100.0), (300.5, 2000.0), (1500.0, 60.25)):
+                av, ai = fr(av), fr(ai)
+                dv = md.dlook32(blocks[fi]['ent'][cell[0]][2], av)
+                di = md.dlook32(blocks[fi]['ent'][8 + cell[1]][2], ai)
+                want = (fr(di[0] - dv[0]), fr(di[1] - dv[1]))
+                r, got = lvl(fi, cell, av, ai)
+                check(r == 1 and got == want, 'q04: fi %d %r: %r %r, model %r' % (fi, cell, r, got, want))
+                n += 1
+    check(lvl(2, (7, 0, 0), 900.0, 900.0) == (0, (0.0, 0.0)), 'q04: c5 without its V entry gave a term')
+    check(lvl(2, (0, 0, 0), 0.3, 900.0)[0] == 0, 'q04: below the extent gave a term')
+    # ocal_lvlf: one of the six = ocal_lvl of its fi; a blend point = A + w (B - A) with own_fcal's w
+    cw = 3 | 5 << 8 | 1 << 16
+    for f in (100, 1000, 10000, 100000, 31600, 20):
+        rig.call('own_fcal', f)
+        fa, fb = m.uc.reg_read(A.UC_ARM_REG_R0), m.uc.reg_read(A.UC_ARM_REG_R1)
+        w = sreg(0)
+        fia, fib = rig.call('ocal_fi_of', 0, fa), rig.call('ocal_fi_of', 0, fb)
+        la, lb = lvl(fia, (3, 5, 1), 900.0, 1100.0)[1], lvl(fib, (3, 5, 1), 900.0, 1100.0)[1]
+        want = la if w == 0 else (fr(la[0] + fr(w * fr(lb[0] - la[0]))), fr(la[1] + fr(w * fr(lb[1] - la[1]))))
+        m.uc.reg_write(A.UC_ARM_REG_S0, f2u(900.0))
+        m.uc.reg_write(A.UC_ARM_REG_S1, f2u(1100.0))
+        rig.call('ocal_lvlf', f, cw)
+        got = (sreg(0), sreg(1))
+        check(abs(got[0] - want[0]) < 1e-9 and abs(got[1] - want[1]) < 1e-9,
+              'q04: ocal_lvlf %d Hz %r, expected %r (w %g, fi %d / %d)' % (f, got, want, w, fia, fib))
+        n += 1
+    print('q04: PASS (%d checks)' % n)
+
+
+def q05_apply():
+    """ocal_gain end to end (id-6 curves with bias allowed + an FCT1 record with the OFS1 trailer): at 31.6 kHz
+    F = F_1k exp(-T) L_f / L_1k; offset on: also exp(-O); at 1 kHz with the offset on: F_1k exp(-O) only."""
+    from unicorn import arm_const as A
+    blocks = O.r8_blocks(valid=3)
+    rig = O.DRig(O.record(O.r8_body(blocks), 1))
+    rig.load()
+    m = rig.m
+    m.app_pages = m.app_pages | frozenset((FCAL, FCAL + 0x800))
+    T = complex(0.012, -0.004)
+    body = bytearray()
+    for f in HZ:
+        t = 0j if f == 1000 else T
+        body += struct.pack('<I', f) + struct.pack('<16f', *[0.0] * 16)
+        body += b''.join(struct.pack('<2f', -t.real, -t.imag) for _ in range(32))      # T = V - I = -I
+        body += struct.pack('<8I', *[0xFFFFFFFF] * 8)
+    Vo = [(complex(1e-3 * i, -2e-4 * i), complex(5e-4, 3e-4 * i)) for i in range(8)]
+    Io = [(complex(-4e-4 * i, 1e-4), complex(2e-4 * i, -1e-4)) for i in range(4)]
+    tr = struct.pack('<I', 0x3153464F)
+    for a_, b_ in Vo + Io:
+        tr += struct.pack('<4f', a_.real, a_.imag, b_.real, b_.imag)
+    tr += struct.pack('<I', 0xFFF)
+    body += tr
+    rig.wr(PSRAM + 0x1320, bytes(body))
+    check(rig.call('fc_store', PSRAM + 0x1320, len(body)) == 0, 'q05: fc_store refused the record')
+    sreg = lambda k: u2f(m.uc.reg_read(getattr(A, 'UC_ARM_REG_S%d' % k)))
+    codes, av, ai = (3, 5, 1), 900.0, 1100.0
+    cw = 3 | 5 << 8 | 1 << 16
+    fi1k = rig.call('ocal_fi_of', 0, 1000)
+
+    def F(freq, bias):
+        g = O.gain_call(rig, fi1k, codes, av, ai, 20.0, 30.0, 1, bias, freq=freq)
+        check(g[0] == 1, 'q05: F not applied at %d Hz' % freq)
+        return complex(u2f(g[2]), u2f(g[3])), g[1]
+
+    def lnl(fn, *a):
+        m.uc.reg_write(A.UC_ARM_REG_S0, f2u(av))
+        m.uc.reg_write(A.UC_ARM_REG_S1, f2u(ai))
+        rig.call(fn, *a)
+        return complex(sreg(0), sreg(1))
+    f1k, fl1k = F(1000, 0)
+    check(fl1k & 0x10, 'q05: 1 kHz curve not applied (flags 0x%x)' % fl1k)
+    o = lambda f: Vo[3][0] + Vo[3][1] * f / 1e5 + Io[1][0] + Io[1][1] * f / 1e5
+    lf, l1 = lnl('ocal_lvlf', 31600, cw), lnl('ocal_lvl', fi1k, cw)
+    worst = 0.0
+    for freq, bias, want in ((31600, 0, f1k * cmath.exp(-T + lf - l1)),
+                             (31600, 0x3F000000, f1k * cmath.exp(-T + lf - l1 - o(31600))),
+                             (1000, 0x3F000000, f1k * cmath.exp(-o(1000)))):
+        got, fl = F(freq, bias)
+        d = abs(got / want - 1)
+        worst = max(worst, d)
+        check(d < 3e-6, 'q05: %d Hz bias 0x%x: F %r, expected %r (flags 0x%x)' % (freq, bias, got, want, fl))
+    check(abs(lf - l1) > 1e-6, 'q05: the level term is 0 (test does not test it)')
+    print('q05: PASS (level term %.2e, worst %.1e)' % (abs(lf - l1), worst))
+
+
 if __name__ == '__main__':
     main()
+    q04_level()
+    q05_apply()
