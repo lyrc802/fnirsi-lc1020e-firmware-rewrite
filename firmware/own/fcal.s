@@ -267,31 +267,15 @@ h_fcal_write:
 	bl	fc_check
 	cmp	r0, #0
 	bne	.Lfw_inval
-	sub	sp, sp, #16		@ length, CRC, N, magic
-	str	r5, [sp, #0]
+	mov	r0, r5
 	ldr	r3, =OWN_SAVE
-	ldr	r0, [r3, #SVO_FCCRC]
-	str	r0, [sp, #4]
-	movw	r0, #FN_SIZE
-	udiv	r8, r5, r0		@ r8 = N
-	str	r8, [sp, #8]
-	ldr	r0, =FCAL_MAGIC
-	str	r0, [sp, #12]
-	ldr	r0, =FCAL_BASE + FH_LEN
-	mov	r1, sp
-	movs	r2, #12
-	bl	fc_prog
-	cmp	r0, #FL_OK
-	bne	.Lfw_hdr
-	ldr	r0, =FCAL_BASE
-	add	r1, sp, #12
-	movs	r2, #4
-	bl	fc_prog			@ the magic last
-.Lfw_hdr:
-	add	sp, sp, #16
+	ldr	r1, [r3, #SVO_FCCRC]
+	bl	fc_seal
 	cmp	r0, #FL_OK
 	bne	.Lfw_flash
-	strb	r8, [r7, #0]		@ N
+	movw	r0, #FN_SIZE
+	udiv	r0, r5, r0
+	strb	r0, [r7, #0]		@ N
 	movs	r0, #S_OK
 	movs	r1, #1
 	pop	{r4, r5, r6, r7, r8, pc}
@@ -320,6 +304,81 @@ h_fcal_write:
 .Lfw_busy:
 	movs	r1, #0
 	pop	{r4, r5, r6, r7, r8, pc}
+
+@ fc_seal - r0 = body length, r1 = its CRC-32 (body programmed and checked) -> r0 = FL_*: length,
+@   CRC and N programmed, then the magic last. Changes r1..r3, r12.
+	.thumb_func
+	.type	fc_seal, %function
+fc_seal:
+	push	{r4, lr}
+	sub	sp, sp, #16		@ length, CRC, N, magic
+	str	r0, [sp, #0]
+	str	r1, [sp, #4]
+	movw	r2, #FN_SIZE
+	udiv	r0, r0, r2
+	str	r0, [sp, #8]
+	ldr	r0, =FCAL_MAGIC
+	str	r0, [sp, #12]
+	ldr	r0, =FCAL_BASE + FH_LEN
+	mov	r1, sp
+	movs	r2, #12
+	bl	fc_prog
+	cmp	r0, #FL_OK
+	bne	1f
+	ldr	r0, =FCAL_BASE
+	add	r1, sp, #12
+	movs	r2, #4
+	bl	fc_prog			@ the magic last
+1:	add	sp, sp, #16
+	pop	{r4, pc}
+
+@ fc_store - r0 = body in RAM (N nodes), r1 = its length -> r0 = 0 when the record is written,
+@   else 0x100 | FL_* (erase / program failed), 0x200 | (1 + the bad node) (fc_check), 0x300
+@   (the flash body's CRC differs from RAM's). Used by fq.s (the fit on the meter); the old
+@   record is erased first, so a failure leaves no record (readings without terms).
+@   Changes r1..r3, r12.
+	.global	fc_store
+	.thumb_func
+	.type	fc_store, %function
+fc_store:
+	push	{r4, r5, r6, lr}
+	mov	r4, r0
+	mov	r5, r1
+	bl	own_crc32		@ r0 / r1 = body / length
+	mov	r6, r0			@ r6 = CRC
+	bl	fc_erase
+	cmp	r0, #FL_OK
+	bne	.Lfs_fl
+	ldr	r0, =FCAL_BASE + FH_SIZE
+	mov	r1, r4
+	mov	r2, r5
+	bl	fc_prog
+	cmp	r0, #FL_OK
+	bne	.Lfs_fl
+	ldr	r0, =FCAL_BASE + FH_SIZE
+	mov	r1, r5
+	bl	own_crc32
+	cmp	r0, r6
+	bne	.Lfs_crc
+	mov	r0, r5
+	bl	fc_check
+	cbnz	r0, .Lfs_bad
+	mov	r0, r5
+	mov	r1, r6
+	bl	fc_seal
+	cmp	r0, #FL_OK
+	bne	.Lfs_fl
+	movs	r0, #0
+	pop	{r4, r5, r6, pc}
+.Lfs_fl:
+	orr	r0, r0, #0x100
+	pop	{r4, r5, r6, pc}
+.Lfs_bad:
+	orr	r0, r0, #0x200
+	pop	{r4, r5, r6, pc}
+.Lfs_crc:
+	mov	r0, #0x300
+	pop	{r4, r5, r6, pc}
 
 @ fc_erase - both pages of the terms erased, the one with the header first -> r0 = FL_*.
 @   The gate is opened and closed here. Changes r1..r3, r12.

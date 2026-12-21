@@ -1,0 +1,1076 @@
+@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ fq.s - the frequency-terms fit on the meter (on-meter calibration B5): from the resistor points
+@ in the record pool (recs.s), per node frequency the terms T = V[c5] - I[8 c8 + c6] of
+@ tools/ppm/cal_terms.py / leak_fit.py (the reading at f vs the same cell at 1 kHz), written as the
+@ FCT1 record of fcal.s (fc_store). Runs after the amplitude fit's record is committed (fit.s
+@ FG_SAVE, shown as "Saving..."; keys do nothing, a power-off ends it with the old terms kept).
+@ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
+@
+@ Nodes (f ascending): 20, 50, 100 Hz, 1 kHz (zero, every mask bit), 10, 20, 30, 50, 70, 100 kHz.
+@ Per node, one scan of the pool: each point at the node's fi is paired with the point of the same
+@ part, cell and ladder drive at 1 kHz (the part's 1 kHz table, filled as its records stream; a
+@ later 1 kHz point of the same key replaces the earlier); y = ln z_f - ln z_1k (|Z| and phase,
+@ points beyond 45 deg left out), averaged per (part, cell): the model has no drive in it.
+@ Model per row (part p, R = |Z| of its first 1 kHz point):
+@   y - dq_p = V[c5] - I[cell] - ln(1 + R (g 1e-6 + j w c_p 1e-12)) + ln(1 + j w1k R c_p 1e-12)
+@   dq_p = ln q(f, R) - ln q(1 kHz, R), q = Zs / R + 1 / (1 + R Yo): the clips as the readings
+@   take them out (meas.s co_lead at f, 0.2 V entries); g = the leads' extra leak (uS, one per
+@   node); c_p = the part's own C (pF, parts of 3 kOhm and more). V of the c5 with most rows = 0.
+@ Solved as alternating Gauss-Newton: the magnitude system (V re, I re, g) and the phase system
+@ (V im, I im, c_p), Q_ROUNDS rounds, each one solve per main-loop pass (fit.s fit_givens /
+@ fit_solve); Huber (k = 3, sigma^2 = (30e-6)^2 + (1.2e-8 f)^2 / count) from round 2. Mask bit
+@ (c5, cell): both columns identified and se(V - I) <= 1 % in both systems of the last round
+@ (u = R^-T (e_V - e_I) over the identified columns, se^2 = sigma^2 |u|^2). A value of 4 or
+@ more: the node keeps no terms (fcal.s refuses such a record).
+@ RAM: FQ = fit.s FT_SETS (free once fit_save has built its body); the parity SRAM: R / z from
+@ PSRAM_BASE (n <= Q_NMAX), the record body, the rows, the 1 kHz table. Flash: only fcal.s writes.
+
+	.syntax unified
+	.arch armv7e-m
+	.fpu fpv4-sp-d16
+	.thumb
+
+	.include "own/own.inc"
+	.include "own/ctl.inc"
+
+@ fit.s FIT_RAM offsets used here (as fit.s)
+	.equ	FT_RP,		0x08
+	.equ	FT_N,		0x0C
+	.equ	FT_U,		0x14
+	.equ	FT_ZP,		0x40
+	.equ	FT_X,		0x340
+	.equ	FT_B,		0x4A0
+	.equ	FT_OK,		0x600
+	.equ	FT_SETS,	0x660
+	.equ	FT_RNGS,	0xFA0
+	.equ	AW_FITOK,	10
+	.equ	FQ,		FIT_RAM + FT_SETS
+@ FQ offsets
+	.equ	QS_SUB,		0x00		@ 0 not running, 1 scan, 2 solve, 3 write
+	.equ	QS_NODE,	0x04		@ node 0..9 (fq_hz)
+	.equ	QS_IT,		0x08		@ 2 round + system (0 magnitude, 1 phase)
+	.equ	QS_PART,	0x0C		@ part of the 1 kHz table
+	.equ	QS_NT,		0x10		@ 1 kHz table entries
+	.equ	QS_NR,		0x14		@ rows
+	.equ	QS_REF,		0x18		@ c5 with V = 0
+	.equ	QS_FI,		0x1C		@ the node's fi
+	.equ	QS_WF,		0x20		@ 2 pi f 1e-12
+	.equ	QS_SIG2,	0x24		@ sigma^2
+	.equ	QS_CM,		0x28		@ bit part: c_p column
+	.equ	QS_ZM,		0x2C		@ bit cell: rows
+	.equ	QS_VM,		0x30		@ bit c5: rows
+	.equ	QS_NB,		0x34		@ V + I columns (= the g column)
+	.equ	QS_ST,		0x38		@ 0x80000000 | fc_store's answer (0 written), 0 not run
+	.equ	QS_CNT5,	0x3C		@ rows per c5 (8 halfwords)
+	.equ	QS_NIM,		0x4C		@ columns of the phase system
+	.equ	QS_R,		0x50		@ R per part (16 f32)
+	.equ	QS_DQ,		0x90		@ dq per part (16 x re, im)
+	.equ	QS_VR,		0x110		@ V re [8], V im [8], I re [32], I im [32], g, c [16]
+	.equ	QS_VI,		0x130
+	.equ	QS_IR,		0x150
+	.equ	QS_II,		0x1D0
+	.equ	QS_G,		0x250
+	.equ	QS_C,		0x254
+	.equ	QS_COLV,	0x294		@ column maps (0xFF none): V [8], I [32], c [16]
+	.equ	QS_COLI,	0x29C
+	.equ	QS_COLC,	0x2BC
+	.equ	QS_END,		0x2CC
+	.if	QS_END > FT_RNGS - FT_SETS
+	.error	"fq.s: the state does not fit fit.s FT_SETS"
+	.endif
+@ parity SRAM
+	.equ	Q_NMAX,		48
+	.equ	Q_BODY,		PSRAM_BASE + 0x1400
+	.equ	Q_ROWS,		PSRAM_BASE + 0x2200	@ 12 B: key part << 8 | cell, count, sum re, sum im
+	.equ	Q_TAB,		PSRAM_BASE + 0x2E00	@ 12 B: key cell | ladder << 8, ln z re, im
+	.equ	Q_NROW,		256
+	.equ	Q_NTAB,		384
+	.equ	Q_ROUNDS,	4
+	.equ	Q_NODES,	10
+	.equ	Q_BODYLEN,	Q_NODES * FN_SIZE
+	.if	(Q_NMAX * (Q_NMAX + 3) / 2) * 4 > Q_BODY - PSRAM_BASE
+	.error	"fq.s: R and z run into the body"
+	.endif
+	.if	Q_BODY + Q_BODYLEN > Q_ROWS || Q_ROWS + 12 * Q_NROW > Q_TAB || Q_TAB + 12 * Q_NTAB > PSRAM_BASE + PSRAM_SIZE
+	.error	"fq.s: the parity SRAM areas overlap"
+	.endif
+@ floats
+	.equ	F_2PI12,	0x2CDD11E7	@ 2 pi 1e-12
+	.equ	F_W1K,		0x31D7E37C	@ 2 pi 1000 1e-12
+	.equ	F_SLOPE,	0x324E288F	@ 1.2e-8
+	.equ	F_FLOOR2,	0x307763DF	@ (30e-6)^2
+	.equ	F_1EM6,		0x358637BD
+	.equ	F_3K,		0x453B8000	@ 3000
+	.equ	F_PI2,		0x3FC90FDB
+	.equ	F_SE2,		0x38D1B717	@ (1 %)^2
+	.equ	F_LVL02,	0x3E4CCCCD	@ 0.2 V
+
+	.section .rodata.own.fq,"a",%progbits
+	.p2align 2
+fq_hz:
+	.word	20, 50, 100, 1000, 10000, 20000, 30000, 50000, 70000, 100000
+fq_fis:
+	.byte	5, 6, 0, 2, 3, 7, 8, 9, 10, 4
+	.p2align 2
+
+	.section .text.own.fq,"ax",%progbits
+
+@ ----------------------------------------------------------------------------
+@ fq_start - after fit_save's commit: the body cleared, node 0. fq_step - one main-loop pass
+@   (fit.s fit_step, FG_SAVE with QS_SUB set); ends with fit_end(AW_FITOK). Keep r4..r11, s16..s31.
+@ ----------------------------------------------------------------------------
+	.global	fq_start
+	.thumb_func
+	.type	fq_start, %function
+fq_start:
+	push	{r4, lr}
+	ldr	r4, =FQ
+	movs	r0, #0
+	str	r0, [r4, #QS_NODE]
+	str	r0, [r4, #QS_ST]
+	ldr	r1, =Q_BODY
+	movw	r2, #Q_BODYLEN
+1:	subs	r2, r2, #4
+	str	r0, [r1, r2]
+	bne	1b
+	bl	fq_node
+	pop	{r4, pc}
+
+	.global	fq_step
+	.thumb_func
+	.type	fq_step, %function
+fq_step:
+	push	{r4, lr}
+	ldr	r4, =FQ
+	ldr	r0, [r4, #QS_SUB]
+	cmp	r0, #1
+	bne	1f
+	ldr	r0, =fq_rec
+	bl	fit_chunk
+	cbz	r0, 3f
+	bl	fq_cols
+	b	3f
+1:	cmp	r0, #2
+	bne	2f
+	bl	fq_solve
+	b	3f
+2:	ldr	r0, =Q_BODY
+	movw	r1, #Q_BODYLEN
+	bl	fc_store		@ r0 = 0 written, else why
+	orr	r0, r0, #0x80000000
+	str	r0, [r4, #QS_ST]
+	bl	fq_end
+3:	pop	{r4, pc}
+
+	.section .text.own.fqA,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
+@ fq_end - the fit is over (written, or left with the old terms: fit.s on a power-off): QS_SUB 0,
+@   fit_end(AW_FITOK) (the amplitude record is in use either way). Changes r0, r1.
+	.global	fq_end
+	.thumb_func
+	.type	fq_end, %function
+fq_end:
+	ldr	r1, =FQ
+	movs	r0, #0
+	str	r0, [r1, #QS_SUB]
+	movs	r0, #AW_FITOK
+	b	fit_end
+
+	.section .text.own.fq,"ax",%progbits
+
+@ fq_node - node QS_NODE begins (1 kHz: its zero node, every bit, and on); after the last:
+@   QS_SUB = 3 (write). Keeps r4..r11.
+	.thumb_func
+	.type	fq_node, %function
+fq_node:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =FQ
+.Lqn_next:
+	ldr	r5, [r4, #QS_NODE]
+	cmp	r5, #Q_NODES
+	bhs	.Lqn_write
+	ldr	r1, =fq_hz
+	ldr	r0, [r1, r5, lsl #2]	@ Hz
+	ldr	r6, =Q_BODY
+	movw	r2, #FN_SIZE
+	mla	r6, r5, r2, r6		@ r6 = the node
+	str	r0, [r6, #FN_F]
+	ldr	r1, =fq_fis
+	ldrb	r1, [r1, r5]
+	str	r1, [r4, #QS_FI]
+	cmp	r1, #2
+	bne	.Lqn_fit
+	add	r2, r6, #FN_MASK	@ 1 kHz: zero terms, every bit
+	mvn	r3, #0
+	movs	r12, #8
+1:	str	r3, [r2], #4
+	subs	r12, r12, #1
+	bne	1b
+	adds	r5, r5, #1
+	str	r5, [r4, #QS_NODE]
+	b	.Lqn_next
+.Lqn_fit:
+	vmov	s0, r0
+	vcvt.f32.u32	s0, s0		@ f
+	ldr	r1, =F_2PI12
+	vmov	s1, r1
+	vmul.f32	s2, s0, s1
+	vstr	s2, [r4, #QS_WF]
+	ldr	r1, =F_SLOPE
+	vmov	s1, r1
+	vmul.f32	s2, s0, s1
+	vmul.f32	s2, s2, s2
+	ldr	r1, =F_FLOOR2
+	vmov	s1, r1
+	vadd.f32	s2, s2, s1
+	vstr	s2, [r4, #QS_SIG2]
+	movs	r0, #0
+	str	r0, [r4, #QS_NT]
+	str	r0, [r4, #QS_NR]
+	movs	r1, #0xFF
+	str	r1, [r4, #QS_PART]
+	add	r1, r4, #QS_VR		@ the unknowns 0
+	movw	r2, #QS_COLV - QS_VR
+2:	subs	r2, r2, #4
+	str	r0, [r1, r2]
+	bne	2b
+	add	r1, r4, #QS_R		@ R per part: set by its first 1 kHz point
+	movs	r2, #64
+3:	subs	r2, r2, #4
+	str	r0, [r1, r2]
+	bne	3b
+	bl	pool_first
+	ldr	r1, =FIT_RAM
+	str	r0, [r1, #FT_RP]
+	movs	r0, #1
+	b	4f
+.Lqn_write:
+	movs	r0, #3
+4:	str	r0, [r4, #QS_SUB]
+	pop	{r4, r5, r6, pc}
+
+	.ltorg
+
+	.section .text.own.fqP,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
+@ fq_find - r0 = key, r1 = entries (12 B, key halfword first), r2 = count -> r0 = the entry or 0;
+@   not found: r1 = the slot after the last. Changes r1..r3.
+	.thumb_func
+	.type	fq_find, %function
+fq_find:
+	cbz	r2, 2f
+1:	ldrh	r3, [r1]
+	cmp	r3, r0
+	beq	3f
+	adds	r1, r1, #12
+	subs	r2, r2, #1
+	bne	1b
+2:	movs	r0, #0
+	bx	lr
+3:	mov	r0, r1
+	bx	lr
+
+	.section .text.own.fq,"ax",%progbits
+
+@ ----------------------------------------------------------------------------
+@ fq_rec - r0 = record (fit_chunk): a point of a part in FT_U at 1 kHz goes into the part's table
+@   (and gives R), one at the node's fi adds y to its (part, cell) row. Keeps r4..r11.
+@ ----------------------------------------------------------------------------
+	.p2align 2
+	.thumb_func
+	.type	fq_rec, %function
+fq_rec:
+	push	{r4, r5, r6, r7, r8, lr}
+	vpush	{s16, s17}
+	mov	r5, r0
+	ldr	r4, =FQ
+	ldr	r6, [r5]		@ w0: cell, part, fi, ladder | phase << 4
+	lsrs	r0, r6, #24
+	cmp	r0, #0xF0
+	bhs	.Lqr_out		@ end / factory record
+	ubfx	r7, r6, #8, #8		@ r7 = part
+	cmp	r7, #16
+	bhs	.Lqr_out
+	ldr	r1, =FIT_RAM
+	ldr	r1, [r1, #FT_U]
+	lsrs	r1, r1, r7
+	tst	r1, #1
+	beq	.Lqr_out
+	ldr	r0, [r4, #QS_PART]
+	cmp	r0, r7
+	beq	1f
+	str	r7, [r4, #QS_PART]	@ a new part: its 1 kHz table starts empty
+	movs	r0, #0
+	str	r0, [r4, #QS_NT]
+1:	ubfx	r8, r6, #16, #8		@ r8 = fi
+	cmp	r8, #2
+	beq	2f
+	ldr	r0, [r4, #QS_FI]
+	cmp	r8, r0
+	bne	.Lqr_out
+2:	vldr	s0, [r5, #8]		@ re
+	vldr	s1, [r5, #12]		@ im
+	vcmp.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lqr_out		@ re <= 0 or not ordered
+	vabs.f32	s2, s1
+	vcmp.f32	s2, s0
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Lqr_out		@ beyond 45 deg
+	mov	r0, r5
+	bl	fit_ymag
+	vmov.f32	s16, s0		@ ln |Z|
+	mov	r0, r5
+	bl	fit_yph
+	vmov.f32	s17, s0		@ arg Z
+	uxtb	r0, r6
+	ubfx	r1, r6, #24, #4
+	orr	r6, r0, r1, lsl #8	@ r6 = cell | ladder << 8
+	mov	r0, r6
+	ldr	r1, =Q_TAB
+	ldr	r2, [r4, #QS_NT]
+	bl	fq_find
+	cmp	r8, #2
+	bne	.Lqr_node
+	cbnz	r0, 3f			@ 1 kHz: replace or append
+	ldr	r2, [r4, #QS_NT]
+	cmp	r2, #Q_NTAB
+	bhs	4f
+	adds	r2, r2, #1
+	str	r2, [r4, #QS_NT]
+	mov	r0, r1
+	strh	r6, [r0]
+3:	vstr	s16, [r0, #4]
+	vstr	s17, [r0, #8]
+4:	add	r1, r4, #QS_R		@ R = |Z| of the part's first 1 kHz point
+	add	r1, r1, r7, lsl #2
+	vldr	s0, [r1]
+	vcmp.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	bne	.Lqr_out
+	vldr	s0, [r5, #8]
+	vldr	s1, [r5, #12]
+	vmul.f32	s0, s0, s0
+	vmla.f32	s0, s1, s1
+	vsqrt.f32	s0, s0
+	vstr	s0, [r1]
+	b	.Lqr_out
+.Lqr_node:
+	cmp	r0, #0
+	beq	.Lqr_out		@ no 1 kHz partner
+	vldr	s0, [r0, #4]
+	vsub.f32	s16, s16, s0
+	vldr	s0, [r0, #8]
+	vsub.f32	s17, s17, s0	@ y = ln z_f - ln z_1k
+	uxtb	r0, r6
+	orr	r6, r0, r7, lsl #8	@ r6 = part << 8 | cell
+	mov	r0, r6
+	ldr	r1, =Q_ROWS
+	ldr	r2, [r4, #QS_NR]
+	bl	fq_find
+	cbnz	r0, 5f
+	ldr	r2, [r4, #QS_NR]
+	cmp	r2, #Q_NROW
+	bhs	.Lqr_out
+	adds	r2, r2, #1
+	str	r2, [r4, #QS_NR]
+	mov	r0, r1
+	movs	r2, #0
+	strh	r6, [r0]
+	strh	r2, [r0, #2]
+	str	r2, [r0, #4]
+	str	r2, [r0, #8]
+5:	ldrh	r2, [r0, #2]
+	adds	r2, r2, #1
+	strh	r2, [r0, #2]
+	vldr	s0, [r0, #4]
+	vadd.f32	s0, s0, s16
+	vstr	s0, [r0, #4]
+	vldr	s0, [r0, #8]
+	vadd.f32	s0, s0, s17
+	vstr	s0, [r0, #8]
+.Lqr_out:
+	vpop	{s16, s17}
+	pop	{r4, r5, r6, r7, r8, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fq_cols - after the scan: c5 / cell / own-C sets, the reference c5, the column maps, dq per
+@   part; no row: the node keeps no terms (next node). Keeps r4..r11.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fq_cols, %function
+fq_cols:
+	push	{r4, r5, r6, r7, r8, lr}
+	vpush	{s16, s17, s18, s19}
+	ldr	r4, =FQ
+	movs	r0, #0
+	str	r0, [r4, #QS_ZM]
+	str	r0, [r4, #QS_VM]
+	str	r0, [r4, #QS_CM]
+	add	r1, r4, #QS_CNT5
+	str	r0, [r1]
+	str	r0, [r1, #4]
+	str	r0, [r1, #8]
+	str	r0, [r1, #12]
+	ldr	r5, [r4, #QS_NR]
+	cmp	r5, #0
+	beq	.Lqc_skip
+	ldr	r6, =Q_ROWS
+1:	ldrh	r0, [r6]		@ key part << 8 | cell
+	and	r1, r0, #7		@ c5
+	movs	r2, #1
+	lsls	r2, r2, r1
+	ldr	r3, [r4, #QS_VM]
+	orrs	r3, r3, r2
+	str	r3, [r4, #QS_VM]
+	add	r3, r4, r1, lsl #1
+	ldrh	r2, [r3, #QS_CNT5]
+	adds	r2, r2, #1
+	strh	r2, [r3, #QS_CNT5]
+	ubfx	r1, r0, #3, #5		@ 8 c8 + c6
+	movs	r2, #1
+	lsls	r2, r2, r1
+	ldr	r3, [r4, #QS_ZM]
+	orrs	r3, r3, r2
+	str	r3, [r4, #QS_ZM]
+	lsrs	r1, r0, #8		@ part
+	add	r3, r4, r1, lsl #2
+	vldr	s0, [r3, #QS_R]
+	ldr	r2, =F_3K
+	vmov	s1, r2
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	blt	2f			@ below 3 kOhm: no own C
+	movs	r2, #1
+	lsls	r2, r2, r1
+	ldr	r3, [r4, #QS_CM]
+	orrs	r3, r3, r2
+	str	r3, [r4, #QS_CM]
+2:	adds	r6, r6, #12
+	subs	r5, r5, #1
+	bne	1b
+	movs	r0, #0			@ the reference: the c5 with most rows
+	movs	r1, #0
+	movs	r2, #0
+3:	add	r3, r4, r2, lsl #1
+	ldrh	r3, [r3, #QS_CNT5]
+	cmp	r3, r1
+	itt	hi
+	movhi	r1, r3
+	movhi	r0, r2
+	adds	r2, r2, #1
+	cmp	r2, #8
+	blo	3b
+	str	r0, [r4, #QS_REF]
+	add	r1, r4, #QS_COLV	@ every map 0xFF (56 bytes)
+	mvn	r2, #0
+	movs	r3, #QS_END - QS_COLV
+4:	subs	r3, r3, #4
+	str	r2, [r1, r3]
+	bne	4b
+	movs	r5, #0			@ n
+	ldr	r6, [r4, #QS_VM]
+	movs	r3, #0
+5:	lsr	r2, r6, r3
+	tst	r2, #1
+	beq	6f
+	cmp	r3, r0
+	beq	6f
+	add	r2, r4, r3
+	strb	r5, [r2, #QS_COLV]
+	adds	r5, r5, #1
+6:	adds	r3, r3, #1
+	cmp	r3, #8
+	blo	5b
+	ldr	r6, [r4, #QS_ZM]
+	movs	r3, #0
+7:	lsr	r2, r6, r3
+	tst	r2, #1
+	beq	8f
+	add	r2, r4, r3
+	strb	r5, [r2, #QS_COLI]
+	adds	r5, r5, #1
+8:	adds	r3, r3, #1
+	cmp	r3, #32
+	blo	7b
+	str	r5, [r4, #QS_NB]	@ magnitude: + g; phase: + c_p
+	ldr	r6, [r4, #QS_CM]
+	movs	r3, #0
+9:	lsr	r2, r6, r3
+	tst	r2, #1
+	beq	11f
+	cmp	r5, #Q_NMAX
+	bhs	10f
+	add	r2, r4, r3
+	strb	r5, [r2, #QS_COLC]
+	adds	r5, r5, #1
+	b	11f
+10:	movs	r2, #1			@ no room: no own C
+	lsls	r2, r2, r3
+	bic	r6, r6, r2
+11:	adds	r3, r3, #1
+	cmp	r3, #16
+	blo	9b
+	str	r6, [r4, #QS_CM]
+	str	r5, [r4, #QS_NIM]
+	movs	r6, #0			@ dq per part with an R
+12:	add	r7, r4, r6, lsl #2
+	vldr	s16, [r7, #QS_R]
+	vcmp.f32	s16, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	13f
+	ldr	r0, [r4, #QS_NODE]
+	ldr	r1, =fq_hz
+	ldr	r0, [r1, r0, lsl #2]
+	vmov.f32	s0, s16
+	bl	fq_lnq
+	vmov.f32	s17, s0
+	vmov.f32	s18, s1
+	mov	r0, #1000
+	vmov.f32	s0, s16
+	bl	fq_lnq
+	vsub.f32	s17, s17, s0
+	vsub.f32	s18, s18, s1
+	add	r7, r4, r6, lsl #3
+	vstr	s17, [r7, #QS_DQ]
+	vstr	s18, [r7, #QS_DQ + 4]
+13:	adds	r6, r6, #1
+	cmp	r6, #16
+	blo	12b
+	movs	r0, #0
+	str	r0, [r4, #QS_IT]
+	movs	r0, #2
+	str	r0, [r4, #QS_SUB]
+	b	.Lqc_out
+.Lqc_skip:
+	ldr	r0, [r4, #QS_NODE]
+	adds	r0, r0, #1
+	str	r0, [r4, #QS_NODE]
+	bl	fq_node
+.Lqc_out:
+	vpop	{s16, s17, s18, s19}
+	pop	{r4, r5, r6, r7, r8, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fq_lnq - r0 = frequency (Hz), s0 = R -> s0 / s1 = ln q, q = Zs / R + 1 / (1 + R Yo) from the
+@   lead model at that frequency (own_fcal + co_lead, 0.2 V entries); no usable short, or Re q
+@   <= 0: 0. Keeps r4..r11, s16..s31; changes r0..r3, r12, s0..s15.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fq_lnq, %function
+fq_lnq:
+	push	{r4, r5, r8, lr}
+	vpush	{s22-s29}
+	vmov.f32	s29, s0		@ R
+	mov	r4, r0
+	bl	own_fcal		@ r0 / r1 = A / B, s0 = w, r2 = 1 for the six, s3 = f made
+	vmov.f32	s1, s3
+	cbz	r2, 1f
+	vmov	s1, r4
+	vcvt.f32.u32	s1, s1		@ one of the six: its own frequency
+1:	ldr	r2, =F_LVL02
+	bl	co_lead			@ s24 / s25 = Zs, r8 = 1: s26 / s27 = Yo
+	cbz	r0, .Lql_zero
+	vmov.f32	s2, #1.0	@ den = 1 + R Yo
+	movs	r1, #0
+	vmov	s3, r1
+	cmp	r8, #0
+	beq	2f
+	vmla.f32	s2, s29, s26
+	vmul.f32	s3, s29, s27
+2:	vmul.f32	s4, s2, s2
+	vmla.f32	s4, s3, s3
+	vdiv.f32	s5, s2, s4	@ Re 1 / den
+	vdiv.f32	s6, s3, s4	@ -Im 1 / den
+	vdiv.f32	s0, s24, s29
+	vadd.f32	s0, s0, s5	@ Re q
+	vdiv.f32	s1, s25, s29
+	vsub.f32	s1, s1, s6	@ Im q
+	vcmp.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lql_zero
+	bl	fq_cln
+	b	.Lql_out
+.Lql_zero:
+	movs	r1, #0
+	vmov	s0, r1
+	vmov	s1, r1
+.Lql_out:
+	vpop	{s22-s29}
+	pop	{r4, r5, r8, pc}
+
+@ fq_cln - s0 = x > 0, s1 = y -> s0 = ln |x + j y|, s1 = arg (any y). Changes r0..r3, s0..s7.
+	.thumb_func
+	.type	fq_cln, %function
+fq_cln:
+	push	{r4, lr}
+	vpush	{s16, s17}
+	vmov.f32	s16, s0
+	vmov.f32	s17, s1
+	vmul.f32	s0, s0, s0
+	vmla.f32	s0, s1, s1
+	bl	fit_ln
+	vmov.f32	s1, #0.5
+	vmul.f32	s0, s0, s1
+	vdiv.f32	s1, s17, s16	@ t = y / x
+	vmov.f32	s16, s0		@ the ln
+	vabs.f32	s2, s1
+	vmov.f32	s3, #1.0
+	vcmp.f32	s2, s3
+	vmrs	APSR_nzcv, fpscr
+	bgt	1f
+	vmov.f32	s0, s1
+	bl	fit_atan
+	b	2f
+1:	vmov.f32	s17, s1
+	vdiv.f32	s0, s3, s1	@ |t| > 1: sign pi / 2 - atan(1 / t)
+	bl	fit_atan
+	ldr	r0, =F_PI2
+	vmov	s1, r0
+	vcmp.f32	s17, #0
+	vmrs	APSR_nzcv, fpscr
+	it	lt
+	vneglt.f32	s1, s1
+	vsub.f32	s0, s1, s0
+2:	vmov.f32	s1, s0
+	vmov.f32	s0, s16
+	vpop	{s16, s17}
+	pop	{r4, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fq_solve - one Gauss-Newton solve (QS_IT: system bit 0) over the rows with the unknowns of now:
+@   residual, Huber weight, row into R / z, solve, unknowns += the step; after the last round's
+@   magnitude solve the masks, after its phase solve the masks again (common bits) and the node.
+@   Keeps r4..r11, s16..s31.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fq_solve, %function
+fq_solve:
+	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
+	vpush	{s16-s27}
+	ldr	r4, =FQ
+	ldr	r5, =FIT_RAM
+	ldr	r0, [r4, #QS_IT]
+	and	r11, r0, #1		@ r11 = 0 magnitude, 1 phase
+	ldr	r6, [r4, #QS_NB]
+	adds	r6, r6, #1		@ + g
+	cmp	r11, #0
+	beq	1f
+	ldr	r6, [r4, #QS_NIM]
+1:	str	r6, [r5, #FT_N]
+	adds	r1, r6, #1		@ R and z cleared
+	mul	r1, r1, r6
+	lsrs	r1, r1, #1
+	ldr	r2, =PSRAM_BASE
+	add	r3, r2, r1, lsl #2
+	str	r3, [r5, #FT_ZP]
+	add	r1, r1, r6
+	movs	r3, #0
+2:	str	r3, [r2], #4
+	subs	r1, r1, #1
+	bne	2b
+	ldr	r7, =Q_ROWS
+	ldr	r8, [r4, #QS_NR]
+.Lqv_row:
+	ldrh	r9, [r7]		@ key part << 8 | cell
+	ldrh	r0, [r7, #2]
+	vmov	s16, r0
+	vcvt.f32.u32	s16, s16	@ s16 = count
+	vldr	s0, [r7, #4]
+	vldr	s1, [r7, #8]
+	vdiv.f32	s17, s0, s16
+	vdiv.f32	s18, s1, s16	@ mean y
+	lsrs	r10, r9, #8		@ r10 = part
+	add	r0, r4, r10, lsl #3
+	vldr	s0, [r0, #QS_DQ]
+	vldr	s1, [r0, #QS_DQ + 4]
+	vsub.f32	s17, s17, s0
+	vsub.f32	s18, s18, s1	@ y - dq
+	and	r0, r9, #7
+	add	r0, r4, r0, lsl #2
+	vldr	s0, [r0, #QS_VR]
+	vldr	s1, [r0, #QS_VI]
+	ubfx	r1, r9, #3, #5
+	add	r1, r4, r1, lsl #2
+	vldr	s2, [r1, #QS_IR]
+	vldr	s3, [r1, #QS_II]
+	vsub.f32	s0, s0, s2
+	vsub.f32	s1, s1, s3
+	vsub.f32	s17, s17, s0
+	vsub.f32	s18, s18, s1	@ - (V - I)
+	add	r0, r4, r10, lsl #2
+	vldr	s19, [r0, #QS_R]	@ s19 = R
+	movs	r1, #0
+	vmov	s20, r1			@ s20 = c (pF), 0 without a column
+	ldr	r2, [r4, #QS_CM]
+	lsrs	r2, r2, r10
+	tst	r2, #1
+	beq	3f
+	vldr	s20, [r0, #QS_C]
+3:	ldr	r1, =F_1EM6
+	vmov	s21, r1
+	vmul.f32	s21, s21, s19	@ s21 = R 1e-6
+	vldr	s0, [r4, #QS_G]
+	vmul.f32	s0, s0, s21	@ a = R g 1e-6
+	vldr	s22, [r4, #QS_WF]
+	vmul.f32	s22, s22, s19	@ s22 = R wf
+	vmul.f32	s1, s22, s20	@ b = R wf c
+	vmov.f32	s2, #1.0
+	vadd.f32	s0, s0, s2	@ 1 + a, at least 0.5
+	vmov.f32	s3, #0.5
+	vcmp.f32	s0, s3
+	vmrs	APSR_nzcv, fpscr
+	it	lt
+	vmovlt.f32	s0, s3
+	vmul.f32	s2, s0, s0
+	vmla.f32	s2, s1, s1
+	vdiv.f32	s23, s0, s2	@ s23 = Re 1 / (1 + z_f)
+	bl	fq_cln
+	vadd.f32	s17, s17, s0
+	vadd.f32	s18, s18, s1	@ + ln(1 + z_f)
+	ldr	r1, =F_W1K
+	vmov	s24, r1
+	vmul.f32	s24, s24, s19	@ s24 = R w1k
+	vmul.f32	s1, s24, s20	@ b1 = R w1k c
+	vmov.f32	s0, #1.0
+	vmul.f32	s2, s1, s1
+	vadd.f32	s2, s2, s0
+	vdiv.f32	s25, s0, s2	@ s25 = Re 1 / (1 + z_1k)
+	bl	fq_cln
+	vsub.f32	s17, s17, s0
+	vsub.f32	s18, s18, s1	@ residual r = s17 + j s18
+	vmov.f32	s26, s16	@ w = count
+	ldr	r0, [r4, #QS_IT]
+	cmp	r0, #2
+	blo	4f			@ round 0: no Huber
+	vmul.f32	s0, s17, s17
+	vmla.f32	s0, s18, s18
+	vmul.f32	s0, s0, s16
+	vldr	s1, [r4, #QS_SIG2]
+	vdiv.f32	s0, s0, s1	@ s^2 = |r|^2 count / sigma^2
+	vmov.f32	s1, #9.0
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	ble	4f
+	vsqrt.f32	s0, s0
+	vmov.f32	s1, #3.0
+	vdiv.f32	s1, s1, s0
+	vmul.f32	s26, s26, s1	@ w k / s
+4:	vsqrt.f32	s26, s26	@ s26 = sqrt w
+	ldr	r0, [r5, #FT_N]
+	add	r1, r5, #FT_X
+	movs	r2, #0
+5:	subs	r0, r0, #1
+	str	r2, [r1, r0, lsl #2]
+	bne	5b
+	and	r0, r9, #7
+	add	r0, r4, r0
+	ldrb	r0, [r0, #QS_COLV]
+	cmp	r0, #0xFF
+	itt	ne
+	addne	r0, r1, r0, lsl #2
+	vstrne	s26, [r0]		@ V: +1
+	ubfx	r0, r9, #3, #5
+	add	r0, r4, r0
+	ldrb	r0, [r0, #QS_COLI]
+	add	r0, r1, r0, lsl #2
+	vneg.f32	s0, s26
+	vstr	s0, [r0]		@ I: -1
+	cmp	r11, #0
+	bne	6f
+	vmul.f32	s0, s21, s23	@ g: -R 1e-6 Re 1 / (1 + z_f)
+	vneg.f32	s0, s0
+	vmul.f32	s0, s0, s26
+	ldr	r0, [r4, #QS_NB]
+	add	r0, r1, r0, lsl #2
+	vstr	s0, [r0]
+	vmul.f32	s0, s17, s26
+	b	8f
+6:	add	r0, r4, r10
+	ldrb	r0, [r0, #QS_COLC]
+	cmp	r0, #0xFF
+	beq	7f
+	vmul.f32	s0, s24, s25	@ c: R w1k / den_1k - R wf Re 1 / (1 + z_f)
+	vmls.f32	s0, s22, s23
+	vmul.f32	s0, s0, s26
+	add	r0, r1, r0, lsl #2
+	vstr	s0, [r0]
+7:	vmul.f32	s0, s18, s26
+8:	bl	fit_givens
+	adds	r7, r7, #12
+	subs	r8, r8, #1
+	bne	.Lqv_row
+	bl	fit_solve
+	add	r0, r4, #QS_COLV	@ the step
+	movs	r1, #8
+	add	r2, r4, #QS_VR
+	cmp	r11, #0
+	beq	9f
+	add	r2, r4, #QS_VI
+9:	bl	fq_add
+	add	r0, r4, #QS_COLI
+	movs	r1, #32
+	add	r2, r4, #QS_IR
+	cmp	r11, #0
+	beq	10f
+	add	r2, r4, #QS_II
+10:	bl	fq_add
+	cmp	r11, #0
+	bne	11f
+	ldr	r0, [r4, #QS_NB]	@ g
+	add	r0, r5, r0, lsl #2
+	add	r0, r0, #FT_B
+	vldr	s0, [r0]
+	vldr	s1, [r4, #QS_G]
+	vadd.f32	s1, s1, s0
+	vstr	s1, [r4, #QS_G]
+	b	12f
+11:	add	r0, r4, #QS_COLC
+	movs	r1, #16
+	add	r2, r4, #QS_C
+	bl	fq_add
+12:	ldr	r0, [r4, #QS_IT]
+	cmp	r0, #2 * Q_ROUNDS - 2
+	blo	13f
+	mov	r0, r11
+	bl	fq_mask
+	cmp	r11, #0
+	beq	13f
+	bl	fq_store		@ the node is done
+	b	14f
+13:	ldr	r0, [r4, #QS_IT]
+	adds	r0, r0, #1
+	str	r0, [r4, #QS_IT]
+14:	vpop	{s16-s27}
+	pop	{r3, r4, r5, r6, r7, r8, r9, r10, r11, pc}
+
+	.ltorg
+
+	.section .text.own.fqA,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
+@ fq_add - r0 = column map (bytes, 0xFF none), r1 = entries, r2 = values (f32): each value with a
+@   column += FT_B[column] (fit_solve: 0 when unidentified). Changes r0..r3, r12, s0, s1.
+	.thumb_func
+	.type	fq_add, %function
+fq_add:
+	ldr	r12, =FIT_RAM + FT_B
+1:	ldrb	r3, [r0], #1
+	cmp	r3, #0xFF
+	beq	2f
+	add	r3, r12, r3, lsl #2
+	vldr	s0, [r3]
+	vldr	s1, [r2]
+	vadd.f32	s1, s1, s0
+	vstr	s1, [r2]
+2:	adds	r2, r2, #4
+	subs	r1, r1, #1
+	bne	1b
+	bx	lr
+
+	.ltorg
+	.section .text.own.fq,"ax",%progbits
+
+@ ----------------------------------------------------------------------------
+@ fq_mask - r0 = system (0: the node's masks set, 1: and-ed): bit (c5, cell) when both columns are
+@   identified (the reference c5: V = 0) and sigma^2 |R^-T (e_V - e_I)|^2 <= (1 %)^2. Keeps
+@   r4..r11, s16..s31.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fq_mask, %function
+fq_mask:
+	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
+	vpush	{s16, s17}
+	ldr	r4, =FQ
+	ldr	r5, =FIT_RAM
+	mov	r11, r0
+	ldr	r0, [r4, #QS_NODE]
+	ldr	r1, =Q_BODY
+	movw	r2, #FN_SIZE
+	mla	r10, r0, r2, r1
+	add	r10, r10, #FN_MASK	@ r10 = mask[0]
+	ldr	r1, =F_SE2
+	vmov	s0, r1
+	vldr	s1, [r4, #QS_SIG2]
+	vdiv.f32	s16, s0, s1	@ s16 = the limit of |u|^2
+	ldr	r6, [r5, #FT_N]
+	movs	r7, #0			@ r7 = c5
+.Lqm_c5:
+	movs	r9, #0			@ r9 = bits
+	ldr	r0, [r4, #QS_VM]
+	lsrs	r0, r0, r7
+	tst	r0, #1
+	beq	.Lqm_put
+	movs	r8, #0			@ r8 = cell
+.Lqm_cell:
+	ldr	r0, [r4, #QS_ZM]
+	lsrs	r0, r0, r8
+	tst	r0, #1
+	beq	.Lqm_nc
+	add	r1, r5, #FT_X		@ e = e_V - e_I
+	movs	r2, #0
+	mov	r0, r6
+1:	subs	r0, r0, #1
+	str	r2, [r1, r0, lsl #2]
+	bne	1b
+	add	r0, r4, r8
+	ldrb	r0, [r0, #QS_COLI]
+	add	r2, r5, #FT_OK
+	ldrb	r3, [r2, r0]
+	cmp	r3, #0
+	beq	.Lqm_nc			@ I unidentified
+	add	r3, r1, r0, lsl #2
+	vmov.f32	s0, #-1.0
+	vstr	s0, [r3]
+	add	r0, r4, r7
+	ldrb	r0, [r0, #QS_COLV]
+	cmp	r0, #0xFF
+	beq	2f			@ the reference: V = 0 exactly
+	ldrb	r3, [r2, r0]
+	cmp	r3, #0
+	beq	.Lqm_nc
+	add	r3, r1, r0, lsl #2
+	vmov.f32	s0, #1.0
+	vstr	s0, [r3]
+2:	bl	fq_fwd			@ s0 = |u|^2
+	vcmp.f32	s0, s16
+	vmrs	APSR_nzcv, fpscr
+	bhi	.Lqm_nc			@ se above 1 % (or not ordered)
+	movs	r0, #1
+	lsls	r0, r0, r8
+	orrs	r9, r9, r0
+.Lqm_nc:
+	adds	r8, r8, #1
+	cmp	r8, #32
+	blo	.Lqm_cell
+.Lqm_put:
+	cmp	r11, #0
+	beq	3f
+	ldr	r0, [r10, r7, lsl #2]
+	ands	r9, r9, r0
+3:	str	r9, [r10, r7, lsl #2]
+	adds	r7, r7, #1
+	cmp	r7, #8
+	blo	.Lqm_c5
+	vpop	{s16, s17}
+	pop	{r3, r4, r5, r6, r7, r8, r9, r10, r11, pc}
+
+@ fq_fwd - FT_X = e -> s0 = |u|^2, R^T u = e over the identified columns (FT_OK, R_ii != 0; the
+@   others u = 0), row by row of the packed R (e is used up). Changes r0..r3, r12, s0..s4.
+	.thumb_func
+	.type	fq_fwd, %function
+fq_fwd:
+	push	{r4, r5, r6, r7, lr}
+	ldr	r4, =FIT_RAM
+	ldr	r5, [r4, #FT_N]
+	add	r6, r4, #FT_X
+	add	r7, r4, #FT_OK
+	ldr	r2, =PSRAM_BASE		@ row i from (i, i)
+	movs	r1, #0
+	vmov	s0, r1			@ |u|^2
+.Lfw_i:
+	cmp	r1, r5
+	bhs	.Lfw_out
+	ldrb	r0, [r7, r1]
+	cbz	r0, 2f
+	vldr	s1, [r2]
+	vcmp.f32	s1, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	2f
+	add	r3, r6, r1, lsl #2
+	vldr	s2, [r3]
+	vdiv.f32	s2, s2, s1	@ u_i
+	vmla.f32	s0, s2, s2
+	sub	r0, r5, r1
+	subs	r0, r0, #1
+	beq	2f
+	add	r12, r2, #4
+1:	adds	r3, r3, #4		@ e_j -= R(i, j) u_i
+	vldr	s3, [r12]
+	vldr	s4, [r3]
+	vmls.f32	s4, s3, s2
+	vstr	s4, [r3]
+	adds	r12, r12, #4
+	subs	r0, r0, #1
+	bne	1b
+2:	sub	r0, r5, r1
+	add	r2, r2, r0, lsl #2
+	adds	r1, r1, #1
+	b	.Lfw_i
+.Lfw_out:
+	pop	{r4, r5, r6, r7, pc}
+
+	.section .text.own.fqS,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
+@ fq_store - the node's V / I from the unknowns (a value of 4 or more, or not finite: 0 and the
+@   node's masks 0), then the next node. Keeps r4..r11.
+	.thumb_func
+	.type	fq_store, %function
+fq_store:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =FQ
+	ldr	r0, [r4, #QS_NODE]
+	ldr	r1, =Q_BODY
+	movw	r2, #FN_SIZE
+	mla	r5, r0, r2, r1
+	add	r0, r5, #FN_V
+	add	r1, r4, #QS_VR
+	movs	r2, #8
+	bl	fq_pair
+	mov	r6, r0
+	add	r0, r5, #FN_I
+	add	r1, r4, #QS_IR
+	movs	r2, #32
+	bl	fq_pair
+	orrs	r6, r6, r0
+	beq	2f
+	add	r0, r5, #FN_MASK
+	movs	r1, #0
+	movs	r2, #8
+1:	str	r1, [r0], #4
+	subs	r2, r2, #1
+	bne	1b
+2:	ldr	r0, [r4, #QS_NODE]
+	adds	r0, r0, #1
+	str	r0, [r4, #QS_NODE]
+	bl	fq_node
+	pop	{r4, r5, r6, pc}
+
+	.ltorg
+
+	.section .text.own.fqP,"ax",%progbits	@ hole-sized piece (link_units.ld)
+	.p2align 2
+@ fq_pair - r0 = (re, im) pairs out, r1 = re values (the im values follow, r2 x 4 bytes on), r2 =
+@   count -> r0 = 1 when a value was 4 or more (or not finite: written as 0). Changes r1..r3, r12.
+	.thumb_func
+	.type	fq_pair, %function
+fq_pair:
+	push	{r4, r5, r6, lr}
+	movs	r12, #0
+	add	r3, r1, r2, lsl #2
+	ldr	r5, =0x40800000		@ 4.0 (fcal.s FC_ABSMAX)
+1:	ldr	r4, [r1], #4
+	bic	r6, r4, #0x80000000
+	cmp	r6, r5
+	itt	hs
+	movhs	r4, #0
+	movhs	r12, #1
+	str	r4, [r0], #4
+	ldr	r4, [r3], #4
+	bic	r6, r4, #0x80000000
+	cmp	r6, r5
+	itt	hs
+	movhs	r4, #0
+	movhs	r12, #1
+	str	r4, [r0], #4
+	subs	r2, r2, #1
+	bne	1b
+	mov	r0, r12
+	pop	{r4, r5, r6, pc}
+
+	.ltorg

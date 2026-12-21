@@ -309,8 +309,7 @@ fit_step:
 5:	bl	fit_next_pass
 	b	.Lfp_out
 .Lfp_save:
-	bl	fit_save		@ r0 = AW_FITOK / AW_FITBAD / AW_FITWR
-	bl	fit_end
+	bl	fit_last
 	b	.Lfp_out
 .Lfp_stop:
 	movs	r0, #AW_STOP
@@ -324,7 +323,33 @@ fit_step:
 
 	.ltorg
 
+@ fit_last - FG_SAVE (not stoppable, "Saving..."): fit_save, then the frequency fit of fq.s, one
+@   step per pass (a power-off ends it: the old terms stay). Changes r0..r3, r12, s0..s15.
+	.thumb_func
+	.type	fit_last, %function
+fit_last:
+	push	{r4, lr}
+	ldr	r0, =FIT_RAM + FT_SETS	@ fq.s QS_SUB: the frequency fit runs
+	ldr	r0, [r0]
+	cbnz	r0, 6f
+	bl	fit_save		@ r0 = AW_FITOK / AW_FITBAD / AW_FITWR
+	cmp	r0, #AW_FITOK
+	bne	7f
+	bl	fq_start		@ then the frequency terms (fq.s), still "Saving..."
+	pop	{r4, pc}
+6:	ldr	r0, =OWN_CTL
+	ldr	r0, [r0, #CT_FLAGS]
+	tst	r0, #CF_OFF | CF_OFF_WAIT
+	beq	8f
+	bl	fq_end			@ powering off: the old terms stay
+	pop	{r4, pc}
+8:	bl	fq_step
+	pop	{r4, pc}
+7:	bl	fit_end
+	pop	{r4, pc}
+
 @ fit_end - r0 = why: idle, AM_WHY. Changes r1.
+	.global	fit_end
 	.thumb_func
 	.type	fit_end, %function
 fit_end:
@@ -339,6 +364,7 @@ fit_end:
 @   r4..r11): up to FIT_CHUNK records from the cursor FT_RP (recs.s pool_read). r0 = 1 when the
 @   records ended, else 0.
 @ ----------------------------------------------------------------------------
+	.global	fit_chunk
 	.thumb_func
 	.type	fit_chunk, %function
 fit_chunk:
@@ -1095,6 +1121,7 @@ fit_set_clear:
 @ fit_ymag - r0 = point record -> s0 = ln |Z| = ln(re^2 + im^2) / 2. fit_yph - s0 = arg Z =
 @   atan(im / re) (fit_keep checked re > 0, |im| <= re / 2). Both change r0..r3, s0..s7.
 @ ----------------------------------------------------------------------------
+	.global	fit_ymag
 	.thumb_func
 	.type	fit_ymag, %function
 fit_ymag:
@@ -1109,6 +1136,7 @@ fit_ymag:
 	vmul.f32	s0, s0, s1
 	pop	{pc}
 
+	.global	fit_yph
 	.thumb_func
 	.type	fit_yph, %function
 fit_yph:
@@ -1118,6 +1146,7 @@ fit_yph:
 	@ fall into fit_atan
 @ fit_atan - s0 = x (|x| <= 0.5) -> s0 = atan x: t = x / (sqrt(x^2 + 1) + 1), atan x = 2 atan t,
 @   the series of atan t to t^11 by Horner (fit_atc). Changes r0, r1, s0..s5.
+	.global	fit_atan
 	.thumb_func
 	.type	fit_atan, %function
 fit_atan:
@@ -1146,6 +1175,7 @@ fit_atan:
 @ fit_ln - s0 = x > 0 finite -> s0 = ln x: x = m 2^e with m in [0.707, 1.414); u = (m - 1) /
 @   (m + 1), ln m = 2 u (1 + u^2 / 3 + .. + u^8 / 9) (fit_lnc); e ln 2 + ln m. Changes r0..r3,
 @   s0..s7.
+	.global	fit_ln
 	.thumb_func
 	.type	fit_ln, %function
 fit_ln:
@@ -1193,6 +1223,7 @@ fit_ln:
 @   (PSRAM_BASE, row i from (i, i)) and z (FT_ZP), as tests/fit_model.py QR.add. Changes r0..r3,
 @   r12, s0..s8.
 @ ----------------------------------------------------------------------------
+	.global	fit_givens
 	.thumb_func
 	.type	fit_givens, %function
 fit_givens:
@@ -1256,6 +1287,7 @@ fit_givens:
 @ fit_solve - back substitution into FT_B / FT_OK (a column with |R_ii| < 1e-6 max |R_jj|, or
 @   R_ii = 0, is unidentified: 0). Keeps r4..r11 (uses them saved).
 @ ----------------------------------------------------------------------------
+	.global	fit_solve
 	.thumb_func
 	.type	fit_solve, %function
 fit_solve:

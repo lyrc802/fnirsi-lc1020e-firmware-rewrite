@@ -65,6 +65,7 @@
     KEEP(*(.text.round_nearest_even))
     KEEP(*(.text.fn_080074a0))
     /* hole 0x080074A0..0x080074FB (92 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.fqA))
     . = 0x080074FC - 0x08006198;
     KEEP(*(.text.round_half_even_increment_64))
     KEEP(*(.text.fn_0800751a))
@@ -82,6 +83,7 @@
     KEEP(*(.text.double_square_root))
     KEEP(*(.text.__decompress))
     /* hole 0x08007954..0x080079AB (88 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.fqS))
     . = 0x080079AC - 0x08006198;
     KEEP(*(.text.fn_080079ac))
     KEEP(*(.text.fn_08007a30))
@@ -521,6 +523,7 @@
     KEEP(*(.text.copy_flash_block_to_ram))
     KEEP(*(.text.fn_08014b94))
     /* hole 0x08014B74..0x08014BD3 (96 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.text.own.fqP))
     . = 0x08014BD4 - 0x08006198;
     KEEP(*(.text.fn_08014bd4))
     KEEP(*(.text.count_shorts_until_0x1fff))
