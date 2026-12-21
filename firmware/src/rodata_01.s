@@ -454,7 +454,8 @@ d_0802f5e8:
 d_0802f604:				@ data of the image 0x0802ff28
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0802ff28
-	.incbin "assets/own/pic/0802ff28.bin", 0, 2340
+	.incbin "assets/own/pic/0802ff28.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/0802f5f0.bin", 0x14
 .endif
@@ -473,14 +474,20 @@ d_0802f604:				@ data of the image 0x0802ff28
 @ for glyph index 0; the block is passed as r1 to fn_08021c14.
 	.global d_0802ff28
 d_0802ff28:
+.ifdef OWN
+	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
+	.word 722			@ size
+.else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
+.endif
 	.word d_0802f604		@ data
 	.global d_0802ff34
 d_0802ff34:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08030858
 	.incbin "assets/own/pic/08030858.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/0802ff28.bin", 12
 .endif
@@ -490,14 +497,20 @@ d_0802ff34:
 @ for glyph index 1.
 	.global d_08030858
 d_08030858:
+.ifdef OWN
+	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
+	.word 722			@ size
+.else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
+.endif
 	.word d_0802ff34		@ data
 	.global d_08030864
 d_08030864:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08031188
 	.incbin "assets/own/pic/08031188.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/08030858.bin", 12
 .endif
@@ -507,14 +520,20 @@ d_08030864:
 @ for glyph index 2.
 	.global d_08031188
 d_08031188:
+.ifdef OWN
+	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
+	.word 722			@ size
+.else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
+.endif
 	.word d_08030864		@ data
 	.global d_08031194
 d_08031194:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08031ab8
 	.incbin "assets/own/pic/08031ab8.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/08031188.bin", 12
 .endif
@@ -524,14 +543,20 @@ d_08031194:
 @ for glyph index 3.
 	.global d_08031ab8
 d_08031ab8:
+.ifdef OWN
+	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
+	.word 722			@ size
+.else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
+.endif
 	.word d_08031194		@ data
 	.global d_08031ac4
 d_08031ac4:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080323e8
 	.incbin "assets/own/pic/080323e8.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/08031ab8.bin", 12
 .endif
@@ -541,14 +566,20 @@ d_08031ac4:
 @ for glyph index 4.
 	.global d_080323e8
 d_080323e8:
+.ifdef OWN
+	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
+	.word 722			@ size
+.else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
+.endif
 	.word d_08031ac4		@ data
 	.global d_080323f4
 d_080323f4:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08032d18
 	.incbin "assets/own/pic/08032d18.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/080323e8.bin", 12
 .endif
@@ -558,14 +589,20 @@ d_080323f4:
 @ for glyph index 5.
 	.global d_08032d18
 d_08032d18:
+.ifdef OWN
+	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
+	.word 722			@ size
+.else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
+.endif
 	.word d_080323f4		@ data
 	.global d_08032d24
 d_08032d24:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08033648
 	.incbin "assets/own/pic/08033648.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/08032d18.bin", 12
 .endif
@@ -575,14 +612,20 @@ d_08032d24:
 @ for glyph index 6.
 	.global d_08033648
 d_08033648:
+.ifdef OWN
+	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
+	.word 722			@ size
+.else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
+.endif
 	.word d_08032d24		@ data
 	.global d_08033654
 d_08033654:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08033f78
 	.incbin "assets/own/pic/08033f78.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/08033648.bin", 12
 .endif
@@ -592,14 +635,20 @@ d_08033654:
 @ for glyph index 7.
 	.global d_08033f78
 d_08033f78:
+.ifdef OWN
+	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
+	.word 722			@ size
+.else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
+.endif
 	.word d_08033654		@ data
 	.global d_08033f84
 d_08033f84:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080348a8
 	.incbin "assets/own/pic/080348a8.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/08033f78.bin", 12
 .endif
@@ -609,14 +658,20 @@ d_08033f84:
 @ for glyph index 8.
 	.global d_080348a8
 d_080348a8:
+.ifdef OWN
+	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
+	.word 722			@ size
+.else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
+.endif
 	.word d_08033f84		@ data
 	.global d_080348b4
 d_080348b4:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080351d8
 	.incbin "assets/own/pic/080351d8.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/080348a8.bin", 12
 .endif
@@ -626,8 +681,13 @@ d_080348b4:
 @ for glyph index 9.
 	.global d_080351d8
 d_080351d8:
+.ifdef OWN
+	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
+	.word 722			@ size
+.else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
+.endif
 	.word d_080348b4		@ data
 	.global d_080351e4
 d_080351e4:
@@ -662,14 +722,20 @@ d_080352c0:
 @ for glyph index 12.
 	.global d_08035710
 d_08035710:
+.ifdef OWN
+	.word 0x00c03409		@ cf 9, 13 x 6 (redraw: 16 colors, gen_pics.py TO4)
+	.word 106			@ size
+.else
 	.word 0x00c0340a		@ cf 10, 13 x 6
 	.word 1102			@ size
+.endif
 	.word d_080352c0		@ data
 	.global d_0803571c
 d_0803571c:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08036040
 	.incbin "assets/own/pic/08036040.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/08035710.bin", 12
 .endif
@@ -679,14 +745,20 @@ d_0803571c:
 @ for glyph index 13.
 	.global d_08036040
 d_08036040:
+.ifdef OWN
+	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
+	.word 722			@ size
+.else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
+.endif
 	.word d_0803571c		@ data
 	.global d_0803604c
 d_0803604c:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08036970
 	.incbin "assets/own/pic/08036970.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/08036040.bin", 12
 .endif
@@ -696,8 +768,13 @@ d_0803604c:
 @ for glyph index 10.
 	.global d_08036970
 d_08036970:
+.ifdef OWN
+	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
+	.word 722			@ size
+.else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
+.endif
 	.word d_0803604c		@ data
 	.global d_0803697c
 d_0803697c:

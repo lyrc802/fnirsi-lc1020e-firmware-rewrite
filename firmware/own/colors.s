@@ -34,6 +34,6 @@ own_sel_data:
 	.p2align 2
 	.global	own_sel_img
 own_sel_img:
-	.word	0x05C1400A		@ cf 10, 80 x 46 (as d_0803a114)
-	.word	4704			@ size
+	.word	0x05C14009		@ cf 9, 80 x 46 (d_0803a114's size; 16 colors, gen_pics.py TO4)
+	.word	1904			@ size
 	.word	own_sel_data

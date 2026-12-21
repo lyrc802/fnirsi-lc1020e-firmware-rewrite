@@ -135,8 +135,13 @@ d_08037c48:
 @ 0x08038ea8: 4716 bytes, image descriptor + image data
 	.global d_08038ea8
 d_08038ea8:
+.ifdef OWN
+	.word 0x05c14009		@ cf 9, 80 x 46 (redraw: 16 colors, gen_pics.py TO4)
+	.word 1904			@ size
+.else
 	.word 0x05c1400a		@ cf 10, 80 x 46
 	.word 4704			@ size
+.endif
 	.word d_08037c48		@ data
 	.global d_08038eb4
 d_08038eb4:
@@ -159,6 +164,7 @@ d_0803a120:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803b15c
 	.incbin "assets/own/pic/0803b15c.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/0803a114.bin", 12
 .endif
@@ -166,14 +172,20 @@ d_0803a120:
 @ 0x0803b15c: 4168 bytes, image descriptor + image data
 	.global d_0803b15c
 d_0803b15c:
+.ifdef OWN
+	.word 0x0740d809		@ cf 9, 54 x 58 (redraw: 16 colors, gen_pics.py TO4)
+	.word 1630			@ size
+.else
 	.word 0x0740d80a		@ cf 10, 54 x 58
 	.word 4156			@ size
+.endif
 	.word d_0803a120		@ data
 	.global d_0803b168
 d_0803b168:
 .ifdef OWN
 @ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0803c1a4
 	.incbin "assets/own/pic/0803c1a4.bin"
+	.p2align 2
 .else
 	.incbin "assets/vendor/0803b15c.bin", 12
 .endif
@@ -181,8 +193,13 @@ d_0803b168:
 @ 0x0803c1a4: 608 bytes, image descriptor + image data
 	.global d_0803c1a4
 d_0803c1a4:
+.ifdef OWN
+	.word 0x0740d809		@ cf 9, 54 x 58 (redraw: 16 colors, gen_pics.py TO4)
+	.word 1630			@ size
+.else
 	.word 0x0740d80a		@ cf 10, 54 x 58
 	.word 4156			@ size
+.endif
 	.word d_0803b168		@ data
 	.global d_0803c1b0
 d_0803c1b0:
@@ -675,8 +692,13 @@ d_08041190:
 @ its last 10 bytes and then the data of the image 0x080442e4.
 	.global d_08044150
 d_08044150:
+.ifdef OWN
+	.word 0x04650009		@ cf 9, 320 x 35 (redraw: 16 colors, gen_pics.py TO4)
+	.word 5664			@ size
+.else
 	.word 0x0465000a		@ cf 10, 320 x 35
 	.word 12224			@ size
+.endif
 	.word d_08041190		@ data
 	.global d_0804415c
 d_0804415c:

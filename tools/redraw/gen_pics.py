@@ -402,6 +402,28 @@ def encode(im, cf):
     return bytes(out)
 
 
+# The 8-bit pictures (cf 10: 256-entry palette, 1 B/px) of <= 16 colors, stored as cf 9 (16 entries, 4 bit/px):
+# the same palette colors and pixels in 40 % of the bytes (flash audit 2026-12-21; patch_src.py writes the cf 9
+# descriptors under .ifdef OWN and check_pack's freed tails).
+TO4 = {'d_0802ff28', 'd_08030858', 'd_08031188', 'd_08031ab8', 'd_080323e8', 'd_08032d18', 'd_08033648', 'd_08033f78',
+       'd_080348a8', 'd_080351d8', 'd_08035710', 'd_08036040', 'd_08036970', 'd_08038ea8', 'd_0803a114', 'd_0803b15c',
+       'd_0803c1a4', 'd_08044150'}
+
+
+def to4(b, w, h):
+    """cf 10 bytes -> cf 9 bytes with the same pixels: the used palette entries in index order (unused 0), each
+    pixel's new index, two per byte, the left one in the high nibble, rows padded to a whole byte."""
+    px = b[1024:1024 + w * h]
+    used = sorted(set(px))
+    assert len(px) == w * h and len(used) <= 16, ('more than 16 colors', len(used))
+    new = {c: i for i, c in enumerate(used)}
+    out = bytearray(b''.join(b[4 * c:4 * c + 4] for c in used) + bytes(4 * (16 - len(used))))
+    for y in range(h):
+        row = [new[c] for c in px[y * w:(y + 1) * w]] + [0]
+        out += bytes((row[x] << 4) | row[x + 1] for x in range(0, w, 2))
+    return bytes(out)
+
+
 def main():
     desc = {d['label']: d for d in vpics.load()}
     os.makedirs('assets/own/pic', exist_ok=True)
@@ -412,6 +434,8 @@ def main():
         assert im.size == (d['w'], d['h']), lab
         b = encode(im, d['cf'])
         assert len(b) == d['size'], (lab, len(b), d['size'])
+        if lab in TO4:
+            b = to4(b, d['w'], d['h'])
         open('assets/own/pic/%s.bin' % lab[2:], 'wb').write(b)
         made.append((lab, d, im))
     if len(sys.argv) > 2 and sys.argv[1] == '--sheet':

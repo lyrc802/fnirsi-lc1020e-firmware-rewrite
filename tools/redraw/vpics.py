@@ -3,7 +3,9 @@
 Run from the clone's firmware/ folder (reads src/rodata_0*.s and assets/vendor/)."""
 import glob, os, re, struct
 
-DESC = re.compile(r'^(d_[0-9a-f]{8}):\n\t\.word 0x([0-9a-f]{8})\t+@ cf (\d+), (\d+) x (\d+)\n\t\.word (\d+|0x[0-9a-f]+)\t+@ size(?: \d+)?\n\t\.word (\S+)', re.M)
+# (the vendor values; a descriptor of ours stored in 4 bits by patch_src.py has them in the .else branch)
+DESC = re.compile(r'^(d_[0-9a-f]{8}):\n(?:\.ifdef OWN\n(?:.*\n)*?\.else\n)?\t\.word 0x([0-9a-f]{8})\t+@ cf (\d+), (\d+) x (\d+)\n'
+                  r'\t\.word (\d+|0x[0-9a-f]+)\t+@ size(?: \d+)?\n(?:\.endif\n)?\t\.word (\S+)', re.M)
 INC = re.compile(r'^(d_[0-9a-f]{8}):\n((?:\.ifdef OWN\n(?:.*\n)*?\.else\n)?)\t\.incbin "([^"]+)"(?:, (\d+))?(?:, (\d+))?', re.M)
 
 
@@ -12,7 +14,7 @@ def load():
     for f in sorted(glob.glob('src/rodata_0*.s')):
         t = open(f).read()
         for m in DESC.finditer(t):
-            desc.append(dict(file=f, label=m.group(1), cf=int(m.group(3)), w=int(m.group(4)), h=int(m.group(5)),
+            desc.append(dict(file=f, label=m.group(1), hdr=m.group(2), cf=int(m.group(3)), w=int(m.group(4)), h=int(m.group(5)),
                              size=int(m.group(6), 0), data=m.group(7)))
         for m in INC.finditer(t):
             inc[m.group(1)] = dict(bin=m.group(3), off=int(m.group(4) or 0), len=int(m.group(5)) if m.group(5) else None)
