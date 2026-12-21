@@ -2455,7 +2455,9 @@ meas_twin:
 @   |Xs / Rs|; D = 0 for Rs = 0, +Inf for Xs = 0, else |Rs / Xs|; series / parallel: circuit 1
 @   series, 2 parallel, 0 by meas_serpar (S2.6, with hysteresis). The compensation is meas_cal
 @   with the calibration entry of the frequency and level (60 Hz: the 100 Hz entry, S2.12); for a
-@   custom frequency meas_cal of the two nearest entries (own_fcal) and the complex Z of the two
+@   custom frequency on screens 1 / 2 with the gain applied the lead model (meas_compl, B2
+@   2026-12-21: the short / open rebuilt at f, one compensation); else (factory path, or A's short
+@   unusable) meas_cal of the two nearest entries (own_fcal) and the complex Z of the two
 @   blended, Z = ZA + w (ZB - ZA), giving |Z|c, theta, cos, sin (owner 2026-12-01; either one at
 @   the overload set: the overload set). Then meas_tail. Ends with meas_reset (not after a normal publish at
 @   speed AVG: the sums, counts and mean run on, so the next publish averages all since the
@@ -2543,14 +2545,36 @@ meas_publish:
 	bl	meas_deg
 	vmov.f32	s19, s0		@ s19 = theta, degrees
 .Lpb_comp:
-	ldr	r0, [r5, #VB_FREQ]
+	movs	r7, #0			@ r7 = 1: the lead model may compensate (B2)
+	ldr	r0, [r5, #VB_SCREEN]
+	cmp	r0, #3
+	beq	1f			@ screen 3: never compensated (meas_cal)
+	bl	ocal_gain_on
+	mov	r7, r0
+1:	ldr	r0, [r5, #VB_FREQ]
 	bl	own_fcal		@ r0 / r1 = the entries A / B, s0 = the weight of B
+	cbnz	r2, .Lpb_one		@ one of the six: its own entry, as before
+	cbz	r7, .Lpb_one
+	push	{r0, r1}
+	vpush	{s0}
+	vmov.f32	s1, s3		@ the frequency made
+	ldr	r2, [r5, #VB_LEVEL]
+	bl	meas_compl		@ the lead model at f: r0 = 1 done, 2 overload, 0 not usable
+	mov	r3, r0
+	vpop	{s0}
+	pop	{r0, r1}
+	cmp	r3, #1
+	beq	.Lpb_res
+	cmp	r3, #2
+	beq	.Lpb_ovl
+.Lpb_one:
 	vcmp.f32	s0, #0
 	vmrs	APSR_nzcv, fpscr
 	bne	.Lpb_blend
 	bl	meas_cal		@ one entry (the six of the FREQ key)
 	cmp	r0, #2
 	beq	.Lpb_ovl
+.Lpb_res:
 	ldr	r6, =V_RES
 	b	.Lpb_out
 .Lpb_blend:
@@ -3828,6 +3852,7 @@ own_fact:
 @   own entry (60 Hz the 100 Hz one, S2.12), w = 0. Any other: the frequency made (own_fact)
 @   between two of fplan_cal, w = log2 (f / A) / log2 (B / A) (owner 2026-12-01: blend the two
 @   nearest by log frequency); below 100 Hz the 100 Hz entry, above 100 kHz the 100 kHz entry.
+@   r2 = 1 for the six; else r2 = 0 and s3 = the frequency made (meas_publish's lead model, B2).
 @   Changes r0..r3, r12, s0..s3.
 @ ----------------------------------------------------------------------------
 	.global	own_fcal
@@ -3848,7 +3873,8 @@ own_fcal:
 	ldrb	r2, [r3, #7]
 	ldr	r3, =fplan_cal
 	ldr	r0, [r3, r2, lsl #2]
-	b	.Lfk_one
+	movs	r2, #1			@ one of the six
+	b	.Lfk_w0
 .Lfk_calc:
 	bl	own_fact
 	vmov.f32	s3, s0		@ s3 = f made
@@ -3898,12 +3924,15 @@ own_fcal:
 	vmrs	APSR_nzcv, fpscr
 	it	lt
 	vsublt.f32	s0, s0, s0	@ w = 0 (log2 is approximate near A)
+	movs	r2, #0
 	pop	{r0, r1}
 	pop	{r4, r5, r6, pc}
 .Lfk_one:
-	mov	r1, r0
 	movs	r2, #0
-	vmov	s0, r2			@ w = 0
+.Lfk_w0:
+	mov	r1, r0
+	movs	r3, #0
+	vmov	s0, r3			@ w = 0
 	pop	{r4, r5, r6, pc}
 
 @ meas_log2 - s0 = x > 0: s0 = log2 x (exponent + m (1.3466 - 0.3466 m), m the mantissa - 1;
@@ -4882,6 +4911,130 @@ meas_comp:
 .Lco_ret:
 	add	sp, #48
 	pop	{r6, r8, r9, r10, r11, pc}
+
+@ ----------------------------------------------------------------------------
+@ meas_compl - meas_comp for a frequency outside the six with the gain applied (B2, lyrc802
+@   2026-12-21): the short / open of the lead model at the frequency made (co_lead: r0 / r1 =
+@   the entries A / B, s0 = w, s1 = f, r2 = the level word), compensated once (no blend of two
+@   results); then meas_comp's tail (meas_cz, |Z|c = |Zdut|, theta / cos / sin into s19..s22,
+@   r0 = 1; the guard r0 = 2). A's short unusable: r0 = 0 (meas_publish takes the old path).
+@   meas_comp's frame: it ends in meas_comp's tail. Same changes as meas_comp.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	meas_compl, %function
+meas_compl:
+	push	{r6, r8, r9, r10, r11, lr}
+	sub	sp, #48
+	bl	co_lead
+	cmp	r0, #0
+	beq	.Lco_none
+	b	.Lco_zdut
+
+@ ----------------------------------------------------------------------------
+@ co_lead - the lead model (B2, lyrc802 2026-12-21): the clip / probe short and open at any
+@   frequency from the calibration entries. Each entry's short Zs = R + j f L', its open (after
+@   co_cap's loss-angle rule) Yo = f (G' + j C') (L', G', C' per Hz at the entry's frequency:
+@   series L, shunt C, dielectric loss G = w C tan d with a constant loss angle). R, L', G', C'
+@   of A and B are blended by the weight w (log frequency, own_fcal) and Zs / Yo rebuilt at f, so
+@   the reactance scales with f (the old blend of two compensated results did not). w = 0, or B's
+@   short unusable: A's alone at f. Only one open usable: that one's G', C'; none: r8 = 0. In:
+@   r0 / r1 = the calibrated frequencies A / B, s0 = w, s1 = f, r2 = the level word (as
+@   fn_080090a4). Out: r0 = 1 with s24 / s25 = Zs, s26 / s27 = Yo, r8 = 1 when the open is usable
+@   (meas_cz's inputs); r0 = 0 when A's short is unusable. At f = A (w = 0): A's Zs / Yo as
+@   co_act + co_cap give them. Changes r0..r3, r8, r12, s0..s15, s23..s28.
+@ ----------------------------------------------------------------------------
+	.global	co_lead
+	.thumb_func
+	.type	co_lead, %function
+co_lead:
+	push	{r4, r6, r7, r9, r10, lr}
+	sub	sp, #24			@ w, f, then A's R, L', G', C'
+	vstr	s0, [sp]
+	vstr	s1, [sp, #4]
+	mov	r6, r1			@ r6 = B
+	mov	r9, r2			@ r9 = the level word
+	mov	r1, r2
+	bl	co_one			@ A
+	cmp	r0, #0
+	beq	.Lld_out
+	mov	r10, r8			@ r10 = A's open usable
+	vldr	s0, [sp]
+	vcmp.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	.Lld_f			@ w = 0: A alone
+	vstr	s24, [sp, #8]
+	vstr	s25, [sp, #12]
+	vstr	s26, [sp, #16]
+	vstr	s27, [sp, #20]
+	mov	r0, r6
+	mov	r1, r9
+	bl	co_one			@ B
+	cmp	r0, #0
+	beq	.Lld_a			@ B's short unusable: A alone
+	vldr	s0, [sp]		@ w
+	vldr	s1, [sp, #8]
+	vsub.f32	s24, s24, s1
+	vmla.f32	s1, s0, s24
+	vmov.f32	s24, s1		@ R = R_A + w (R_B - R_A)
+	vldr	s1, [sp, #12]
+	vsub.f32	s25, s25, s1
+	vmla.f32	s1, s0, s25
+	vmov.f32	s25, s1		@ L'
+	cmp	r10, #0
+	beq	.Lld_f			@ A's open unusable: B's (or none, r8 = 0)
+	cmp	r8, #0
+	beq	.Lld_ao			@ B's open unusable: A's
+	vldr	s1, [sp, #16]
+	vsub.f32	s26, s26, s1
+	vmla.f32	s1, s0, s26
+	vmov.f32	s26, s1		@ G'
+	vldr	s1, [sp, #20]
+	vsub.f32	s27, s27, s1
+	vmla.f32	s1, s0, s27
+	vmov.f32	s27, s1		@ C'
+	b	.Lld_f
+.Lld_a:
+	vldr	s24, [sp, #8]
+	vldr	s25, [sp, #12]
+.Lld_ao:
+	vldr	s26, [sp, #16]
+	vldr	s27, [sp, #20]
+	mov	r8, r10
+.Lld_f:
+	vldr	s0, [sp, #4]		@ f
+	vmul.f32	s25, s25, s0	@ Im Zs = f L'
+	vmul.f32	s26, s26, s0	@ Yo = f (G' + j C')
+	vmul.f32	s27, s27, s0
+	movs	r0, #1
+.Lld_out:
+	add	sp, #24
+	pop	{r4, r6, r7, r9, r10, pc}
+
+@ co_one - co_lead's entry: r0 = a calibrated frequency, r1 = the level word -> r7 = its user-table
+@   entry (fn_080090a4), co_act + co_cap (r0 = 0); short unusable: r0 = 0; else r0 = 1, s24 = R,
+@   s25 = L' = Im Zs / f_e, s26 / s27 = G' / C' = Yo / f_e, r8 = 1 when the open is usable.
+@   Changes r0..r3, r7, r8, r12, s0..s15, s23..s28.
+	.thumb_func
+	.type	co_one, %function
+co_one:
+	push	{r4, lr}
+	mov	r4, r0
+	vmov	s0, r1
+	bl	fn_080090a4		@ r0 = the entry of this frequency and level
+	mov	r7, r0
+	bl	co_act
+	cbz	r0, 1f
+	movs	r0, #0
+	bl	co_cap			@ the open's loss angle, as meas_comp's gain path
+	vmov	s0, r4
+	vcvt.f32.u32	s0, s0
+	vmov.f32	s1, #1.0
+	vdiv.f32	s0, s1, s0	@ 1 / f_e
+	vmul.f32	s25, s25, s0
+	vmul.f32	s26, s26, s0
+	vmul.f32	s27, s27, s0
+	movs	r0, #1
+1:	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
 @ co_load - for meas_comp: one set's short and open, r0 = &t0, r1 = &theta0, r2 = &t11, r3 =
