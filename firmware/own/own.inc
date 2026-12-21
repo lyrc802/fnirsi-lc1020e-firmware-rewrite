@@ -1039,8 +1039,8 @@
 @ OWN_CAL words (cal.s, the calibration sweep; stage 3). Written only by
 @ cal.s; save.s reads the recorded settings (stage_cal_fix), cmd.s the failed point and reason.
         .equ    CAO_ON,         0x00            @ 0 idle, 1 a sweep runs (its points in progress)
-        .equ    CAO_PT,         0x04            @ point 0..14 in progress (frequency index
-                                                @ point / 3, level index point mod 3)
+        .equ    CAO_PT,         0x04            @ point 0..15 in progress (frequency index
+                                                @ point / 3, level index point mod 3; 15 = check)
         .equ    CAO_NW,         0x08            @ usable windows of the point in CAO_WIN's sums
         .equ    CAO_SRANGE,     0x0C            @ range 0x2000114C before the sweep
         .equ    CAO_PSEQ,       0x10            @ MF_PSEQ (publishes of meas.s) as last seen
@@ -1064,7 +1064,9 @@
                                                 @ sweep (the vendor start clears them)
         .equ    CAO_QUICK,      0x1C0           @ 1: quick calibration (up to 7 windows a point),
                                                 @ 0 full; ▲ / ▼ in the dialog, 0 at power-on
-        .equ    CAO_END,        0x1C4
+        .equ    CAO_CHK,        0x1C4           @ the check point's result (|Z|, theta; B6b, cal_check)
+        .equ    CAO_MISS,       0x1CC           @ its miss in % when too big (1..999), 0 none / not checked
+        .equ    CAO_END,        0x1D0
         .if     CAO_END > CAL_SIZE
         .error  "own.inc: the OWN_CAL words do not fit O_CAL"
         .endif

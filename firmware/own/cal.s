@@ -83,7 +83,10 @@
 
 	.include "own/own.inc"
 
-	.equ	CA_PTS,		15		@ points of a sweep
+	.equ	CA_PTS,		15		@ points stored by a sweep
+	.equ	CA_PCHK,	15		@ a short / open sweep's 16th point: the 31.6 kHz check (B6b)
+	.equ	CA_FCHK,	31623		@ its frequency word (Hz; the custom-frequency path)
+	.equ	F_LVL02,	0x3E4CCCCD	@ 0.2 V: its level, the entries of fq.s's lead model
 	.equ	CA_MIN,		5		@ windows a short or open point takes at least (adaptive)
 	.equ	CA_MAX,		180		@ and at most: a full calibration
 	.equ	CA_QMAX,	7		@ a quick one (CAO_QUICK)
@@ -94,7 +97,7 @@
 						@ [J], so that the stall is seen before meas.s publishes the
 						@ no-reading set after 2 s)
 	.equ	CA_POINT_MS,	250000		@ time limit of one point (CA_MAX windows of about 1 s
-						@ and margin); CAL_LIMIT_MS (ctl.inc) = 15 x this + 60 s
+						@ and margin); CAL_LIMIT_MS (ctl.inc) = 16 x this + 60 s
 	.equ	CA_BEEP,	0x32		@ argument of the vendor's beeps (fn_0800bb64, fn_0800bcd8)
 	.equ	CA_STEP_ALL,	45		@ step word at the store: 3 x 15
 	.equ	F_M400,		0xC3C80000	@ -400.0: theta of the no-reading / overload set
@@ -148,6 +151,7 @@ cal_step:
 	movs	r0, #CAL_R_NONE
 	str	r0, [r4, #CAO_WHY]
 	movs	r0, #0
+	str	r0, [r4, #CAO_MISS]	@ no check result shown
 	ldr	r1, =OWN_PREC
 	str	r0, [r1, #PR_CSKIP]	@ no window skipped yet (v1.02.13)
 	bl	cal_point		@ point 0
@@ -353,8 +357,9 @@ cal_restore:
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ cal_settings - r0 = point 0..14: frequency word 0x20001144 = cal_freqs[point / 3], level word
-@   0x20001138 = cal_levels[point mod 3] (the literals of app_02.s 760-806). Changes r0..r3.
+@ cal_settings - r0 = point 0..15: frequency word 0x20001144 = cal_freqs[point / 3], level word
+@   0x20001138 = cal_levels[point mod 3] (the literals of app_02.s 760-806; the check point 15:
+@   31623 Hz, 0.2 V). Changes r0..r3.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_settings, %function
@@ -362,6 +367,9 @@ cal_settings:
 	movs	r1, #3
 	udiv	r2, r0, r1		@ r2 = frequency index
 	mls	r3, r2, r1, r0		@ r3 = level index
+	cmp	r0, #CA_PCHK
+	it	eq
+	moveq	r3, #1			@ the check point: 0.2 V
 	ldr	r1, =cal_freqs
 	ldr	r1, [r1, r2, lsl #2]
 	ldr	r0, =V_FREQ
@@ -373,7 +381,8 @@ cal_settings:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ cal_expect - r0 = the step word cal_step keeps: 3 x CAO_PT + min(CAO_NW, 2). Changes r0, r1.
+@ cal_expect - r0 = the step word cal_step keeps: 3 x CAO_PT + min(CAO_NW, 2), at most 44 (the
+@   check point; 45 is the store's, the CALIBRATION event). Changes r0, r1.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_expect, %function
@@ -386,6 +395,9 @@ cal_expect:
 	ldr	r1, [r1, #CAO_PT]
 	add	r1, r1, r1, lsl #1
 	add	r0, r0, r1
+	cmp	r0, #CA_STEP_ALL - 1
+	it	hi
+	movhi	r0, #CA_STEP_ALL - 1
 	bx	lr
 
 @ ----------------------------------------------------------------------------
@@ -419,6 +431,9 @@ cal_same:
 	movs	r1, #3
 	udiv	r2, r0, r1
 	mls	r3, r2, r1, r0
+	cmp	r0, #CA_PCHK
+	it	eq
+	moveq	r3, #1
 	ldr	r1, =cal_freqs
 	ldr	r1, [r1, r2, lsl #2]
 	ldr	r0, =V_FREQ
@@ -888,12 +903,16 @@ cal_ores:
 @ ----------------------------------------------------------------------------
 @ cal_zs - r0 = point: s0 / s1 = Re / Im Zs and s2 = |t0| of its short (type 0) entry in the user
 @   table (cal_entry, read only): Zs = |t0| e^(j theta0), or |t0| when theta0 is not a finite angle
-@   within +-180 (meas_angok), as meas_comp forms it. Keeps r4..r11, s16..s31; changes r0..r3,
-@   r12, s0..s15.
+@   within +-180 (meas_angok), as meas_comp forms it. The check point 15 (cal_zck): Zs of the
+@   lead model at 31.6 kHz (0 when it has no usable short) and s2 = the blended t0 that
+@   meas_publish took off its |Z| (cal_lead). Keeps r4..r11, s16..s31; changes r0..r3, r12,
+@   s0..s15.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_zs, %function
 cal_zs:
+	cmp	r0, #CA_PCHK
+	beq	cal_zck
 	push	{r4, lr}
 	vpush	{d8}			@ 16 bytes: the stack stays 8-aligned
 	bl	cal_entry		@ r0 = the point's short entry
@@ -916,6 +935,174 @@ cal_zs:
 	vmov.f32	s2, s16
 	vpop	{d8}
 	pop	{r4, pc}
+
+	.thumb_func
+	.type	cal_zck, %function
+cal_zck:
+	push	{r4, r5, r8, lr}
+	vpush	{s22-s29}
+	bl	cal_lead
+	vmov.f32	s0, s24
+	vmov.f32	s1, s25
+	vmov.f32	s2, s22
+	cbnz	r0, 1f
+	movs	r0, #0			@ no usable short: Zs = 0
+	vmov	s0, r0
+	vmov	s1, r0
+1:	vpop	{s22-s29}
+	pop	{r4, r5, r8, pc}
+
+@ ----------------------------------------------------------------------------
+@ cal_lead - the lead model at the check frequency (B6b): own_fcal(31623) -> the entries A / B,
+@   w, the frequency made; co_lead with the 0.2 V entries -> r0 = 1 with s24 / s25 = Zs and, r8
+@   = 1, s26 / s27 = Yo; r0 = 0: A's short unusable. s22 = t0_A + w (t0_B - t0_A), the type-0
+@   words of the two rows: what meas_publish's screen-3 blend took off an open point's |Z|.
+@   Keeps r4..r7, r9..r11, s16..s21, s29..s31; changes r0..r3, r8, r12, s0..s15, s22..s28.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	cal_lead, %function
+cal_lead:
+	push	{r4, r5, r6, lr}
+	movw	r0, #CA_FCHK
+	bl	own_fcal		@ r0 / r1 = A / B, s0 = w, s3 = the frequency made
+	mov	r4, r0
+	mov	r5, r1
+	vmov.f32	s22, s0		@ w and f kept over fn_080090a4 (it keeps s16..s31)
+	vmov.f32	s25, s3
+	ldr	r6, =F_LVL02
+	vmov	s0, r6
+	bl	fn_080090a4		@ r0 = A's row
+	vldr	s23, [r0]
+	mov	r0, r5
+	vmov	s0, r6
+	bl	fn_080090a4		@ B's
+	vldr	s0, [r0]
+	vsub.f32	s0, s0, s23
+	vmla.f32	s23, s22, s0	@ the blended t0
+	vmov.f32	s0, s22		@ w
+	vmov.f32	s22, s23
+	vmov.f32	s1, s25		@ f
+	mov	r0, r4
+	mov	r1, r5
+	mov	r2, r6
+	bl	co_lead
+	pop	{r4, r5, r6, pc}
+
+@ ----------------------------------------------------------------------------
+@ cal_check - B6b: after a short / open sweep's store, its check point (CAO_CHK, measured at
+@   31.6 kHz, 0.2 V) against the lead model of the entries just stored (cal_lead). Short: Zm =
+@   |Z| e^(j theta), miss d = |Zm - Zs|, too big above 5 mohm + |Zs| / 10. Open (its result
+@   resolved, the model with an open): Ym = 1 / (Zo - Zs), Zo = (|Z| + t0) e^(j theta), d = |Ym
+@   - Yo|, too big above 2 pi f 0.2 pF + |Yo| / 10. Too big: CAO_MISS = 100 d / |model|
+@   rounded, 1..999 (cal_text_status shows it); else 0. Nothing is stored. Keeps r4..r11,
+@   s16..s31; changes r0..r3, r12, s0..s15.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	cal_check, %function
+cal_check:
+	push	{r4, r5, r8, lr}
+	vpush	{s16-s31}
+	ldr	r4, =OWN_CAL
+	movs	r0, #0
+	str	r0, [r4, #CAO_MISS]
+	bl	cal_npts
+	cmp	r0, #CA_PTS
+	bls	.Lkc_out		@ a reference sweep: no check point
+	bl	cal_lead
+	cmp	r0, #0
+	beq	.Lkc_out		@ no usable short: no model
+	add	r0, r4, #CAO_CHK
+	ldr	r5, [r0, #4]		@ r5 = theta bits
+	vldr	s16, [r0]		@ s16 = |Z|
+	vmov	s0, r5
+	bl	meas_angok
+	cmp	r0, #0
+	beq	.Lkc_out		@ no result (an open "not resolved": theta +400)
+	vmov	s0, r5
+	bl	meas_cis		@ s0 / s1 = cos / sin theta
+	ldr	r2, =cal_chk
+	ldr	r0, =V_CAL_TYPE
+	ldr	r0, [r0]
+	cmp	r0, #11
+	beq	.Lkc_open
+	vmul.f32	s2, s16, s0
+	vsub.f32	s2, s2, s24
+	vmul.f32	s3, s16, s1
+	vsub.f32	s3, s3, s25	@ s2 / s3 = Zm - Zs
+	vmul.f32	s4, s24, s24
+	vmla.f32	s4, s25, s25
+	vldr	s6, [r2]		@ 5 mohm
+	b	.Lkc_cmp
+.Lkc_open:
+	cmp	r8, #0
+	beq	.Lkc_out		@ the model has no open
+	vadd.f32	s16, s16, s22	@ |Zo| = |Z| + t0
+	vmul.f32	s2, s16, s0
+	vsub.f32	s2, s2, s24	@ Re D
+	vmul.f32	s3, s16, s1
+	vsub.f32	s3, s3, s25	@ Im D
+	vmul.f32	s4, s2, s2
+	vmla.f32	s4, s3, s3
+	vcmp.f32	s4, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	.Lkc_out
+	vdiv.f32	s2, s2, s4	@ Re Ym
+	vdiv.f32	s3, s3, s4
+	vneg.f32	s3, s3		@ Im Ym
+	vsub.f32	s2, s2, s26
+	vsub.f32	s3, s3, s27	@ s2 / s3 = Ym - Yo
+	vmul.f32	s4, s26, s26
+	vmla.f32	s4, s27, s27
+	vldr	s6, [r2, #4]		@ 2 pi f 0.2 pF
+.Lkc_cmp:				@ s2 / s3 = the miss, s4 = |model|^2, s6 = the floor
+	vsqrt.f32	s5, s4		@ |model|
+	vmul.f32	s2, s2, s2
+	vmla.f32	s2, s3, s3
+	vsqrt.f32	s2, s2		@ d
+	vmov.f32	s7, #10.0
+	vmul.f32	s8, s2, s7	@ 10 d
+	vmov.f32	s9, s5
+	vmla.f32	s9, s6, s7	@ 10 floor + |model|
+	vcmpe.f32	s8, s9
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lkc_out		@ within (or unordered)
+	vldr	s7, [r2, #8]		@ 100
+	vmul.f32	s2, s2, s7
+	vdiv.f32	s2, s2, s5
+	vmov.f32	s3, #0.5
+	vadd.f32	s2, s2, s3
+	vcvt.u32.f32	s2, s2		@ saturates; |model| 0: the most
+	vmov	r0, s2
+	cmp	r0, #1
+	it	lo
+	movlo	r0, #1
+	movw	r1, #999
+	cmp	r0, r1
+	it	hi
+	movhi	r0, r1
+	str	r0, [r4, #CAO_MISS]
+.Lkc_out:
+	vpop	{s16-s31}
+	pop	{r4, r5, r8, pc}
+
+@ ----------------------------------------------------------------------------
+@ cal_npts - r0 = the points of the sweep: 16 for a short or open (type 0 / 11: 15 entries, then
+@   the check point), 15 for a reference sweep (factory mode). Changes r0, r1.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	cal_npts, %function
+cal_npts:
+	ldr	r1, =V_CAL_TYPE
+	ldr	r1, [r1]
+	movs	r0, #CA_PTS
+	cmp	r1, #0
+	it	ne
+	cmpne	r1, #11
+	it	eq
+	addeq	r0, r0, #1
+	bx	lr
+
+	.ltorg
 
 @ ----------------------------------------------------------------------------
 @ cal_ofill - the low-frequency fill of an open sweep (revision 14, rule 3b),
@@ -1150,7 +1337,8 @@ own_cal_mtitle:
 @ ----------------------------------------------------------------------------
 @ cal_accept - r0 = |Z| bits, r1 = theta bits: the result of the point in progress. An open
 @   (type 11) needs |Z| + the point's short entry (cal_entry) >= 1e5, else cal_fail(CAL_R_OPEN).
-@   The result is kept in CAO_RES; then the next point, or the store at the last (cal_commit),
+@   The result is kept in CAO_RES (the check point's in CAO_CHK); then the next point, or the
+@   store after the last (cal_npts; cal_commit),
 @   for an open sweep after cal_ofill (revision 14: the 100 / 120 Hz points "not resolved" filled
 @   from 1 / 10 kHz). Changes r0..r3, r12, s0..s15.
 @ ----------------------------------------------------------------------------
@@ -1164,10 +1352,15 @@ cal_accept:
 	ldr	r0, [r4, #CAO_PT]
 	add	r1, r4, #CAO_RES
 	add	r1, r1, r0, lsl #3
+	cmp	r0, #CA_PCHK
+	it	eq
+	addweq	r1, r4, #CAO_CHK	@ the check point: kept apart, never stored
 	strd	r5, r6, [r1]
-	adds	r0, r0, #1
-	cmp	r0, #CA_PTS
+	adds	r5, r0, #1
+	bl	cal_npts
+	cmp	r5, r0
 	bhs	.Lac_store
+	mov	r0, r5
 	bl	cal_point		@ the next point
 	pop	{r4, r5, r6, pc}
 .Lac_store:
@@ -1248,6 +1441,7 @@ cal_commit:
 	str	r7, [r0]
 	ldr	r0, =V_THETA
 	str	r8, [r0]
+	bl	cal_check		@ the 31.6 kHz check against the entries just stored
 	bl	cal_finish
 	pop	{r4, r5, r6, r7, r8, pc}
 .Lcm_fail:
@@ -1423,42 +1617,50 @@ cal_abort:
 	.thumb_func
 	.type	cal_text_point, %function
 cal_text_point:
-	push	{r4, lr}
+	push	{r4, r5, r6, lr}
+	sub	sp, #8
+	bl	cal_npts
+	mov	r5, r0			@ r5 = points of the sweep
 	bl	cal_font_f1		@ r0 = the object, or 0
 	cmp	r0, #0
 	beq	.Ltp_ret
 	ldr	r4, =OWN_CAL
 	ldr	r3, [r4, #CAO_PT]
-	adds	r2, r3, #1		@ n = point + 1
 	ldr	r1, =cal_names
-	ldr	r3, [r1, r3, lsl #2]
+	ldr	r6, [r1, r3, lsl #2]	@ r6 = the point's name
+	adds	r2, r3, #1		@ n = point + 1
+	mov	r3, r5
 	ldr	r1, =OWN_PREC
 	ldr	r1, [r1, #PR_CSKIP]
 	cbnz	r1, .Ltp_skip
-	ldr	r1, =txt_point
-	bl	fn_080228d0
-	b	.Ltp_bar
+	str	r6, [sp]
+	ldr	r1, =txt_point		@ "n/16" over the point's name
+	b	.Ltp_put
 .Ltp_skip:				@ windows skipped by the Hampel test so far (v1.02.13):
-	sub	sp, sp, #8		@ "n/15 skip k" over the point's name
-	str	r3, [sp]
-	mov	r3, r1
+	str	r1, [sp]		@   "n/16 skip k" over the point's name
+	str	r6, [sp, #4]
 	ldr	r1, =txt_pskip
+.Ltp_put:
 	bl	fn_080228d0
-	add	sp, sp, #8
-.Ltp_bar:
 	ldr	r0, [r4, #CAO_PT]	@ the bar: the points done
+	mov	r1, r5
 	bl	cal_bar
 .Ltp_ret:
-	pop	{r4, pc}
+	add	sp, #8
+	pop	{r4, r5, r6, pc}
 
 @ ----------------------------------------------------------------------------
-@ cal_text_fail - the dialog status text "Fail n/15" and the reason (cal_why), two lines, font
-@   F1 (FN 1.5: the point and the reason). Nothing when the object word is 0. Changes r0..r3, r12.
+@ cal_text_fail - the dialog status text "Fail n/16" (of the sweep's points, cal_npts) and the
+@   reason (cal_why), two lines, font F1 (FN 1.5: the point and the reason). Nothing when the
+@   object word is 0. Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_text_fail, %function
 cal_text_fail:
-	push	{r4, lr}
+	push	{r4, r5, r6, lr}
+	sub	sp, #8
+	bl	cal_npts
+	mov	r5, r0
 	bl	cal_font_f1
 	cmp	r0, #0
 	beq	.Ltf_ret
@@ -1468,54 +1670,68 @@ cal_text_fail:
 	ldr	r3, [r4, #CAO_WHY]
 	ldr	r1, =cal_why
 	ldr	r3, [r1, r3, lsl #2]
+	str	r3, [sp]
+	mov	r3, r5
 	ldr	r1, =txt_fail
 	bl	fn_080228d0
 .Ltf_ret:
-	pop	{r4, pc}
+	add	sp, #8
+	pop	{r4, r5, r6, pc}
 
 @ ----------------------------------------------------------------------------
 @ cal_text_status - the status text when no point runs (v1.02.1): font F2 (d_0802f0d8) and
 @   "Short saved" / "Open saved" (type 0x200050E0) after a finish (status 0x200050EC = 2, the
-@   bar full), else "Ready" (the bar empty). Nothing when the object word is 0. Changes r0..r3, r12.
+@   bar full), else "Ready" (the bar empty). A finish whose 31.6 kHz check missed (CAO_MISS, B6b):
+@   F1, "Short saved" + "31.6k off n%". Nothing when the object word is 0. Changes r0..r3, r12.
 @ own_cal_stxt - the status text of the state now, for own_cal_show (keys.s): status 1
 @   cal_text_point, 3 cal_text_fail, else cal_text_status. Changes r0..r3, r12.
-@ cal_bar - r0 = points done (0..15): the screen's bar fill (OWN_PCF PC_BAR) 296 * r0 / 15 wide
-@   (at least 1). Nothing when the status object word is 0 or there is no bar. Changes r0..r3, r12.
+@ cal_bar - r0 = points done, r1 = of how many: the screen's bar fill (OWN_PCF PC_BAR) 296 * r0 /
+@   r1 wide (at least 1). Nothing when the status object word is 0 or there is no bar. Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_text_status, %function
 cal_text_status:
-	push	{r4, lr}
+	push	{r4, r5, r6, lr}
 	ldr	r4, =V_STAT_TXT
 	ldr	r0, [r4]
 	cmp	r0, #0
 	beq	.Lts_ret
-	ldr	r1, =d_0802f0d8
-	movs	r2, #0
-	bl	fn_080266ac		@ the font back to F2
 	ldr	r2, =V_CAL_STATUS
-	ldr	r2, [r2]
-	cmp	r2, #2
-	ite	eq
-	moveq	r0, #15
-	movne	r0, #0
-	bl	cal_bar
-	ldr	r2, =V_CAL_STATUS
-	ldr	r2, [r2]
-	ldr	r1, =txt_ready
-	cmp	r2, #2
-	bne	.Lts_put
-	ldr	r1, =txt_sshort
+	ldr	r5, [r2]		@ r5 = status
+	movs	r0, #0
+	cmp	r5, #2
+	it	eq
+	moveq	r0, #CA_PTS
+	movs	r1, #CA_PTS
+	bl	cal_bar			@ full after a finish, else empty
+	ldr	r6, =txt_ready
+	cmp	r5, #2
+	bne	.Lts_f2
+	ldr	r6, =txt_sshort
 	ldr	r3, =V_CAL_TYPE
 	ldr	r3, [r3]
 	cmp	r3, #0
 	it	ne
-	ldrne	r1, =txt_sopen
+	ldrne	r6, =txt_sopen
+	ldr	r0, =OWN_CAL
+	ldr	r5, [r0, #CAO_MISS]
+	cbz	r5, .Lts_f2
+	bl	cal_font_f1		@ the 31.6 kHz check missed (cal_check): two lines in F1
+	mov	r2, r6
+	mov	r3, r5
+	ldr	r1, =txt_smiss
+	b	.Lts_put
+.Lts_f2:
+	ldr	r0, [r4]
+	ldr	r1, =d_0802f0d8
+	movs	r2, #0
+	bl	fn_080266ac		@ the font back to F2
+	mov	r1, r6
 .Lts_put:
 	ldr	r0, [r4]
 	bl	fn_080228d0
 .Lts_ret:
-	pop	{r4, pc}
+	pop	{r4, r5, r6, pc}
 
 	.global	own_cal_stxt
 	.thumb_func
@@ -1532,16 +1748,15 @@ own_cal_stxt:
 	.thumb_func
 	.type	cal_bar, %function
 cal_bar:
-	ldr	r1, =V_STAT_TXT
-	ldr	r1, [r1]
-	cbz	r1, .Lcb_ret
-	ldr	r1, =OWN_PCF
-	ldr	r3, [r1, #PC_BAR]
+	ldr	r2, =V_STAT_TXT
+	ldr	r2, [r2]
+	cbz	r2, .Lcb_ret
+	ldr	r2, =OWN_PCF
+	ldr	r3, [r2, #PC_BAR]
 	cbz	r3, .Lcb_ret
-	movw	r1, #296
-	mul	r1, r0, r1
-	movs	r2, #15
-	udiv	r1, r1, r2
+	movw	r2, #296
+	mul	r0, r0, r2
+	udiv	r1, r0, r1
 	cmp	r1, #1
 	it	lo
 	movlo	r1, #1
@@ -1581,7 +1796,7 @@ cal_font_f1:
 	.p2align 2
 @ the frequency words of the points by frequency index (app_02.s 760-806)
 cal_freqs:
-	.word	100, 120, 1000, 10000, 100000
+	.word	100, 120, 1000, 10000, 100000, CA_FCHK	@ (the last: the check point only)
 @ the level words by level index: 0.1, 0.2, 0.6 V (0x3DCCCCCD, 0x3E4CCCCD, 0x3F19999A; the
 @ literals of fn_0800bd5c had 0.3 V in the middle, 0.2 V since v1.02.14: fn_080090a4 slot 1)
 cal_levels:
@@ -1611,6 +1826,9 @@ cal_tc:
 @   200e-12; B <= f cal_cmax is C = B / (2 pi f) <= 200 pF
 cal_cmax:
 	.word	0x30ACB5FC
+@ cal_chk - cal_check's floors and scale: 5 mohm (short), 2 pi 31623 Hz x 0.2 pF (open), 100
+cal_chk:
+	.float	0.005, 3.97389e-8, 100.0
 @ cal_fsrc - the sources of cal_ofill by level index 0 / 1 / 2 (points: 6..8 1 kHz, 9..11 10 kHz):
 @   the same level at 1 kHz, the same level at 10 kHz, the other 1 kHz levels ascending
 cal_fsrc:
@@ -1621,7 +1839,7 @@ cal_fsrc:
 @ the level in V; each at most 73 pixels wide in F1 (cal.s header, revision 10 item 6)
 cal_names:
 	.word	nm_p00, nm_p01, nm_p02, nm_p03, nm_p04, nm_p05, nm_p06, nm_p07
-	.word	nm_p08, nm_p09, nm_p10, nm_p11, nm_p12, nm_p13, nm_p14
+	.word	nm_p08, nm_p09, nm_p10, nm_p11, nm_p12, nm_p13, nm_p14, nm_p15
 @ the reasons CAL_R_NONE .. CAL_R_ABORT (second line of the fail text)
 cal_why:
 	.word	why_none, why_stall, why_time, why_open, why_check, why_spread, why_abort
@@ -1640,6 +1858,7 @@ nm_p11:	.asciz	"10k 0.6V"
 nm_p12:	.asciz	"100k 0.1V"
 nm_p13:	.asciz	"100k 0.2V"
 nm_p14:	.asciz	"100k 0.6V"
+nm_p15:	.asciz	"31.6k 0.2V"
 why_none:	.asciz	""
 why_stall:	.asciz	"no signal"
 why_time:	.asciz	"time limit"
@@ -1656,6 +1875,7 @@ txt_calib:	.asciz	"Calibrate"
 txt_ready:	.asciz	"Ready"
 txt_sshort:	.asciz	"Short saved"
 txt_sopen:	.asciz	"Open saved"
-txt_point:	.asciz	"%d/15\n%s"
-txt_pskip:	.asciz	"%d/15 skip %d\n%s"
-txt_fail:	.asciz	"Fail %d/15\n%s"
+txt_point:	.asciz	"%d/%d\n%s"
+txt_pskip:	.asciz	"%d/%d skip %d\n%s"
+txt_fail:	.asciz	"Fail %d/%d\n%s"
+txt_smiss:	.asciz	"%s\n31.6k off %d%%"
