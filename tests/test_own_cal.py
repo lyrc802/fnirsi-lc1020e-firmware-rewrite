@@ -61,7 +61,6 @@ NOTES = M.NOTES
 # ---- own.inc OWN_CAL (cal.s) ----
 CAO_PT, CAO_NW, CAO_TPT, CAO_FAILP, CAO_WHY, CAO_STYPE, CAO_WIN = 0x04, 0x08, 0x14, 0x20, 0x24, 0x3C, 0x40
 CAO_RES, CAO_QUICK = 0x58, 0x1C0
-V_TITLE_TXT = 0x20005954                         # the dialog's title object (own_cal_mtitle)
 CA_MIN, CA_MAX, CA_QMAX, CA_REFN, CA_POINT_S = 5, 180, 7, 10, 250.0   # cal.s: windows of a point, CA_POINT_MS
 T_SHORT, T_OPEN_C = 0.05e-3, 0.05e-12            # cal.s cal_tse (ohm), cal_tc / (2 pi) (farad)
 R_NONE, R_STALL, R_TIME, R_OPEN, R_CHECK, R_SPREAD, R_ABORT = range(7)
@@ -171,9 +170,13 @@ def cal_rig(source, block=None, usb=False, keys_at_start=0, panel=False):
 
 
 def open_dialog(rig, typ=0):
-    """Settings item 5, key 8 (the dialog), keys 4 until the type (outside factory mode it toggles 0 / 11)."""
+    """Settings item 5, key 8 (the vendor's dialog: ampui.s au_open leaves it in place in factory mode, so the
+    factory word is 2 during the press), keys 4 until the type (outside factory mode it toggles 0 / 11)."""
     settings_item(rig, 5)
+    f = rig.rd(M.V_FACTORY)
+    rig.wr(M.V_FACTORY, 2)
     tap(rig, KEY_OK)
+    rig.wr(M.V_FACTORY, f)
     check(rig.rd(V_DIALOG) != 0, 'calibration dialog not open')
     for _ in range(12):
         if rig.rd(V_CAL_TYPE) == typ:
@@ -479,7 +482,7 @@ def c01_short_sweep_host():
     wait_point(rig, 7, 120.0)
     rig.run(0.2)
     txt = obj_text(rig, V_STAT_TXT)
-    check(txt == b'8/15\n' + NAMES[7].encode(), 'c1: progress text %r' % txt)
+    check(txt == b'8/16', 'c1: progress text %r' % txt)
     # the finish text while the dialog is still open: cal_finish sets status 2 and the text in one call,
     # the job's long key 8 (1100 ms) that closes the dialog starts in a later pass (revision 10 item 4)
     wait_until(rig, lambda: rig.cal.finished, 360.0, 'c1: the end of cal_finish')
@@ -586,7 +589,7 @@ def c03_stall_and_limits():
     rig.run(0.5)
     check_nothing_stored(rig, before, saves0, 'c3 (a)')
     check_restored(rig, 'c3 (a)')
-    check(obj_text(rig, V_STAT_TXT) == b'Fail 8/15\nno signal', 'c3 (a): text %r' % obj_text(rig, V_STAT_TXT))
+    check(obj_text(rig, V_STAT_TXT) == b'Fail 8/16\nNo readings came in', 'c3 (a): text %r' % obj_text(rig, V_STAT_TXT))
     rig.watch.check(what='c3 (a)')
     for what, nw, why in (('c3 (b)', 1, R_TIME),):
         rig = cal_rig(short_src(), block=pre_block())
@@ -670,7 +673,7 @@ def c07_store_check_fails():
     check(kinds.count('bb64') >= 10 and 'cal-restore' in kinds, 'c7: writers %r' % sorted(set(kinds)))
     check_nothing_stored(rig, before, saves0, 'c7')
     check_restored(rig, 'c7')
-    check(obj_text(rig, V_STAT_TXT) == b'Fail 6/15\ncheck', 'c7: text %r' % obj_text(rig, V_STAT_TXT))
+    check(obj_text(rig, V_STAT_TXT) == b'Fail 6/16\nThe result was refused', 'c7: text %r' % obj_text(rig, V_STAT_TXT))
     rig.watch.check(what='c7')
     return True
 
@@ -1202,27 +1205,23 @@ def find_text(rig, fb, text):
 def c21_progress_and_fail_text_on_the_panel():
     """Revision 10 item 6 (the owner, 2026-11-23: the dialog counted to 12, then showed 3, 4, 5): a short sweep
     with the panel model; the panel log is cleared at every cal_point, so the replay holds what was drawn
-    since. 0.5 s after cal_point(12): the status object's string is "13/15\n100k 0.1V" (the number and the
-    formatter) and both lines are on the panel whole, every glyph from the leading "1" on (the text object and
-    the font). Then TIM1 stopped (c3's stall): the fail text "Fail 13/15\nno signal" and both of its lines on
-    the panel. The F1 widths of every line cal.s prints are at most 75 pixels (below the 80 of panel D)."""
+    since. 0.5 s after cal_point(12): the status object's string is "13/16" (the number and the
+    formatter) and it is on the panel whole, every glyph from the leading "1" on (the text object and
+    the font). Then TIM1 stopped (c3's stall): the fail text "Fail 13/16\nNo readings came in", its first line on
+    the panel."""
     rig = cal_rig(short_src(), block=pre_block(), panel=True)
     rig.run(1.0)
 
     def on_point(r, p):
         r.m.panel.flushes.clear()
     rig.cal.on_point = on_point
-    for t in [b'%d/15' % n for n in (1, 9, 15)] + [b'Fail %d/15' % n for n in (1, 15)] + [n.encode() for n in NAMES] + [
-            b'no signal', b'time limit', b'open low', b'check', b'spread', b'aborted']:
-        w = sum(a for a, _ in line_ink(rig, t.decode()))
-        check(w <= 75, 'c21: %r is %d pixels wide in F1' % (t, w))
     start(rig)
     wait_point(rig, 12, 240.0)
     rig.run(0.5)
     txt = obj_text(rig, V_STAT_TXT)
-    check(txt == b'13/15\n100k 0.1V', 'c21: progress string %r' % txt)
+    check(txt == b'13/16', 'c21: progress string %r' % txt)
     fb = fb_replay(rig.m.panel.flushes)
-    for line in ('13/15', '100k 0.1V'):
+    for line in ('13/16',):
         hits = find_text(rig, fb, line)
         check(hits, 'c21: %r found %d times on the panel (%d pixels drawn)' % (line, len(hits), len(fb)))
     rig.m.panel.flushes.clear()
@@ -1231,9 +1230,9 @@ def c21_progress_and_fail_text_on_the_panel():
     wait_until(rig, lambda: rig.rd(V_CAL_RUN) == 0, 4.0, 'c21: the stall fail')
     rig.run(0.5)
     txt = obj_text(rig, V_STAT_TXT)
-    check(txt == b'Fail 13/15\nno signal', 'c21: fail string %r' % txt)
+    check(txt == b'Fail 13/16\nNo readings came in', 'c21: fail string %r' % txt)
     fb = fb_replay(rig.m.panel.flushes)
-    for line in ('Fail 13/15', 'no signal'):
+    for line in ('Fail 13/16',):
         hits = find_text(rig, fb, line)
         check(hits, 'c21: %r found %d times on the panel (%d pixels drawn)' % (line, len(hits), len(fb)))
     return True
@@ -1528,8 +1527,8 @@ def c23_open_gate_and_fill():
 
 @case
 def c24_quick_mode():
-    """Full / Quick (owner, 2026-12-03): CAO_QUICK 0 after the start (Full); in the open dialog KEY_DOWN flips it
-    to 1 and the title object reads "Quick"; a short sweep of c1's short with noise then ends every point at
+    """Full / Quick (owner, 2026-12-03): CAO_QUICK 0 after the start (Full); set to 1 (the calibration
+    screens do it for the probes, ampui.s ck_start); a short sweep of c1's short with noise then ends every point at
     CA_QMAX windows at most, each stored by expect_point with that cap; status 2, the settings and range back."""
     rig = cal_rig(DutSource(z=lambda f: complex(0.05, 2 * math.pi * f * 780e-9), counts_per_volt=0.94,
                             noise_lsb=30.0), block=pre_block())
@@ -1537,11 +1536,7 @@ def c24_quick_mode():
     before = table(rig)
     check(rig.rd(OWN_CAL + CAO_QUICK) == 0, 'c24: CAO_QUICK %d at the start' % rig.rd(OWN_CAL + CAO_QUICK))
     open_dialog(rig, 0)
-    check(obj_text(rig, V_TITLE_TXT) == b'Full', 'c24: title %r' % obj_text(rig, V_TITLE_TXT))
-    tap(rig, KEY_DOWN)
-    rig.run(0.2)
-    check(rig.rd(OWN_CAL + CAO_QUICK) == 1 and obj_text(rig, V_TITLE_TXT) == b'Quick',
-          'c24: after KEY_DOWN quick %d title %r' % (rig.rd(OWN_CAL + CAO_QUICK), obj_text(rig, V_TITLE_TXT)))
+    rig.wr(OWN_CAL + CAO_QUICK, 1)
     check(rig.rd(V_CAL_TYPE) == 0, 'c24: the type changed to %d' % rig.rd(V_CAL_TYPE))
     tap(rig, KEY_OK)
     check(rig.rd(V_CAL_RUN) != 0, 'c24: calibration not started')

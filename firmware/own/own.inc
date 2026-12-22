@@ -689,6 +689,8 @@
 @ cleared by own_start. Every module owns one area and writes only inside it; another module's
 @ words are read, never written (ctl.s's own_injected is read by save.s).
 @ ============================================================================
+        .equ    RING_RAM,       V_STACK_TOP     @ ampui.s: the ring's picture, in the free RAM between the
+        .equ    RING_ROOM,      0x20018000 - V_STACK_TOP        @ vendor stack's top and OWN_RAM (not cleared)
         .equ    OWN_RAM,        0x20018000
         .equ    OWN_RAM_SIZE,   0x6000
 
@@ -721,12 +723,10 @@
         .equ    O_PRB,          0x4B20          @ save.s: the other probes' set as stored (EXT_*),
         .equ    PRB_SIZE,       0x100           @ always valid after own_load (from the unused gap
                                                 @ below O_OCAL)
-        .equ    O_PCF,          0x4C20          @ keys.s: the Probes question and the calibration
-        .equ    PCF_SIZE,       0x10            @ screen (v1.02.1; from the unused gap below O_OCAL)
+        .equ    O_PCF,          0x4C20          @ keys.s: the Probes question
+        .equ    PCF_SIZE,       0x10            @ (v1.02.1; from the unused gap below O_OCAL)
         .equ    PC_OBJ,         0x0             @ the question panel (0: closed)
         .equ    PC_SEL,         0x4             @ its button: 0 CANCEL, 1 YES
-        .equ    PC_RET,         0x8             @ menu item to show after the calibration dialog (10)
-        .equ    PC_BAR,         0xC             @ the screen's progress bar fill (cal.s cal_bar)
         .equ    O_SVR,          0x4C30          @ keys.s: the screen saver (v1.02.3; from the unused
         .equ    SVR_SIZE,       0x10            @ gap below O_OCAL)
         .equ    OWN_SVR,        OWN_RAM + O_SVR

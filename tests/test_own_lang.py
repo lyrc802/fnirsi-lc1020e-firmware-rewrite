@@ -40,6 +40,7 @@ from test_own_control import (Ctl, KeyPad, check, copy_image, block_with, OK2, S
 from meter_model import Meter, SET_A, SET_B, APP, VENDOR_APP, OWN_BIN, own_image
 from measure_model import MeasurePath, DutSource
 from usb_host import UsbDevice
+from test_own_ampui import OWN_AUI
 
 CASES = []
 NOTES = []
@@ -61,12 +62,13 @@ F1_ENTRIES = 'own_f1_glyphs'            # glyph entries of F1 (our font since th
 TABLES, FREED = P.TABLES, P.FREED
 ENTRY_BRANCH = 0x0800F294              # b.w own_menu (4 bytes; the target follows from the symbol)
 # the settings menu (lang.s om_item, three pages): item numbers in screen order, and their labels
-PAGES = [[9, 12, 5, 10, 13], [2, 3, 4, 0, 8], [11, 7, 6]]
+PAGES = [[9, 12, 5], [2, 3, 4, 0, 8], [11, 7, 6]]
 VISIBLE = sum(PAGES, [])
-NAMES = {9: b'Probes', 12: b'Mains', 5: b'Cal. Kelvin clips', 10: b'Cal. probes', 13: b'Cal. amplitude',
+NAMES = {9: b'Probes', 12: b'Mains', 5: b'Calibration',
          2: b'Brightness', 3: b'Volume', 4: b'Off Time', 0: b'Sorting', 8: b'Settle beep',
          11: b'Screen saver', 7: b'Keys', 6: b'System'}
 V_SBEEP, V_PROBES = 0x20001180, 0x2000117C
+
 
 
 def case(fn):
@@ -194,7 +196,7 @@ def check_redraw(rig, calls, what):
     pics = [(c[0], c[1]) for c in calls.in_menu('fn_08021c14') if c[0] in rows]
     want_pics = [(rows[r], pic_sel if n == item else pic_row) for r, n in enumerate(page)]
     check(pics == want_pics, '%s: row pictures %r' % (what, [(hex(a), hex(b)) for a, b in pics]))
-    # the values, row by row: arrows (items 0, 5, 6, 7, 10, 13), bars (2, 3), a text (the others)
+    # the values, row by row: arrows (items 0, 5, 6, 7), bars (2, 3), a text (the others)
     sb = rig.rd(V_SBEEP)
     onoff = {0: b'OFF', 1: b'ON'}
     texts = {4: lambda: text_at(rig, rig.rd(0x20000184 + 4 * rig.rd(V_OFFTIME))), 8: lambda: onoff[sb & 1],
@@ -331,10 +333,10 @@ def l03_write_block_with_chinese_words():
 
 @case
 def l04_menu_items():
-    """own_menu: entered on Probes (item 9), down the 13 items of the three pages (PAGES), clamped at System;
+    """own_menu: entered on Probes (item 9), down the 11 items of the three pages (PAGES), clamped at System;
     back up, clamped at Probes; every redraw with the labels, the highlight, the shown rows and the values
-    of the visible page; items 2, 3, 4 change their value with key 4; items 0, 5, 6 open their dialog (title of the
-    item) and the long key 8 closes it."""
+    of the visible page; items 2, 3, 4 change their value with key 4; items 0, 6 open their dialog (title of the
+    item) and the long key 8 closes it; item 5 opens the calibration screens (ampui.s, mode 1), the long key leaves."""
     rig = Ctl().up()
     calls = menu_calls(rig)
     enter_settings(rig)
@@ -360,14 +362,20 @@ def l04_menu_items():
         check(rig.rd(addr) == v0 + delta, 'item %d: 0x%08X %d -> %d' % (item, addr, v0, rig.rd(addr)))
         check_redraw(rig, calls, 'item %d after key 4' % item)
     # dialogs of items 0, 5, 6: title "%s%s" with the item's label (0x08009974, 0x20000078 + 4 n)
-    for n in (5, 6, 0):                            # 0 last: its long key 8 goes on to the compare screen (keys.s)
+    goto_item(rig, 5)
+    tap(rig, KEY_OK)
+    rig.run(0.5)
+    check(rig.rd(OWN_AUI) == 1 and rig.rd(V_DIALOG) == 0, 'item 5: mode %d dialog %d' % (rig.rd(OWN_AUI), rig.rd(V_DIALOG)))
+    tap(rig, KEY_OK, 1200)
+    check(rig.rd(OWN_AUI) == 0 and rig.rd(V_SCREEN) == 3, 'item 5: not left')
+    for n in (6, 0):                            # 0 last: its long key 8 goes on to the compare screen (keys.s)
         goto_item(rig, n)
         calls.clear()
         tap(rig,KEY_OK)
         check(rig.rd(V_DIALOG) == 1 and rig.rd(V_MENU) == n and rig.rd(V_CAL_RUN) == 0,
               'item %d: dialog %d item %d cal %d' % (n, rig.rd(V_DIALOG), rig.rd(V_MENU), rig.rd(V_CAL_RUN)))
         titles = [text_at(rig, c[2]) for c in calls.log['fn_080228d0'] if text_at(rig, c[1]) == b'%s%s']
-        want = b'Calibrate' if n == 5 else NAMES[n]          # item 5: "Calibrate" + " Kelvin clips" / " probes"
+        want = NAMES[n]
         check(want in titles, 'item %d: dialog title %r not among %r' % (n, want, titles))
         tap(rig,KEY_OK, 1200)
         check(rig.rd(V_DIALOG) == 0 and rig.rd(V_SCREEN) == (3 if n else 2) and rig.rd(V_MENU) == n,

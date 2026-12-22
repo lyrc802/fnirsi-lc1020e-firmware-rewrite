@@ -1866,11 +1866,7 @@ fn_0800e6c8:
 	ldr	r1, .L0800f284		@ 0x20000034
 	ldr.w	r0, [r5, #0xbe0]	@ lang
 	add.w	r5, r5, #0xbe0		@ r5 = address of lang
-.ifdef OWN
-	bl	own_cal_mtitle		@ the calibration mode: "Full" / "Quick" (own/cal.s)
-.else
 	ldr.w	r1, [r1, r0, lsl #2]	@ word 0x20000034[lang]
-.endif
 	ldr	r0, [r7, #0]
 	bl	fn_080228d0
 	ldr	r0, [r5, #0]

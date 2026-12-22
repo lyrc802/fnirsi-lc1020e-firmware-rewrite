@@ -12,7 +12,7 @@
 @   V_SBEEP bit 0 (item 11, Screen saver: its timer, sv_step; item 12, Mains: LEFT / OK / RIGHT switch
 @   60 Hz <-> 50 Hz, V_SBEEP SB_MAINS50, v1.02.18), on item 9 (Probes, v1.02.1) Kelvin <-> Pointy (save.s own_probes_swap: the
 @   calibration sets change places, then a save), and draw the rows again (own_menu); RIGHT on items 0, 5, 6, 7 is turned into
-@   OK (K_MASK := 8) first; OK / RIGHT on item 13 (Cal. amplitude) opens its screen (ampui.s au_open);
+@   OK (K_MASK := 8) first; OK / RIGHT on item 5 (Calibration) opens our screens (ampui.s au_open);
 @   anything else goes on to fn_08009974.
 @ own_saver - pwr_step (power.s) every pass, r0 = idle ms (no key, no USB answer): with Screen
 @   saver timer in force (own_saver_lvl) and that long idle, a black cover over everything (top layer) with
@@ -58,8 +58,7 @@
 	.equ	SO_Y0,		8
 	.equ	FONT_L,		d_0802f0d8	@ 22 px
 	.equ	T_TYPES,	0x2000009C	@ calibration type names, 12 per language
-	.equ	CS_MODE,	0x20005954	@ the calibration dialog's text objects (fn_0800e6c8 mode 5)
-	.equ	CS_TYPE,	0x20005958
+	.equ	CS_TYPE,	0x20005958	@ the calibration dialog's text objects (fn_0800e6c8 mode 5)
 	.equ	CS_LIVE,	0x2000595C
 	.equ	CS_STAT,	0x20005960
 
@@ -94,10 +93,6 @@ own_keys_key:
 	cmp	r0, #4			@ RIGHT on Sorting, Calibration, System, Keys: as OK (owner
 	bne	.Lk_left		@ 2026-12-02: their row shows a right triangle)
 	ldr	r2, [r3, #K_MENU]
-	cmp	r2, #10
-	beq	.Lk_rok			@ Cal. probes: as OK
-	cmp	r2, #13
-	beq	.Lk_rok			@ Cal. amplitude: as OK
 	cmp	r2, #8
 	bhs	.Lk_sbeep		@ Settle beep, Probes: RIGHT switches them
 	cmp	r2, #7
@@ -118,11 +113,7 @@ own_keys_key:
 	bne	.Lk_vendor
 	ldr	r2, [r3, #K_MENU]
 	cmp	r2, #5
-	beq	.Lk_calk
-	cmp	r2, #10
-	beq	.Lk_calp
-	cmp	r2, #13
-	beq	.Lk_amp
+	beq	.Lk_cal
 	cmp	r2, #8
 	bhs	.Lk_sbeep
 	ldr	r2, [r3, #K_MENU]
@@ -160,39 +151,15 @@ own_keys_key:
 	eors	r2, r2, r0
 	str	r2, [r1]
 	b	.Lk_rows
-.Lk_amp:
-	bl	au_open			@ Cal. amplitude (item 13): its screen (ampui.s)
+.Lk_cal:
+	bl	au_open			@ Calibration (item 5): our screens, or the vendor's dialog
+	cmp	r0, #0
+	bne	.Lk_vendor
 	pop	{r4, pc}
 .Lk_probes:
 	movs	r0, #1			@ Probes (item 9): ask first (YES selected)
 	bl	pc_show
 	pop	{r4, pc}
-.Lk_calk:				@ Cal. Kelvin clips: the Kelvin set in use, Full; then the
-	ldr	r0, =V_PROBES		@ vendor's OK opens item 5's dialog
-	ldr	r0, [r0]
-	cmp	r0, #1
-	it	eq
-	bleq	own_probes_swap
-	movs	r0, #0
-	movs	r1, #0
-	b	.Lk_cal
-.Lk_calp:				@ Cal. probes: the Pointy set in use, Quick, item 5's dialog
-	ldr	r0, =V_PROBES
-	ldr	r0, [r0]
-	cmp	r0, #1
-	it	ne
-	blne	own_probes_swap
-	movs	r0, #1
-	movs	r1, #10
-	ldr	r3, =V_BLOCK
-	movs	r2, #5
-	str	r2, [r3, #K_MENU]
-.Lk_cal:
-	ldr	r2, =OWN_CAL
-	str	r0, [r2, #CAO_QUICK]
-	ldr	r2, =OWN_PCF
-	str	r1, [r2, #PC_RET]
-	b	.Lk_vendor
 .Lk_pc:					@ the Probes question: r0 mask, r1 event
 	cmp	r1, #0xFE
 	beq	.Lpc_long
@@ -907,49 +874,21 @@ pc_close:
 	b.w	fn_08023690			@ delete it and its children
 
 @ ----------------------------------------------------------------------------
-@ own_cal_show - the calibration dialog (fn_0800e6c8 mode 5, ui_43.s 0x0800EF68, in place of the
-@   vendor's red box) in the dialog parent [0x20000018], for the probes in use (V_PROBES):
-@   a card with an orange edge, "Attach the Kelvin clips" / "Attach the pointy probes" + a tip; the step pill
-@   (Short / Open: the vendor's type name, label in word 0x20005958); the mode chip (Full / Quick,
-@   own_cal_mtitle, word 0x20005954); the hints for both steps; the live value (word
-@   0x2000595C, F2); the status (word 0x20005960: cal.s own_cal_stxt); the progress bar (fill
-@   object in PC_BAR, cal.s cal_bar); the key hint. The vendor and cal.s write those words'
-@   texts as before; the vendor builds the dialog again after each of its keys. AAPCS.
+@ own_cal_show - item 5's own dialog (fn_0800e6c8 mode 5, ui_43.s 0x0800EF68, in place of the
+@   vendor's red box) in the dialog parent [0x20000018]: seen in factory mode and during the
+@   CALIBRATE job of USB, else under the calibration screens (ampui.s). The step (the vendor's type
+@   name, label in word 0x20005958), the live value (word 0x2000595C), the status (word
+@   0x20005960: cal.s own_cal_stxt). The vendor and cal.s write those words' texts; the vendor
+@   builds the dialog again after each of its keys. AAPCS.
 @ ----------------------------------------------------------------------------
 	.global	own_cal_show
 	.thumb_func
 	.type	own_cal_show, %function
 own_cal_show:
-	push	{r4, r5, r6, r7, r8, lr}
+	push	{r4, r5, r6, lr}
 	ldr	r0, =P_DIALOG
-	ldr	r8, [r0]
-	ldr	r6, =cs_kelvin			@ r6 = attach, tip, short hint, open hint
-	ldr	r0, =V_PROBES
-	ldr	r0, [r0]
-	cmp	r0, #1
-	it	eq
-	ldreq	r6, =cs_probes
-	mov	r0, r8				@ the card
-	ldr	r1, =cs_card
-	bl	cs_box
-	mov	r4, r0
-	ldr	r1, [r6]			@ "Attach ...", orange
-	movs	r2, #10
-	movs	r3, #2
-	bl	ky_label
-	mov	r5, r0
-	ldr	r2, =FONT_L
-	bl	ky_font
+	ldr	r5, [r0]
 	mov	r0, r5
-	ldr	r1, =cs_orange
-	bl	cs_color
-	mov	r0, r4
-	ldr	r1, [r6, #4]
-	movs	r2, #10
-	movs	r3, #26
-	bl	ky_label
-	bl	ky_muted
-	mov	r0, r8				@ the step: the vendor's type name, dark on blue
 	ldr	r1, =cs_pill
 	bl	cs_box
 	ldr	r1, =V_LANGUAGE
@@ -963,63 +902,22 @@ own_cal_show:
 	ldr	r2, =FONT_L
 	ldr	r3, =cs_dark
 	bl	cs_text
-	ldr	r1, =CS_TYPE
-	str	r0, [r1]
-	mov	r0, r8				@ the mode chip
-	ldr	r1, =cs_chip
-	bl	cs_box
-	mov	r4, r0
-	bl	own_cal_mtitle			@ r1 = "Full" / "Quick"
-	mov	r0, r4
-	ldr	r2, =FONT_L
-	movs	r3, #0
-	bl	cs_text
-	ldr	r1, =CS_MODE
-	str	r0, [r1]
-	mov	r0, r8				@ the hints
-	ldr	r1, [r6, #8]
-	movs	r2, #12
-	movs	r3, #90
-	bl	ky_label
-	bl	ky_muted
-	mov	r0, r8
-	ldr	r1, [r6, #12]
-	movs	r2, #12
-	movs	r3, #108
-	bl	ky_label
-	bl	ky_muted
-	mov	r0, r8				@ the live value
+	ldr	r4, =CS_TYPE
+	str	r0, [r4]
+	mov	r0, r5
 	ldr	r1, =cs_empty
 	movs	r2, #12
-	movs	r3, #134
+	movs	r3, #70
 	bl	ky_label
-	mov	r4, r0
-	ldr	r2, =FONT_L
-	bl	ky_font
-	ldr	r1, =CS_LIVE
-	str	r4, [r1]
-	mov	r0, r8				@ the status
+	str	r0, [r4, #CS_LIVE - CS_TYPE]
+	mov	r0, r5
 	ldr	r1, =cs_empty
-	movs	r2, #176
-	movs	r3, #130
-	bl	ky_label
-	ldr	r1, =CS_STAT
-	str	r0, [r1]
-	mov	r0, r8				@ the progress bar
-	ldr	r1, =cs_track
-	bl	cs_box
-	ldr	r1, =cs_fill
-	bl	cs_box
-	ldr	r1, =OWN_PCF
-	str	r0, [r1, #PC_BAR]
-	mov	r0, r8				@ the keys
-	ldr	r1, =cs_keys
 	movs	r2, #12
-	movs	r3, #180
+	movs	r3, #110
 	bl	ky_label
-	bl	ky_muted
-	pop	{r4, r5, r6, r7, r8, lr}
-	b.w	own_cal_stxt			@ the status text and the bar for the state now
+	str	r0, [r4, #CS_STAT - CS_TYPE]
+	pop	{r4, r5, r6, lr}
+	b.w	own_cal_stxt			@ the status text for the state now
 
 	.equ	SV_OBJ,		0x0		@ OWN_SVR: the cover (0: none)
 	.equ	SV_TXT,		0x4		@ its label
@@ -1322,8 +1220,6 @@ l_power:	.asciz	"power off"
 	.p2align 2
 pc_kelvin:	.word	pc_qk, pc_mk
 pc_pointy:	.word	pc_qp, pc_mp
-cs_kelvin:	.word	cs_ak, cs_tk, cs_sk, cs_ok
-cs_probes:	.word	cs_ap, cs_tp, cs_sp, cs_op
 @ boxes: w, h, x, y; fill; edge; radius, border
 sv_ms:		.word	0, 300000, 600000, 1200000	@ the timer levels, ms
 sv_box:		.hword	320, 240, 0, 0
@@ -1334,16 +1230,8 @@ pc_bno:		.hword	114, 32, 22, 112
 		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 6, 1
 pc_byes:	.hword	114, 32, 152, 112
 		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 6, 1
-cs_card:	.hword	308, 48, 6, 2
-		.byte	0x12, 0x22, 0x3A, 0xFF, 0x9F, 0x1C, 8, 2
-cs_pill:	.hword	150, 30, 10, 56
+cs_pill:	.hword	150, 30, 10, 20
 		.byte	0x5C, 0xB8, 0xFF, 0x5C, 0xB8, 0xFF, 15, 0
-cs_chip:	.hword	140, 30, 170, 56
-		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 15, 1
-cs_track:	.hword	296, 6, 12, 170
-		.byte	0x21, 0x38, 0x5A, 0x21, 0x38, 0x5A, 3, 0
-cs_fill:	.hword	1, 6, 0, 0
-		.byte	0x5C, 0xB8, 0xFF, 0x5C, 0xB8, 0xFF, 3, 0
 	.global	cs_dark		@ also ampui.s
 cs_dark:	.byte	0x0A, 0x14, 0x24
 	.global	cs_orange		@ also ampui.s
@@ -1359,12 +1247,3 @@ pc_att:		.asciz	"are attached."
 pc_yes:		.asciz	"YES"
 	.global	cs_empty		@ also ampui.s
 cs_empty:	.asciz	""
-cs_ak:		.asciz	"Attach the Kelvin clips"
-cs_ap:		.asciz	"Attach the pointy probes"
-cs_tk:		.asciz	"Lay them out as you measure."
-cs_tp:		.asciz	"Hold them as you measure."
-cs_sk:		.asciz	"Short: both clips on a thick bare wire"
-cs_sp:		.asciz	"Short: both tips pressed on bare wire"
-cs_ok:		.asciz	"Open: clips apart, touching nothing"
-cs_op:		.asciz	"Open: tips apart, touching nothing"
-cs_keys:	.asciz	"OK start  \xe2\x97\x80\xe2\x96\xb6 short/open  \xe2\x96\xb2\xe2\x96\xbc mode"

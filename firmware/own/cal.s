@@ -65,13 +65,7 @@
 @   0x200050E4 / E8 / EC = 0, nothing stored.
 @ Progress: the step word 0x200050E8 = 3 x point + held windows (0..2; an open point: its usable
 @ windows, at most 2 counted), 3 x (point + 1) once a point is accepted, 45 at the store (the
-@ CALIBRATION event), and the dialog status text (word 0x20005960) "n/15" with the point's
-@ frequency and level, in font F1 (d_0802ce5c: it has '/' and '.', the dialog's F2 has letters,
-@ digits, space, '%', '(' and ')' only, by the cmap ranges of the two fonts). Every line of these texts
-@ is at most 75 pixels wide in F1 (the sum of the glyph advances of d_0802ce5c; revision 10),
-@ less than the 80-pixel width of the panel D that holds the text object (fn_0800e6c8 mode 5,
-@ ui_43.s header). The names of revision 7 were 84 and 93 pixels wide ("100kHz 0.1V"), wider
-@ than the panel; the meter showed "3/15" for "13/15" (owner, 2026-11-23).
+@ CALIBRATION event), and the dialog status text (word 0x20005960) "n/16" (own_cal_show, keys.s).
 @
 @ RAM: OWN_CAL (own.inc CAO_*, 0x200 bytes), cleared by own_start. Calling convention: AAPCS; each
 @ function states the registers it changes beyond r0..r3, r12, s0..s15 and the flags.
@@ -242,6 +236,7 @@ cal_step:
 @ cal_guard - r0 = 1 when screen 0x20001168 = 3, item 0x200011A8 = 5 and dialog 0x200011AC != 0
 @   (the condition of fn_0800bd5c, app_02.s), else 0. Changes r0, r1.
 @ ----------------------------------------------------------------------------
+	.global	cal_guard		@ also ampui.s
 	.thumb_func
 	.type	cal_guard, %function
 cal_guard:
@@ -1258,40 +1253,6 @@ cal_rkn:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ own_cal_key - in place of ldr.w r2, [r1, #0xb64] in fn_0800f5e8's calibration item (ui_44.s
-@   0x0800F6F0): r2 = the type word 0x200050E0 ([r1 + 0xb64]); r0 = the key. Up (2) or down (0x20)
-@   while no sweep runs (cal_busy 0) flips CAO_QUICK and gives r0 = 0 (no vendor branch then: the
-@   dialog is redrawn by fn_0800e6c8, own_cal_mtitle shows the mode). Ends with cmp r0, #4 (the
-@   flags of the vendor's beq after the site). Keeps r1, r3..r11.
-@ ----------------------------------------------------------------------------
-	.global	own_cal_key
-	.thumb_func
-	.type	own_cal_key, %function
-own_cal_key:
-	ldr	r2, [r1, #0xb64]
-	cmp	r0, #2
-	beq	.Lck_flip
-	cmp	r0, #0x20
-	bne	.Lck_out
-.Lck_flip:
-	push	{r1, r2, r3, lr}
-	bl	cal_busy
-	cbnz	r0, .Lck_busy
-	ldr	r1, =OWN_CAL
-	ldr	r0, [r1, #CAO_QUICK]
-	eor	r0, r0, #1
-	str	r0, [r1, #CAO_QUICK]
-.Lck_busy:
-	movs	r0, #0			@ busy too: the key does nothing
-	pop	{r1, r2, r3, lr}
-.Lck_out:
-	cmp	r0, #4
-	bx	lr
-
-@ ----------------------------------------------------------------------------
-@ own_cal_mtitle - in place of ldr.w r1, [r1, r0, lsl #2] (the dialog title 0x20000034[lang], ui_43.s
-@   0x0800F16E) in fn_0800e6c8 mode 5: r1 = "Full" or "Quick" by CAO_QUICK. Changes r1.
-@ ----------------------------------------------------------------------------
 @ own_dlg_sfx - in place of the suffix choice at 0x08009A22 (app_01.s fn_08009974, OK on items
 @   0 / 5 / 6: the dialog title "%s%s"); r1 = the menu item, r4 = 0x2000115C. Returns r3 =
 @   "(FACT)" (0x08009B08) in factory mode (word 0x200011C0 = 2), else for item 5 r2 = "Calibrate"
@@ -1318,18 +1279,6 @@ own_dlg_sfx:
 	bx	lr
 .Lds_fact:
 	ldr	r3, =0x08009B08
-	bx	lr
-
-	.global	own_cal_mtitle
-	.thumb_func
-	.type	own_cal_mtitle, %function
-own_cal_mtitle:
-	ldr	r1, =OWN_CAL
-	ldr	r1, [r1, #CAO_QUICK]
-	cmp	r1, #0
-	ite	eq
-	ldreq	r1, =txt_full
-	ldrne	r1, =txt_quick
 	bx	lr
 
 	.ltorg
@@ -1610,44 +1559,27 @@ cal_abort:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ cal_text_point - the dialog status text "n/15" ("n/15 skip k" once the Hampel test of cal_acc
-@   skipped k windows in this sweep) and the point's frequency and level (cal_names), two lines,
-@   font F1. Nothing when the object word 0x20005960 is 0. Changes r0..r3, r12.
+@ The texts of item 5's own dialog (own_cal_show, keys.s): seen in factory mode and during the
+@ CALIBRATE job of USB; else under the calibration screens (ampui.s).
+@ cal_text_point - the status text "n/16". Nothing when the object word 0x20005960 is 0. Changes
+@   r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_text_point, %function
 cal_text_point:
-	push	{r4, r5, r6, lr}
-	sub	sp, #8
+	push	{r4, lr}
 	bl	cal_npts
-	mov	r5, r0			@ r5 = points of the sweep
+	mov	r4, r0
 	bl	cal_font_f1		@ r0 = the object, or 0
-	cmp	r0, #0
-	beq	.Ltp_ret
-	ldr	r4, =OWN_CAL
-	ldr	r3, [r4, #CAO_PT]
-	ldr	r1, =cal_names
-	ldr	r6, [r1, r3, lsl #2]	@ r6 = the point's name
-	adds	r2, r3, #1		@ n = point + 1
-	mov	r3, r5
-	ldr	r1, =OWN_PREC
-	ldr	r1, [r1, #PR_CSKIP]
-	cbnz	r1, .Ltp_skip
-	str	r6, [sp]
-	ldr	r1, =txt_point		@ "n/16" over the point's name
-	b	.Ltp_put
-.Ltp_skip:				@ windows skipped by the Hampel test so far (v1.02.13):
-	str	r1, [sp]		@   "n/16 skip k" over the point's name
-	str	r6, [sp, #4]
-	ldr	r1, =txt_pskip
-.Ltp_put:
+	cbz	r0, .Ltp_ret
+	ldr	r2, =OWN_CAL
+	ldr	r2, [r2, #CAO_PT]
+	adds	r2, r2, #1		@ n = point + 1
+	mov	r3, r4
+	ldr	r1, =txt_point
 	bl	fn_080228d0
-	ldr	r0, [r4, #CAO_PT]	@ the bar: the points done
-	mov	r1, r5
-	bl	cal_bar
 .Ltp_ret:
-	add	sp, #8
-	pop	{r4, r5, r6, pc}
+	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
 @ cal_text_fail - the dialog status text "Fail n/16" (of the sweep's points, cal_npts) and the
@@ -1680,13 +1612,11 @@ cal_text_fail:
 
 @ ----------------------------------------------------------------------------
 @ cal_text_status - the status text when no point runs (v1.02.1): font F2 (d_0802f0d8) and
-@   "Short saved" / "Open saved" (type 0x200050E0) after a finish (status 0x200050EC = 2, the
-@   bar full), else "Ready" (the bar empty). A finish whose 31.6 kHz check missed (CAO_MISS, B6b):
+@   "Short saved" / "Open saved" (type 0x200050E0) after a finish (status 0x200050EC = 2),
+@   else "Ready". A finish whose 31.6 kHz check missed (CAO_MISS, B6b):
 @   F1, "Short saved" + "31.6k off n%". Nothing when the object word is 0. Changes r0..r3, r12.
 @ own_cal_stxt - the status text of the state now, for own_cal_show (keys.s): status 1
 @   cal_text_point, 3 cal_text_fail, else cal_text_status. Changes r0..r3, r12.
-@ cal_bar - r0 = points done, r1 = of how many: the screen's bar fill (OWN_PCF PC_BAR) 296 * r0 /
-@   r1 wide (at least 1). Nothing when the status object word is 0 or there is no bar. Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_text_status, %function
@@ -1698,12 +1628,6 @@ cal_text_status:
 	beq	.Lts_ret
 	ldr	r2, =V_CAL_STATUS
 	ldr	r5, [r2]		@ r5 = status
-	movs	r0, #0
-	cmp	r5, #2
-	it	eq
-	moveq	r0, #CA_PTS
-	movs	r1, #CA_PTS
-	bl	cal_bar			@ full after a finish, else empty
 	ldr	r6, =txt_ready
 	cmp	r5, #2
 	bne	.Lts_f2
@@ -1744,28 +1668,6 @@ own_cal_stxt:
 	cmp	r0, #3
 	beq	cal_text_fail
 	b	cal_text_status
-
-	.thumb_func
-	.type	cal_bar, %function
-cal_bar:
-	ldr	r2, =V_STAT_TXT
-	ldr	r2, [r2]
-	cbz	r2, .Lcb_ret
-	ldr	r2, =OWN_PCF
-	ldr	r3, [r2, #PC_BAR]
-	cbz	r3, .Lcb_ret
-	movw	r2, #296
-	mul	r0, r0, r2
-	udiv	r1, r0, r1
-	cmp	r1, #1
-	it	lo
-	movlo	r1, #1
-	mov	r0, r3
-	movs	r2, #6
-	movs	r3, #0
-	b.w	fn_080263a8
-.Lcb_ret:
-	bx	lr
 
 @ ----------------------------------------------------------------------------
 @ cal_font_f1 - r0 = the status text object (word 0x20005960); when it is not 0 its font is set
@@ -1835,47 +1737,24 @@ cal_fsrc:
 	.byte	6, 9, 7, 8		@ 0.1 V
 	.byte	7, 10, 6, 8		@ 0.2 V
 	.byte	8, 11, 6, 7		@ 0.6 V
-@ the names of the 15 points (second line of the progress text): frequency in Hz, k for 1000, then
-@ the level in V; each at most 73 pixels wide in F1 (cal.s header, revision 10 item 6)
-cal_names:
-	.word	nm_p00, nm_p01, nm_p02, nm_p03, nm_p04, nm_p05, nm_p06, nm_p07
-	.word	nm_p08, nm_p09, nm_p10, nm_p11, nm_p12, nm_p13, nm_p14, nm_p15
-@ the reasons CAL_R_NONE .. CAL_R_ABORT (second line of the fail text)
+@ the reasons CAL_R_NONE .. CAL_R_ABORT
+	.global	cal_why			@ also ampui.s
 cal_why:
 	.word	why_none, why_stall, why_time, why_open, why_check, why_spread, why_abort
-nm_p00:	.asciz	"100 0.1V"
-nm_p01:	.asciz	"100 0.2V"
-nm_p02:	.asciz	"100 0.6V"
-nm_p03:	.asciz	"120 0.1V"
-nm_p04:	.asciz	"120 0.2V"
-nm_p05:	.asciz	"120 0.6V"
-nm_p06:	.asciz	"1k 0.1V"
-nm_p07:	.asciz	"1k 0.2V"
-nm_p08:	.asciz	"1k 0.6V"
-nm_p09:	.asciz	"10k 0.1V"
-nm_p10:	.asciz	"10k 0.2V"
-nm_p11:	.asciz	"10k 0.6V"
-nm_p12:	.asciz	"100k 0.1V"
-nm_p13:	.asciz	"100k 0.2V"
-nm_p14:	.asciz	"100k 0.6V"
-nm_p15:	.asciz	"31.6k 0.2V"
 why_none:	.asciz	""
-why_stall:	.asciz	"no signal"
-why_time:	.asciz	"time limit"
-why_open:	.asciz	"open low"
-why_check:	.asciz	"check"
-why_spread:	.asciz	"spread"
-why_abort:	.asciz	"aborted"
-@ the format strings of fn_080228d0 (r2 = n, r3 = the second line)
-txt_full:	.asciz	"Full"
-txt_quick:	.asciz	"Quick"
+why_stall:	.asciz	"No readings came in"
+why_time:	.asciz	"The reading was not steady"
+why_open:	.asciz	"The clips are not open"
+why_check:	.asciz	"The result was refused"
+why_spread:	.asciz	"Readings too far apart"
+why_abort:	.asciz	"Stopped"
+@ the format strings of fn_080228d0
 txt_kelvin:	.asciz	" Kelvin clips"
 txt_pointy:	.asciz	" probes"
 txt_calib:	.asciz	"Calibrate"
 txt_ready:	.asciz	"Ready"
 txt_sshort:	.asciz	"Short saved"
 txt_sopen:	.asciz	"Open saved"
-txt_point:	.asciz	"%d/%d\n%s"
-txt_pskip:	.asciz	"%d/%d skip %d\n%s"
+txt_point:	.asciz	"%d/%d"
 txt_fail:	.asciz	"Fail %d/%d\n%s"
 txt_smiss:	.asciz	"%s\n31.6k off %d%%"

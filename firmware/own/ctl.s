@@ -957,7 +957,7 @@ inj_post:
 @ key_step - step (3). With PRIMASK set the slot is read: when it holds the posted code with
 @   the injected mask, the event is the injected one and own_injected = 1 (unless the guard is
 @   off for it); a different event in its place ends the injection (result 1). With an event
-@   in the slot: event KEY, the OCAL_LOCK released (ocal_unlock), own_cmp_key, own_save's
+@   in the slot: event KEY, the OCAL_LOCK released (ocal_unlock; au_holds), own_cmp_key, own_save's
 @   count noted, 0x08009400 runs, MF_SECPICK = 0 (own_sec_pick), own_injected = 0; a save
 @   refused by the guard during the call marks the job (status 6). With the slot empty
 @   0x08009400 is not called (with code 0 it does nothing, app_01.s 0x08009406): a press the
@@ -1039,7 +1039,13 @@ key_step:
 					@ here on stays in the slot for the next pass
 .Lk_event:
 	cpsie	i			@ interrupts on again
-	bl	ocal_unlock		@ any key event that reaches the key handler ends OCAL_LOCK (2.2)
+	tst	r8, #KEY_POWER		@ any key event that reaches the key handler ends OCAL_LOCK (2.2)
+	bne	.Lk_unlock		@ and a sweep (amp.s); with the calibration screens open only
+	bl	au_holds		@ their Stop / Pause does (ampui.s), or the power key
+	cbnz	r0, .Lk_held
+.Lk_unlock:
+	bl	ocal_unlock
+.Lk_held:
 	strh	r8, [sp, #0]		@ event KEY: mask, code, source
 	strb	r7, [sp, #2]
 	strb	r6, [sp, #3]

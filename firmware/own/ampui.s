@@ -1,46 +1,40 @@
 @ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
-@ ampui.s - the "Cal. amplitude" screens (idea 2, step 7; wizard since 1.02.34): the settings entry
-@ that runs the amplitude sweep of amp.s one resistor at a time and then the fit of fit.s. Part of
-@ the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly). Notes:
-@ ~/projects/lc1020e/notes/amplitude-sweep-ui.md.
+@ ampui.s - every calibration screen: Settings -> "Calibration" (menu item 5) opens it. Part of the
+@ FNIRSI LC1020E firmware rewrite (Thumb-2 assembly). Notes: ~/projects/lc1020e/notes/
+@ calibration-screens.md (screens), on-meter-calibration-wizard.md (the whole-meter flow).
 @
-@ Flow (B6 of the on-meter calibration, lyrc802 2026-12-21; notes on-meter-calibration-wizard.md):
-@ Settings item 13 "Cal. amplitude" (keys.s: OK / RIGHT -> au_open). au_step switches to the
-@ measuring screen (dset.s ds_screen 1: the sweep runs only there) and shows one screen at a time
-@ on the display's top layer, each with a row of buttons (LEFT / RIGHT choose, OK presses; long OK
-@ leaves, not while a sweep or the fit runs):
-@   INTRO: Kelvin short + open first, the 7 resistors (10 Ohm, 47 Ohm, 1k, 10k, 120k, 470k, 2.2M,
-@     within 10 %; 120k / 470k / 2.2M are link parts: their own 1 kHz phase in fit.s, amp.s
-@     KO_LINK), on battery: Start / Cancel;
-@   RESUME (some stored, not all 7): n of 7 done, next: Continue / Redo / Cancel;
-@   REDO: UP / DOWN choose a resistor or "All seven (start over)": Redo / Back. A resistor ->
-@     PASK (the same part number: recs.s keeps the old copy until the new one is complete, or
-@     reuses its pages when none is free). All seven -> a new run at the next start;
-@   PASK (before every resistor, 1.02.71, owner's design): is this one a precision part / its
-@     exact value known? No -> CLIP; Yes -> PVAL: value (5 digits from the nominal, within the
-@     resistor's +-10 %) and tolerance (0.1 .. 0.01 %, measured) -> CLIP. Swept like any other;
-@     the value goes into its end record and sets the scale (fit.s gauge);
-@   CLIP: "Clip in 47 Ohm" while the meter measures at the sweep's settings (amp_record): nothing,
-@     a wrong value (the line blinks orange, "Reads x: not 47 Ohm"), or 2 s inside the window
-@     (+-10 %; a precision part +-5 % of the typed value) -> amp_start by itself;
-@   RUN: a progress bar (au_prog), points kept and the stage, any key stops; then DONE (Next / Cancel) or FAIL (why; Try
-@     again / Cancel);
-@   with all 7 stored the fit runs by itself (FIT, any key stops; fit.s ends with nothing written)
-@     -> END: Save / Redo / Cancel (a cell left without its 1 kHz term names the resistor as a
-@     warning); ENDF: the fit
-@     failed or was stopped -> Try again / Redo / Cancel;
-@   Save (amp_save_start; "Saving...", keys do nothing) -> SAVED: redo Cal. Kelvin clips (button
-@     Kelvin: back to that Settings row) and Cal. probes / Done; or NOSAVE why (Try again / Cancel).
-@   "Cancel" leaves without saving (the resistors stay stored).
-@ Which resistors are stored is read from the flash (au_count): the end records' part numbers
-@ 0..6; an end record without flags bit 7 (written before 1.02.68) makes the run an old one:
-@ nothing counts (INTRO; Start erases it).
-@ Keys: au_key (view.s own_vw_key) takes every key but power while open; ctl.s key_step has
-@ already called ocal_unlock, so any key during RUN / FIT stops (AM_KEY, amp.s).
-@ pwr_step (power.s) holds the idle time while AM_ST != 0.
-@ RAM: OWN_AUI (own.inc). Writes elsewhere: amp.s AM_KNOWN / AM_KOPT (before amp_start); the
-@ measuring settings through amp_record / amp_restore; the vendor's menu item word (0x200011A8)
-@ when going back. Never touches the flash. Calling convention: AAPCS (r0..r3, r12, s0..s15).
+@ One panel over the whole display (its top layer), built again after each key from the table
+@ au_modes: header (title, battery), lines, a button row, the mode's own part. OK presses the
+@ chosen button, LEFT / RIGHT choose it; long OK is the last button (Exit, Back, Pause; in a question
+@ the first, safe one). "Exit" never loses anything; what does (Stop, Pause, Start over) asks first,
+@ the sweep going on behind the question.
+@
+@ MENU: LEFT / RIGHT the calibration (Kelvin clips, Probes, Whole meter), UP / DOWN the button.
+@ Kelvin clips / Probes (screen 3 with item 5's dialog open under the panel, as cal.s wants it): KCHK,
+@   the checklist (UP / DOWN the step) -> KRUN, the sweep of cal.s (short: type 0, open: 11) ->
+@   the checklist with the step done; KFAIL why; KASK Stop? Kelvin clips always run Full, the
+@   probes Quick (CAO_QUICK).
+@ Whole meter (screen 1: the sweep of amp.s runs only there):
+@   LIST the 7 resistors -> the Kelvin checklist (AU_FLOW 1; Skip) -> per resistor PASK its kind
+@   (ordinary; tight tolerance; measured on a good meter) -> PVAL its value (6 digits from the
+@   nominal, within +-10 %; tight: the tolerance) -> CLIP: 2 s inside the window (+-10 %; a known
+@   value +-5 %) starts amp_start by itself -> RUN (ASKP Pause?) -> DONE, or FAIL why, PAUSED;
+@   some stored: RESUME (Start over asks: ASKN);
+@   all 7 stored: the fit of fit.s runs by itself (FIT) -> END (Save / Redo / Exit; a cell left
+@   without its 1 kHz term names the resistor) or ENDF why -> SAVING -> SAVED -> Continue: the
+@   Kelvin checklist again (AU_FLOW 2), or NOSAVE why.
+@   REDO: UP / DOWN choose a resistor (recs.s keeps the old copy until the new one is complete) or
+@   "All seven" (= Start over).
+@ 120k / 470k / 2.2M are link parts (their own 1 kHz phase in fit.s, amp.s KO_LINK). Which resistors
+@ are stored is read from the flash (au_count): the end records' part numbers 0..6; an end record
+@ without flags bit 7 (written before 1.02.68) makes the run an old one: nothing counts.
+@ Screen changes are deferred to au_step (AU_GO). au_key (view.s own_vw_key) takes every key but
+@ power while open; ctl.s key_step leaves a sweep or fit running behind it (au_holds).
+@ pwr_step (power.s) holds the idle time while AM_ST != 0 or a calibration runs.
+@ RAM: OWN_AUI, RING_RAM (own.inc). Writes elsewhere: amp.s AM_KNOWN / AM_KOPT (before amp_start); the
+@ measuring settings through amp_record / amp_restore; CAO_QUICK; the vendor's menu item, dialog and
+@ calibration type / running words. Never touches the flash. Calling convention: AAPCS (r0..r3,
+@ r12, s0..s15).
 
 	.syntax unified
 	.arch armv7e-m
@@ -53,73 +47,108 @@
 @ ---- OWN_AUI offsets ----
 	.equ	AU_MODE,	0x00		@ M_* below
 	.equ	AU_OBJ,		0x04		@ the panel on the top layer (0: none)
-	.equ	AU_L1,		0x08		@ live labels (CLIP, RUN, FIT, PVAL)
+	.equ	AU_L1,		0x08		@ live labels; a ring screen: the percent in the ring
 	.equ	AU_L2,		0x0C
-	.equ	AU_SEL,		0x10		@ chosen button; PVAL: field 0..nf-1, then the buttons
-	.equ	AU_BAR,		0x14		@ RUN: the progress bar's fill
+	.equ	AU_SEL,		0x10		@ chosen place: the fields (PASK, PVAL), then the buttons
+	.equ	AU_RING,	0x14		@ the ring's picture object
 	.equ	AU_NEW,		0x18		@ 1: the next start is a new calibration (area erased)
 	.equ	AU_T,		0x1C		@ tick of the last live text
-	.equ	AU_GO,		0x20		@ deferred: GO_OPEN / GO_LEAVE (au_step)
-	.equ	AU_DONE,	0x24		@ bit i: required resistor i stored
+	.equ	AU_GO,		0x20		@ deferred: GO_* (au_step)
+	.equ	AU_DONE,	0x24		@ bit i: resistor i stored
 	.equ	AU_RES,		0x28		@ CLIP: amp_start's refusal; PVAL: 1 value out of range;
 						@   ENDF / NOSAVE: 100 + the start's refusal (0: AM_WHY)
-	.equ	AU_DIG,		0x2C		@ 5 digit bytes, most significant first (8 bytes)
+	.equ	AU_DIG,		0x2C		@ NDIG digit bytes, most significant first (8 bytes)
 	.equ	AU_BUF,		0x34		@ text buffer, 44 bytes
 	.equ	AU_NPREC,	0x60		@ how many of the stored ones have a known value
-	.equ	AU_PK,		0x64		@ 1: a precision part (AU_KV, AU_TOL), 0 not
-	.equ	AU_TOL,		0x68		@ PVAL tolerance 0..4 (0.1 / 0.05 / 0.02 / 0.01 %, measured)
+	.equ	AU_PK,		0x64		@ the resistor's kind: 0 ordinary, 1 tight tolerance, 2 measured
+	.equ	AU_TOL,		0x68		@ PVAL tolerance 0..3 (0.1 / 0.05 / 0.02 / 0.01 %)
 	.equ	AU_IDX,		0x6C		@ the resistor 0..6 (= its part number)
 	.equ	AU_LO,		0x70		@ the window (f32 Ohm)
 	.equ	AU_HI,		0x74
-	.equ	AU_KV,		0x78		@ a precision part's value (f32 Ohm)
+	.equ	AU_KV,		0x78		@ a known value (f32 Ohm)
 	.equ	AU_IN,		0x7C		@ 1: the reading in the window since AU_TIN
 	.equ	AU_TIN,		0x80
-	.equ	AU_BLK,		0x84		@ blink phase
+	.equ	AU_L4,		0x80		@ a ring screen: its fourth and fifth live labels (no CLIP then)
+	.equ	AU_L5,		0x7C
+	.equ	AU_L3,		0x84
 	.equ	AU_NB,		0x88		@ buttons on the panel
-	.equ	AU_SPEC,	0x8C		@ a button's box spec (16 bytes)
+	.equ	AU_SPEC,	0x8C		@ a box spec being filled in (16 bytes)
 	.equ	AU_NAME,	0x9C		@ the part's value as text (20 bytes)
 	.equ	AU_PG,		0xB0		@ RUN: progress in 1/1000 (never goes back)
 	.equ	AU_PSEL,	0xB4		@ END: the Redo choice the screen names (0 none)
 	.equ	AU_RSEL,	0xB8		@ REDO: 0..6 a resistor, 7 all seven
-	.equ	AU_BW,		0xBC		@ RUN: the fill's width drawn
-	.equ	AU_END,		0xC0
+	.equ	AU_PCT,		0xBC		@ the percent the ring shows (-1: not drawn yet)
+	.equ	AU_TAB,		0xC0		@ byte: MENU's choice 0 Kelvin clips, 1 Probes, 2 Whole meter
+	.equ	AU_FLOW,	0xC1		@ byte: the checklist 0 alone, 1 before the resistors, 2 after Save
+	.equ	AU_KSTEP,	0xC2		@ byte: its step 0 short, 1 open
+	.equ	AU_KDONE,	0xC3		@ byte: bit i: step i done on this visit
+	.equ	AU_END,		0xC4
 	.if	AU_END > AUI_SIZE
 	.error	"ampui.s: the state does not fit AUI_SIZE"
 	.endif
+
+@ ---- modes (the order of au_modes) ----
 	.equ	M_OFF,		0
-	.equ	M_INTRO,	1
-	.equ	M_RESUME,	2
-	.equ	M_CLIP,		3
-	.equ	M_RUN,		4
-	.equ	M_DONE,		5
-	.equ	M_FAIL,		6
-	.equ	M_PASK,		7
-	.equ	M_PVAL,		8
-	.equ	M_END,		9		@ the fit is ready: Save / Redo / Cancel
-	.equ	M_FIT,		10
-	.equ	M_SAVED,	11
-	.equ	M_ENDF,		12		@ the fit failed or was stopped
-	.equ	M_NOSAVE,	13
-	.equ	M_REDO,		14
+	.equ	M_MENU,		1
+	.equ	M_LIST,		2
+	.equ	M_KCHK,		3		@ the checklist: Start / Exit
+	.equ	M_KCHKS,	4		@   before the resistors: Start / Skip / Exit
+	.equ	M_KALL,		5		@   both steps done: Done / Redo
+	.equ	M_KALLN,	6		@   the same before the resistors: Next / Redo
+	.equ	M_KRUN,		7
+	.equ	M_KASK,		8
+	.equ	M_KFAIL,	9
+	.equ	M_RESUME,	10
+	.equ	M_ASKN,		11
+	.equ	M_PASK,		12
+	.equ	M_PVAL,		13
+	.equ	M_CLIP,		14
+	.equ	M_RUN,		15
+	.equ	M_ASKP,		16
+	.equ	M_PAUSED,	17
+	.equ	M_DONE,		18
+	.equ	M_FAIL,		19
+	.equ	M_FIT,		20
+	.equ	M_SAVING,	21
+	.equ	M_END,		22
+	.equ	M_ENDF,		23
+	.equ	M_SAVED,	24
+	.equ	M_NOSAVE,	25
+	.equ	M_REDO,		26
 	.equ	MT_SIZE,	20		@ mode table entry
-	.equ	A_LEAVE,	0		@ button actions (au_press)
-	.equ	A_NEW,		1
-	.equ	A_NEXT,		2
-	.equ	A_AGAIN,	3
-	.equ	A_YES,		4
-	.equ	A_SKIP,		5
-	.equ	A_VAL,		6
-	.equ	A_BACK,		7
-	.equ	A_SAVE,		8
-	.equ	A_KELV,		9		@ leave to the Cal. Kelvin clips row
-	.equ	A_FIT,		10		@ run the fit
-	.equ	A_REDO,		11
-	.equ	A_RMENU,	12
-	.equ	A_RESUME,	13
-	.equ	GO_OPEN,	1
-	.equ	GO_LEAVE,	2
-	.equ	GO_KELV,	3		@ leave to the Cal. Kelvin clips row
-	.equ	T_TEXT,		400		@ ms between RUN / FIT texts
+	.equ	A_EXIT,		0		@ button actions (.Lpr_tab)
+	.equ	A_MENU,		1
+	.equ	A_START,	2
+	.equ	A_LNEXT,	3
+	.equ	A_KSTART,	4
+	.equ	A_KASK,		5
+	.equ	A_KKEEP,	6
+	.equ	A_KSTOP,	7
+	.equ	A_KDONE,	8
+	.equ	A_KBACK,	9
+	.equ	A_NEWQ,		10
+	.equ	A_NEW,		11
+	.equ	A_NEXT,		12
+	.equ	A_AGAIN,	13
+	.equ	A_VAL,		14
+	.equ	A_PBACK,	15
+	.equ	A_SAVE,		16
+	.equ	A_FIT,		17
+	.equ	A_REDO,		18
+	.equ	A_RMENU,	19
+	.equ	A_RESUME,	20
+	.equ	A_HALT,		21		@ the sweep / the fit stops
+	.equ	A_ASKP,		22
+	.equ	A_KEEP,		23
+	.equ	A_PAUSED,	24
+	.equ	A_CONT,		25
+	.equ	GO_OPEN,	1		@ MENU over the settings screen
+	.equ	GO_EXIT,	2		@ the settings screen again
+	.equ	GO_MENU,	3
+	.equ	GO_KEL,		4		@ the checklist
+	.equ	GO_WHOLE,	5		@ Whole meter: LIST, or what is stored
+	.equ	GO_AMP,		6		@ the resistors, on the measuring screen
+	.equ	T_TEXT,		400		@ ms between live texts
 	.equ	T_CLIP,		250		@ ms between CLIP checks
 	.equ	T_STEADY,	2000		@ ms in the window before the start
 	.equ	NREQ,		7		@ required resistors (req_win)
@@ -127,22 +156,29 @@
 	.equ	NREQ_LINK,	4		@ from this one: link parts (KO_LINK: own 1 kHz phase)
 	.equ	RS_ALL,		NREQ		@ REDO: the choice after the resistors
 	.equ	NRSEL,		NREQ + 1
-	.equ	NTOL,		5		@ PVAL tolerances (tol_names; the last: measured)
-	.equ	NPVF,		6		@ PVAL fields: 5 digits, the tolerance
-	.equ	ITEM_AMP,	13		@ the menu item (lang.s)
-	.equ	ITEM_KEL,	5		@ Cal. Kelvin clips
+	.equ	NDIG,		6		@ PVAL digits
+	.equ	NTOL,		4		@ PVAL tolerances (tol_names)
+	.equ	NKIND,		3		@ PASK rows
+	.equ	KPTS,		16		@ points of a short / open sweep (cal.s)
+	.equ	RING_W,		116		@ the ring's picture: pixels a side (even)
+	.equ	RING_O,		116		@ ring_draw: no pixel beyond, in half pixels from the center
+	.equ	RING_I,		88
+	.equ	RING_SIZE,	64 + RING_W * RING_W / 2
+	.if	RING_SIZE > RING_ROOM
+	.error	"ampui.s: the ring does not fit RING_RAM"
+	.endif
+	.equ	ITEM_CAL,	5		@ the menu item (lang.s), the vendor's calibration dialog
 	.equ	KEY_RIGHT,	0x04
 	.equ	KEY_LEFT,	0x10
 	.equ	KEY_DOWN,	0x20
+	.equ	V_KEY_BUSY,	0x20001190	@ halfword: 1 = this long press was taken (cleared at release)
 
 @ ---- amp.s / fit.s words read here (their headers) ----
 	.equ	AM_NPART,	0x10		@ the part of the next sweep (set before amp_start)
-	.equ	AM_KEPT,	0x78
-	.equ	AM_FL,		0x7C
 	.equ	AM_FSTEP,	0x1C
 	.equ	AM_NC,		0x20
 	.equ	AM_CI,		0x24
-	.equ	AM_DRV,		0x40
+	.equ	AM_FL,		0x7C		@ bit 0: not settled
 	.equ	AM_OP,		0x2E0		@ offset pass 0..2, AM_DCN after it (amp.s checks the offsets)
 	.equ	AM_DCN,		0x2E4
 	.equ	DCN_CELLS,	1
@@ -151,12 +187,12 @@
 	.equ	AM_TS,		0x9C
 	.equ	AM_KNOWN,	0x1CC
 	.equ	AM_KOPT,	0x1E4
-	.equ	AM_REF,		0x2E8		@ 1: a reference reading (amp.s checks the offset)
 	.equ	KO_LINK,	16
 	.equ	AS_SETTLE,	1
 	.equ	AS_AUTO,	2
 	.equ	AS_DC,		4		@ amp.s: the DC wait after an offset change
 	.equ	AW_DONE,	1
+	.equ	AW_KEY,		2
 	.equ	AW_FULL,	9
 	.equ	AW_MOVED,	17
 	.equ	AW_FITOK,	10
@@ -164,25 +200,25 @@
 	.equ	AW_FITWR,	14
 	.equ	AW_FITRDY,	15
 	.equ	AW_FITCOV,	16
-	.equ	FT_STG,		0x00
 	.equ	FT_PASS,	0x04
 	.equ	FT_GK,		0x38
 	.equ	FT_RES,		0x3C		@ AW_FITCOV: the part
-	.equ	FG_SAVE,	5
-	.equ	FG_FQ,		7
 	.equ	NPASS,		8
 	.equ	REC_END_TAG,	0xF0
 	.equ	FL_W7,		0x80
-	.equ	B_MENU_W,	0x200011A8	@ the vendor's menu item word
 
 	.equ	FONT_S,		d_0802ce5c	@ 18 px
 	.equ	FONT_L,		d_0802f0d8	@ 22 px
-	.equ	MUTED,		0x8000		@ line table: y | MUTED | BIG
+@ au_put: x | CEN | a color, y | BIG
+	.equ	CEN,		0x8000
+	.equ	MUTED,		0x1000
+	.equ	ORANGE,		0x2000
+	.equ	GREEN,		0x3000
+	.equ	BLUE,		0x4000
 	.equ	BIG,		0x4000
-	.equ	BAR_W,		290		@ RUN: the progress bar's inside, px
-	.equ	BAR_H,		8
 	.equ	F_1,		0x3F800000	@ 1.0
 	.equ	F_1E3,		0x447A0000	@ 1000.0
+	.equ	F_1E9,		0x4E6E6B28	@ 1e9
 	.equ	F_5E6,		0x4A989680	@ 5e6
 	.equ	F_095,		0x3F733333	@ 0.95
 	.equ	F_105,		0x3F866666	@ 1.05
@@ -191,16 +227,45 @@
 	.p2align 2
 
 @ ----------------------------------------------------------------------------
-@ au_open - OK / RIGHT on the menu item (keys.s): open the screen at the next au_step.
+@ au_open - OK / RIGHT on the menu item (keys.s) -> r0 = 0: the screen opens at the next au_step;
+@   1 = not ours, the vendor's dialog: factory mode (its reference sweeps) or the CALIBRATE job of USB.
+@ au_holds - r0 = 1 while a sweep or fit runs behind the screen: a key does not end it (ctl.s).
 @ ----------------------------------------------------------------------------
 	.global	au_open
 	.thumb_func
 	.type	au_open, %function
 au_open:
-	ldr	r1, =OWN_AUI
+	ldr	r0, =V_FACTORY
+	ldr	r0, [r0]
+	cmp	r0, #2
+	beq	1f
+	ldr	r1, =OWN_CTL
+	ldr	r0, [r1, #CT_J_ACTIVE]
+	cbz	r0, 2f
+	ldr	r0, [r1, #CT_J_CMD]
+	cmp	r0, #C_CALIBRATE
+	bne	2f
+1:	movs	r0, #1
+	bx	lr
+2:	ldr	r1, =OWN_AUI
 	movs	r0, #GO_OPEN
 	str	r0, [r1, #AU_GO]
+	movs	r0, #0
 	bx	lr
+
+	.global	au_holds
+	.thumb_func
+	.type	au_holds, %function
+au_holds:
+	ldr	r1, =OWN_AUI
+	ldr	r0, [r1, #AU_MODE]
+	cbz	r0, 1f
+	ldr	r1, =OWN_AMP
+	ldr	r0, [r1, #AM_ST]
+	cmp	r0, #0
+	it	ne
+	movne	r0, #1
+1:	bx	lr
 
 @ ----------------------------------------------------------------------------
 @ au_key - the key event in the slot (view.s own_vw_key) -> r0 = 1 ours (consumed there), 0 not.
@@ -209,11 +274,11 @@ au_open:
 	.thumb_func
 	.type	au_key, %function
 au_key:
-	push	{r4, r5, r6, r7, lr}
+	push	{r4, r5, r6, r7, r8, lr}
 	ldr	r4, =OWN_AUI
-	ldr	r0, [r4, #AU_MODE]
+	ldr	r7, [r4, #AU_MODE]	@ r7 = mode
 	ldr	r1, [r4, #AU_GO]
-	orrs	r0, r0, r1
+	orrs	r0, r7, r1
 	beq	.Lky_no			@ the screen is closed
 	ldr	r0, =V_KEY_CODE
 	ldrh	r5, [r0]		@ r5 = code
@@ -222,113 +287,140 @@ au_key:
 	bne	.Lky_no			@ power: the meter's own path
 	cmp	r1, #0
 	bne	.Lky_yes		@ a switch pending: eaten
-	ldr	r0, [r4, #AU_MODE]
-	cmp	r0, #M_RUN		@ RUN / FIT: ocal_unlock has set AM_KEY (Stop)
-	beq	.Lky_yes
-	cmp	r0, #M_FIT
-	beq	.Lky_yes
+	bl	au_nsel
+	mov	r8, r0			@ r8 = places, r1 = fields
+	cmp	r0, #0
+	beq	.Lky_yes		@ no button (SAVING)
 	cmp	r5, #KEY_CODE_HELD
 	bne	1f
-	cmp	r6, #KEY_OK		@ long OK: leave
+	cmp	r6, #KEY_OK
 	bne	.Lky_yes
-	movs	r0, #GO_LEAVE
-	str	r0, [r4, #AU_GO]
-	b	.Lky_yes
+	ldr	r2, =V_KEY_BUSY		@ long OK, once per press: the last button; the first in a
+	ldrh	r3, [r2]		@   question and in a finished checklist
+	cmp	r3, #0
+	bne	.Lky_yes
+	movs	r3, #1
+	strh	r3, [r2]
+	subs	r0, r0, #1
+	ldr	r3, =1 << M_KASK | 1 << M_ASKN | 1 << M_ASKP | 1 << M_KALL | 1 << M_KALLN
+	lsrs	r3, r3, r7
+	lsls	r3, r3, #31
+	it	mi
+	movmi	r0, #0
+	str	r0, [r4, #AU_SEL]
+	b	.Lky_ok
 1:	cmp	r5, #KEY_CODE_SHORT
 	bne	.Lky_yes
 	cmp	r6, #KEY_OK
 	bne	2f
+.Lky_ok:
 	bl	au_press
 	b	.Lky_yes
-2:	bl	au_nsel			@ r0 = places LEFT / RIGHT move over, r1 = fields
-	mov	r7, r1
-	ldr	r1, [r4, #AU_SEL]
-	cmp	r6, #KEY_RIGHT
-	bne	3f
-	adds	r1, r1, #1
-	cmp	r1, r0
-	it	hs
-	movhs	r1, #0
-	b	4f
-3:	cmp	r6, #KEY_LEFT
-	bne	5f
-	subs	r1, r1, #1
-	it	mi
-	submi	r1, r0, #1
-4:	cmp	r0, #0
-	beq	.Lky_yes		@ no buttons
-	str	r1, [r4, #AU_SEL]
+2:	movs	r5, #1			@ r5 = +1 RIGHT / DOWN, -1 LEFT / UP
+	tst	r6, #KEY_LEFT | KEY_UP
+	it	ne
+	movne	r5, #-1
+	tst	r6, #KEY_LEFT | KEY_UP | KEY_RIGHT | KEY_DOWN
+	beq	.Lky_yes
+	and	r6, r6, #KEY_UP | KEY_DOWN	@ r6 = 0: LEFT / RIGHT
+	mov	r2, r8
+	cmp	r7, #M_MENU
+	bne	4f
+	cbnz	r6, .Lky_sel		@ MENU: UP / DOWN the button, LEFT / RIGHT the calibration
+	ldrb	r0, [r4, #AU_TAB]
+	movs	r2, #3
+	bl	au_wrap
+	strb	r0, [r4, #AU_TAB]
 	b	.Lky_show
-5:	ldr	r0, [r4, #AU_MODE]	@ REDO: UP / DOWN choose, around 0..5
-	cmp	r0, #M_REDO
-	bne	9f
-	ldr	r0, [r4, #AU_RSEL]
-	cmp	r6, #KEY_UP
-	beq	10f
-	cmp	r6, #KEY_DOWN
-	bne	.Lky_yes
-	adds	r0, r0, #NRSEL - 2	@ DOWN: -1 (+ NRSEL - 1)
-10:	adds	r0, r0, #1
-	cmp	r0, #NRSEL
-	it	hs
-	subhs	r0, r0, #NRSEL
+4:	cbz	r6, .Lky_sel
+	subs	r0, r7, #M_KCHK
+	cmp	r0, #M_KALLN - M_KCHK
+	bhi	5f
+	ldrb	r0, [r4, #AU_KSTEP]	@ the checklist: UP / DOWN the step
+	eor	r0, r0, #1
+	strb	r0, [r4, #AU_KSTEP]
+	b	.Lky_show
+5:	cmp	r7, #M_REDO
+	bne	6f
+	ldr	r0, [r4, #AU_RSEL]	@ REDO: UP / DOWN the resistor
+	movs	r2, #NRSEL
+	bl	au_wrapn
 	str	r0, [r4, #AU_RSEL]
 	b	.Lky_show
-9:	cmp	r1, r7			@ UP / DOWN: a PVAL field (r7 = 0 elsewhere)
-	bhs	.Lky_yes
-	cmp	r6, #KEY_UP
-	beq	6f
-	cmp	r6, #KEY_DOWN
-	bne	.Lky_yes
-	mvn	r2, #0			@ DOWN: -1
-	b	7f
-6:	movs	r2, #1
-7:	cmp	r1, #5
-	bhs	8f
-	add	r3, r4, #AU_DIG		@ a digit: 0..9, around
-	ldrb	r0, [r3, r1]
-	adds	r0, r0, r2
-	it	mi
-	movmi	r0, #9
-	cmp	r0, #10
-	it	hs
-	movhs	r0, #0
-	strb	r0, [r3, r1]
+6:	cmp	r7, #M_PVAL
+	bne	.Lky_sel
+	ldr	r3, [r4, #AU_SEL]	@ PVAL: UP / DOWN the field's digit or the tolerance
+	cmp	r3, r1
+	bhs	.Lky_yes		@ on a button
+	cmp	r3, #NDIG
+	bhs	7f
+	add	r6, r4, #AU_DIG
+	add	r6, r6, r3
+	ldrb	r0, [r6]
+	movs	r2, #10
+	bl	au_wrapn
+	strb	r0, [r6]
 	b	.Lky_show
-8:	ldr	r0, [r4, #AU_TOL]	@ the tolerance: around
-	adds	r0, r0, r2
-	it	mi
-	movmi	r0, #NTOL - 1
-	cmp	r0, #NTOL
-	it	hs
-	movhs	r0, #0
+7:	ldr	r0, [r4, #AU_TOL]
+	movs	r2, #NTOL
+	bl	au_wrapn
 	str	r0, [r4, #AU_TOL]
+	b	.Lky_show
+.Lky_sel:				@ the place, around (r2 = places)
+	ldr	r0, [r4, #AU_SEL]
+	bl	au_wrap
+	str	r0, [r4, #AU_SEL]
 .Lky_show:
 	bl	au_show
 .Lky_yes:
 	movs	r0, #1
-	pop	{r4, r5, r6, r7, pc}
+	pop	{r4, r5, r6, r7, r8, pc}
 .Lky_no:
 	movs	r0, #0
-	pop	{r4, r5, r6, r7, pc}
+	pop	{r4, r5, r6, r7, r8, pc}
 
-@ au_nsel - r0 = the places LEFT / RIGHT move over (buttons; PVAL: fields + buttons), r1 = the
-@   PVAL fields (0 elsewhere). Changes r0..r3.
+@ au_wrap - r0 = (r0 + r5) around 0 .. r2 - 1 (r5 = 1 or -1). au_wrapn - the same with -r5 (UP = +1).
+@   Change r3.
+	.thumb_func
+	.type	au_wrapn, %function
+au_wrapn:
+	negs	r3, r5
+	b	1f
+	.thumb_func
+	.type	au_wrap, %function
+au_wrap:
+	mov	r3, r5
+1:	adds	r0, r0, r3
+	it	mi
+	submi	r0, r2, #1
+	cmp	r0, r2
+	it	hs
+	movhs	r0, #0
+	bx	lr
+
+@ au_nsel - r0 = the places the arrows move over (fields + buttons), r1 = the fields (PASK's rows;
+@   PVAL's digits and tolerance; 0 elsewhere). Changes r0..r3.
 	.thumb_func
 	.type	au_nsel, %function
 au_nsel:
 	ldr	r3, =OWN_AUI
-	ldr	r0, [r3, #AU_NB]
 	movs	r1, #0
 	ldr	r2, [r3, #AU_MODE]
+	cmp	r2, #M_PASK
+	it	eq
+	moveq	r1, #NKIND
 	cmp	r2, #M_PVAL
-	it	ne
-	bxne	lr
-	movs	r1, #NPVF
+	bne	1f
+	ldr	r2, [r3, #AU_PK]
+	cmp	r2, #1
+	ite	eq
+	moveq	r1, #NDIG + 1		@ (a tight tolerance: that field too)
+	movne	r1, #NDIG
+1:	ldr	r0, [r3, #AU_NB]
 	add	r0, r0, r1
 	bx	lr
 
-@ au_press - OK: the chosen button's action (PVAL: on a field it is Next).
+@ au_press - OK: the chosen button's action (PASK: a row is its kind; PVAL: on a field it is Next).
 	.thumb_func
 	.type	au_press, %function
 au_press:
@@ -337,41 +429,96 @@ au_press:
 	bl	au_nsel
 	ldr	r0, [r4, #AU_SEL]
 	subs	r0, r0, r1		@ the button
-	it	mi
-	movmi	r0, #0
-	ldr	r1, [r4, #AU_NB]
-	cmp	r0, r1
-	bhs	.Lpr_out		@ no button
+	bpl	1f
+	movs	r0, #0
 	ldr	r1, [r4, #AU_MODE]
+	cmp	r1, #M_PASK
+	beq	.Lpr_kind
+1:	ldr	r1, [r4, #AU_MODE]
 	subs	r1, r1, #1
 	movs	r2, #MT_SIZE
-	ldr	r3, =au_modes + 16	@ the actions
+	ldr	r3, =au_modes
 	mla	r3, r1, r2, r3
-	ldrb	r0, [r3, r0]
-	cmp	r0, #A_RESUME
-	bhi	.Lpr_out
-	tbb	[pc, r0]
+	add	r3, r3, r0
+	ldrb	r0, [r3, #16]
+	tbh	[pc, r0, lsl #1]
 .Lpr_tab:
-	.byte	(.Lpr_leave - .Lpr_tab) / 2, (.Lpr_new - .Lpr_tab) / 2, (.Lpr_next - .Lpr_tab) / 2
-	.byte	(.Lpr_again - .Lpr_tab) / 2, (.Lpr_yes - .Lpr_tab) / 2, (.Lpr_skip - .Lpr_tab) / 2
-	.byte	(.Lpr_val - .Lpr_tab) / 2, (.Lpr_back - .Lpr_tab) / 2, (.Lpr_save - .Lpr_tab) / 2
-	.byte	(.Lpr_kelv - .Lpr_tab) / 2, (.Lpr_fit - .Lpr_tab) / 2, (.Lpr_redo - .Lpr_tab) / 2
-	.byte	(.Lpr_rmenu - .Lpr_tab) / 2, (.Lpr_resume - .Lpr_tab) / 2
-	.p2align 1
-.Lpr_leave:
-	movs	r0, #GO_LEAVE
-	b	1f
-.Lpr_kelv:
-	movs	r0, #GO_KELV
-1:	str	r0, [r4, #AU_GO]
-	b	.Lpr_out
-.Lpr_new:				@ Start / Start over: erased at the next start
+	.hword	(.Lpr_exit - .Lpr_tab) / 2, (.Lpr_menu - .Lpr_tab) / 2, (.Lpr_start - .Lpr_tab) / 2
+	.hword	(.Lpr_lnext - .Lpr_tab) / 2, (.Lpr_kstart - .Lpr_tab) / 2, (.Lpr_kask - .Lpr_tab) / 2
+	.hword	(.Lpr_kkeep - .Lpr_tab) / 2, (.Lpr_kstop - .Lpr_tab) / 2, (.Lpr_kdone - .Lpr_tab) / 2
+	.hword	(.Lpr_kback - .Lpr_tab) / 2, (.Lpr_newq - .Lpr_tab) / 2, (.Lpr_new - .Lpr_tab) / 2
+	.hword	(.Lpr_next - .Lpr_tab) / 2, (.Lpr_again - .Lpr_tab) / 2
+	.hword	(.Lpr_val - .Lpr_tab) / 2, (.Lpr_pback - .Lpr_tab) / 2, (.Lpr_save - .Lpr_tab) / 2
+	.hword	(.Lpr_fit - .Lpr_tab) / 2, (.Lpr_redo - .Lpr_tab) / 2, (.Lpr_rmenu - .Lpr_tab) / 2
+	.hword	(.Lpr_resume - .Lpr_tab) / 2, (.Lpr_halt - .Lpr_tab) / 2, (.Lpr_askp - .Lpr_tab) / 2
+	.hword	(.Lpr_keep - .Lpr_tab) / 2, (.Lpr_paused - .Lpr_tab) / 2, (.Lpr_cont - .Lpr_tab) / 2
+.Lpr_start:				@ MENU: the calibration chosen
+	ldrb	r0, [r4, #AU_TAB]
+	cmp	r0, #2
+	beq	2f
+	movs	r1, #0
+	b	3f
+2:	movs	r0, #GO_WHOLE
+	b	.Lpr_go
+.Lpr_cont:				@ SAVED: the Kelvin clips once more
+	movs	r1, #2
+	b	3f
+.Lpr_lnext:				@ LIST (nothing stored, or Start over): the Kelvin clips first
+	movs	r1, #1
+	str	r1, [r4, #AU_NEW]
+3:	strb	r1, [r4, #AU_FLOW]
+	movs	r0, #GO_KEL
+	b	.Lpr_go
+.Lpr_kdone:				@ the checklist: Done / Next / Skip
+	ldrb	r0, [r4, #AU_FLOW]
+	cmp	r0, #1
+	ite	eq
+	moveq	r0, #GO_AMP
+	movne	r0, #GO_MENU
+	b	.Lpr_go
+.Lpr_menu:
+	movs	r0, #GO_MENU
+	b	.Lpr_go
+.Lpr_exit:
+	movs	r0, #GO_EXIT
+.Lpr_go:
+	str	r0, [r4, #AU_GO]
+	pop	{r4, pc}
+.Lpr_kstart:
+	pop	{r4, lr}
+	b	ck_start
+.Lpr_kstop:				@ cal.s ends the sweep in its next pass, the settings back;
+	ldr	r1, =V_CAL_RUN		@   au_step then shows the checklist
+	movs	r0, #0
+	str	r0, [r1]
+	pop	{r4, pc}
+.Lpr_kback:
+	pop	{r4, lr}
+	b	ck_list
+.Lpr_kask:
+	movs	r0, #M_KASK
+	b	.Lpr_mode
+.Lpr_kkeep:
+	movs	r0, #M_KRUN
+	b	.Lpr_mode
+.Lpr_newq:
+	movs	r0, #M_ASKN
+	b	.Lpr_mode
+.Lpr_askp:
+	movs	r0, #M_ASKP
+	b	.Lpr_mode
+.Lpr_keep:
+	movs	r0, #M_RUN
+	b	.Lpr_mode
+.Lpr_paused:
+	movs	r0, #M_PAUSED
+	b	.Lpr_mode
+.Lpr_new:				@ Start over: erased at the next start
 	movs	r0, #1
 	str	r0, [r4, #AU_NEW]
-	movs	r0, #0
-	str	r0, [r4, #AU_DONE]
-	str	r0, [r4, #AU_NPREC]
-	str	r0, [r4, #AU_PK]
+	bl	au_cnt0
+	movs	r0, #M_LIST
+	b	.Lpr_mode
 .Lpr_next:
 	pop	{r4, lr}
 	b	au_next
@@ -381,9 +528,11 @@ au_press:
 .Lpr_redo:				@ REDO: all seven = Start over, else that resistor (its
 	ldr	r0, [r4, #AU_RSEL]	@   stored part is replaced when the new one is finished)
 	cmp	r0, #RS_ALL
-	beq	.Lpr_new
+	beq	.Lpr_newq
 	str	r0, [r4, #AU_IDX]
-	b	.Lpr_back
+.Lpr_pback:
+	movs	r0, #M_PASK
+	b	.Lpr_mode
 .Lpr_rmenu:				@ the choice the end screen named, else the first
 	ldr	r0, [r4, #AU_PSEL]
 	str	r0, [r4, #AU_RSEL]
@@ -392,20 +541,26 @@ au_press:
 .Lpr_resume:
 	pop	{r4, lr}
 	b	au_resume
-.Lpr_yes:				@ the value editor: the nominal value, 0.1 %
+.Lpr_halt:				@ the sweep (then PAUSED) or the fit (ENDF) ends at its next
+	pop	{r4, lr}		@   step
+	b	ocal_unlock
+.Lpr_kind:				@ the kind: ordinary -> CLIP; else the value from the nominal,
+	ldr	r1, [r4, #AU_SEL]	@   on the tolerance (marked) or the third digit (measured)
+	str	r1, [r4, #AU_PK]
+	cmp	r1, #0
+	beq	.Lpr_again
 	bl	au_nom
 	movs	r0, #0
 	str	r0, [r4, #AU_TOL]
 	str	r0, [r4, #AU_RES]
 	movs	r0, #M_PVAL
-	b	.Lpr_mode
-.Lpr_skip:				@ No: a plain resistor
-	movs	r0, #0
-	str	r0, [r4, #AU_PK]
-	b	.Lpr_again
-.Lpr_back:
-	movs	r0, #M_PASK
-	b	.Lpr_mode
+	ldr	r1, [r4, #AU_PK]
+	cmp	r1, #1
+	ite	eq
+	moveq	r1, #NDIG
+	movne	r1, #2
+	pop	{r4, lr}
+	b	au_modes_at
 .Lpr_val:				@ within the resistor's window -> CLIP at +-5 % of it
 	bl	au_known
 	ldr	r0, [r4, #AU_IDX]
@@ -421,8 +576,8 @@ au_press:
 	ble	2f
 1:	movs	r0, #1			@ out of range: said in orange
 	str	r0, [r4, #AU_RES]
-	bl	au_show
-	b	.Lpr_out
+	pop	{r4, lr}
+	b	au_show
 2:	vstr	s0, [r4, #AU_KV]
 	ldr	r0, =F_095
 	vmov	s1, r0
@@ -433,10 +588,7 @@ au_press:
 	vmul.f32	s1, s0, s1
 	vstr	s1, [r4, #AU_HI]
 	add	r0, r4, #AU_NAME
-	movs	r1, #99			@ no field marked
 	bl	au_vtxt
-	movs	r0, #1
-	str	r0, [r4, #AU_PK]
 	b	.Lpr_again
 .Lpr_save:
 	pop	{r4, lr}
@@ -447,8 +599,6 @@ au_press:
 .Lpr_mode:
 	pop	{r4, lr}
 	b	au_mode
-.Lpr_out:
-	pop	{r4, pc}
 
 	.ltorg
 
@@ -466,79 +616,114 @@ au_step:
 	cbz	r0, .Lst_mode
 	movs	r1, #0
 	str	r1, [r4, #AU_GO]
-	cmp	r0, #GO_OPEN
-	bne	.Lst_leave
-	ldr	r0, =V_SCREEN		@ the sweep runs only on the measuring screen
-	ldr	r0, [r0]
-	cmp	r0, #1
-	beq	1f
-	movs	r0, #1
-	bl	ds_screen
-1:	pop	{r4, lr}
-	b	au_begin
-.Lst_leave:
-	cmp	r0, #GO_KELV		@ r0 = the Settings row to show
-	ite	eq
-	moveq	r0, #ITEM_KEL
-	movne	r0, #ITEM_AMP
-	push	{r0, r1}		@ (r1: the stack stays 8-byte aligned)
+	cmp	r0, #GO_EXIT
+	beq	.Lst_exit
+	cmp	r0, #GO_KEL
+	beq	.Lst_kel
+	cmp	r0, #GO_WHOLE
+	beq	.Lst_whole
+	cmp	r0, #GO_AMP
+	beq	.Lst_amp
+	bl	au_scr3			@ OPEN, MENU
+	movs	r0, #M_MENU
+.Lst_to:
+	pop	{r4, lr}
+	b	au_mode
+.Lst_exit:
 	bl	au_close
-	ldr	r0, =OWN_AMP
-	ldr	r0, [r0, #AM_ST]
-	cbnz	r0, 1f
-	bl	amp_restore		@ the settings CLIP set, back
-1:	ldr	r0, =V_SCREEN
-	ldr	r0, [r0]
-	cmp	r0, #3
-	beq	1f
-	movs	r0, #3
-	bl	ds_screen		@ the settings screen (it starts on item 9)
-1:	pop	{r0, r1}
-	ldr	r1, =B_MENU_W		@ the row of Cal. amplitude again (or Cal. Kelvin clips)
-	str	r0, [r1]
+	bl	au_scr3
 	movs	r0, #0
 	movs	r1, #0
 	pop	{r4, lr}
 	b.w	fn_0800f294		@ the rows (own_menu)
+.Lst_kel:
+	pop	{r4, lr}
+	b	ck_open
+.Lst_whole:				@ nothing stored: LIST
+	movs	r0, #0
+	str	r0, [r4, #AU_NEW]
+	bl	au_count
+	ldr	r1, [r4, #AU_DONE]
+	movs	r0, #M_LIST
+	cmp	r1, #0
+	beq	.Lst_to
+.Lst_amp:
+	movs	r0, #0			@ the Kelvin set in use, the measuring screen
+	bl	ck_set
+	ldr	r0, =V_SCREEN
+	ldr	r1, [r0]
+	movs	r0, #1
+	cmp	r1, #1
+	it	ne
+	blne	ds_screen
+	ldr	r0, [r4, #AU_NEW]
+	cbnz	r0, 1f
+	bl	au_count
+1:	pop	{r4, lr}
+	ldr	r0, =OWN_AUI
+	ldr	r0, [r0, #AU_DONE]
+	cmp	r0, #0
+	beq	au_next
+	b	au_resume
 .Lst_mode:
 	ldr	r0, [r4, #AU_MODE]
 	cmp	r0, #M_CLIP
 	beq	.Lst_clip
+	cmp	r0, #M_KRUN
+	beq	.Lst_krun
+	cmp	r0, #M_KASK
+	beq	.Lst_krun
 	cmp	r0, #M_RUN
 	beq	1f
+	cmp	r0, #M_ASKP
+	beq	1f
 	cmp	r0, #M_FIT
+	beq	1f
+	cmp	r0, #M_SAVING
 	bne	.Lst_out
 1:	ldr	r1, =OWN_AMP
 	ldr	r2, [r1, #AM_WHY]
 	ldr	r1, [r1, #AM_ST]
-	cbnz	r1, 4f
-	cmp	r0, #M_RUN		@ ended: the resistor's result / the fit's
-	beq	2f
-	movs	r0, #M_SAVED
-	cmp	r2, #AW_FITOK
-	beq	3f
-	movs	r0, #M_NOSAVE		@ the save's write failed
-	cmp	r2, #AW_FITBAD
-	beq	3f
-	cmp	r2, #AW_FITWR
-	beq	3f
-	pop	{r4, lr}		@ the fit ended (ready, failed or stopped)
+	cbnz	r1, .Lst_live
+	cmp	r0, #M_FIT		@ ended: the resistor's result / the fit's / the save's
+	blo	2f
+	bne	3f
+	pop	{r4, lr}
 	b	au_end
+3:	cmp	r2, #AW_FITOK
+	ite	eq
+	moveq	r0, #M_SAVED
+	movne	r0, #M_NOSAVE
+	b	.Lst_to
 2:	bl	au_count		@ what is stored now
 	ldr	r0, =OWN_AMP
-	ldr	r0, [r0, #AM_WHY]
-	cmp	r0, #AW_DONE
-	bne	5f
+	ldr	r1, [r0, #AM_WHY]
+	movs	r0, #M_PAUSED
+	cmp	r1, #AW_KEY
+	bne	4f
+	ldr	r1, [r4, #AU_DONE]	@ (a redo with all 7 stored: back to its choice)
+	cmp	r1, #REQ_ALL
+	it	eq
+	moveq	r0, #M_REDO
+	b	.Lst_to
+4:	movs	r0, #M_FAIL
+	cmp	r1, #AW_DONE
+	bne	.Lst_to
 	movs	r0, #M_DONE
 	ldr	r1, [r4, #AU_DONE]
 	cmp	r1, #REQ_ALL
-	bne	3f
+	bne	.Lst_to
 	pop	{r4, lr}		@ all 7 stored: the fit runs by itself
 	b	au_fit
-5:	movs	r0, #M_FAIL
-3:	pop	{r4, lr}
-	b	au_mode
-4:	ldr	r0, [r4, #AU_T]
+.Lst_krun:
+	bl	cal_busy
+	cbnz	r0, .Lst_live
+	pop	{r4, lr}
+	b	ck_ended
+.Lst_live:				@ (no ring in a question or SAVING)
+	ldr	r0, [r4, #AU_RING]
+	cbz	r0, .Lst_out
+	ldr	r0, [r4, #AU_T]
 	bl	since
 	cmp	r0, #T_TEXT
 	blo	.Lst_out
@@ -555,33 +740,151 @@ au_step:
 
 	.ltorg
 
-@ au_begin - on the measuring screen: a sweep / fit already running is shown, else RESUME when
-@   resistors are stored, else INTRO.
+@ au_scr3 - no sweep: the measuring settings back; the settings screen built new (so its battery icon
+@   is the live one and no dialog is open), on our item.
 	.thumb_func
-	.type	au_begin, %function
-au_begin:
+	.type	au_scr3, %function
+au_scr3:
+	push	{r4, lr}
+	ldr	r0, =OWN_AMP
+	ldr	r0, [r0, #AM_ST]
+	cbnz	r0, 1f
+	bl	amp_restore		@ what CLIP set (nothing without a recording)
+1:	ldr	r0, =V_SCREEN
+	ldr	r1, [r0]
+	movs	r0, #3
+	cmp	r1, r0
+	beq	2f
+	bl	ds_screen
+	b	3f
+2:	ldr	r0, =V_ROOT_SET
+	ldr	r0, [r0]
+	bl	fn_08023690
+	bl	fn_0800d6e4
+3:	ldr	r1, =V_DISP_A8
+	movs	r0, #ITEM_CAL
+	str	r0, [r1]
+	pop	{r4, pc}
+
+@ ----------------------------------------------------------------------------
+@ The short / open sweep of cal.s behind our screens.
+@ ck_set - r0 = 0 Kelvin clips, 1 probes: that set in use (save.s own_probes_swap).
+@ ck_open - the checklist for AU_FLOW (alone: AU_TAB's probes): the settings screen with item 5's
+@   dialog open under the panel (cal.s cal_guard; its idle passes record the settings), no step done.
+@ ck_list - the checklist: Start, or with both steps done Done / Next.
+@ ck_start - the sweep of AU_KSTEP: the type word, then the vendor's start (fn_0800f5e8 on the open
+@   dialog) -> KRUN. ck_ended - it ended: done -> the next step; failed -> KFAIL; stopped.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	ck_set, %function
+ck_set:
+	ldr	r1, =V_PROBES
+	ldr	r1, [r1]
+	cmp	r1, #1
+	it	ne
+	movne	r1, #0
+	cmp	r0, r1
+	it	eq
+	bxeq	lr
+	b.w	own_probes_swap
+
+	.thumb_func
+	.type	ck_kind, %function
+ck_kind:				@ -> r0 = 1 probes, 0 Kelvin clips. Changes r1.
+	ldr	r1, =OWN_AUI
+	ldrh	r0, [r1, #AU_TAB]	@ AU_TAB | AU_FLOW << 8
+	cmp	r0, #1
+	it	ne
+	movne	r0, #0
+	bx	lr
+
+	.thumb_func
+	.type	ck_open, %function
+ck_open:
 	push	{r4, lr}
 	ldr	r4, =OWN_AUI
+	bl	au_scr3
+	bl	ck_kind
+	ldr	r1, =OWN_CAL
+	str	r0, [r1, #CAO_QUICK]
+	bl	ck_set
+	ldr	r4, =V_DIALOG
+	movs	r0, #1
+	str	r0, [r4]
+	movs	r0, #KEY_OK
+	bl	fn_0800f5e8		@ builds the dialog (0x200011B0 = 0: no start)
+	movs	r0, #1
+	str	r0, [r4, #4]
+	ldr	r4, =OWN_AUI
 	movs	r0, #0
-	str	r0, [r4, #AU_RES]
-	str	r0, [r4, #AU_NEW]
-	ldr	r1, =OWN_AMP
-	ldr	r1, [r1, #AM_ST]
-	cbz	r1, 1f
-	cmp	r1, #AS_FIT
-	ite	eq
-	moveq	r0, #M_FIT
-	movne	r0, #M_RUN
-	b	3f
-1:	str	r0, [r4, #AU_PK]
-	bl	au_count		@ (both 0 without a header)
-	ldr	r1, [r4, #AU_DONE]
-	movs	r0, #M_INTRO
-	cbz	r1, 3f
+	strh	r0, [r4, #AU_KSTEP]	@ and AU_KDONE
 	pop	{r4, lr}
-	b	au_resume
-3:	pop	{r4, lr}
+	.thumb_func
+	.type	ck_list, %function
+ck_list:
+	ldr	r3, =OWN_AUI
+	ldrb	r1, [r3, #AU_KDONE]
+	ldrb	r2, [r3, #AU_FLOW]
+	cmp	r1, #3
+	ite	eq
+	moveq	r0, #M_KALL
+	movne	r0, #M_KCHK
+	cmp	r2, #1
+	it	eq
+	addeq	r0, r0, #1		@ M_KALLN / M_KCHKS
 	b	au_mode
+
+	.thumb_func
+	.type	ck_start, %function
+ck_start:
+	push	{r4, lr}
+	ldr	r4, =OWN_AUI
+	bl	cal_guard
+	cbnz	r0, 1f
+	movs	r0, #GO_KEL		@ the dialog is gone (a screen change over USB): open it again
+	str	r0, [r4, #AU_GO]
+	pop	{r4, pc}
+1:	ldrb	r0, [r4, #AU_KSTEP]
+	cmp	r0, #0
+	it	ne
+	movne	r0, #11
+	ldr	r1, =V_CAL_TYPE
+	str	r0, [r1]
+	ldr	r1, =V_DIALOG
+	movs	r0, #1
+	str	r0, [r1, #4]		@ 0x200011B0: the start is allowed
+	movs	r0, #KEY_OK
+	bl	fn_0800f5e8
+	movs	r0, #M_KRUN
+	pop	{r4, lr}
+	b	au_mode
+
+	.thumb_func
+	.type	ck_ended, %function
+ck_ended:
+	ldr	r3, =OWN_AUI
+	ldr	r0, =V_CAL_STATUS
+	ldr	r1, [r0]
+	movs	r0, #M_KFAIL
+	cmp	r1, #3
+	beq	au_mode
+	cmp	r1, #2
+	bne	ck_list			@ stopped
+	ldrb	r1, [r3, #AU_KSTEP]
+	movs	r0, #1
+	lsls	r0, r0, r1
+	ldrb	r2, [r3, #AU_KDONE]
+	orrs	r2, r2, r0
+	strb	r2, [r3, #AU_KDONE]
+	ldr	r0, =OWN_CAL
+	ldr	r0, [r0, #CAO_MISS]	@ (the 31.6 kHz check missed: this step again)
+	cmp	r0, #0
+	bne	ck_list
+	cmp	r2, #3
+	itt	ne
+	eorne	r1, r1, #1		@ the other step is next
+	strbne	r1, [r3, #AU_KSTEP]
+	b	ck_list
 
 @ au_resume - RESUME while some required resistor is missing; with all 7: END for a fit still in
 @   RAM (AW_FITRDY / AW_FITCOV), else the fit runs.
@@ -696,9 +999,9 @@ au_next_name:
 1:	ldr	r1, =s_nx_fit
 	bx	lr
 
-@ au_clip - CLIP of resistor AU_IDX (its window and name from the table; a precision part, AU_PK:
-@   AU_LO / AU_HI / AU_NAME set by PVAL): the sweep's settings while waiting (amp_record), the
-@   screen.
+
+@ au_clip - CLIP of resistor AU_IDX (its window and name from the table; with a known value
+@   AU_LO / AU_HI / AU_NAME set by PVAL): the sweep's settings while waiting (amp_record), the screen.
 	.thumb_func
 	.type	au_clip, %function
 au_clip:
@@ -712,23 +1015,21 @@ au_clip:
 	ldm	r1, {r1, r2}
 	str	r1, [r4, #AU_LO]
 	str	r2, [r4, #AU_HI]
-	ldr	r1, =req_names
-	ldr	r1, [r1, r0, lsl #2]
+	bl	au_reqn
 	add	r0, r4, #AU_NAME
 	bl	au_cpy
 1:	movs	r0, #0
 	str	r0, [r4, #AU_IN]
 	str	r0, [r4, #AU_RES]
-	str	r0, [r4, #AU_BLK]
 	str	r0, [r4, #AU_T]
 	bl	amp_record		@ 1 kHz, 0.2 V, PREC, range AUTO (recorded once; amp_restore)
 	movs	r0, #M_CLIP
 	pop	{r4, lr}
 	b	au_mode
 
-@ au_clip_tick - every T_CLIP in CLIP: the reading (V_Z) against the window. Inside for T_STEADY
-@   -> au_start; outside: blink + "Reads x: not <value>"; nothing (not finite, < 1 Ohm, >= 5 MOhm):
-@   "Waiting for the resistor". A refused start stays said until the screen is left.
+@ au_clip_tick - every T_CLIP in CLIP: the reading (V_Z, L2) against the window. Inside for T_STEADY
+@   -> au_start; outside: "Not <value>"; nothing (not finite, < 1 Ohm, >= 5 MOhm): "Waiting for the
+@   resistor" (L1). A refused start stays said until the screen is left.
 	.thumb_func
 	.type	au_clip_tick, %function
 au_clip_tick:
@@ -742,9 +1043,8 @@ au_clip_tick:
 	it	hi
 	movhi	r1, #0
 	ldr	r2, =start_why
-	ldr	r1, [r2, r1, lsl #2]
-	ldr	r5, =cs_orange
-	b	.Lck_say
+	ldr	r5, [r2, r1, lsl #2]
+	b	.Lck_warn
 1:	ldr	r0, =V_Z
 	vldr	s0, [r0]
 	vldr	s1, [r4, #AU_LO]
@@ -761,22 +1061,15 @@ au_clip_tick:
 	str	r0, [r4, #AU_IN]
 	bl	now
 	str	r0, [r4, #AU_TIN]
-	b	3f
 2:	ldr	r0, [r4, #AU_TIN]
 	bl	since
 	cmp	r0, #T_STEADY
 	blo	3f
 	pop	{r4, r5, r6, lr}
 	b	au_start
-3:	ldr	r0, =V_Z
-	vldr	s0, [r0]
-	add	r0, r4, #AU_BUF
-	bl	au_ohm
-	movs	r0, #0
-	str	r0, [r4, #AU_BLK]
-	ldr	r1, =f_reads
-	ldr	r5, =au_white
-	b	.Lck_fmt
+3:	ldr	r5, =s_good
+	ldr	r6, =au_green
+	b	.Lck_read
 .Lck_out1:
 	movs	r0, #0
 	str	r0, [r4, #AU_IN]
@@ -791,39 +1084,53 @@ au_clip_tick:
 	vcmp.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
 	bge	4f
-	add	r0, r4, #AU_BUF		@ a wrong value: blink
-	bl	au_ohm
-	ldr	r0, [r4, #AU_BLK]
-	eor	r0, r0, #1
-	str	r0, [r4, #AU_BLK]
-	ldr	r1, =f_notit
-	ldr	r5, =cs_orange
-	b	.Lck_fmt
-4:	movs	r0, #0
-	str	r0, [r4, #AU_BLK]
-	ldr	r1, =s_waiting
-	ldr	r5, =cs_muted
-.Lck_say:
+	ldr	r5, =f_not
+.Lck_warn:
+	ldr	r6, =cs_orange
+	b	.Lck_read
+4:	ldr	r5, =s_waiting
+	ldr	r6, =cs_muted
+.Lck_read:
 	ldr	r0, [r4, #AU_L2]
-	bl	fn_0802285c
-	b	.Lck_col
-.Lck_fmt:
-	ldr	r0, [r4, #AU_L2]
-	add	r2, r4, #AU_BUF
-	add	r3, r4, #AU_NAME
-	bl	fn_080228d0
-.Lck_col:
-	ldr	r0, [r4, #AU_L2]
+	bl	au_zlab
+	ldr	r0, [r4, #AU_L1]
 	mov	r1, r5
-	bl	cs_color
-	ldr	r0, [r4, #AU_L1]	@ "Clip in x": orange on the blink, else white
-	ldr	r1, [r4, #AU_BLK]
-	cmp	r1, #0
-	ite	ne
-	ldrne	r1, =cs_orange
-	ldreq	r1, =au_white
+	add	r2, r4, #AU_NAME
+	mov	r3, r6
 	pop	{r4, r5, r6, lr}
-	b	cs_color
+@ au_say - r0 = label, r1 = format, r2 = its argument, r3 = color: set.
+	.thumb_func
+	.type	au_say, %function
+au_say:
+	push	{r4, r5, r6, lr}
+	mov	r4, r0
+	mov	r5, r3
+	bl	fn_080228d0
+	mov	r0, r4
+	mov	r1, r5
+	pop	{r4, r5, r6, lr}
+	b.w	cs_color
+
+@ au_zlab - r0 = label: the reading |Z| now ("---" when it is none).
+	.thumb_func
+	.type	au_zlab, %function
+au_zlab:
+	push	{r4, lr}
+	mov	r4, r0
+	ldr	r1, =s_none
+	ldr	r0, =V_Z
+	vldr	s0, [r0]
+	ldr	r0, =F_1E9
+	vmov	s1, r0
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	bpl	1f			@ not below 1e9, or not a number
+	ldr	r0, =OWN_AUI + AU_BUF
+	bl	au_ohm
+	ldr	r1, =OWN_AUI + AU_BUF
+1:	mov	r0, r4
+	pop	{r4, lr}
+	b.w	fn_0802285c
 
 @ au_start - the known value and the options to amp.s, amp_start (new / next); running -> RUN,
 @   refused -> AU_RES (said on CLIP).
@@ -865,30 +1172,29 @@ au_start:
 	b	au_mode
 
 @ au_fit - the fit (amp_fit_start): running -> FIT, refused -> ENDF with the reason. au_save - Save
-@   (amp_save_start): running -> FIT ("Saving..."), refused -> NOSAVE with the reason.
+@   (amp_save_start): running -> SAVING, refused -> NOSAVE with the reason.
 	.thumb_func
 	.type	au_save, %function
 au_save:
 	ldr	r0, =amp_save_start
-	movs	r1, #M_NOSAVE
+	movw	r1, #M_SAVING | M_NOSAVE << 8
 	b	au_run
 	.thumb_func
 	.type	au_fit, %function
 au_fit:
 	ldr	r0, =amp_fit_start
-	movs	r1, #M_ENDF
-au_run:					@ r0 = the start, r1 = the mode for a refusal
+	movw	r1, #M_FIT | M_ENDF << 8
+au_run:					@ r0 = the start, r1 = the modes: running, refused
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_AUI
 	mov	r5, r1
 	orr	r0, r0, #1
 	blx	r0
-	movs	r1, #M_FIT
 	cbz	r0, 1f
 	adds	r0, r0, #100
-	mov	r1, r5
+	lsrs	r5, r5, #8
 1:	str	r0, [r4, #AU_RES]
-	mov	r0, r1
+	uxtb	r0, r5
 	pop	{r4, r5, r6, lr}
 	b	au_mode
 
@@ -903,41 +1209,43 @@ au_end:
 	str	r0, [r3, #AU_RES]	@ ENDF: the reason is AM_WHY's
 	ldr	r1, =OWN_AMP
 	ldr	r1, [r1, #AM_WHY]
+	movs	r0, #M_END
 	cmp	r1, #AW_FITRDY
-	beq	1f
+	beq	au_mode
 	cmp	r1, #AW_FITCOV
-	beq	1f
-	movs	r0, #M_ENDF
-	b	au_mode
-1:	cmp	r1, #AW_FITCOV
-	bne	3f
+	itt	ne
+	movne	r0, #M_ENDF
+	bne	au_mode
 	ldr	r2, =FIT_RAM
 	ldr	r2, [r2, #FT_RES]	@ the part (7, 8: an extra one of 1.02.68..70)
 	cmp	r2, #NREQ
 	it	hs
 	movhs	r2, #0
 	str	r2, [r3, #AU_PSEL]
-3:	movs	r0, #M_END
 	b	au_mode
 
 	.ltorg
 
 @ ----------------------------------------------------------------------------
 @ Drawing.
-@ au_mode - r0 = mode: set, the first button chosen, shown. au_show - the panel of the mode:
-@   title, lines and buttons from au_modes, then the mode's own part.
+@ au_mode - r0 = mode: set, the first place chosen, shown. au_modes_at - the same, r1 = the place.
+@ au_show - the panel of the mode: header, lines and buttons from au_modes, the mode's own part.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	au_mode, %function
 au_mode:
-	ldr	r1, =OWN_AUI
-	str	r0, [r1, #AU_MODE]
-	movs	r0, #0
-	str	r0, [r1, #AU_SEL]
+	movs	r1, #0
+	.thumb_func
+	.type	au_modes_at, %function
+au_modes_at:
+	ldr	r2, =OWN_AUI
+	str	r0, [r2, #AU_MODE]
+	str	r1, [r2, #AU_SEL]
 	.thumb_func
 	.type	au_show, %function
 au_show:
-	push	{r4, r5, r6, r7, r8, r9, r10, lr}
+	push	{r4, r5, r6, r7, r8, r9, r10, r11, lr}
+	sub	sp, #12
 	ldr	r4, =OWN_AUI
 	ldr	r0, [r4, #AU_MODE]
 	cmp	r0, #M_OFF
@@ -946,82 +1254,113 @@ au_show:
 	movs	r1, #MT_SIZE
 	ldr	r6, =au_modes
 	mla	r6, r0, r1, r6		@ r6 = the entry
-	ldr	r0, =au_full
-	bl	au_obj
+	bl	au_del			@ a new panel on the display's top layer: over every screen
+	bl	fn_0801dccc
+	bl	fn_0801dd38
+	ldr	r1, =au_full
+	bl	cs_box
+	str	r0, [r4, #AU_OBJ]
 	mov	r5, r0			@ r5 = panel
-	movs	r0, #0
-	str	r0, [r4, #AU_L1]
-	str	r0, [r4, #AU_L2]
-	mov	r0, r5
-	bl	au_title
+	bl	fn_0802122c		@ the header as the settings screen has it (fn_0800d6e4): bar,
+	mov	r7, r0			@   symbol, title
+	movs	r1, #2
+	movs	r2, #0
+	movs	r3, #0
+	bl	fn_08023170
+	mov	r0, r7
+	ldr	r1, =d_08044150
+	bl	fn_08021c14
+	mov	r0, r7
+	bl	fn_0802122c
+	mov	r8, r0
+	movs	r1, #9
+	mvn	r2, #0x8e
+	movs	r3, #0
+	bl	fn_08023170
+	mov	r0, r8
+	ldr	r1, =d_080442e4
+	bl	fn_08021c14
+	mov	r0, r7
+	bl	fn_08021f5c
 	mov	r7, r0			@ r7 = title
+	str	r7, [sp, #8]
+	movs	r1, #7
+	movs	r2, #0x28
+	movs	r3, #2
+	bl	fn_08023170
+	mov	r0, r7
+	ldr	r2, =FONT_L
+	bl	ky_font
 	ldr	r1, [r6, #0]
 	cbz	r1, 1f
+	mov	r0, r7
 	bl	fn_0802285c
-1:	ldr	r1, [r6, #4]
-	cbz	r1, 2f
+1:	mov	r0, r5
+	bl	fn_0800c848		@ the battery icon (power.s keeps it up to date)
 	mov	r0, r5
+	ldr	r1, [r6, #4]
 	bl	au_lines
-2:	ldr	r8, [r6, #12]		@ the buttons: count, names
-	movs	r9, #0
+	movs	r0, #0
+	str	r0, [r4, #AU_RING]
+	str	r0, [r4, #AU_NB]
+	ldr	r8, [r6, #12]		@ the buttons: count, names
 	cmp	r8, #0
-	beq	3f
-	ldr	r9, [r8], #4
-3:	str	r9, [r4, #AU_NB]
-	bl	au_nsel			@ r10 = the chosen button (PVAL: after the fields)
+	beq	.Lsh_part
+	ldr	r9, [r8], #4		@ r9 = how many
+	str	r9, [r4, #AU_NB]
+	bl	au_nsel
 	ldr	r0, [r4, #AU_SEL]
-	sub	r10, r0, r1
-	ldr	r0, =au_btn		@ the spec, x set per button
-	ldm	r0, {r0, r1, r2, r3}
-	add	r12, r4, #AU_SPEC
-	stm	r12, {r0, r1, r2, r3}
-	movs	r0, #104		@ x of the first: centred, 96 wide, 8 apart
-	mul	r0, r0, r9
-	rsb	r0, r0, #328
-	lsrs	r0, r0, #1
-	strh	r0, [r4, #AU_SPEC + 4]
-	movs	r6, #0			@ r6 = button (the entry is read again below)
-4:	cmp	r6, r9
-	bhs	5f
-	mov	r0, r5
-	add	r1, r4, #AU_SPEC
-	bl	cs_box
-	ldr	r1, [r8, r6, lsl #2]
-	cmp	r6, r10
+	sub	r10, r0, r1		@ r10 = the chosen one (behind the fields)
+	mov	r0, r9
+	ldr	r1, [r4, #AU_MODE]
+	cmp	r1, #M_MENU
+	it	eq
+	moveq	r0, #4
+	ldr	r11, =au_bgeo - 6
+	add	r0, r0, r0, lsl #1
+	add	r11, r11, r0, lsl #1	@ r11 = width, x, step
+	ldrh	r0, [r11, #2]
+	str	r0, [sp, #4]
+	movs	r7, #0			@ r7 = button
+2:	mov	r0, r5
+	ldr	r1, [r8, r7, lsl #2]
+	ldr	r2, [sp, #4]
+	orr	r2, r2, #200 << 16
+	ldrh	r3, [r11]
+	orr	r3, r3, #34 << 16
+	cmp	r7, r10
 	ite	eq
-	ldreq	r3, =cs_dark		@ the chosen one: dark on blue
-	ldrne	r3, =cs_muted
-	ldr	r2, =FONT_S
-	bl	pc_btext_f
-	ldrh	r0, [r4, #AU_SPEC + 4]
-	adds	r0, r0, #104
-	strh	r0, [r4, #AU_SPEC + 4]
-	adds	r6, r6, #1
-	b	4b
-5:	ldr	r0, [r4, #AU_MODE]	@ the mode's own part
-	subs	r0, r0, #1
-	movs	r1, #MT_SIZE
-	ldr	r6, =au_modes
-	mla	r6, r0, r1, r6
-	ldr	r3, [r6, #8]
+	moveq	r12, #TB_ON
+	movne	r12, #0
+	str	r12, [sp]
+	bl	au_tbox
+	ldr	r0, [sp, #4]
+	ldrh	r1, [r11, #4]
+	add	r0, r0, r1
+	str	r0, [sp, #4]
+	adds	r7, r7, #1
+	cmp	r7, r9
+	blo	2b
+.Lsh_part:
+	ldr	r3, [r6, #8]		@ the mode's own part
 	cbz	r3, .Lsh_out
 	orr	r3, r3, #1
 	mov	r0, r5
-	mov	r1, r7
+	ldr	r1, [sp, #8]
 	blx	r3
 .Lsh_out:
-	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
+	add	sp, #12
+	pop	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
 
 	.ltorg
 
-@ au_close - the panel deleted, the screen closed.
+@ au_close - the panel deleted, the screen closed. au_del - the panel deleted (with its children).
 	.thumb_func
 	.type	au_close, %function
 au_close:
 	ldr	r1, =OWN_AUI
 	movs	r0, #M_OFF
 	str	r0, [r1, #AU_MODE]
-@ au_del - the panel deleted (fn_08023690 with its children).
 	.thumb_func
 	.type	au_del, %function
 au_del:
@@ -1029,96 +1368,114 @@ au_del:
 	ldr	r0, [r1, #AU_OBJ]
 	movs	r2, #0
 	str	r2, [r1, #AU_OBJ]
-	str	r2, [r1, #AU_L1]
-	str	r2, [r1, #AU_L2]
+	str	r2, [r1, #AU_RING]
 	cmp	r0, #0
 	it	eq
 	bxeq	lr
 	b.w	fn_08023690
 
-@ au_obj - r0 = box spec (keys.s cs_box): the old panel deleted, a new box on the display's top
-@   layer -> r0 (also AU_OBJ).
+@ au_boxat - r0 = parent, r1 = style (8 bytes: fill, edge, radius, border), r2 = x | y << 16, r3 =
+@   w | h << 16: a box -> r0.
 	.thumb_func
-	.type	au_obj, %function
-au_obj:
-	push	{r4, lr}
-	mov	r4, r0
-	bl	au_del
-	bl	fn_0801dccc		@ the top layer: over every screen
-	bl	fn_0801dd38
-	mov	r1, r4
-	bl	cs_box
-	ldr	r1, =OWN_AUI
-	str	r0, [r1, #AU_OBJ]
-	pop	{r4, pc}
+	.type	au_boxat, %function
+au_boxat:
+	ldr	r12, =OWN_AUI + AU_SPEC
+	str	r3, [r12]
+	str	r2, [r12, #4]
+	ldrd	r2, r3, [r1]
+	strd	r2, r3, [r12, #8]
+	mov	r1, r12
+	b.w	cs_box
 
-@ au_lines - r0 = parent, r1 = line table (text word, x halfword, y halfword | MUTED | BIG; text 0
-@   ends it): a label per line (18 px; BIG 22 px). Keeps r4..r11.
+@ au_tbox - r0 = parent, r1 = text, r2 = x | y << 16, r3 = w | h << 16, [sp] = TB_ON chosen (dark on
+@   blue), TB_S 18 px, TB_W white text: a box with the text centered.
+	.equ	ST_CHOSEN,	8		@ a chosen one's style follows the plain one's (st_btn ..)
+	.equ	TB_ON,		1
+	.equ	TB_S,		2
+	.equ	TB_W,		4
+	.thumb_func
+	.type	au_tbox, %function
+au_tbox:
+	push	{r4, r5, r6, lr}
+	mov	r4, r1
+	ldr	r5, [sp, #16]
+	ldr	r1, =st_btn
+	tst	r5, #TB_ON
+	it	ne
+	addne	r1, r1, #ST_CHOSEN
+	bl	au_boxat
+	mov	r1, r4
+	ldr	r2, =FONT_L
+	tst	r5, #TB_S
+	it	ne
+	ldrne	r2, =FONT_S
+	ldr	r3, =cs_muted
+	tst	r5, #TB_W
+	it	ne
+	ldrne	r3, =au_white
+	tst	r5, #TB_ON
+	it	ne
+	ldrne	r3, =cs_dark
+	pop	{r4, r5, r6, lr}
+	b.w	cs_text
+
+@ au_put - r0 = parent, r1 = text, r2 = x | CEN | color, r3 = y | BIG: a label there (18 px; BIG 22 px;
+@   CEN: centered on the panel, x the offset) -> r0. au_lines - r0 = parent, r1 = line table (0: none):
+@   text word, the two halfwords; text 0 ends it.
+	.thumb_func
+	.type	au_put, %function
+au_put:
+	push	{r4, r5, r6, lr}
+	mov	r5, r2
+	mov	r6, r3
+	ubfx	r2, r2, #0, #12
+	ubfx	r3, r3, #0, #14
+	bl	ky_label
+	mov	r4, r0
+	tst	r6, #BIG
+	beq	1f
+	ldr	r2, =FONT_L
+	bl	ky_font
+1:	ubfx	r1, r5, #12, #3
+	cbz	r1, 2f
+	add	r1, r1, r1, lsl #1
+	ldr	r0, =au_cols - 3
+	add	r1, r1, r0
+	mov	r0, r4
+	bl	cs_color
+2:	tst	r5, #CEN
+	beq	3f
+	mov	r0, r4
+	movs	r1, #2			@ top middle
+	ubfx	r2, r5, #0, #12
+	ubfx	r3, r6, #0, #14
+	bl	fn_08023170
+3:	mov	r0, r4
+	pop	{r4, r5, r6, pc}
+
 	.thumb_func
 	.type	au_lines, %function
 au_lines:
-	push	{r4, r5, r6, r7, r8, lr}
+	push	{r4, r5, r6, lr}
 	mov	r4, r0
-	mov	r5, r1
+	movs	r5, r1
+	beq	2f
 1:	ldr	r1, [r5], #8
 	cbz	r1, 2f
 	ldrh	r2, [r5, #-4]
-	ldrh	r6, [r5, #-2]
+	ldrh	r3, [r5, #-2]
 	mov	r0, r4
-	ubfx	r3, r6, #0, #14
-	bl	ky_label
-	mov	r7, r0
-	tst	r6, #BIG
-	beq	3f
-	ldr	r2, =FONT_L
-	bl	ky_font
-3:	tst	r6, #MUTED
-	beq	1b
-	mov	r0, r7
-	bl	ky_muted
+	bl	au_put
 	b	1b
-2:	pop	{r4, r5, r6, r7, r8, pc}
+2:	pop	{r4, r5, r6, pc}
 
-@ au_label - r0 = parent, r2 = x, r3 = y: an empty label of the 18 px font -> r0.
+@ au_mid - r0 = parent, r2 = color, r3 = y | BIG: an empty centered label -> r0.
 	.thumb_func
-	.type	au_label, %function
-au_label:
+	.type	au_mid, %function
+au_mid:
 	ldr	r1, =cs_empty
-	b.w	ky_label
-
-@ au_at - r0 = parent, r3 = y: an empty label at x 12 -> r0. au_big - the same in 22 px.
-	.thumb_func
-	.type	au_at, %function
-au_at:
-	movs	r2, #12
-	b	au_label
-	.thumb_func
-	.type	au_big, %function
-au_big:
-	push	{r4, lr}
-	bl	au_at
-	mov	r4, r0
-	ldr	r2, =FONT_L
-	bl	ky_font
-	mov	r0, r4
-	pop	{r4, pc}
-
-@ au_title - r0 = parent: the title label (22 px, orange) at the top left -> r0.
-	.thumb_func
-	.type	au_title, %function
-au_title:
-	push	{r4, lr}
-	movs	r2, #12
-	movs	r3, #4
-	bl	au_label
-	mov	r4, r0
-	ldr	r2, =FONT_L
-	bl	ky_font
-	mov	r0, r4
-	ldr	r1, =cs_orange
-	bl	cs_color
-	mov	r0, r4
-	pop	{r4, pc}
+	orr	r2, r2, #CEN
+	b	au_put
 
 @ au_rtitle - r0 = title label: "Resistor n of 7" (AU_IDX).
 	.thumb_func
@@ -1129,6 +1486,44 @@ au_rtitle:
 	adds	r2, r2, #1
 	ldr	r1, =f_rtitle
 	b.w	fn_080228d0
+
+@ au_reqn -> r1 = the nominal name of resistor AU_IDX ("10 kΩ"). Changes r2 only.
+	.thumb_func
+	.type	au_reqn, %function
+au_reqn:
+	ldr	r1, =OWN_AUI
+	ldr	r1, [r1, #AU_IDX]
+	ldr	r2, =req_names
+	ldr	r1, [r2, r1, lsl #2]
+	bx	lr
+
+@ au_nsaved - r0 = panel: "n of 7 resistors are saved." at y 86.
+	.thumb_func
+	.type	au_nsaved, %function
+au_nsaved:
+	push	{r4, r5, r6, lr}
+	movs	r2, #0
+	movs	r3, #86
+	bl	au_mid
+	mov	r4, r0
+	bl	au_nstored
+	mov	r2, r0
+	cmp	r0, #1
+	ite	eq
+	ldreq	r3, =s_is
+	ldrne	r3, =s_are
+	mov	r0, r4
+	ldr	r1, =f_nsaved
+	pop	{r4, r5, r6, lr}
+	b.w	fn_080228d0
+
+@ au_nstored -> r0 = how many resistors are stored.
+	.thumb_func
+	.type	au_nstored, %function
+au_nstored:
+	ldr	r0, =OWN_AUI
+	ldr	r0, [r0, #AU_DONE]
+	b	au_popc
 
 @ au_cpy - r0 = out, r1 = text: copied with its 0 -> r0 = the 0's address. Changes r1, r2.
 	.thumb_func
@@ -1182,7 +1577,7 @@ au_digits:
 	bne	1b
 	bx	lr
 
-@ au_ohm - s0 = Ohm (1 .. 1e6), r0 = out: three digits and the unit ("46.5 Ω", "983 Ω",
+@ au_ohm - s0 = Ohm (below 1e9), r0 = out: three digits and the unit ("1.10 mΩ", "46.5 Ω",
 @   "9.99 kΩ") -> r0 = the 0's address. Keeps r4..r11.
 	.thumb_func
 	.type	au_ohm, %function
@@ -1191,6 +1586,12 @@ au_ohm:
 	movs	r4, #0			@ r4 = unit
 	ldr	r1, =F_1E3
 	vmov	s1, r1
+	vmov.f32	s2, #1.0
+	vcmp.f32	s0, s2
+	vmrs	APSR_nzcv, fpscr
+	bge	1f
+	vmul.f32	s0, s0, s1	@ below 1 Ohm: in mOhm
+	movs	r4, #3
 1:	vcmp.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
 	blt	2f
@@ -1244,44 +1645,34 @@ au_ohm:
 	bl	au_unit
 	pop	{r4, r5, pc}
 
-@ au_vtxt - r0 = out, r1 = the field in [ ] (0..4 a digit, else none): the PVAL
-@   value ("9.9900 kΩ", AU_IDX's place of the point and unit) -> r0 = the 0's address. Keeps r4..r11.
+@ au_vtxt - r0 = out: the PVAL value ("9.99000 kΩ", AU_IDX's place of the point and unit) -> r0 = the
+@   0's address. Keeps r4..r11.
 	.thumb_func
 	.type	au_vtxt, %function
 au_vtxt:
-	push	{r4, r5, r6, lr}
+	push	{r4, r5, lr}
 	ldr	r4, =OWN_AUI
-	mov	r6, r1			@ r6 = field
-	ldr	r5, [r4, #AU_IDX]
+	ldr	r3, [r4, #AU_IDX]
 	ldr	r1, =sc_point
-	ldrb	r5, [r1, r5]		@ r5 = digits before the point
-	movs	r1, #0			@ r1 = digit
+	ldrb	r5, [r1, r3]		@ r5 = digits before the point
+	movs	r1, #0
 1:	cmp	r1, r5
 	itt	eq
 	moveq	r2, #'.'
-	strbeq	r2, [r0], #1
-	cmp	r1, r6
-	itt	eq
-	moveq	r2, #'['
 	strbeq	r2, [r0], #1
 	add	r2, r4, #AU_DIG
 	ldrb	r2, [r2, r1]
 	adds	r2, r2, #'0'
 	strb	r2, [r0], #1
-	cmp	r1, r6
-	itt	eq
-	moveq	r2, #']'
-	strbeq	r2, [r0], #1
 	adds	r1, r1, #1
-	cmp	r1, #5
+	cmp	r1, #NDIG
 	blo	1b
 	movs	r2, #' '
 	strb	r2, [r0], #1
-	ldr	r1, [r4, #AU_IDX]
 	ldr	r2, =sc_unit
-	ldrb	r1, [r2, r1]
-	bl	au_unit
-	pop	{r4, r5, r6, pc}
+	ldrb	r1, [r2, r3]
+	pop	{r4, r5, lr}
+	b	au_unit
 
 @ au_nom - AU_DIG = the nominal value of resistor AU_IDX. Changes r0..r3, r12.
 	.thumb_func
@@ -1293,7 +1684,9 @@ au_nom:
 	ldr	r1, =req_nom
 	ldrh	r0, [r1, r0, lsl #1]
 	add	r3, r3, #AU_DIG
-	movs	r1, #4			@ from the last digit
+	movs	r1, #0
+	strb	r1, [r3, #NDIG - 1]
+	movs	r1, #NDIG - 2
 	movs	r12, #10
 1:	udiv	r2, r0, r12
 	mls	r4, r2, r12, r0
@@ -1315,7 +1708,7 @@ au_known:
 	ldrb	r2, [r2, r1]
 	mla	r0, r0, r12, r2
 	adds	r1, r1, #1
-	cmp	r1, #5
+	cmp	r1, #NDIG
 	blo	1b
 	vmov	s0, r0
 	vcvt.f32.u32	s0, s0
@@ -1344,199 +1737,526 @@ au_popc:
 @ ----------------------------------------------------------------------------
 @ The modes' own parts: r0 = panel, r1 = title label (AAPCS).
 @ ----------------------------------------------------------------------------
-@ RESUME: n of 7 done, next, how many are precision parts.
+@ MENU: the three tabs, the chosen one's lines.
 	.thumb_func
-	.type	x_resume, %function
-x_resume:
+	.type	x_menu, %function
+x_menu:
+	push	{r4, r5, r6, r7, r8, lr}
+	sub	sp, #8
+	mov	r5, r0
+	ldr	r4, =OWN_AUI
+	ldrb	r8, [r4, #AU_TAB]
+	ldr	r7, =au_tabs		@ per tab: name, place, size, lines
+	movs	r6, #0
+1:	cmp	r6, r8
+	ite	eq
+	moveq	r0, #TB_S | TB_ON
+	movne	r0, #TB_S
+	str	r0, [sp]
+	mov	r0, r5
+	ldm	r7, {r1, r2, r3}
+	adds	r7, r7, #16
+	bl	au_tbox
+	adds	r6, r6, #1
+	cmp	r6, #3
+	blo	1b
+	ldr	r7, =au_tabs + 12
+	lsls	r1, r8, #4
+	ldr	r1, [r7, r1]
+	mov	r0, r5
+	add	sp, #8
+	pop	{r4, r5, r6, r7, r8, lr}
+	b	au_lines
+
+@ LIST: the seven values.
+	.thumb_func
+	.type	x_list, %function
+x_list:
 	push	{r4, r5, r6, lr}
+	sub	sp, #8
+	mov	r5, r0
+	movs	r6, #0
+	movs	r0, #TB_W
+	str	r0, [sp]
+1:	movs	r0, #78			@ four, then three between them
+	mul	r2, r6, r0
+	ldr	r3, =7 + (43 << 16)
+	cmp	r6, #4
+	it	hs
+	ldrhs	r3, =46 - 4 * 78 + (81 << 16)
+	add	r2, r2, r3
+	ldr	r1, =req_names
+	ldr	r1, [r1, r6, lsl #2]
+	ldr	r3, =72 | 32 << 16
+	mov	r0, r5
+	bl	au_tbox
+	adds	r6, r6, #1
+	cmp	r6, #NREQ
+	blo	1b
+	add	sp, #8
+	pop	{r4, r5, r6, pc}
+
+@ The checklist: a card per step (chosen: blue edge), what it still lacks below.
+	.thumb_func
+	.type	x_kchk, %function
+x_kchk:
+	push	{r4, r5, r6, r7, r8, r9, r10, lr}
 	ldr	r4, =OWN_AUI
 	mov	r5, r0
-	movs	r3, #40
-	bl	au_at
-	mov	r6, r0
-	ldr	r0, [r4, #AU_DONE]
-	bl	au_popc
-	mov	r2, r0
-	mov	r0, r6
-	ldr	r1, =f_ndone
-	bl	fn_080228d0
-	mov	r0, r5
-	bl	x_next
-	ldr	r2, [r4, #AU_NPREC]
-	cbz	r2, 1f
-	mov	r0, r5
-	movs	r3, #88
-	push	{r2}
-	bl	au_at
-	pop	{r2}
-	ldr	r1, =f_nprec
-	bl	fn_080228d0
-1:	pop	{r4, r5, r6, pc}
+	mov	r9, r1
+	bl	ck_kind
+	ldr	r1, =kchk_txt
+	add	r7, r1, r0, lsl #4	@ r7 = title, short, open
+	mov	r0, r9
+	ldr	r1, [r7], #4
+	bl	fn_0802285c
+	ldrb	r8, [r4, #AU_KSTEP]
+	movs	r6, #0			@ r6 = step
+1:	mov	r0, r5
+	ldr	r1, =st_card
+	cmp	r6, r8
+	it	eq
+	addeq	r1, r1, #ST_CHOSEN
+	ldr	r2, =6 | 42 << 16
+	add	r2, r2, r6, lsl #22	@ 64 px apart
+	ldr	r3, =308 | 58 << 16
+	bl	au_boxat
+	mov	r9, r0			@ r9 = card
+	ldr	r1, =st_dot
+	cmp	r6, r8
+	it	eq
+	addeq	r1, r1, #ST_CHOSEN
+	ldr	r2, =12 | 15 << 16
+	ldr	r3, =26 | 26 << 16
+	bl	au_boxat
+	ldr	r1, =s_one
+	add	r1, r1, r6, lsl #1	@ "1", "2"
+	ldr	r2, =FONT_L
+	ldr	r3, =cs_muted
+	cmp	r6, r8
+	it	eq
+	ldreq	r3, =cs_dark
+	bl	cs_text
+	ldr	r1, =kstep_txt
+	ldr	r1, [r1, r6, lsl #2]
+	mov	r0, r9
+	movs	r2, #50
+	movw	r3, #7 | BIG
+	bl	au_put
+	ldr	r1, [r7], #4
+	mov	r0, r9
+	movw	r2, #50 | MUTED
+	movs	r3, #31
+	bl	au_put
+	ldrb	r0, [r4, #AU_KDONE]
+	lsrs	r0, r0, r6
+	lsls	r0, r0, #31
+	itete	mi
+	ldrmi	r1, =s_done
+	ldrpl	r1, =s_todo
+	movwmi	r2, #258 | GREEN
+	movwpl	r2, #258 | ORANGE
+	mov	r0, r9
+	movs	r3, #9
+	bl	au_put
+	adds	r6, r6, #1
+	cmp	r6, #2
+	blo	1b
+	ldrb	r6, [r4, #AU_KDONE]
+	cbz	r6, 2f
+	ldr	r2, =OWN_CAL
+	ldr	r7, [r2, #CAO_MISS]
+	cbz	r7, 2f
+	mov	r0, r5			@ the last one's 31.6 kHz check missed
+	movw	r2, #ORANGE
+	movs	r3, #174
+	bl	au_mid
+	mov	r2, r7
+	ldr	r1, =f_miss
+	pop	{r4, r5, r6, r7, r8, r9, r10, lr}
+	b.w	fn_080228d0
+2:	ldr	r1, =ln_kusb
+	cmp	r6, #3
+	bne	3f
+	ldr	r1, =ln_kall
+	ldrb	r0, [r4, #AU_FLOW]
+	cmp	r0, #2			@ after Save: the probes are next, for those who use them
+	it	eq
+	ldreq	r1, =ln_kprb
+3:	mov	r0, r5
+	pop	{r4, r5, r6, r7, r8, r9, r10, lr}
+	b	au_lines
 
-@ REDO: the choice (AU_RSEL 0..NRSEL - 1) in 22 px at y 92.
+@ x_ktitle - r1 = title label: "Short calibration" / "Open calibration" (KASK).
 	.thumb_func
-	.type	x_redo, %function
-x_redo:
-	push	{r4, lr}
-	movs	r3, #92
-	bl	au_big
-	ldr	r1, =OWN_AUI
-	ldr	r1, [r1, #AU_RSEL]
-	ldr	r2, =redo_names
-	ldr	r1, [r2, r1, lsl #2]
-	pop	{r4, lr}
-	b	fn_0802285c
+	.type	x_ktitle, %function
+x_ktitle:
+	mov	r0, r1
+	ldr	r2, =OWN_AUI
+	ldrb	r2, [r2, #AU_KSTEP]
+	cmp	r2, #0
+	ite	eq
+	ldreq	r1, =s_kshort
+	ldrne	r1, =s_kopen
+	b.w	fn_0802285c
 
-@ x_next - r0 = panel: "Next: <au_next_name>" at y 64.
+@ KRUN: the title, what to keep still, the ring.
 	.thumb_func
-	.type	x_next, %function
-x_next:
-	push	{r4, lr}
-	movs	r3, #64
-	bl	au_at
-	mov	r4, r0
-	bl	au_next_name
-	mov	r2, r1
-	mov	r0, r4
-	ldr	r1, =f_next
-	pop	{r4, lr}
+	.type	x_krun, %function
+x_krun:
+	push	{r4, r5, r6, lr}
+	mov	r5, r0
+	bl	x_ktitle
+	bl	ck_kind
+	ldr	r1, =keep_txt
+	ldr	r2, =OWN_AUI
+	ldrb	r2, [r2, #AU_KSTEP]
+	add	r0, r2, r0, lsl #1
+	ldr	r1, [r1, r0, lsl #2]
+	mov	r0, r5
+	mov	r2, #CEN
+	movs	r3, #173
+	bl	au_put
+	mov	r0, r5
+	pop	{r4, r5, r6, lr}
+	b	au_ring
+
+@ KFAIL: at which point, why.
+	.thumb_func
+	.type	x_kfail, %function
+x_kfail:
+	push	{r4, r5, r6, lr}
+	mov	r5, r0
+	bl	x_ktitle
+	ldr	r4, =OWN_CAL
+	mov	r0, r5
+	movs	r2, #0
+	movs	r3, #86
+	bl	au_mid
+	ldr	r2, [r4, #CAO_WHY]
+	ldr	r1, =cal_why
+	ldr	r1, [r1, r2, lsl #2]
+	bl	fn_0802285c
+	mov	r0, r5
+	movw	r2, #MUTED
+	movs	r3, #106
+	bl	au_mid
+	ldr	r2, [r4, #CAO_FAILP]
+	adds	r2, r2, #1
+	movs	r3, #KPTS
+	ldr	r1, =f_kpt
+	pop	{r4, r5, r6, lr}
 	b.w	fn_080228d0
 
-@ CLIP: the title, "Clip in x" (L1, 22 px), the status (L2); the first check at the next pass.
-	.thumb_func
-	.type	x_clip, %function
-x_clip:
-	push	{r4, r5, lr}
-	ldr	r4, =OWN_AUI
-	mov	r5, r0
-	mov	r0, r1
-	bl	au_rtitle
-	mov	r0, r5
-	movs	r3, #48
-	bl	au_big
-	str	r0, [r4, #AU_L1]
-	ldr	r1, =f_clipin
-	add	r2, r4, #AU_NAME
-	bl	fn_080228d0
-	mov	r0, r5
-	movs	r3, #86
-	bl	au_at
-	str	r0, [r4, #AU_L2]
-	ldr	r1, =s_waiting
-	bl	fn_0802285c
-	ldr	r0, [r4, #AU_L2]
-	bl	ky_muted
-	pop	{r4, r5, pc}
-
-@ RUN: the title, "Measuring x", the live lines (au_live).
-	.thumb_func
-	.type	x_run, %function
-x_run:
-	push	{r4, r5, lr}
-	ldr	r4, =OWN_AUI
-	mov	r5, r0
-	mov	r0, r1
-	bl	au_rtitle
-	mov	r0, r5
-	movs	r3, #44
-	bl	au_big
-	ldr	r1, =f_meas
-	add	r2, r4, #AU_NAME
-	bl	fn_080228d0
-	mov	r0, r5
-	ldr	r1, =au_barf		@ the bar: its frame, the fill in it (au_live sets the width)
-	bl	cs_box
-	mov	r0, r5
-	ldr	r1, =au_bari
-	bl	cs_box
-	str	r0, [r4, #AU_BAR]
-	movs	r0, #0
-	str	r0, [r4, #AU_BW]
-	movs	r3, #82
-	b	x_live2
-@ FIT: the live lines at y 50.
-	.thumb_func
-	.type	x_fit, %function
-x_fit:
-	push	{r4, r5, lr}
-	ldr	r4, =OWN_AUI
-	mov	r5, r0
-	movs	r3, #50
-x_live2:				@ r3 = y: L1, L2 below it (muted), the first text
-	push	{r3}
-	mov	r0, r5
-	bl	au_at
-	str	r0, [r4, #AU_L1]
-	pop	{r3}
-	adds	r3, r3, #22
-	mov	r0, r5
-	bl	au_at
-	str	r0, [r4, #AU_L2]
-	bl	ky_muted
-	pop	{r4, r5, lr}
-	b	au_live
-
-@ DONE: "x done", points kept, unclip, next.
+@ RESUME, PAUSED, DONE: how many are stored, what is next (PAUSED during a resistor: it starts over).
 	.thumb_func
 	.type	x_done, %function
 x_done:
 	push	{r4, r5, r6, lr}
+	mov	r5, r0
+	mov	r0, r1
+	bl	au_rtitle
+	mov	r0, r5
+	movw	r2, #GREEN
+	movw	r3, #50 | BIG
+	bl	au_mid
+	ldr	r1, =f_xdone
+	ldr	r2, =OWN_AUI + AU_NAME
+	bl	fn_080228d0
+	ldr	r0, =OWN_AMP
+	ldr	r0, [r0, #AM_FL]
+	lsls	r0, r0, #31
+	bpl	1f
+	mov	r0, r5
+	ldr	r1, =ln_drift
+	bl	au_lines
+1:	mov	r0, r5
+	pop	{r4, r5, r6, lr}
+	.thumb_func
+	.type	x_resume, %function
+x_resume:
+	push	{r4, r5, r6, lr}
+	mov	r5, r0
+	bl	au_nsaved
+	bl	au_next_name
+	mov	r6, r1
+	ldr	r4, =f_next
+	ldr	r0, =OWN_AUI
+	ldr	r1, [r0, #AU_MODE]
+	cmp	r1, #M_PAUSED
+	bne	1f
+	ldr	r1, [r0, #AU_PG]
+	cbz	r1, 1f
+	ldr	r4, =f_again
+	add	r6, r0, #AU_NAME
+1:	mov	r0, r5
+	movw	r2, #MUTED
+	movs	r3, #138
+	bl	au_mid
+	mov	r1, r4
+	mov	r2, r6
+	pop	{r4, r5, r6, lr}
+	b.w	fn_080228d0
+
+@ ASKP: how far the resistor is, what stays. ASKN: how many go.
+	.thumb_func
+	.type	x_askp, %function
+x_askp:
+	push	{r4, r5, r6, lr}
+	mov	r5, r0
+	movw	r2, #ORANGE
+	movs	r3, #88
+	bl	au_mid
+	ldr	r4, =OWN_AUI
+	ldr	r3, [r4, #AU_PG]
+	movs	r1, #10
+	udiv	r3, r3, r1
+	add	r2, r4, #AU_NAME
+	ldr	r1, =f_pct
+	bl	fn_080228d0
+	bl	au_nstored
+	cbz	r0, 1f
+	mov	r6, r0
+	mov	r0, r5
+	movw	r2, #GREEN
+	movs	r3, #144
+	bl	au_mid
+	ldr	r1, =f_keepn
+	b	2f
+1:	pop	{r4, r5, r6, pc}
+	.thumb_func
+	.type	x_askn, %function
+x_askn:
+	push	{r4, r5, r6, lr}
+	movw	r2, #ORANGE
+	movs	r3, #88
+	bl	au_mid
+	mov	r5, r0
+	bl	au_nstored
+	mov	r6, r0
+	mov	r0, r5
+	ldr	r1, =f_gone
+2:	mov	r2, r6			@ "The %d ..." with the plural s
+	cmp	r6, #1
+	ite	eq
+	ldreq	r3, =cs_empty
+	ldrne	r3, =s_s
+	pop	{r4, r5, r6, lr}
+	b.w	fn_080228d0
+
+@ PASK: the title with the resistor, the three kinds (the chosen one: blue edge).
+	.thumb_func
+	.type	x_pask, %function
+x_pask:
+	push	{r4, r5, r6, r7, r8, lr}
+	ldr	r4, =OWN_AUI
+	mov	r5, r0
+	mov	r0, r1
+	movs	r6, #0
+	str	r6, [r4, #AU_PG]	@ nothing measured of it yet
+	bl	au_reqn
+	mov	r3, r1
+	ldr	r2, [r4, #AU_IDX]
+	adds	r2, r2, #1
+	ldr	r1, =f_ptitle
+	bl	fn_080228d0
+	ldr	r7, =kind_txt
+1:	mov	r0, r5
+	ldr	r1, =st_card
+	ldr	r2, [r4, #AU_SEL]
+	cmp	r2, r6
+	it	eq
+	addeq	r1, r1, #ST_CHOSEN
+	movs	r2, #46
+	mul	r2, r2, r6
+	adds	r2, r2, #61
+	lsls	r2, r2, #16
+	adds	r2, r2, #6
+	ldr	r3, =308 | 43 << 16
+	bl	au_boxat
+	mov	r8, r0
+	ldr	r1, [r7], #4
+	movs	r2, #12
+	movw	r3, #0 | BIG
+	bl	au_put
+	mov	r0, r8
+	ldr	r1, [r7], #4
+	movw	r2, #12 | MUTED
+	movs	r3, #21
+	bl	au_put
+	adds	r6, r6, #1
+	cmp	r6, #NKIND
+	blo	1b
+	pop	{r4, r5, r6, r7, r8, pc}
+
+@ PVAL: the digits in boxes (the chosen one with arrows), the unit; tight: the tolerance; the range
+@   (orange after a refusal).
+	.thumb_func
+	.type	x_pval, %function
+x_pval:
+	push	{r4, r5, r6, r7, r8, r9, r10, lr}
+	ldr	r4, =OWN_AUI
+	mov	r5, r0
+	ldr	r9, [r4, #AU_PK]
+	cmp	r9, #1
+	mov	r0, r1
+	ite	eq
+	ldreq	r1, =s_ktight
+	ldrne	r1, =s_mval
+	bl	fn_0802285c
+	mov	r0, r5
+	cmp	r9, #1
+	ite	eq
+	ldreq	r1, =ln_ptight
+	ldrne	r1, =ln_pmeas
+	bl	au_lines
+	ldr	r0, [r4, #AU_IDX]
+	ldr	r1, =sc_point
+	ldrb	r10, [r1, r0]		@ r10 = digits before the point
+	movs	r6, #0			@ r6 = digit
+	movs	r7, #14			@ r7 = its x
+1:	ldr	r8, [r4, #AU_SEL]
+	cmp	r6, r10
+	bne	2f
+	mov	r0, r5			@ the point
+	ldr	r1, =s_point
+	subs	r2, r7, #1
+	movw	r3, #92 | BIG
+	bl	au_put
+	adds	r7, r7, #12
+2:	mov	r0, r5
+	ldr	r1, =st_card
+	cmp	r6, r8
+	it	eq
+	addeq	r1, r1, #ST_CHOSEN
+	orr	r2, r7, #80 << 16
+	ldr	r3, =34 | 42 << 16
+	bl	au_boxat
+	add	r1, r4, #AU_DIG
+	ldrb	r2, [r1, r6]
+	adds	r2, r2, #'0'
+	str	r2, [r4, #AU_BUF]	@ one character and its 0
+	add	r1, r4, #AU_BUF
+	ldr	r2, =d_0802f5e8
+	movs	r3, #0
+	bl	cs_text
+	cmp	r6, r8
+	bne	3f
+	mov	r0, r5
+	ldr	r1, =s_up
+	add	r2, r7, #11
+	movs	r3, #62
+	bl	au_put
+	mov	r0, r5
+	ldr	r1, =s_down
+	add	r2, r7, #11
+	movs	r3, #122
+	bl	au_put
+3:	adds	r7, r7, #38
+	adds	r6, r6, #1
+	cmp	r6, #NDIG
+	blo	1b
+	ldr	r1, [r4, #AU_IDX]	@ the unit
+	ldr	r2, =sc_unit
+	ldrb	r1, [r2, r1]
+	add	r0, r4, #AU_BUF
+	bl	au_unit
+	mov	r0, r5
+	add	r1, r4, #AU_BUF
+	adds	r2, r7, #4
+	movw	r3, #92 | BIG
+	bl	au_put
+	cmp	r9, #1
+	bne	4f
+	mov	r0, r5			@ the tolerance
+	ldr	r1, =st_card
+	cmp	r8, #NDIG
+	it	eq
+	addeq	r1, r1, #ST_CHOSEN
+	ldr	r2, =118 | 143 << 16
+	ldr	r3, =196 | 32 << 16
+	bl	au_boxat
+	ldr	r1, =cs_empty
+	ldr	r2, =FONT_S
+	movs	r3, #0
+	bl	cs_text
+	ldr	r2, [r4, #AU_TOL]
+	ldr	r1, =tol_names
+	ldr	r2, [r1, r2, lsl #2]
+	ldr	r1, =f_arrows
+	bl	fn_080228d0
+4:	ldr	r6, [r4, #AU_RES]	@ the range: always for a measured value, else on a refusal
+	cmp	r6, #0
+	it	eq
+	cmpeq	r9, #1
+	beq	5f
+	mov	r0, r5
+	movw	r2, #MUTED
+	cmp	r6, #0
+	it	ne
+	movwne	r2, #ORANGE
+	movs	r3, #178
+	bl	au_mid
+	ldr	r2, [r4, #AU_IDX]
+	ldr	r1, =rng_txt
+	ldr	r2, [r1, r2, lsl #2]
+	ldr	r1, =f_range
+	pop	{r4, r5, r6, r7, r8, r9, r10, lr}
+	b.w	fn_080228d0
+5:	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
+
+@ CLIP: the title, "Clip in x", the reading's box (L2), the status (L1); the first check at the next
+@   pass.
+	.thumb_func
+	.type	x_clip, %function
+x_clip:
+	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_AUI
 	mov	r5, r0
 	mov	r0, r1
 	bl	au_rtitle
 	mov	r0, r5
-	movs	r3, #36
-	bl	au_big
-	ldr	r1, =f_xdone
+	movw	r2, #BLUE
+	movw	r3, #48 | BIG
+	bl	au_mid
+	ldr	r1, =f_clipin
 	add	r2, r4, #AU_NAME
 	bl	fn_080228d0
 	mov	r0, r5
-	movs	r3, #104
-	bl	au_at
-	ldr	r1, =s_unclip
-	bl	fn_0802285c
-	mov	r0, r5
-	movs	r3, #128
-	bl	au_at
+	ldr	r1, =st_card
+	ldr	r2, =40 | 82 << 16
+	ldr	r3, =240 | 56 << 16
+	bl	au_boxat
 	mov	r6, r0
-	bl	au_next_name
-	mov	r2, r1
+	ldr	r1, =ln_reads
+	bl	au_lines
 	mov	r0, r6
-	ldr	r1, =f_next
-	bl	fn_080228d0
+	movs	r2, #0
+	movw	r3, #28 | BIG
+	bl	au_mid
+	str	r0, [r4, #AU_L2]
 	mov	r0, r5
-	movs	r3, #70
-	bl	au_at
-	ldr	r1, =f_kept
-	ldr	r3, =OWN_AMP
-	ldr	r2, [r3, #AM_KEPT]
-	ldr	r3, [r3, #AM_FL]
-	tst	r3, #1
-	ite	ne
-	ldrne	r3, =s_nsettled
-	ldreq	r3, =cs_empty
-	pop	{r4, r5, r6, lr}
-	b.w	fn_080228d0
+	movs	r2, #0
+	movw	r3, #146 | BIG
+	bl	au_mid
+	str	r0, [r4, #AU_L1]
+	pop	{r4, r5, r6, pc}
 
 @ FAIL: "x not kept", why.
 	.thumb_func
 	.type	x_fail, %function
 x_fail:
-	push	{r4, r5, lr}
-	ldr	r4, =OWN_AUI
+	push	{r4, r5, r6, lr}
 	mov	r5, r0
 	mov	r0, r1
 	bl	au_rtitle
 	mov	r0, r5
-	movs	r3, #36
-	bl	au_big
+	movw	r2, #ORANGE
+	movw	r3, #50 | BIG
+	bl	au_mid
 	ldr	r1, =f_xfail
-	add	r2, r4, #AU_NAME
+	ldr	r2, =OWN_AUI + AU_NAME
 	bl	fn_080228d0
-	mov	r0, r5
-	movs	r3, #70
-	bl	au_at
 	ldr	r1, =OWN_AMP
 	ldr	r1, [r1, #AM_WHY]
 	cmp	r1, #AW_MOVED
@@ -1546,198 +2266,276 @@ x_fail:
 	it	hi
 	movhi	r1, #0
 	ldr	r2, =sweep_why
-	ldr	r1, [r2, r1, lsl #2]
-	pop	{r4, r5, lr}
-	b	au_orange
-
-@ au_orange - r0 = label, r1 = text: set, orange.
-	.thumb_func
-	.type	au_orange, %function
-au_orange:
-	push	{r4, lr}
-	mov	r4, r0
-	bl	fn_0802285c
-	mov	r0, r4
-	ldr	r1, =cs_orange
-	pop	{r4, lr}
-	b.w	cs_color
-
-@ PASK: the title, the resistor (22 px) over the question (ln_pask).
-	.thumb_func
-	.type	x_pask, %function
-x_pask:
-	push	{r4, r5, lr}
-	mov	r5, r0
-	mov	r0, r1
-	bl	au_rtitle
+	ldr	r6, [r2, r1, lsl #2]
+x_why:					@ r5 = panel, r6 = why
 	mov	r0, r5
-	movs	r3, #40
-	bl	au_big
-	bl	au_reqn
-	pop	{r4, r5, lr}
-	b	fn_0802285c
+	movs	r2, #0
+	movs	r3, #86
+	bl	au_mid
+	mov	r1, r6
+	pop	{r4, r5, r6, lr}
+	b.w	fn_0802285c
 
-@ au_reqn -> r1 = the nominal name of resistor AU_IDX ("10 kΩ"). Changes r2 only.
+@ ENDF, NOSAVE: why the fit / the save did not happen (AU_RES = 100 + the start's refusal, else AM_WHY).
 	.thumb_func
-	.type	au_reqn, %function
-au_reqn:
-	ldr	r1, =OWN_AUI
-	ldr	r1, [r1, #AU_IDX]
-	ldr	r2, =req_names
-	ldr	r1, [r2, r1, lsl #2]
-	bx	lr
-
-@ PVAL: the value and the tolerance, the chosen field marked; a refusal.
-	.thumb_func
-	.type	x_pval, %function
-x_pval:
+	.type	x_endf, %function
+x_endf:
 	push	{r4, r5, r6, lr}
-	ldr	r4, =OWN_AUI
 	mov	r5, r0
-	mov	r0, r1
-	bl	au_rtitle
-	add	r0, r4, #AU_BUF
-	ldr	r1, [r4, #AU_SEL]
-	bl	au_vtxt
-	mov	r0, r5
-	add	r1, r4, #AU_BUF
-	movs	r2, #24
-	movs	r3, #66
-	bl	ky_label
-	mov	r0, r5
-	movs	r2, #24
-	movs	r3, #118
-	bl	au_label
-	ldr	r1, [r4, #AU_SEL]
-	cmp	r1, #NPVF - 1
-	ite	eq
-	ldreq	r1, =f_fsel
-	ldrne	r1, =f_s
-	ldr	r2, [r4, #AU_TOL]
-	ldr	r3, =tol_names
-	ldr	r2, [r3, r2, lsl #2]
-	bl	fn_080228d0
-	ldr	r0, [r4, #AU_RES]
-	cbz	r0, 1f
-	mov	r0, r5
-	movs	r3, #146
-	bl	au_at
-	mov	r6, r0
-	bl	au_reqn
-	mov	r2, r1
-	mov	r0, r6
-	ldr	r1, =f_range
-	bl	fn_080228d0
-	mov	r0, r6
-	ldr	r1, =cs_orange
-	bl	cs_color
-1:	pop	{r4, r5, r6, pc}
+	ldr	r1, =OWN_AUI
+	ldr	r3, [r1, #AU_RES]	@ r3 = why
+	cbnz	r3, 1f
+	ldr	r3, =OWN_AMP
+	ldr	r3, [r3, #AM_WHY]
+1:	ldr	r1, =fit_why		@ 10..14 the fit's, 101..104 refused, else stopped
+	movs	r2, #0
+	cmp	r3, #100
+	it	hi
+	subhi	r2, r3, #100
+	sub	r12, r3, #AW_FITOK
+	cmp	r12, #AW_FITWR - AW_FITOK
+	it	ls
+	addls	r2, r12, #5
+	ldr	r6, [r1, r2, lsl #2]
+	b	x_why
 
-@ END / ENDF: the resistors, then END the scale and a coverage warning, ENDF why.
+@ END: what is measured, how many precision ones; or the resistor whose range got no correction.
 	.thumb_func
 	.type	x_end, %function
 x_end:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_AUI
 	mov	r5, r0
-	movs	r3, #40			@ "Resistors: n (, m precision)"
-	bl	au_at
-	mov	r6, r0
-	ldr	r0, [r4, #AU_DONE]
-	bl	au_popc
-	mov	r2, r0
-	ldr	r3, [r4, #AU_NPREC]
-	ldr	r1, =f_nres
-	cmp	r3, #0
-	it	ne
-	ldrne	r1, =f_nresp
-	mov	r0, r6
-	bl	fn_080228d0
-	mov	r0, r5
-	movs	r3, #64
-	bl	au_at			@ r0 = the line at y 64
-	ldr	r1, [r4, #AU_MODE]
-	cmp	r1, #M_ENDF
-	bne	1f
-	pop	{r4, r5, r6, lr}	@ ENDF: why
-	b	au_why
-1:	ldr	r1, =FIT_RAM		@ END: the scale
-	ldr	r2, [r1, #FT_GK]
-	cmp	r2, #3
-	it	hi
-	movhi	r2, #0
-	ldr	r1, =gauge_names
-	ldr	r2, [r1, r2, lsl #2]
-	ldr	r1, =f_scale
-	bl	fn_080228d0
 	ldr	r0, =OWN_AMP
 	ldr	r0, [r0, #AM_WHY]
 	cmp	r0, #AW_FITCOV
-	bne	3f
-	mov	r0, r5			@ a cell without its 1 kHz term: the part, as a warning
-	movs	r3, #96
-	bl	au_at
-	ldr	r1, =f_cov
-	bl	au_pname
+	bne	1f
 	mov	r0, r5
-	movs	r3, #116
-	bl	au_at
-	ldr	r1, =s_cov2
-	bl	fn_0802285c
-3:	pop	{r4, r5, r6, pc}
-
-@ au_pname - r0 = label, r1 = format with one %s: the resistor AU_PSEL names, orange.
-	.thumb_func
-	.type	au_pname, %function
-au_pname:
-	push	{r4, lr}
-	mov	r4, r0
-	ldr	r2, =OWN_AUI
-	ldr	r2, [r2, #AU_PSEL]
+	movw	r2, #ORANGE
+	movs	r3, #78
+	bl	au_mid
+	ldr	r2, [r4, #AU_PSEL]
 	ldr	r3, =req_names
 	ldr	r2, [r3, r2, lsl #2]
+	ldr	r1, =f_cov
 	bl	fn_080228d0
-	mov	r0, r4
-	ldr	r1, =cs_orange
-	pop	{r4, lr}
-	b.w	cs_color
+	mov	r0, r5
+	ldr	r1, =ln_cov
+	pop	{r4, r5, r6, lr}
+	b	au_lines
+1:	mov	r0, r5
+	movs	r2, #0
+	movs	r3, #82
+	bl	au_mid
+	ldr	r2, [r4, #AU_NPREC]
+	ldr	r1, =s_all7
+	cmp	r2, #0
+	it	ne
+	ldrne	r1, =f_all7p
+	pop	{r4, r5, r6, lr}
+	b.w	fn_080228d0
 
-@ NOSAVE: why at y 40.
+@ REDO: the choice (AU_RSEL 0..NRSEL - 1).
 	.thumb_func
-	.type	x_nosave, %function
-x_nosave:
-	movs	r3, #40
-	push	{lr}
-	bl	au_at
-	pop	{lr}
-@ au_why - r0 = label: why the fit / save did not happen (AU_RES = 100 + the start's refusal, else
-@   AM_WHY), orange.
-	.thumb_func
-	.type	au_why, %function
-au_why:
+	.type	x_redo, %function
+x_redo:
+	push	{r4, r5, r6, lr}
+	ldr	r1, =st_csel
+	ldr	r2, =40 | 72 << 16
+	ldr	r3, =240 | 38 << 16
+	bl	au_boxat
+	ldr	r1, =cs_empty
+	ldr	r2, =FONT_S
+	movs	r3, #0
+	bl	cs_text
 	ldr	r1, =OWN_AUI
-	ldr	r3, [r1, #AU_RES]	@ r3 = why
-	cbnz	r3, 1f
-	ldr	r3, =OWN_AMP
-	ldr	r3, [r3, #AM_WHY]
-1:	ldr	r1, =fit_why		@ 2 Stop, 3 left, 10..14 the fit's, 101..104 refused
-	subs	r2, r3, #100
-	cmp	r2, #4
-	bls	2f
-	subs	r2, r3, #AW_FITOK - 5
-	cmp	r3, #AW_FITOK
-	blo	3f
-	cmp	r3, #AW_FITWR
-	bls	2f
-3:	movs	r2, #0
-	cmp	r3, #2
+	ldr	r1, [r1, #AU_RSEL]
+	ldr	r2, =redo_names
+	ldr	r2, [r2, r1, lsl #2]
+	ldr	r1, =f_arrows
+	pop	{r4, r5, r6, lr}
+	b.w	fn_080228d0
+
+@ ----------------------------------------------------------------------------
+@ The ring screens (KRUN, RUN, FIT).
+@ au_ring - r0 = panel: the ring's picture with the percent in it (L1), the live labels beside it
+@   (L2 big, L3; L5, L4 big), the first texts.
+@ au_pct - r0 = percent: the ring and L1, when it changed.
+@ ring_draw - r0 = percent: the picture drawn into RING_RAM: 16 colors (ring_pal: 0 the background,
+@   1..7 the track, 8..14 the done part, by how much of the pixel the ring covers), RING_W square,
+@   clockwise from the top. Center between the middle pixels; everything in half pixels: outer edge
+@   115, inner 89. About 5 ms, only when the percent changes.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	x_run, %function
+x_run:					@ RUN (its title); FIT
+	push	{r4, lr}
+	mov	r4, r0
+	mov	r0, r1
+	bl	au_rtitle
+	mov	r0, r4
+	pop	{r4, lr}
+	.thumb_func
+	.type	au_ring, %function
+au_ring:
+	push	{r4, r5, r6, r7, lr}
+	sub	sp, #4
+	ldr	r4, =OWN_AUI
+	mov	r5, r0
+	bl	fn_0802122c
+	mov	r6, r0
+	movs	r1, #1
+	movs	r2, #15
+	movs	r3, #45
+	bl	fn_08023170
+	mov	r0, r6
+	ldr	r1, =cs_empty
+	ldr	r2, =FONT_L
+	movs	r3, #0
+	bl	cs_text
+	str	r0, [r4, #AU_L1]
+	str	r6, [r4, #AU_RING]
+	mov	r0, #-1
+	str	r0, [r4, #AU_PCT]
+	ldr	r6, =ring_lab
+1:	ldrh	r2, [r6], #2		@ x, y, the label's place in OWN_AUI
+	ldrh	r3, [r6], #2
+	ldrh	r7, [r6], #2
+	mov	r0, r5
+	ldr	r1, =cs_empty
+	bl	au_put
+	str	r0, [r4, r7]
+	cmp	r7, #AU_L4
+	bne	1b
+	add	sp, #4
+	pop	{r4, r5, r6, r7, lr}
+	b	au_live
+
+	.thumb_func
+	.type	au_pct, %function
+au_pct:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =OWN_AUI
+	mov	r5, r0
+	ldr	r1, [r4, #AU_PCT]
+	cmp	r0, r1
+	beq	1f
+	str	r0, [r4, #AU_PCT]
+	bl	ring_draw
+	ldr	r0, [r4, #AU_RING]
+	ldr	r1, =ring_img
+	bl	fn_08021c14
+	ldr	r0, [r4, #AU_L1]
+	ldr	r1, =f_pc
+	mov	r2, r5
+	pop	{r4, r5, r6, lr}
+	b.w	fn_080228d0
+1:	pop	{r4, r5, r6, pc}
+
+	.ltorg
+
+	.thumb_func
+	.type	ring_draw, %function
+ring_draw:
+	push	{r4, r5, r6, r7, r8, r9, r10, r11, lr}
+	sub	sp, #4
+	mov	r9, r0			@ r9 = percent
+	vmov	s0, r0
+	vcvt.f32.u32	s0, s0
+	ldr	r1, =0x3D80ADFD		@ 2 pi / 100
+	vmov	s1, r1
+	vmul.f32	s0, s0, s1
+	vmov	r4, s0
+	bl	ring_sin
+	mov	r7, r0			@ r7 = sin, r8 = cos of the end's angle, x 1024
+	vmov	s0, r4
+	ldr	r1, =0x3FC90FDB		@ + pi / 2
+	vmov	s1, r1
+	vadd.f32	s0, s0, s1
+	bl	ring_sin
+	mov	r8, r0
+	ldr	r4, =RING_RAM		@ r4 = out
+	ldr	r1, =ring_pal
+	movs	r2, #16
+1:	ldr	r0, [r1], #4
+	str	r0, [r4], #4
+	subs	r2, r2, #1
+	bne	1b
+	vmov.f32	s4, #0.5
+	vmov.f32	s5, #1.0
+	vmov.f32	s6, #7.0
+	mvn	r5, #RING_W - 2		@ r5 = y in half pixels, -115 .. 115
+2:	mvn	r6, #RING_W - 2		@ r6 = x
+	movs	r11, #0			@ r11 = the byte (two pixels, the left one high)
+3:	mul	r0, r5, r5
+	mla	r0, r6, r6, r0
+	movs	r10, #0			@ r10 = the color
+	movw	r1, #RING_I * RING_I
+	subs	r1, r0, r1
+	movw	r2, #RING_O * RING_O - RING_I * RING_I
+	cmp	r1, r2
+	bhs	6f			@ not in the ring
+	vmov	s0, r0
+	vcvt.f32.u32	s0, s0
+	vsqrt.f32	s0, s0
+	movs	r1, #RING_O
+	vmov	s1, r1
+	vcvt.f32.u32	s1, s1
+	vsub.f32	s1, s1, s0
+	movs	r1, #RING_I
+	vmov	s2, r1
+	vcvt.f32.u32	s2, s2
+	vsub.f32	s2, s0, s2
+	vcmp.f32	s1, s2
+	vmrs	APSR_nzcv, fpscr
+	it	gt
+	vmovgt.f32	s1, s2
+	vmul.f32	s1, s1, s4		@ how much of it the ring covers, 0..1
+	vcmp.f32	s1, s5
+	vmrs	APSR_nzcv, fpscr
+	it	gt
+	vmovgt.f32	s1, s5
+	vmul.f32	s1, s1, s6
+	vcvtr.u32.f32	s1, s1
+	vmov	r10, s1
+	cmp	r10, #0
+	beq	6f
+	mul	r0, r7, r5		@ before the end? sin(end - pixel) > 0
+	mla	r0, r8, r6, r0
+	cmp	r9, #50
+	bgt	4f
+	cmp	r6, #0			@ up to half: right side and before the end
+	blt	6f
+	cmp	r0, #0
+	bge	6f
+	b	5f
+4:	cmp	r6, #0			@ over half: right side or before the end
+	bge	5f
+	cmp	r0, #0
+	bge	6f
+5:	add	r10, r10, #7
+6:	orr	r11, r10, r11, lsl #4
+	adds	r6, r6, #2		@ (bit 1 of the next x: this was the left one)
+	tst	r6, #2
 	it	eq
-	moveq	r2, #10
-	cmp	r3, #3
-	it	eq
-	moveq	r2, #11
-2:	ldr	r1, [r1, r2, lsl #2]
-	b	au_orange
+	strbeq	r11, [r4], #1
+	cmp	r6, #RING_W
+	blt	3b
+	adds	r5, r5, #2
+	cmp	r5, #RING_W
+	blt	2b
+	add	sp, #4
+	pop	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
+
+ring_sin:				@ s0 = angle -> r0 = sin x 1024
+	push	{r3, lr}
+	bl	sine_radians
+	ldr	r0, =0x44800000		@ 1024
+	vmov	s1, r0
+	vmul.f32	s0, s0, s1
+	vcvtr.s32.f32	s0, s0
+	vmov	r0, s0
+	pop	{r3, pc}
 
 	.ltorg
 
@@ -1810,321 +2608,515 @@ au_prog:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ au_live - RUN / FIT: the two live lines for the state now.
+@ au_live - a ring screen: the ring and the live labels for the state now.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	au_live, %function
 au_live:
 	push	{r4, r5, r6, r7, lr}
-	sub	sp, #12
+	sub	sp, #4
 	ldr	r4, =OWN_AUI
-	ldr	r5, =OWN_AMP
 	bl	now
 	str	r0, [r4, #AU_T]
-	ldr	r0, [r4, #AU_L1]
-	cmp	r0, #0
-	beq	.Ltx_out
 	ldr	r0, [r4, #AU_MODE]
 	cmp	r0, #M_FIT
-	bne	.Ltx_run
+	beq	.Lli_fit
+	cmp	r0, #M_RUN
+	beq	.Lli_run
+	ldr	r5, =OWN_CAL		@ KRUN: the step word counts 3 per point
+	ldr	r0, =V_CAL_STEP
+	ldr	r0, [r0]
+	movs	r1, #100
+	mul	r0, r0, r1
+	movs	r1, #3 * KPTS
+	udiv	r0, r0, r1
+	bl	au_pct
+	ldr	r6, [r5, #CAO_PT]
+	ldr	r0, [r4, #AU_L2]
+	ldr	r1, =f_kpt
+	adds	r2, r6, #1
+	movs	r3, #KPTS
+	bl	fn_080228d0
+	movs	r1, #3			@ frequency: point / 3, level: point mod 3
+	udiv	r0, r6, r1
+	mls	r3, r0, r1, r6
+	ldr	r1, =kfreq_txt
+	ldr	r2, [r1, r0, lsl #2]
+	ldr	r1, =klev
+	ldrb	r3, [r1, r3]
+	ldr	r1, =f_kwhat
+	cmp	r6, #KPTS - 1
+	it	eq
+	ldreq	r1, =s_kchk
+	ldr	r0, [r4, #AU_L3]
+	bl	fn_080228d0
+	ldr	r0, [r4, #AU_L5]
+	ldr	r1, =s_reads
+	bl	fn_0802285c
+	ldr	r0, [r4, #AU_L4]
+	add	sp, #4
+	pop	{r4, r5, r6, r7, lr}
+	b	au_zlab
+.Lli_fit:
 	ldr	r6, =FIT_RAM
-	ldr	r0, [r6, #FT_STG]
-	cmp	r0, #FG_SAVE
-	beq	4f
-	cmp	r0, #FG_FQ
-	bne	1f
-4:	ldr	r0, [r4, #AU_L1]	@ the save (amplitude record, then fq.s): keys do nothing
-	ldr	r1, =s_saving
-	bl	fn_0802285c
-	ldr	r0, [r4, #AU_L2]
-	ldr	r1, =s_wait
-	bl	fn_0802285c
-	b	.Ltx_out
-1:	ldr	r0, [r4, #AU_L1]
-	ldr	r1, =f_fitting
-	ldr	r2, [r6, #FT_PASS]
-	cmp	r2, #NPASS		@ the coverage scan after the last pass
+	ldr	r6, [r6, #FT_PASS]
+	cmp	r6, #NPASS		@ the coverage scan after the last pass
 	it	hs
-	movhs	r2, #NPASS - 1
-	adds	r2, r2, #1
-	bl	fn_080228d0
+	movhs	r6, #NPASS - 1
+	movs	r0, #100 / NPASS
+	mul	r0, r0, r6
+	bl	au_pct
 	ldr	r0, [r4, #AU_L2]
-	ldr	r1, =s_anykey
+	ldr	r1, =s_work
 	bl	fn_0802285c
-	b	.Ltx_out
-.Ltx_run:
+	ldr	r0, [r4, #AU_L3]
+	ldr	r1, =f_pass
+	adds	r2, r6, #1
+	b	.Lli_put
+.Lli_run:
 	bl	au_prog
-	mov	r6, r0
-	movw	r1, #BAR_W
-	mul	r1, r1, r0
-	movw	r0, #1000
-	udiv	r1, r1, r0
-	adds	r1, r1, #1		@ never empty
-	ldr	r0, [r4, #AU_BW]
-	cmp	r0, r1
-	beq	1f
-	str	r1, [r4, #AU_BW]
-	ldr	r0, [r4, #AU_BAR]
-	movs	r2, #BAR_H
-	movs	r3, #0
-	bl	fn_080263a8		@ its size
-1:	ldr	r0, [r4, #AU_L1]	@ "p %, n points so far"
-	ldr	r1, =f_sofar
-	movs	r2, #10
-	udiv	r2, r6, r2
-	ldr	r3, [r5, #AM_KEPT]
-	bl	fn_080228d0
-	ldr	r0, [r5, #AM_FSTEP]	@ r6 = the frequency's name (steps 0..14)
-	ldr	r1, [r5, #AM_REF]
-	cmp	r1, #0
-	it	ne
-	movne	r0, #14			@ a reference reading: "1 kHz check"
-	cmp	r0, #14
-	it	hi
-	movhi	r0, #0
-	ldr	r1, =fstep_names
-	ldr	r6, [r1, r0, lsl #2]
+	movs	r1, #10
+	udiv	r0, r0, r1
+	bl	au_pct
+	ldr	r0, [r4, #AU_L2]
+	bl	au_rtitle
+	ldr	r0, [r4, #AU_L3]
+	add	r1, r4, #AU_NAME
+	bl	fn_0802285c
+	ldr	r5, =OWN_AMP
 	ldr	r0, [r5, #AM_ST]
 	cmp	r0, #AS_SETTLE
 	bne	1f
-	ldr	r0, [r5, #AM_TS]	@ warming up m:ss
+	ldr	r0, [r4, #AU_L5]	@ warming up m:ss
+	ldr	r1, =s_warm
+	bl	fn_0802285c
+	ldr	r0, [r5, #AM_TS]
 	bl	since
 	movw	r1, #1000
 	udiv	r0, r0, r1
 	movs	r1, #60
 	udiv	r2, r0, r1
 	mls	r3, r2, r1, r0
-	ldr	r0, [r4, #AU_L2]
+	ldr	r0, [r4, #AU_L4]
 	ldr	r1, =f_warm
-	bl	fn_080228d0
-	b	.Ltx_out
-1:	cmp	r0, #AS_DC
-	bne	3f
-	ldr	r0, [r4, #AU_L2]	@ the offset's DC settling
-	ldr	r1, =f_dc
-	mov	r2, r6
-	bl	fn_080228d0
-	b	.Ltx_out
-3:	cmp	r0, #AS_AUTO
-	bne	2f
-	ldr	r0, [r4, #AU_L2]	@ finding the auto cell
-	ldr	r1, =f_auto
-	mov	r2, r6
-	bl	fn_080228d0
-	b	.Ltx_out
-2:	vldr	s0, [r5, #AM_DRV]	@ a point: frequency, cell i of n, the drive in V
-	ldr	r0, =F_1E3
-	vmov	s1, r0
-	vmul.f32	s0, s0, s1
-	vcvtr.u32.f32	s0, s0
-	vmov	r0, s0			@ r0 = mV
-	movw	r1, #1000
-	udiv	r2, r0, r1
-	mls	r3, r2, r1, r0
-	str	r2, [sp, #4]
-	str	r3, [sp, #8]
-	ldr	r0, [r5, #AM_NC]
-	str	r0, [sp]
-	ldr	r3, [r5, #AM_CI]
-	adds	r3, r3, #1
-	mov	r2, r6
-	ldr	r0, [r4, #AU_L2]
-	ldr	r1, =f_point
-	bl	fn_080228d0
-.Ltx_out:
-	add	sp, #12
-	pop	{r4, r5, r6, r7, pc}
+	b	.Lli_put
+1:	ldr	r0, [r4, #AU_L5]
+	ldr	r1, =s_finished
+	bl	fn_0802285c
+	bl	au_nstored
+	mov	r2, r0
+	ldr	r0, [r4, #AU_L4]
+	ldr	r1, =f_of7
+.Lli_put:
+	add	sp, #4
+	pop	{r4, r5, r6, r7, lr}
+	b.w	fn_080228d0
 
 	.ltorg
 
 	.section .rodata.own.ampui,"a",%progbits
 	.p2align 2
-@ the modes, from M_INTRO: title (0: the mode's part sets it), line table, the mode's part,
-@ buttons (count, names), the buttons' actions (4 bytes)
+@ the modes, from M_MENU: title (0: the mode's part sets it), line table, the mode's part,
+@ buttons (count, names), the buttons' actions (4 bytes; PASK: button 0 also stands for the rows)
+	.macro	MODE	title, lines, part, buttons, a0=0, a1=0, a2=0
+	.word	\title, \lines, \part, \buttons
+	.byte	\a0, \a1, \a2, 0
+	.endm
 au_modes:
-	.word	s_title, ln_intro, 0, b_intro			@ INTRO
-	.byte	A_NEW, A_LEAVE, 0, 0
-	.word	s_title, ln_resume, x_resume, b_resume		@ RESUME
-	.byte	A_NEXT, A_RMENU, A_LEAVE, 0
-	.word	0, ln_clip, x_clip, b_exit			@ CLIP
-	.byte	A_LEAVE, 0, 0, 0
-	.word	0, ln_run, x_run, 0				@ RUN
-	.byte	0, 0, 0, 0
-	.word	0, 0, x_done, b_next				@ DONE
-	.byte	A_NEXT, A_LEAVE, 0, 0
-	.word	0, ln_fail, x_fail, b_again			@ FAIL
-	.byte	A_AGAIN, A_LEAVE, 0, 0
-	.word	0, ln_pask, x_pask, b_yes			@ PASK
-	.byte	A_SKIP, A_YES, A_LEAVE, 0
-	.word	0, ln_pval, x_pval, b_val				@ PVAL
-	.byte	A_VAL, A_BACK, 0, 0
-	.word	s_ready, ln_end, x_end, b_end			@ END
-	.byte	A_SAVE, A_RMENU, A_LEAVE, 0
-	.word	s_title, 0, x_fit, 0				@ FIT
-	.byte	0, 0, 0, 0
-	.word	s_saved, ln_saved, 0, b_saved			@ SAVED
-	.byte	A_KELV, A_LEAVE, 0, 0
-	.word	s_notfit, ln_endf, x_end, b_endf		@ ENDF
-	.byte	A_FIT, A_RMENU, A_LEAVE, 0
-	.word	s_notsaved, ln_unch, x_nosave, b_again		@ NOSAVE
-	.byte	A_FIT, A_LEAVE, 0, 0
-	.word	s_redot, ln_redo, x_redo, b_redo		@ REDO
-	.byte	A_REDO, A_RESUME, 0, 0
-b_intro:	.word	2, s_bstart, s_bexit
-b_resume:	.word	3, s_bcont, s_bredo, s_bexit
-b_redo:		.word	2, s_bredo, s_bback
+	MODE	s_menu, ln_menu, x_menu, b_start, A_START, A_EXIT			@ MENU
+	MODE	s_need7, ln_list, x_list, b_next, A_LNEXT, A_MENU			@ LIST
+	MODE	0, 0, x_kchk, b_start, A_KSTART, A_MENU					@ KCHK
+	MODE	0, 0, x_kchk, b_skip, A_KSTART, A_KDONE, A_MENU				@ KCHKS
+	MODE	0, 0, x_kchk, b_kall, A_KDONE, A_KSTART					@ KALL
+	MODE	0, 0, x_kchk, b_kalln, A_KDONE, A_KSTART				@ KALLN
+	MODE	0, 0, x_krun, b_stop, A_KASK						@ KRUN
+	MODE	0, ln_kask, x_ktitle, b_kask, A_KKEEP, A_KSTOP				@ KASK
+	MODE	0, ln_kfail, x_kfail, b_kfail, A_KSTART, A_KBACK			@ KFAIL
+	MODE	s_whole, ln_resume, x_resume, b_resume, A_NEXT, A_NEWQ, A_MENU		@ RESUME
+	MODE	s_whole, ln_askn, x_askn, b_askn, A_RESUME, A_NEW			@ ASKN
+	MODE	0, ln_pask, x_pask, b_pause, A_PAUSED					@ PASK
+	MODE	0, 0, x_pval, b_val, A_VAL, A_PBACK					@ PVAL
+	MODE	0, ln_clip, x_clip, b_pause, A_PAUSED					@ CLIP
+	MODE	s_whole, ln_run, au_ring, b_pause, A_ASKP				@ RUN
+	MODE	s_whole, ln_askp, x_askp, b_askp, A_KEEP, A_HALT			@ ASKP
+	MODE	s_whole, ln_paused, x_resume, b_paused, A_NEXT, A_MENU			@ PAUSED
+	MODE	0, ln_done, x_done, b_done, A_NEXT, A_PAUSED				@ DONE
+	MODE	0, ln_fail, x_fail, b_again, A_AGAIN, A_MENU				@ FAIL
+	MODE	s_whole, ln_fit, au_ring, b_stop, A_HALT				@ FIT
+	MODE	s_whole, ln_saving, 0, 0						@ SAVING
+	MODE	s_whole, ln_end, x_end, b_end, A_SAVE, A_RMENU, A_MENU			@ END
+	MODE	s_whole, ln_endf, x_endf, b_endf, A_FIT, A_RMENU, A_MENU		@ ENDF
+	MODE	s_whole, ln_saved, 0, b_saved, A_CONT, A_MENU				@ SAVED
+	MODE	s_whole, ln_nosave, x_endf, b_again, A_FIT, A_MENU			@ NOSAVE
+	MODE	s_redot, ln_redo, x_redo, b_redo, A_REDO, A_RESUME			@ REDO
+b_start:	.word	2, s_bstart, s_bexit
+b_next:		.word	2, s_bnext, s_bexit
+b_skip:		.word	3, s_bstart, s_bskip, s_bexit
+b_kall:		.word	2, s_bdone, s_bredo
+b_kalln:	.word	2, s_bnext, s_bredo
+b_stop:		.word	1, s_bstop
+b_kask:		.word	2, s_bkeep, s_bstop
+b_kfail:	.word	2, s_bagain, s_bback
+b_resume:	.word	3, s_bresume, s_bover, s_bexit
+b_askn:		.word	2, s_bgoback, s_bover
+b_pause:	.word	1, s_bpause
+b_askp:		.word	2, s_bkeep, s_bpause
+b_paused:	.word	2, s_bresume, s_bexit
+b_done:		.word	2, s_bnext, s_bpause
+b_again:	.word	2, s_bagain, s_bexit
+b_val:		.word	2, s_bnext, s_bback
 b_end:		.word	3, s_bsave, s_bredo, s_bexit
 b_endf:		.word	3, s_bagain, s_bredo, s_bexit
-b_saved:	.word	2, s_bkelv, s_bdone
-b_exit:		.word	1, s_bexit
-b_next:		.word	2, s_bnext, s_bexit
-b_again:	.word	2, s_bagain, s_bexit
-b_yes:		.word	3, s_bno, s_byes, s_bexit
-b_val:		.word	2, s_bnext, s_bback
-@ box specs (keys.s cs_box): w, h, x, y; fill r g b, edge r g b, radius, border
+b_saved:	.word	2, s_bcont, s_blater
+b_redo:		.word	2, s_bredo, s_bback
+@ button rows of 1, 2, 3 and MENU's: width, first x, step
+au_bgeo:	.hword	150, 85, 0
+		.hword	151, 6, 157
+		.hword	98, 6, 105
+		.hword	142, 6, 166
+	.p2align 2
+@ box specs (keys.s cs_box): w, h, x, y; fill r g b, edge r g b, radius, border; styles: the last 8
 au_full:	.hword	320, 240, 0, 0
 		.byte	0x0A, 0x14, 0x24, 0x0A, 0x14, 0x24, 0, 0
-au_btn:		.hword	96, 32, 0, 196
-		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 6, 1
-au_barf:	.hword	BAR_W + 5, BAR_H + 4, 12, 130	@ RUN: the progress bar's frame, its fill
-		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 0, 1
-au_bari:	.hword	1, BAR_H, 14, 132
-		.byte	0xFF, 0x9F, 0x1C, 0xFF, 0x9F, 0x1C, 0, 0
+st_btn:		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 8, 1
+st_on:		.byte	0x5C, 0xB8, 0xFF, 0x5C, 0xB8, 0xFF, 8, 0
+st_card:	.byte	0x12, 0x22, 0x3A, 0x21, 0x38, 0x5A, 8, 1
+st_csel:	.byte	0x12, 0x22, 0x3A, 0x5C, 0xB8, 0xFF, 8, 2
+st_dot:		.byte	0x21, 0x38, 0x5A, 0x21, 0x38, 0x5A, 13, 0
+st_dots:	.byte	0x5C, 0xB8, 0xFF, 0x5C, 0xB8, 0xFF, 13, 0
+@ the ring's picture (indexed, 16 colors) and its colors (b g r a)
+ring_img:	.word	9 | RING_W << 10 | RING_W << 21
+		.word	RING_SIZE
+		.word	RING_RAM
+ring_pal:
+		.byte	0x24, 0x14, 0x0A, 0xFF, 0x2C, 0x19, 0x0D, 0xFF
+		.byte	0x33, 0x1E, 0x11, 0xFF, 0x3B, 0x23, 0x14, 0xFF
+		.byte	0x43, 0x29, 0x17, 0xFF, 0x4B, 0x2E, 0x1A, 0xFF
+		.byte	0x52, 0x33, 0x1E, 0xFF, 0x5A, 0x38, 0x21, 0xFF
+		.byte	0x43, 0x2B, 0x16, 0xFF, 0x63, 0x43, 0x21, 0xFF
+		.byte	0x82, 0x5A, 0x2D, 0xFF, 0xA1, 0x72, 0x39, 0xFF
+		.byte	0xC0, 0x89, 0x45, 0xFF, 0xE0, 0xA1, 0x50, 0xFF
+		.byte	0xFF, 0xB8, 0x5C, 0xFF, 0xFF, 0xB8, 0x5C, 0xFF
+ring_lab:	.hword	150, 48 | BIG, AU_L2
+		.hword	150 | MUTED, 74, AU_L3
+		.hword	150 | MUTED, 102, AU_L5
+		.hword	150, 121 | BIG, AU_L4
+	.p2align 2
+au_tabs:	.word	s_tkelv, 17 | 40 << 16, 102 | 30 << 16, ln_tkelv
+		.word	s_tprob, 123 | 40 << 16, 68 | 30 << 16, ln_tprob
+		.word	s_whole, 195 | 40 << 16, 108 | 30 << 16, ln_twhole
+@ the checklist per kind: title, the two steps; what to keep still per kind and step
+kchk_txt:	.word	s_ckelv, s_kwire, s_kapart, 0
+		.word	s_cprob, s_pwire, s_papart, 0
+kstep_txt:	.word	s_short, s_open
+keep_txt:	.word	s_keep1, s_keep2, s_keep3, s_keep4
+kfreq_txt:	.word	s_f100, s_f120, s_f1k, s_f10k, s_f100k
+kind_txt:	.word	s_kord, s_kord2, s_ktight, s_ktight2, s_kmeas, s_kmeas2
+tol_names:	.word	s_t1, s_t2, s_t3, s_t4
+rng_txt:	.word	s_g10, s_g47, s_g1k, s_g10k, s_g120k, s_g470k, s_g2m2
+start_why:	.word	cs_empty, s_busy, s_busy, s_nonew, s_full	@ amp_start's answers
+sweep_why:	.word	s_w_unknown, cs_empty, s_w_unknown, s_w3_, s_w4_, s_w5_, s_w6_, s_w7_, s_w8_, s_full, s_w17_
+fit_why:	.word	s_w_unknown, s_busy, s_busy, s_nonew, s_busy	@ 100 + amp_fit_start's
+		.word	cs_empty, s_fw11, s_fw12, s_fw13, s_w8_		@ the fit's 10..14
 @ where each step starts (1/1000): 1 kHz, 10 kHz, 100 kHz, 100 Hz, 20 Hz, 50 Hz, 20 / 30 / 50 /
 @ 70 kHz, the offset pass x 4, the 1 kHz check (from the reference readings of the 10k / 120k / 470k
 @ runs of 2026-12-21 / 22, one per ~100 s; the offset pass has none: estimated)
 prog_tab:	.hword	33, 222, 356, 490, 540, 635, 752, 780, 805, 838, 860, 892, 924, 956, 988
 	.p2align 2
-@ the required resistors (on-meter calibration design 2, 2026-12-21): accepted within +-10 % (f32
-@ low, high)
+@ the required resistors: accepted within +-10 % (f32 low, high)
 req_win:	.float	9.0, 11.0, 42.3, 51.7, 900.0, 1100.0, 9000.0, 11000.0
 		.float	108000.0, 132000.0, 423000.0, 517000.0, 1980000.0, 2420000.0
 redo_names:				@ REDO's choices (req_names = the first NREQ)
 req_names:	.word	s_r10, s_r47, s_r1k, s_r10k, s_r120k, s_r470k, s_r2m2, s_rall
-sc_mult:	.float	0.001, 0.001, 0.1, 1.0, 10.0, 10.0, 100.0	@ PVAL per resistor: the digits x this = Ohm
-@ line tables: text, x, y | MUTED | BIG
-ln_intro:	.word	s_kel1			@ 1.02.37: the fit takes the clips out with their
-		.hword	12, 30			@   short + open (fit.s fit_fix), so they come first
-		.word	s_kel2
-		.hword	12, 50
-		.word	s_need
-		.hword	12, 76
-		.word	s_set
-		.hword	12, 96
-		.word	s_set2
-		.hword	12, 116
-		.word	s_metal
-		.hword	12, 140 | MUTED
-		.word	s_usb
-		.hword	12, 158 | MUTED
-		.word	s_hours
-		.hword	12, 176 | MUTED
-		.word	0
-ln_resume:	.word	s_rcont
-		.hword	12, 120 | MUTED
-		.word	s_rover
-		.hword	12, 140 | MUTED
-		.word	0
-ln_clip:	.word	s_auto1
-		.hword	12, 124 | MUTED
-		.word	s_auto2
-		.hword	12, 144 | MUTED
-		.word	0
-ln_run:		.word	s_hands
-		.hword	12, 152 | MUTED
-		.word	s_anykey
-		.hword	12, 172 | MUTED
-		.word	0
-ln_fail:	.word	s_again
-		.hword	12, 104 | MUTED
-		.word	0
-ln_pask:	.word	s_pa1
-		.hword	12, 76
-		.word	s_pa2
-		.hword	12, 96
-		.word	s_pa3
-		.hword	12, 128 | MUTED
-		.word	s_pa4
-		.hword	12, 148 | MUTED
-		.word	0
-ln_pval:	.word	s_vexact
-		.hword	12, 44
-		.word	s_vtol
-		.hword	12, 96
-		.word	s_hval
-		.hword	12, 170 | MUTED
-		.word	0
-ln_end:		.word	s_esave
-		.hword	12, 140 | MUTED
-		.word	s_ecanc
-		.hword	12, 160 | MUTED
-		.word	0
-ln_endf:	.word	s_fagain
-		.hword	12, 88 | MUTED
-		.word	0
-ln_saved:	.word	s_sv1
-		.hword	12, 40
-		.word	s_sv2
-		.hword	12, 60
-		.word	s_redo
-		.hword	12, 92 | MUTED
-		.word	s_redo2
-		.hword	12, 112 | MUTED
-		.word	0
-ln_unch:	.word	s_unch
-		.hword	12, 64 | MUTED
-		.word	0
-ln_redo:	.word	s_rd1
-		.hword	12, 40
-		.word	s_rd2
-		.hword	12, 132 | MUTED
-		.word	s_rd3
-		.hword	12, 152 | MUTED
-		.word	s_rd4
-		.hword	12, 172 | MUTED
-		.word	0
-fstep_names:	.word	s_f1k, s_f10k, s_f100k, s_f100, s_f20, s_f50, s_f20k, s_f30k, s_f50k, s_f70k
-		.word	s_o100, s_o1k, s_o10k, s_o100k, s_fchk
-gauge_names:	.word	cs_empty, s_gk1, s_gk2, s_gk3
-tol_names:	.word	s_t1, s_t2, s_t3, s_t4, s_t5
-start_why:	.word	cs_empty, s_busy, s_busy, s_nonew, s_full	@ amp_start's answers
-sweep_why:	.word	s_w_unknown, cs_empty, s_w2_, s_w3_, s_w4_, s_w5_, s_w6_, s_w7_, s_w8_, s_w9_, s_w17_
-fit_why:	.word	s_w_unknown, s_busy, s_busy, s_r_nonew, s_busy	@ 100 + amp_fit_start's
-		.word	s_fw10, s_fw11, s_fw12, s_fw13, s_fw14		@ the fit's 10..14
-		.word	s_w2_, s_w3_					@ Stop, left
-req_nom:	.hword	10000, 47000, 10000, 10000, 12000, 47000, 22000	@ PVAL: the nominal digits
+sc_mult:	.float	1e-4, 1e-4, 0.01, 0.1, 1.0, 1.0, 10.0	@ PVAL per resistor: the digits x this = Ohm
+req_nom:	.hword	10000, 47000, 10000, 10000, 12000, 47000, 22000	@ PVAL: the nominal's first 5 digits
 sc_point:	.byte	2, 2, 1, 2, 3, 3, 1	@ digits before the point
 sc_unit:	.byte	0, 0, 1, 1, 1, 1, 2	@ au_unit
-unit_ch:	.byte	0, 'k', 'M'
-au_white:	.byte	0xFF, 0xFF, 0xFF
+unit_ch:	.byte	0, 'k', 'M', 'm'
+klev:		.byte	1, 2, 6			@ cal.s's levels in 0.1 V
+au_cols:	.byte	0x9D, 0xB3, 0xCC	@ MUTED, ORANGE, GREEN, BLUE
+		.byte	0xFF, 0x9F, 0x1C
+au_green:	.byte	0x4A, 0xDE, 0x80
+		.byte	0x5C, 0xB8, 0xFF
+au_white:	.byte	0xEE, 0xF6, 0xFF
+	.p2align 2
+@ line tables: text, x | CEN | color, y | BIG
+	.macro	LINE	text, px, py
+	.word	\text
+	.hword	\px, \py
+	.endm
+ln_menu:	LINE	s_left, 2 | MUTED, 46
+		LINE	s_right, 306 | MUTED, 46
+		LINE	s_up, 153 | MUTED, 199
+		LINE	s_down, 153 | MUTED, 217
+		LINE	s_usb, CEN | GREEN, 177
+		.word	0
+ln_tkelv:	LINE	s_dk1, 12, 78
+		LINE	s_dk2, 12, 96
+		LINE	s_dk3, 12, 114
+		LINE	s_wire, 64, 136
+		LINE	s_time1, 64, 155
+		LINE	s_needm, 12 | MUTED, 136
+		LINE	s_timem, 12 | MUTED, 155
+		.word	0
+ln_tprob:	LINE	s_dp1, 12, 78
+		LINE	s_dp2, 12, 96
+		LINE	s_dp3, 12, 114
+		LINE	s_wire, 64, 136
+		LINE	s_time2, 64, 155
+		LINE	s_needm, 12 | MUTED, 136
+		LINE	s_timem, 12 | MUTED, 155
+		.word	0
+ln_twhole:	LINE	s_dw1, 12, 76
+		LINE	s_dw2, 12, 94
+		LINE	s_dw3, 12 | MUTED, 117
+		LINE	s_dw4, 12, 136
+		LINE	s_time3, 64, 155
+		LINE	s_timem, 12 | MUTED, 155
+		.word	0
+ln_list:	LINE	s_li1, CEN, 126
+		LINE	s_li2, CEN, 145
+		LINE	s_li3, CEN | MUTED, 170
+		.word	0
+ln_kusb:	LINE	s_usb, CEN | GREEN, 174
+		.word	0
+ln_kall:	LINE	s_kall, CEN | GREEN, 174
+		.word	0
+ln_kprb:	LINE	s_kprb, CEN | GREEN, 174
+		.word	0
+ln_kask:	LINE	s_qstop, CEN, 48 | BIG
+		LINE	s_qs1, CEN | ORANGE, 88
+		LINE	s_qs2, CEN | ORANGE, 108
+		LINE	s_oldst, CEN | GREEN, 144
+		.word	0
+ln_kfail:	LINE	s_notfin, CEN | ORANGE, 50 | BIG
+		LINE	s_oldst, CEN | GREEN, 144
+		.word	0
+ln_resume:	LINE	s_welcome, CEN | BLUE, 50 | BIG
+		.word	0
+ln_askn:	LINE	s_qover, CEN, 48 | BIG
+		LINE	s_qo2, CEN | ORANGE, 108
+		LINE	s_oldst, CEN | GREEN, 144
+		.word	0
+ln_pask:	LINE	s_what, CEN, 40
+		.word	0
+ln_ptight:	LINE	s_marked, CEN, 40
+		LINE	s_vtol, 12 | MUTED, 150
+		.word	0
+ln_pmeas:	LINE	s_meas1, CEN, 40
+		LINE	s_meas2, CEN | MUTED, 152
+		.word	0
+ln_clip:	LINE	s_handsc, CEN, 173
+		.word	0
+ln_reads:	LINE	s_reads, CEN | MUTED, 5
+		.word	0
+ln_run:		LINE	s_hands, CEN, 173
+		.word	0
+ln_askp:	LINE	s_qpause, CEN, 48 | BIG
+		LINE	s_qp2, CEN | ORANGE, 108
+		.word	0
+ln_paused:	LINE	s_paused, CEN | BLUE, 50 | BIG
+		LINE	s_turnoff, CEN | MUTED, 118
+		.word	0
+ln_done:	LINE	s_unclip, CEN | MUTED, 118
+		.word	0
+ln_drift:	LINE	s_drift, CEN | ORANGE, 166
+		.word	0
+ln_fail:	LINE	s_again, CEN | MUTED, 118
+		.word	0
+ln_fit:		LINE	s_wait, CEN, 173
+		.word	0
+ln_saving:	LINE	s_saving, CEN | BLUE, 70 | BIG
+		LINE	s_wait2, CEN | MUTED, 110
+		.word	0
+ln_end:		LINE	s_ready, CEN | BLUE, 48 | BIG
+		LINE	s_esave, CEN | MUTED, 116
+		LINE	s_eexit, CEN | MUTED, 142
+		LINE	s_eexit2, CEN | MUTED, 161
+		.word	0
+ln_cov:		LINE	s_cov2, CEN | ORANGE, 96
+		.word	0
+ln_endf:	LINE	s_notfin, CEN | ORANGE, 50 | BIG
+		LINE	s_7stay, CEN | MUTED, 118
+		LINE	s_oldst, CEN | GREEN, 144
+		.word	0
+ln_saved:	LINE	s_saved, CEN | GREEN, 50 | BIG
+		LINE	s_sv1, CEN, 86
+		LINE	s_sv2, CEN | MUTED, 118
+		LINE	s_sv3, CEN | MUTED, 138
+		.word	0
+ln_nosave:	LINE	s_notsaved, CEN | ORANGE, 50 | BIG
+		LINE	s_oldst, CEN | GREEN, 144
+		.word	0
+ln_redo:	LINE	s_rd1, CEN, 46
+		LINE	s_rd3, CEN | MUTED, 132
+		LINE	s_rd4, CEN | MUTED, 151
+		.word	0
 
-s_title:	.asciz	"Cal. amplitude"
-s_bstart:	.asciz	"Start"
-s_bexit:	.asciz	"Cancel"		@ was "Exit" (owner 2026-12-17: says it is not saved)
-s_bcont:	.asciz	"Continue"
-s_bredo:	.asciz	"Redo"
+s_menu:		.asciz	"Calibration"
+s_tkelv:	.asciz	"Kelvin clips"
+s_tprob:	.asciz	"Probes"
+s_whole:	.asciz	"Whole meter"
+s_left:		.asciz	"\xe2\x97\x80"
+s_right:	.asciz	"\xe2\x96\xb6"
+s_up:		.asciz	"\xe2\x96\xb2"
+s_down:		.asciz	"\xe2\x96\xbc"
+s_usb:		.asciz	"Unplug USB, run it on battery"
+s_dk1:		.asciz	"Removes the error that the clips and"
+s_dk2:		.asciz	"their cables add to every reading."
+s_dk3:		.asciz	"Redo it when you change clips."
+s_dp1:		.asciz	"Removes the error that the probes"
+s_dp2:		.asciz	"and cables add to every reading."
+s_dp3:		.asciz	"Skip it if you don't use them."
+s_dw1:		.asciz	"Corrects the meter's own errors in"
+s_dw2:		.asciz	"every range, for the best accuracy."
+s_dw3:		.asciz	"Need 7 resistors, each within 10 %:"
+s_dw4:		.asciz	"10 \xce\xa9, 47 \xce\xa9, 1k, 10k, 120k, 470k, 2.2M"
+s_needm:	.asciz	"Need:"
+s_timem:	.asciz	"Time:"
+s_wire:		.asciz	"a piece of bare wire"
+s_time1:	.asciz	"about 15 min"
+s_time2:	.asciz	"about 5 min"
+s_time3:	.asciz	"a few hours, can pause"
+s_need7:	.asciz	"You need 7 resistors"
+s_li1:		.asciz	"Ordinary ones are fine: each can be"
+s_li2:		.asciz	"up to 10 % off its value."
+s_li3:		.asciz	"Got a precision one? Use it."
+s_ckelv:	.asciz	"Calibrate Kelvin clips"
+s_cprob:	.asciz	"Calibrate probes"
+s_one:		.asciz	"1"			@ (x_kchk: the "2" follows)
+		.asciz	"2"
+s_short:	.asciz	"Short"
+s_open:		.asciz	"Open"
+s_kwire:	.asciz	"Both clips on one bare wire"
+s_kapart:	.asciz	"Clips apart, touching nothing"
+s_pwire:	.asciz	"Both tips on one bare wire"
+s_papart:	.asciz	"Tips apart, touching nothing"
+s_done:		.asciz	"done"
+s_todo:		.asciz	"to do"
+f_miss:		.asciz	"31.6 kHz check off by %d %%: redo it"
+s_kall:		.asciz	"Both done and saved"
+s_kprb:		.asciz	"You use probes? Calibrate them too."
+s_kshort:	.asciz	"Short calibration"
+s_kopen:	.asciz	"Open calibration"
+s_keep1:	.asciz	"Don't touch the clips"
+s_keep2:	.asciz	"Hands away from the clips"
+s_keep3:	.asciz	"Hold the tips still"
+s_keep4:	.asciz	"Hands away from the tips"
+f_kpt:		.asciz	"Point %d of %d"
+f_kwhat:	.asciz	"%s at 0.%d V"
+s_kchk:		.asciz	"31.6 kHz check"
+s_f100:		.asciz	"100 Hz"
+s_f120:		.asciz	"120 Hz"
+s_f1k:		.asciz	"1 kHz"
+s_f10k:		.asciz	"10 kHz"
+s_f100k:	.asciz	"100 kHz"
+s_reads:	.asciz	"Reading now"
+s_none:		.asciz	"---"
+s_qstop:	.asciz	"Stop the calibration?"
+s_qs1:		.asciz	"What it measured so far"
+s_qs2:		.asciz	"will be lost."
+s_oldst:	.asciz	"Your old calibration stays."
+s_notfin:	.asciz	"Not finished"
+s_welcome:	.asciz	"Welcome back"
+f_nsaved:	.asciz	"%d of 7 resistors %s saved."
+s_is:		.asciz	"is"
+s_are:		.asciz	"are"
+s_s:		.asciz	"s"
+f_next:		.asciz	"Next: %s"
+s_nx_fit:	.asciz	"the calculation"
+s_qover:	.asciz	"Start over?"
+f_gone:		.asciz	"The %d finished resistor%s"
+s_qo2:		.asciz	"will be deleted."
+s_qpause:	.asciz	"Pause now?"
+f_pct:		.asciz	"%s is %d %% done and"
+s_qp2:		.asciz	"will have to start over."
+f_keepn:	.asciz	"%d finished resistor%s stay saved."
+s_paused:	.asciz	"Paused"
+s_turnoff:	.asciz	"You can turn the meter off."
+f_again:	.asciz	"%s will start over."
+f_rtitle:	.asciz	"Resistor %d of 7"
+f_ptitle:	.asciz	"Resistor %d of 7: %s"
+s_what:		.asciz	"What kind is yours?"
+s_kord:		.asciz	"Ordinary"
+s_kord2:	.asciz	"Anything within 10 %"
+s_ktight:	.asciz	"Tight tolerance"
+s_ktight2:	.asciz	"0.1 % or better"
+s_kmeas:	.asciz	"Measured"
+s_kmeas2:	.asciz	"On a good meter, exact value known"
+s_mval:		.asciz	"Measured value"
+s_marked:	.asciz	"Value marked on the resistor"
+s_meas1:	.asciz	"What did the good meter read?"
+s_meas2:	.asciz	"Type every digit you have."
+s_vtol:		.asciz	"Tolerance"
+s_point:	.asciz	"."
+f_arrows:	.asciz	"\xe2\x96\xb2  %s  \xe2\x96\xbc"
+s_t1:		.asciz	"0.1 %"
+s_t2:		.asciz	"0.05 %"
+s_t3:		.asciz	"0.02 %"
+s_t4:		.asciz	"0.01 %"
+f_range:	.asciz	"Must be between %s"
+s_g10:		.asciz	"9 and 11 \xce\xa9"
+s_g47:		.asciz	"42.3 and 51.7 \xce\xa9"
+s_g1k:		.asciz	"0.9 and 1.1 k\xce\xa9"
+s_g10k:		.asciz	"9 and 11 k\xce\xa9"
+s_g120k:	.asciz	"108 and 132 k\xce\xa9"
+s_g470k:	.asciz	"423 and 517 k\xce\xa9"
+s_g2m2:		.asciz	"1.98 and 2.42 M\xce\xa9"
+f_clipin:	.asciz	"Clip in %s"
+s_waiting:	.asciz	"Waiting for the resistor"
+s_good:		.asciz	"Good, starting by itself"
+f_not:		.asciz	"Not %s"
+s_handsc:	.asciz	"Hands off the clips"
+s_hands:	.asciz	"Hands off until it is done"
+s_finished:	.asciz	"Finished"
+f_of7:		.asciz	"%d of 7"
+s_warm:		.asciz	"Warming up"
+f_warm:		.asciz	"%d:%02d, max 5:00"
+f_pc:		.asciz	"%d%%"
+f_xdone:	.asciz	"%s done"
+s_unclip:	.asciz	"Take it out of the clips."
+s_drift:	.asciz	"It was still drifting a little."
+f_xfail:	.asciz	"%s not kept"
+s_again:	.asciz	"Try again measures it once more."
+s_work:		.asciz	"Calculating"
+f_pass:		.asciz	"Pass %d of 8"
+s_wait:		.asciz	"Nothing to do, just wait"
+s_saving:	.asciz	"Saving..."
+s_wait2:	.asciz	"Please wait"
+s_ready:	.asciz	"Ready to save"
+s_all7:		.asciz	"All 7 resistors are measured."
+f_all7p:	.asciz	"All 7 are measured, %d precise."
+s_esave:	.asciz	"Save puts it in use."
+s_eexit:	.asciz	"Exit keeps the old one. The 7 stay"
+s_eexit2:	.asciz	"stored, so you can save later."
+f_cov:		.asciz	"%s: one range has no correction."
+s_cov2:		.asciz	"Redo it if you can. Save works too."
+s_7stay:	.asciz	"The 7 resistors stay saved."
+s_saved:	.asciz	"Saved"
+s_sv1:		.asciz	"All 7 resistors are done."
+s_sv2:		.asciz	"Last step: calibrate the"
+s_sv3:		.asciz	"Kelvin clips again."
+s_notsaved:	.asciz	"Not saved"
 s_redot:	.asciz	"Redo a resistor"
 s_rd1:		.asciz	"Measure again:"
-s_rd2:		.asciz	"\xe2\x96\xb2\xe2\x96\xbc choose"
 s_rd3:		.asciz	"The old one is kept until the"
 s_rd4:		.asciz	"new one is done."
 s_rall:		.asciz	"All seven (start over)"
-s_bnext:	.asciz	"Next"
-s_bagain:	.asciz	"Try again"
-s_byes:		.asciz	"Yes"
-s_bno:		.asciz	"No"
-s_bback:	.asciz	"Back"
-s_bsave:	.asciz	"Save"
-s_bdone:	.asciz	"Done"
-s_bkelv:	.asciz	"Kelvin"
-s_kel1:		.asciz	"First calibrate the Kelvin clips:"
-s_kel2:		.asciz	"short + open."
-s_need:		.asciz	"You need 7 resistors, one of each:"
-s_set:		.asciz	"10 \xce\xa9, 47 \xce\xa9, 1k, 10k, 120k,"
-s_set2:		.asciz	"470k, 2.2M; each within 10 %."
-s_metal:	.asciz	"Metal film best, carbon works too."
-s_usb:		.asciz	"Unplug USB: run it on battery."
-s_hours:	.asciz	"Takes hours; stop and go on later."
+s_busy:		.asciz	"The meter is busy"
+s_nonew:	.asciz	"No resistor is stored"
+s_full:		.asciz	"Storage is full: start over"
+s_w_unknown:	.asciz	"Stopped"
+s_w3_:		.asciz	"The screen was left"
+s_w4_:		.asciz	"No readings came in"
+s_w5_:		.asciz	"The reading was lost"
+s_w6_:		.asciz	"No steady range found"
+s_w7_:		.asciz	"No resistor found"
+s_w8_:		.asciz	"The meter could not store it"
+s_w17_:		.asciz	"The resistor or a clip moved"
+s_fw11:		.asciz	"No finished resistor"
+s_fw12:		.asciz	"Too many unknowns"
+s_fw13:		.asciz	"The result was refused"
 s_r10:		.asciz	"10 \xce\xa9"
 s_r47:		.asciz	"47 \xce\xa9"
 s_r1k:		.asciz	"1 k\xce\xa9"
@@ -2132,102 +3124,20 @@ s_r10k:		.asciz	"10 k\xce\xa9"
 s_r120k:	.asciz	"120 k\xce\xa9"
 s_r470k:	.asciz	"470 k\xce\xa9"
 s_r2m2:		.asciz	"2.2 M\xce\xa9"
-f_ndone:	.asciz	"Resistors done: %d of 7"
-f_nprec:	.asciz	"Precision resistors: %d"
-f_next:		.asciz	"Next: %s"
-s_nx_fit:	.asciz	"the fit"
-s_rcont:	.asciz	"Continue: measure the next one."
-s_rover:	.asciz	"Start over: erase them first."
-f_rtitle:	.asciz	"Resistor %d of 7"
-f_clipin:	.asciz	"Clip in %s"
-s_waiting:	.asciz	"Waiting for the resistor"
-f_reads:	.asciz	"Reads %s"
-f_notit:	.asciz	"Reads %s: not %s"
-s_auto1:	.asciz	"It starts by itself once the"
-s_auto2:	.asciz	"reading is right. Then hands off."
-f_meas:		.asciz	"Measuring %s"
-s_hands:	.asciz	"Hands off until it is done."
-f_sofar:	.asciz	"%d %%, %d points so far"
-f_warm:		.asciz	"Warming up %d:%02d, at most 5:00"
-f_auto:		.asciz	"%s: finding the range"
-f_point:	.asciz	"%s  cell %d of %d  %d.%03d V"
-s_f1k:		.asciz	"1 kHz"
-s_f10k:		.asciz	"10 kHz"
-s_f100k:	.asciz	"100 kHz"
-s_f100:		.asciz	"100 Hz"
-s_f20:		.asciz	"20 Hz"
-s_f50:		.asciz	"50 Hz"
-s_f20k:		.asciz	"20 kHz"
-s_f30k:		.asciz	"30 kHz"
-s_f50k:		.asciz	"50 kHz"
-s_f70k:		.asciz	"70 kHz"
-s_fchk:		.asciz	"1 kHz check"
-s_o100:		.asciz	"100 Hz offset"
-s_o1k:		.asciz	"1 kHz offset"
-s_o10k:		.asciz	"10 kHz offset"
-s_o100k:	.asciz	"100 kHz offset"
-f_dc:		.asciz	"%s: DC settling"
-f_fitting:	.asciz	"Fitting, pass %d of 8"
-s_anykey:	.asciz	"Any key = Stop"
-s_saving:	.asciz	"Saving..."
-s_wait:		.asciz	"please wait"
-f_xdone:	.asciz	"%s done"
-f_kept:		.asciz	"%d points kept%s"
-s_nsettled:	.asciz	", not settled"
-s_unclip:	.asciz	"Unclip it."
-f_xfail:	.asciz	"%s not kept"
-s_again:	.asciz	"Try again measures it once more."
-s_pa1:		.asciz	"Is it a precision resistor, or do"
-s_pa2:		.asciz	"you know its exact value?"
-s_pa3:		.asciz	"Yes: it also sets the scale."
-s_pa4:		.asciz	"No: fine too, just within 10 %."
-s_vexact:	.asciz	"Its exact value:"
-s_vtol:		.asciz	"Tolerance:"
-s_hval:		.asciz	"\xe2\x97\x80\xe2\x96\xb6 move  \xe2\x96\xb2\xe2\x96\xbc change  OK next"
-f_fsel:		.asciz	"[%s]"
-f_s:		.asciz	"%s"
-s_t1:		.asciz	"0.1 %"
-s_t2:		.asciz	"0.05 %"
-s_t3:		.asciz	"0.02 %"
-s_t4:		.asciz	"0.01 %"
-s_t5:		.asciz	"measured"
-f_range:	.asciz	"Not within 10 %% of %s"
-s_ready:	.asciz	"Ready to save"
-f_nres:		.asciz	"Resistors: %d"
-f_nresp:	.asciz	"Resistors: %d, %d precision"
-s_esave:	.asciz	"Save stores it and puts it in use."
-s_ecanc:	.asciz	"Cancel keeps the one in use."
-f_cov:		.asciz	"%s: a range has no correction."
-s_cov2:		.asciz	"Redo it if you can; Save works too."
-s_notfit:	.asciz	"Not fitted"
-s_fagain:	.asciz	"Try again fits once more."
-s_busy:		.asciz	"Not started: the meter is busy"
-s_nonew:	.asciz	"Nothing stored yet: start new"
-s_full:		.asciz	"Storage full: save, or start over"
-s_w_unknown:	.asciz	"Stopped"
-s_w2_:		.asciz	"Stopped by a key"
-s_w3_:		.asciz	"Screen left or power off"
-s_w4_:		.asciz	"No readings came in"
-s_w5_:		.asciz	"Lost the reading of a cell"
-s_w6_:		.asciz	"No steady range found"
-s_w7_:		.asciz	"No part found: clip one in"
-s_w8_:		.asciz	"Flash write failed"
-s_w17_:		.asciz	"The resistor or a clip moved"
-s_w9_:		.asciz	"Storage full: save, or start over"
-s_notsaved:	.asciz	"Not saved"
-s_unch:		.asciz	"The calibration in use is unchanged."
-s_r_nonew:	.asciz	"No resistor stored"
-s_fw10:		.asciz	"Saved"
-s_fw11:		.asciz	"No finished resistor"
-s_fw12:		.asciz	"Too many unknowns"
-s_fw13:		.asciz	"The record was refused"
-s_fw14:		.asciz	"Flash write failed"
-s_saved:	.asciz	"Saved"
-f_scale:	.asciz	"Scale: %s"
-s_gk1:		.asciz	"nominal ranges"
-s_gk2:		.asciz	"factory calibration"
-s_gk3:		.asciz	"your precision resistors"
-s_redo:		.asciz	"Using the pointy probes?"
-s_redo2:	.asciz	"Redo Cal. probes too."
-s_sv1:		.asciz	"Now redo Cal. Kelvin clips:"
-s_sv2:		.asciz	"short + open (button Kelvin)."
+s_bstart:	.asciz	"Start"
+s_bexit:	.asciz	"Exit"
+s_bnext:	.asciz	"Next"
+s_bskip:	.asciz	"Skip"
+s_bdone:	.asciz	"Done"
+s_bredo:	.asciz	"Redo"
+s_bstop:	.asciz	"Stop"
+s_bkeep:	.asciz	"Keep going"
+s_bagain:	.asciz	"Try again"
+s_bback:	.asciz	"Back"
+s_bresume:	.asciz	"Resume"
+s_bover:	.asciz	"Start over"
+s_bgoback:	.asciz	"Go back"
+s_bpause:	.asciz	"Pause"
+s_bsave:	.asciz	"Save"
+s_bcont:	.asciz	"Continue"
+s_blater:	.asciz	"Later"

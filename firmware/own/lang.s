@@ -30,16 +30,12 @@
 @   fn_080265be / fn_0802662a (P, 0, 0), fn_08026380(P, 0).
 @   Then for i = 0..4: fn_08023050(row i, 1) and fn_08023520(value object i) (all five rows
 @   stay objects: fn_0800e6c8 calls fn_08023050 on each).
-@   Rows (v1.02.1, owner 2026-12-03; item 12 Mains since v1.02.18, Circuit before; item 13 Cal. amplitude
-@   since idea 2 step 7, owner 2026-12-16): page 1 (positions 0..4) = items 9 (Probes), 12 (Mains: 60 Hz /
-@   50 Hz, ours), 5 (Cal. Kelvin clips), 10 (Cal. probes, ours), 13 (Cal. amplitude, ours: ampui.s);
-@   page 2 (positions 5..9) = items 2 (Brightness), 3 (Volume), 4 (Off Time), 0 (Sorting), 8 (Settle
-@   beep); page 3 (positions 10..12) = items 11 (Screen saver), 7 (Keys) and 6 (System, last)
-@   (om_item / om_pos). A new menu with item 0
-@   (the vendor's entry value) starts on Probes. After the calibration
-@   dialog of item 10 (PC_RET) the menu shows item 10 again. Per row r with item n:
-@   fn_080228d0(label r, word 0x20000054[9 language + n]; items 5, 9, 10: own_s_calk /
-@   own_s_probes / own_s_calp),
+@   Rows: page 1 (positions 0..2) = items 9 (Probes), 12 (Mains: 60 Hz / 50 Hz, ours), 5 (Calibration:
+@   ampui.s); page 2 (positions 3..7) = items 2 (Brightness), 3 (Volume), 4 (Off Time), 0 (Sorting), 8
+@   (Settle beep); page 3 (positions 8..10) = items 11 (Screen saver), 7 (Keys) and 6 (System, last)
+@   (om_item / om_pos, om_page). A new menu with item 0 (the vendor's entry value) starts on Probes. Per
+@   row r with item n:
+@   fn_080228d0(label r, word 0x20000054[9 language + n]; items 9, 11, 12: own_s_*),
 @   fn_08023558(row r, 1), fn_08021c14(row r, picture 0x0804bbf8 when n is the menu item, else
 @   0x0804a5bc), then the value of item n into value object r, as fn_0800f294 draws it:
 @     0, 5, 6: Q = fn_0802122c(value r), fn_08023170(Q, 9, 0, 0), fn_08021c14(Q, 0x0804bd24);
@@ -59,10 +55,10 @@
 	.equ	MENU_ROWS,	0x200058F0	@ 5 row objects; +0x14 their labels, +0x28 their
 	.equ	MENU_LABELS,	0x14		@ value objects (fn_0800f294: r6, r9, r8)
 	.equ	MENU_VALUES,	0x28
-	.equ	MENU_LAST,	12		@ last position (item 7 Keys, own/keys.s; items 8 Settle beep, 9 Probes, 10 Cal. probes, 11 Screen saver, 12 Mains, 13 Cal. amplitude, ours)
-	.equ	MENU_PAGE2,	5		@ first position of page 2 (Brightness, Volume, Off Time, Sorting, Settle beep)
-	.equ	MENU_PAGE3,	10		@ page 3: Screen saver, Keys, System
-	.equ	MENU_ITEMS,	13		@ highest item number (Cal. amplitude)
+	.equ	MENU_LAST,	10		@ last position (items 7 Keys, 8 Settle beep, 9 Probes, 11 Screen saver, 12 Mains: ours)
+	.equ	MENU_PAGE2,	3		@ first position of page 2 (Brightness, Volume, Off Time, Sorting, Settle beep)
+	.equ	MENU_PAGE3,	8		@ page 3: Screen saver, Keys, System
+	.equ	MENU_ITEMS,	12		@ highest item number (Mains)
 	.equ	V_UI_WORDS,	0x2000000C	@ +8: word 0x20000014, parent of the rows
 	.equ	T_MENU_TXT,	0x20000054	@ menu labels, 9 pointers per language
 	.equ	T_OFF_TXT,	0x20000174	@ off time texts, 4 pointers per language
@@ -92,13 +88,6 @@ own_menu:
 	movs	r2, #0
 	str.w	r2, [r5, #B_SEL]
 	str.w	r2, [r5, #B_DIGIT]
-	ldr	r2, =OWN_PCF		@ back from the calibration of "Cal. probes": that row again
-	ldr	r3, [r2, #PC_RET]
-	cbz	r3, .Lom_new
-	str.w	r3, [r5, #B_MENU]
-	movs	r3, #0
-	str	r3, [r2, #PC_RET]
-.Lom_new:
 	cbz	r0, .Lom_item		@ a new menu (fn_0800d6e4 sets item 0): Probes, the first row
 	ldr.w	r3, [r5, #B_MENU]
 	cbnz	r3, .Lom_item
@@ -197,13 +186,9 @@ own_menu:
 	blt	.Lom_hide_row
 	movs	r4, #0			@ r4 = row
 .Lom_row:
-	ldr	r8, =om_item		@ r8 = item of the row: page 1 rows 0..4 = positions 0..4,
-	cmp	r7, #MENU_PAGE2		@ page 2 rows 0..4 = positions 5..9, page 3 rows 0..2 = positions 10..12
-	it	ge
-	addge	r8, r8, #MENU_PAGE2
-	cmp	r7, #MENU_PAGE3
-	it	ge
-	addge	r8, r8, #MENU_PAGE2
+	ldr	r8, =om_item		@ r8 = item of the row: page 1 rows 0..2 = positions 0..2,
+	bl	om_page			@ page 2 rows 0..4 = positions 3..7, page 3 rows 0..2 = 8..10
+	add	r8, r8, r0
 	ldrb	r8, [r8, r4]
 	ldr.w	r0, [r5, #B_LANGUAGE]
 	add.w	r0, r0, r0, lsl #3	@ 9 language
@@ -212,22 +197,13 @@ own_menu:
 	ldr.w	r1, [r1, r0, lsl #2]
 	cmp	r8, #9
 	it	eq
-	ldreq	r1, =own_s_probes	@ items 9, 10: not in the vendor's 9 per language
-	cmp	r8, #10
-	it	eq
-	ldreq	r1, =own_s_calp
-	cmp	r8, #5
-	it	eq
-	ldreq	r1, =own_s_calk		@ item 5: "Cal. Kelvin clips" (v1.02.1)
+	ldreq	r1, =own_s_probes	@ item 9: not in the vendor's 9 per language
 	cmp	r8, #11
 	it	eq
 	ldreq	r1, =own_s_saver	@ item 11: "Screen saver" (v1.02.3)
 	cmp	r8, #12
 	it	eq
 	ldreq	r1, =own_s_mains	@ item 12: "Mains" (v1.02.18)
-	cmp	r8, #13
-	it	eq
-	ldreq	r1, =own_s_calamp	@ item 13: "Cal. amplitude" (idea 2 step 7)
 	ldr.w	r0, [r9, r4, lsl #2]
 	bl	fn_080228d0
 	ldr.w	r0, [r6, r4, lsl #2]
@@ -344,10 +320,8 @@ own_menu:
 	bl	fn_080228d0
 .Lom_next:
 	adds	r4, r4, #1
-	cmp	r7, #MENU_PAGE3
-	ite	ge
-	movge	r0, #MENU_LAST + 1 - MENU_PAGE3	@ page 3: three rows
-	movlt	r0, #5			@ five rows on pages 1 and 2
+	bl	om_page
+	subs	r0, r1, r0		@ the page's rows
 	cmp	r4, r0
 	blt	.Lom_row
 .Lom_out:
@@ -355,17 +329,32 @@ own_menu:
 	pop.w	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
 
 	.ltorg
-@ the menu order (owner 2026-12-02: System stays last): position -> vendor item, item -> position
+@ om_page -> r0 = the first position of position r7's page, r1 = the next page's.
+	.thumb_func
+	.type	om_page, %function
+om_page:
+	movs	r0, #0
+	movs	r1, #MENU_PAGE2
+	cmp	r7, #MENU_PAGE2
+	itt	ge
+	movge	r0, #MENU_PAGE2
+	movge	r1, #MENU_PAGE3
+	cmp	r7, #MENU_PAGE3
+	itt	ge
+	movge	r0, #MENU_PAGE3
+	movge	r1, #MENU_LAST + 1
+	bx	lr
+@ the menu order (owner 2026-12-02: System stays last; 2026-12-22: one Calibration): position ->
+@ vendor item, item -> position
 om_item:
-	.byte	9, 12, 5, 10, 13, 2, 3, 4, 0, 8, 11, 7, 6	@ Probes, Mains, Cal. Kelvin clips, Cal. probes,
-					@ Cal. amplitude | Brightness, Volume, Off Time, Sorting, Settle beep
-					@ | Screen saver, Keys, System
+	.byte	9, 12, 5, 2, 3, 4, 0, 8, 11, 7, 6	@ Probes, Mains, Calibration | Brightness, Volume,
+					@ Off Time, Sorting, Settle beep | Screen saver, Keys, System
 om_pos:
-	.byte	8, 0, 5, 6, 7, 2, 12, 11, 9, 0, 3, 10, 1, 4	@ items 0..13 (item 1, Language: position 0)
+	.byte	6, 0, 3, 4, 5, 2, 10, 9, 7, 0, 0, 8, 1	@ items 0..12 (1 Language, 10 none: position 0)
 	.p2align 1
 
 @ menu_pos - r0 = menu item (word 0x200011A8) -> r0 = its position in the settings menu (om_pos; an item
-@   above 13 reads as 0, as own_menu). For the job's menu walk (ctl.s OP_PRESS on 0x200011A8, v1.02.20): the
+@   above 12 reads as 0, as own_menu). For the job's menu walk (ctl.s OP_PRESS on 0x200011A8, v1.02.20): the
 @   item numbers are not in screen order (page 1 = items 9, 12, 5, ...). Changes r1.
 	.global	menu_pos
 	.thumb_func

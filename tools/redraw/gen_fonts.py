@@ -21,9 +21,9 @@ REF = {'F1': 'H', 'F2': 'H', 'F3': '0'}
 SUBST = {0x00B5: 0x03BC}         # micro sign: Chakra Petch has only Greek mu
 # characters the vendor fonts lack but the screens print (a missing one is drawn as a box):
 # F2: the compare result "---"; F3: the deviation "+0.02", "---", "pF".
-EXTRA = {'F1': '?\u03b8\u25b2\u25bc\u25c0\u25b6\u23fb\u00b1();', 'F2': '-+.:?/', 'F3': ' +-pF'}   # '?': the reset dialog;
+EXTRA = {'F1': '?\u03b8\u25b2\u25bc\u25c0\u25b6\u23fb\u00b1();\'', 'F2': '-+.:?/,', 'F3': ' +-pF'}   # '?': the reset dialog;
 # θ, arrows and power: the Keys help pages (own/keys.s), the shapes drawn (SHAPES); '();': the
-# Cal. amplitude setup text (own/ampui.s)
+# calibration screens (own/ampui.s), like "'" and F2's ','
 SHAPES = '\u25b2\u25bc\u25c0\u25b6\u23fb'
 
 
