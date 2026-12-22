@@ -601,7 +601,8 @@ def m01_timing():
     """S1.1: TIM1 AR = 144e6 / (k f) - 1 (k = 128 / 32 / 8) at all five frequencies; the table timer (TIM8
     since the 18f port, DAC_CTRL T1SEL 001; PSC 1, so 72 MHz as TIM6 counted) AR = 72e6 / f / n - 1 and the
     DAC table length (DMA2 ch3 count) n = 150 at 120 Hz (AR 3999, exactly 120 Hz), otherwise the vendor's n
-    (180 below 100 kHz, 36 above): the vendor's TIM6 step at the other frequencies; DAC_CTRL 0x100F (CH1EN,
+    (180 below 100 kHz, 36 above): the vendor's TIM6 step at the other frequencies; the table holds M periods,
+    M n entries (own_dac_null, idea 2: M = 4 at 100 kHz, 1 at the others); DAC_CTRL 0x100F (CH1EN,
     B1EN, T1EN, T1SEL 001, DMA1EN); the generator frequency of the model is f."""
     for f in FREQS:
         rig = own_rig(DutSource('R', 1000.0), freq=f)
@@ -616,7 +617,8 @@ def m01_timing():
               '%d Hz: TIM8 AR %d PSC %d, expected %d / 1' % (f, ar8, t8.psc_shadow, 72000000 // f // n - 1))
         check(rig.meas.dac['ctrl'] == 0x100F, '%d Hz: DAC_CTRL 0x%X, expected 0x100F (T1SEL 001 = TIM8)'
               % (f, rig.meas.dac['ctrl']))
-        check(rig.meas.dma[1][2].init == n, '%d Hz: DAC table %d entries, expected %d' % (f, rig.meas.dma[1][2].init, n))
+        mn = 4 * n if f == 100000 else n
+        check(rig.meas.dma[1][2].init == mn, '%d Hz: DAC table %d entries, expected %d' % (f, rig.meas.dma[1][2].init, mn))
         if f != 120:
             nv = 180 if f < 100000 else 36
             check(ar8 == 72000000 // f // nv - 1 and n == nv, '%d Hz: TIM8 / table differ from the vendor TIM6 step' % f)
@@ -679,7 +681,7 @@ def m02_coherence():
 # ---------------------------------------------------------------- m03 DFT
 
 def vendor_bin(rig, x, k):
-    """fn_080069dc(d_0804fcec, array, 0, 1) on the 128 codes (real part, imaginary 0.0, as fn_0800a068
+    """rig: a stopped VRig (our build has no FFT: flash audit 2026-12-15). fn_080069dc(d_0804fcec, array, 0, 1) on the 128 codes (real part, imaginary 0.0, as fn_0800a068
     fills sp+0x208), run in the stopped rig on an array at 0x20014300 (above the heap end 0x2001424C, far
     below the stack in use); returns bin k."""
     arr = 0x20014300
@@ -698,6 +700,8 @@ def m03_dft():
     residual (1e-4 is the model's bound for noise up to 1 count; a buffer with a large residual
     (an acquisition out of band, the 100 kHz DAC images) adds the float32 summation error of 128 rounded
     squares, at most 128 * 2^-24 = 7.6e-6 of the sum, and the rounding of each residual term)."""
+    vr = VRig(DutSource('R', 1000.0), freq=1000)      # V1.1, for its transform only
+    vr.run(0.1)
     for f in (1000, 10000, 100000):
         k = kbin(f)
         rig = own_rig(DutSource('R', 1000.0, noise_lsb=1.0), freq=f)
@@ -717,7 +721,7 @@ def m03_dft():
         worst = 0.0
         for a in inband[:4]:
             for x, own in ((a['v'], complex(a['x'][0], a['x'][1])), (a['i'], complex(a['x'][2], a['x'][3]))):
-                vb = vendor_bin(rig, x, k)
+                vb = vendor_bin(vr, x, k)
                 B = 2.0 ** -16 * sum(abs(v) for v in x)
                 worst = max(worst, abs(own - vb) / B)
                 check(abs(own - vb) <= B, '%d Hz: own bin %r, vendor %r, B %.3f' % (f, own, vb, B))
@@ -829,8 +833,8 @@ def m04_complex_estimate():
         NOTES.append('m04 (d) ratio %.2f: mean theta error %+.4f deg over 40 windows, N %d..%d, codes %r, |V| / |I| %.3f'
                      % (ratio, err, min(ns), max(ns), a['codes'], abs(complex(a['x'][0], a['x'][1])) / abs(complex(a['x'][2], a['x'][3]))))
         rig.watch.check(what='m04 (d) %.2f' % ratio)
-    # (e)
-    rig = own_rig(DutSource('R', 1000.0))
+    # (e) FAST: it publishes MO_SUM itself (PREC since 1.02.46 the estimate from its window means, eng_win)
+    rig = own_rig(DutSource('R', 1000.0), speed=2)
     rig.run(1.0)
     done = []
 
@@ -1172,7 +1176,7 @@ def m10_unfolded_theta():
         rig.watch.check(what='m10 %r' % z)
     for name, sums, q_want, d_want in (('Re Zbar = 0', (0.0, 1000.0, 10.0, 0.0), F_INF, 0),
                                        ('Im Zbar = 0', (1000.0, 0.0, 10.0, 0.0), 0, F_INF)):
-        rig = own_rig(DutSource('R', 1000.0))
+        rig = own_rig(DutSource('R', 1000.0), speed=2)     # FAST: it publishes MO_SUM itself (as m04 (e))
         rig.run(1.0)
         done = []
 

@@ -290,8 +290,8 @@ for cust, f0, step, want in ((200000, 100000, 1, 200000), (200000, 200000, 1, 60
 # images; k 1 plans have images only), M periods (4 / 2 / 1: M divides k, M n <= 180) when there are targets,
 # greedy +-1 (each entry at most once). The firmware's table must hold N = M n entries within 1 code of the
 # rule repeated (equal to the rule with no target), and
-# its worse spur (harmonics, or images weighted by the hold's sinc) at most the Python one + 30 ppm and below
-# the rule's.
+# equal the same method in float32 (null_f32) entry for entry; its worse spur (harmonics, or images weighted by
+# the hold's sinc) below the rule's.
 f32 = lambda x: struct.unpack('<f', struct.pack('<f', x))[0]
 SIN_T = struct.unpack('<513f', bytes(uc.mem_read(rig.s['d_08050314'], 513 * 4)))
 
@@ -354,6 +354,44 @@ def null_py(t, hs, passes=6):
     return t
 
 
+def null_f32(t, hs, passes=6):
+    """null_py in the firmware's own arithmetic (float32, sine_radians, vmla rounding twice): the same table,
+    entry for entry. Where |G| lies next to T / 2 the two may take different moves and end in different,
+    equally valid minima (33,333 Hz 0.2 V: 131 against 64 ppm), so null_py is only shown for comparison."""
+    n, t, mv = len(t), list(t), [False] * len(t)
+    s16 = f32(f32(6.2831855) / f32(n)); hpi = f32(1.5707964)
+    def cs(h, i):
+        x = f32(f32(h * i % n) * s16)
+        return sine_radians(f32(hpi + x)), sine_radians(x)
+    mla = lambda a, b, c: f32(a + f32(b * c))
+    S = [[0.0, 0.0] for _ in hs]
+    for i, v in enumerate(t):
+        for s, h in zip(S, hs):
+            c, d = cs(h, i)
+            s[0] = mla(s[0], float(v - 2048), c); s[1] = mla(s[1], -float(v - 2048), d)
+    for _ in range(passes):
+        moved = 0
+        for i in range(n):
+            if mv[i]:
+                continue
+            k = [cs(h, i) for h in hs]
+            G = 0.0
+            for s, (c, d) in zip(S, k):
+                G = mla(G, s[0], c)
+                G = f32(G - f32(s[1] * d))
+            if abs(G) <= len(hs) / 2:
+                continue
+            d = -1 if G > 0 else 1
+            if not 0 <= t[i] + d <= 4095:
+                continue
+            t[i] += d; mv[i] = True; moved += 1
+            for s, (c, z) in zip(S, k):
+                s[0] = mla(s[0], float(d), c); s[1] = f32(s[1] - f32(d * z))
+        if not moved:
+            break
+    return t
+
+
 def spur_worst(t, mp, hs, im):
     """max(worst harmonic, worst weighted image) in ppm of the fundamental (bin M of t)."""
     f1 = abs(harm(t, mp))
@@ -392,8 +430,8 @@ for f in (1000, 120, 100, 60, 10000, 100000, 33333, 200000, 25000, 50000):
         py = null_py(rule, [mp * h for h in tg])
         w0, wf, wp = spur_worst(rule, mp, hs, im), spur_worst(t, mp, hs, im), spur_worst(py, mp, hs, im)
         check(dev <= 1, '%d Hz %.2f V: an entry %d codes off the rule' % (f, amp, dev))
-        check(wf <= wp + 30 and wf < w0, '%d Hz %.2f V: worse spur %.0f ppm (rule %.0f, Python %.0f)'
-              % (f, amp, wf, w0, wp))
+        check(t == null_f32(rule, [mp * h for h in tg]), '%d Hz %.2f V: table differs from the float32 model' % (f, amp))
+        check(wf < w0, '%d Hz %.2f V: worse spur %.0f ppm (rule %.0f, Python %.0f)' % (f, amp, wf, w0, wp))
         print('own_dac_null %6d Hz n %3d k %2d mp %d T %2d %.2f V: worse spur %5.0f -> %4.0f ppm (Python %4.0f), %d entries moved'
               % (f, n, k, mp, len(tg), amp, w0, wf, wp, sum(a != b for a, b in zip(t, rule))))
 check(t_max < t_dog / 4, 'own_dac_setup took %.1f ms, watchdog %.0f ms' % (1e3 * t_max, 1e3 * t_dog))

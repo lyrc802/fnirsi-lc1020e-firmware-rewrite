@@ -488,8 +488,10 @@ def f24_auto():
     wf(rig, V_CS, 1.0e-4)                     # 0.1 pF: C not valid
     check(step(-30.0, 2) == 1 and step(-30.0, 1) == 1, 'C without its validity window')
     rig.watch.check(what='f24 direct')
-    # the reset at a setting change, in a running rig
-    r2 = own_rig(DutSource('R', 1000.0))
+    # the reset at a setting change, in a running rig (Func AUTO kept; MANUAL, so that the finder does not
+    # set Func R once the class holds, view.s vw_finder)
+    r2 = own_rig(DutSource('R', 1000.0), keep_auto=True)
+    r2.wr(0x20018000 + 0x4C40, 1)             # OWN_MAN MN_ON
     r2.run(1.5)
     check(mo(r2, 'SEQ') > 0 and r2.rd(OWN_FUNC + MF['AUTO']) == 1, 'AUTO class %d after the first windows'
           % r2.rd(OWN_FUNC + MF['AUTO']))
@@ -872,7 +874,8 @@ def glyph_image(rig, src):
     bits 10..20, height bits 21..31, word 2 = data; the data is the palette of 4-byte entries b, g, r, a,
     then the pixel indices row by row, cf 10: 256 entries, 8 bits; cf 9: 16 entries, 4 bits, high nibble
     first, rows padded to a byte; fn_080214b4, fn_080215f4 with rgb_to_565_0801d942(r, g, b)).
-    Returns (width, height, {(x, y): RGB565, or None where the alpha is 0})."""
+    Returns (width, height, {(x, y): (RGB565, alpha)}); the redrawn digits have smooth (part
+    transparent) edges."""
     hdr, data = rig.rd(src), rig.rd(src + 8)
     cf, w, h = hdr & 0x1F, (hdr >> 10) & 0x7FF, hdr >> 21
     check(cf in (9, 10), 'image 0x%X: colour format %d' % (src, cf))
@@ -885,9 +888,21 @@ def glyph_image(rig, src):
         for x in range(w):
             k = idx[y * rowb + x] if bits == 8 else (idx[y * rowb + x // 2] >> (4 - 4 * (x & 1))) & 0xF
             b, g, r, a = pal[4 * k:4 * k + 4]
-            check(a in (0, 0xFF), 'image 0x%X pixel %r: alpha 0x%02X (the check assumes 0 or 0xFF)' % (src, (x, y), a))
-            out[(x, y)] = None if a == 0 else (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
+            out[(x, y)] = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3, a
     return w, h, out
+
+
+def mix565(s, d, a):
+    """blend_565_0801d9dc (gfx_11.s) of colour s with alpha a over d; from alpha 0xFD the colour itself, below
+    3 nothing."""
+    if a >= 0xFD:
+        return s
+    if a < 3:
+        return d
+    m = 0x07E0F81F
+    s, d = (s | s << 16) & m, (d | d << 16) & m
+    v = (d + ((((s - d) * ((a + 4) >> 3)) & 0xFFFFFFFF) >> 5)) & m
+    return (v | v >> 16) & 0xFFFF
 
 
 def mul565(s, d):
@@ -904,19 +919,19 @@ def f30_marked_value_amber_digits():
     the last row-0 draw (own_row_draw r0 = 0) lies 0.1 s back, and the panel memory of the logged flushes
     (fb_replay) is compared, on the rectangle of each of the 7 row-0 glyph objects (halfwords +0x14 x1,
     +0x16 y1; size = the image's), with this test's decoding of the glyph's image (word +0x24): unmarked
-    the image's pixel (the root's background colour rgb_to_565_0801d7c2(0, 0, 0) where its alpha is 0),
+    the image's pixel over the root's background colour rgb_to_565_0801d7c2(0x0A, 0x14, 0x24) by its alpha (mix565),
     marked that value multiplied by amber rgb_to_565_0801d792(0xFD, 0xD0, 0x1B) by fn_08014a9a. A glyph
     showing the blank image d_08036040 (alpha 0, the places after the text) has no cover shown, and the
     panel under it (the unit picture) is the same marked as unmarked. Also: MF_ROW0 1 / 0 / 1, each
     other glyph's one cover shown when marked and hidden when not, the same covers the third time, at
-    least 4 glyphs with white pixels compared each time."""
+    least 4 glyphs with solid pixels of the digits' colour 0xEFBF compared each time."""
     blk = M.settings(freq=100)
     rig = M.T.Ctl(a=M.T.copy_image(blk, 2), b=M.T.copy_image(blk, 1), usb=True, source=DutSource('R', 1000.0),
                   panel=True)
     rig.up()
     draws = entry_hook(rig, 'own_row_draw', (UC_ARM_REG_R0,))
     amber = fcall(rig, 'rgb_to_565_0801d792', 0xF0, 0x70, 0x10) & 0xFFFF    # the marker colour: dark orange
-    bg = fcall(rig, 'rgb_to_565_0801d7c2', 0, 0, 0) & 0xFFFF
+    bg = fcall(rig, 'rgb_to_565_0801d7c2', 0x0A, 0x14, 0x24) & 0xFFFF       # the root's navy (redraw, ui_41.s)
     seen, blanks = [], []
     for step, (fi, marked) in enumerate(((5, True), (2, False), (5, True))):
         rig.ask_ok('LCR_SET', bytes([2, fi]))
@@ -951,12 +966,11 @@ def f30_marked_value_amber_digits():
                 check(n == 0 or rig.rd(c + 0x1C) & 1, 'step %d: cover shown over the blank glyph 0x%X' % (step, g))
                 blank.update({(x1 + x, y1 + y): fb.get((x1 + x, y1 + y)) for (x, y) in img})
                 continue
-            top = max(img[p] or 0 for p in img)
-            white += top == 0xFFFF
-            for (x, y), v in img.items():
+            white += any(v == 0xEFBF and a >= 0xFD for v, a in img.values())     # the digits' off-white (redraw)
+            for (x, y), (v, a) in img.items():
                 if not (0 <= x1 + x < 320 and 0 <= y1 + y < 240):
                     continue
-                want = bg if v is None else v
+                want = mix565(v, bg, a)
                 if marked:
                     want = mul565(amber, want)
                 got = fb.get((x1 + x, y1 + y))
@@ -964,11 +978,11 @@ def f30_marked_value_amber_digits():
                 if got != want:
                     bad.append(((x1 + x, y1 + y), got, want))
         check(not bad, 'step %d: %d of %d pixels differ, first %r' % (step, len(bad), compared, bad[:4]))
-        check(white >= 4, 'step %d: %d glyphs with white pixels' % (step, white))
+        check(white >= 4, 'step %d: %d glyphs with solid 0xEFBF' % (step, white))
         blanks.append(blank)
-        NOTES.append('f30 step %d (%s): %d glyph pixels as expected, %d glyphs with white 0xFFFF -> 0x%04X, %d '
+        NOTES.append('f30 step %d (%s): %d glyph pixels as expected, %d glyphs with 0xEFBF -> 0x%04X, %d '
                      'blank-glyph pixels' % (step, 'marked' if marked else 'unmarked', compared, white,
-                                             mul565(amber, 0xFFFF), len(blank)))
+                                             mul565(amber, 0xEFBF), len(blank)))
     check(seen[2] == seen[0], 'covers of the third step %r, first %r' % (seen[2], seen[0]))
     for k in (0, 2):
         same = set(blanks[k]) & set(blanks[1])
