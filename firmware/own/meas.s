@@ -2553,7 +2553,7 @@ meas_publish:
 	mov	r7, r0
 1:	ldr	r0, [r5, #VB_FREQ]
 	bl	own_fcal		@ r0 / r1 = the entries A / B, s0 = the weight of B
-	cbnz	r2, .Lpb_one		@ one of the six: its own entry, as before
+	cbnz	r2, .Lpb_one		@ a frequency with an entry of its own
 	cbz	r7, .Lpb_one
 	push	{r0, r1}
 	vpush	{s0}
@@ -3852,7 +3852,8 @@ own_fact:
 @   own entry (60 Hz the 100 Hz one, S2.12), w = 0. Any other: the frequency made (own_fact)
 @   between two of fplan_cal, w = log2 (f / A) / log2 (B / A) (owner 2026-12-01: blend the two
 @   nearest by log frequency); below 100 Hz the 100 Hz entry, above 100 kHz the 100 kHz entry.
-@   r2 = 1 for the six; else r2 = 0 and s3 = the frequency made (meas_publish's lead model, B2).
+@   r2 = 1 for the five with an entry of their own; else (60 Hz too: the 100 Hz entry's open is
+@   not its own) r2 = 0 and s3 = the frequency made (meas_publish's lead model, B2).
 @   Changes r0..r3, r12, s0..s3.
 @ ----------------------------------------------------------------------------
 	.global	own_fcal
@@ -3870,10 +3871,18 @@ own_fcal:
 	adds	r3, r3, #8
 	b	.Lfk_next
 .Lfk_hit:
+	cmp	r0, #60
+	bne	.Lfk_own
+	vmov	s3, r0			@ 60 Hz: the leads of the 100 Hz entry scaled to 60 Hz
+	vcvt.f32.u32	s3, s3
+	ldr	r0, =fplan_cal
+	ldr	r0, [r0]
+	b	.Lfk_one
+.Lfk_own:
 	ldrb	r2, [r3, #7]
 	ldr	r3, =fplan_cal
 	ldr	r0, [r3, r2, lsl #2]
-	movs	r2, #1			@ one of the six
+	movs	r2, #1			@ its own entry
 	b	.Lfk_w0
 .Lfk_calc:
 	bl	own_fact

@@ -608,11 +608,11 @@ fq_lnq:
 	vpush	{s22-s29}
 	vmov.f32	s29, s0		@ R
 	mov	r4, r0
-	bl	own_fcal		@ r0 / r1 = A / B, s0 = w, r2 = 1 for the six, s3 = f made
+	bl	own_fcal		@ r0 / r1 = A / B, s0 = w, r2 = 1: an entry of its own, s3 = f made
 	vmov.f32	s1, s3
 	cbz	r2, 1f
 	vmov	s1, r4
-	vcvt.f32.u32	s1, s1		@ one of the six: its own frequency
+	vcvt.f32.u32	s1, s1		@ an entry of its own: its frequency
 1:	ldr	r2, =F_LVL02
 	bl	co_lead			@ s24 / s25 = Zs, r8 = 1: s26 / s27 = Yo
 	cbz	r0, .Lql_zero

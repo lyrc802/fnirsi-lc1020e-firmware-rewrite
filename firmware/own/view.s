@@ -1349,6 +1349,11 @@ vw_goauto:
 @   open, C above 0, no hold): the frequency its C asks for (vw_band at C x 1.25 and C / 1.25 the
 @   same, else the frequency now); when two publishes in a row ask the same other one, it is
 @   set, the measurement restarted and the cursor row redrawn.
+@   A lossy part (D x f, below) asks for a higher band than its C: a parallel R. One frequency does
+@   not tell that from an ESR (an electrolytic: D above 0.08 at 1 kHz), the lower one does (D of a
+@   parallel R rises there, D of an ESR falls): so a step down goes by C alone, and the loss may
+@   send the part up again from there. After any step up (VW_AFUP) the loss counts for a step down
+@   too, until vw_apply: no part goes back and forth.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	vw_autofreq, %function
@@ -1402,6 +1407,13 @@ vw_autofreq:
 	cmp	r0, r5
 	it	ne
 	ldrne	r0, [r6]		@ near a band edge: the frequency now
+	ldr	r1, [r6]
+	cmp	r0, r1
+	bhs	.Laf_loss
+	ldr	r1, [r4, #VW_AFUP]
+	cmp	r1, #0
+	beq	.Laf_have		@ a step down, not sent up before: by C alone
+.Laf_loss:
 	ldr	r1, =V_D		@ a parallel R (owner 2026-12-10): D ~ 1 / f, so x = D x f stays;
 	vldr	s0, [r1]		@   the band must be >= 1.25 x, else the first of 1k / 10k /
 	vabs.f32	s0, s0		@   100k that is (theta then below -45 degrees)
@@ -1447,6 +1459,10 @@ vw_autofreq:
 	ldr	r0, [r0]
 	str	r0, [r4, #VW_LCT]	@ (vw_lcfind: a new baseline after it)
 	ldr	r0, [r4, #VW_AFF]
+	ldr	r1, [r6]
+	cmp	r0, r1
+	it	hi
+	strhi	r0, [r4, #VW_AFUP]	@ a step up
 	movs	r1, #0
 	str	r1, [r4, #VW_AFF]
 	bl	vw_setfreq		@ the frequency
@@ -2042,6 +2058,7 @@ vw_apply:
 	str	r1, [r2, #VW_AFSET]	@ (F_AUTOF: the start; auto frequency from here)
 	movs	r1, #0
 	str	r1, [r2, #VW_LCK]	@ C / L: the level check anew (vw_lcfind)
+	str	r1, [r2, #VW_AFUP]
 	mov	r0, r4
 	bl	vw_cval			@ level and offset under the Circuit setting
 	bl	vw_cput
@@ -5845,6 +5862,7 @@ vv_13:	.asciz	"450"
 	.equ	VW_CKCNT,	0x1F8
 	.equ	CK_END,		0x1FC
 	.equ	VW_RLZ,		0x1FC		@ vw_rfind: max(|Z|, 1 ohm) at our range lock (0: none)
+	.equ	VW_AFUP,	0x200		@ auto frequency: not 0: this part was sent up (vw_apply clears)
 	.equ	VW_BPCH,	0x204		@ vw_busy: MF_PCHG seen last
 	.equ	VW_LCK,		0x208		@ level check (vw_lchk): 0 none, 1..3 measuring step n, 4 done
 	.equ	VW_LCT,		0x20C		@ vw_lchk: tick of its last level change
