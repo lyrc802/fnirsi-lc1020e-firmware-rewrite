@@ -15,8 +15,9 @@
 @ each link part, end record flags bit 2: the 120k / 180k parts, owner's 4a 1.02.57, pinned by the
 @ cells they share with the other parts; immune to the clip-in's own 0.4-2 pF); 10 kHz, 100 kHz magnitude
 @ (P fixed) and phase; 100 Hz magnitude and phase with the 1 kHz curves on the right-hand side.
-@ 100 kHz phase (owner's D2, 2026-12-15): a part above 11 kOhm (its first 1 kHz point) only in
-@ cells that no smaller part reached. Phase rows need Re Z > 0 and |Im Z| <= Re Z / 2.
+@ At 10 and 100 kHz each part above 11 kOhm (its first 1 kHz point) has its own constant too, in
+@ magnitude and phase (1.02.76; before: P fixed, 100 kHz phase D2): its stray C takes 3 % (120 k) to
+@ 30 % (470 k) off |Z| at 100 kHz, which went into the level curves of every cell. Phase rows need Re Z > 0 and |Im Z| <= Re Z / 2.
 @ Gauge (owner's D1 = G3, 2026-12-15), after the 1 kHz magnitude pass, one shift g of every P
 @ (and -g of every 1 kHz zeta): known values (end record word 3, 9 Ohm..2.42 MOhm) -> the mean
 @ of ln known - P weighted by 1 / u^2 (1.02.34, owner 2026-12-17: u = tolerance / sqrt 3 for a
@@ -27,6 +28,8 @@
 @   meas_comp will add back (fit_fix): q = Zm / R for a true R through the stored short / open of
 @   the point's frequency at 0.2 V; magnitude y - ln |q|, phase y - arg q. A fit saved before
 @   1.02.36 is refitted by Save (the points stay valid).
+@ Weights (1.02.76): each row x sqrt w, w from the predicted noise of its point (fit_wt); the points
+@   come with the drift correction smoothed (recs.s pool_rdc).
 @ A column whose |R_ii| is below 1e-6 x the largest is unidentified: 0, its mask bits clear.
 @ Record: META (note "amplitude fit"), GAIN (120 Hz and 60 Hz = the 100 Hz entries; factor =
 @ exp(-(mag + i phase)) by ocal_cexp; a factor that ocal_factor_ok refuses: bits clear, 1 + 0i),
@@ -72,7 +75,6 @@
 	.equ	FT_PM,		0x20		@ pass: parts with rows
 	.equ	FT_ZM,		0x24		@ pass: cells with rows, bit 8 c8 + c6
 	.equ	FT_C6M,		0x28		@ pass: c6 codes with rows
-	.equ	FT_ZSM,		0x2C		@ pass (D2): cells with a row of a part <= 11 kOhm
 	.equ	FT_REF,		0x30		@ pass: nu gauge code
 	.equ	FT_G,		0x34		@ gauge shift (f32)
 	.equ	FT_GK,		0x38		@ gauge kind: 1 nominal, 2 factory readings, 3 known values
@@ -123,7 +125,6 @@
 	.equ	FIT_CHUNK,	32		@ records per main-loop pass
 	.equ	NPASS,		8
 	.equ	FG_SCAN0,	0		@ stages
-	.equ	FG_SETA,	1
 	.equ	FG_SETB,	2
 	.equ	FG_ROWS,	3
 	.equ	FG_SOLVE,	4
@@ -133,7 +134,6 @@
 	.equ	PM_COMP,	1 << 3		@ pass byte bits
 	.equ	PM_FREE,	1 << 4
 	.equ	PM_CURV,	1 << 5
-	.equ	PM_D2,		1 << 6
 	.equ	REC_END_TAG,	0xF0
 	.equ	REC_FAC_TAG,	0xF1		@ amp.s: factory readings at 10 kHz / 100 kHz / 100 Hz
 	.equ	AR_OK,		0		@ answers of amp_fit_start (amp.s AR_*)
@@ -175,13 +175,16 @@
 	.equ	F_R6,		0x3E2AAAAB	@ 1 / 6
 	.equ	F_RLN10,	0x3EDE5BD9	@ 1 / ln 10
 	.equ	F_L55,		0x3F3D8869	@ log10 5.5 (the decade point nearer in linear interpolation)
+	.equ	F_W150,		0x4C298AC7	@ 1 / (150e-6)^2
+	.equ	F_004,		0x3D23D70A	@ 0.04
+	.equ	FI_HIGH,	(1 << 3) | (1 << 4) | (0xF << 7) | (1 << 13) | (1 << 14)	@ fi at 10 kHz and above
 	.equ	SQRT2_BITS,	0x3FB504F3
 
 	.section .rodata.own.fit,"a",%progbits
 	.p2align 2
 fit_passes:
 	.byte	2 | PM_FREE | PM_CURV, 2 | PM_COMP | PM_CURV, 3 | PM_CURV, 3 | PM_COMP | PM_CURV
-	.byte	4 | PM_CURV, 4 | PM_COMP | PM_CURV | PM_D2, 0, 0 | PM_COMP
+	.byte	4 | PM_CURV, 4 | PM_COMP | PM_CURV, 0, 0 | PM_COMP
 fit_kw:						@ G3 weight 1 / u^2 per tolerance code, relative to 0.1 %:
 	.float	8.3333333, 1.0, 4.0, 25.0, 100.0	@ measured (u 0.02 %), 0.1, 0.05, 0.02, 0.01 %
 fit_slot:					@ fi -> slot (fi 0, 2, 3, 4)
@@ -196,6 +199,8 @@ fit_note:
 	.ascii	"amplitude fit"
 	.space	28 - 13
 	.p2align 2
+fit_nc:						@ 16 x 1.1e-7 x R[c8] (fit_nz)
+	.float	1.76e-4, 1.76e-3, 1.76e-2, 1.76e-1
 fit_nodes:					@ OFFS node amplitudes A[0..14] (counts)
 	.word	0x44FFF000, 0x44C80000, 0x448EA000, 0x445C0000, 0x442A0000, 0x44020000, 0x43C80000
 	.word	0x439B0000, 0x43700000, 0x43390000, 0x430C0000, 0x42480000, 0x41200000, 0x40000000
@@ -236,6 +241,7 @@ amp_fit_start:
 1:	subs	r2, r2, #4
 	str	r1, [r0, r2]
 	bne	1b
+	bl	pool_rdrst
 	bl	pool_first		@ the table is amp_scan's
 	ldr	r1, =FIT_RAM
 	str	r0, [r1, #FT_RP]
@@ -319,18 +325,7 @@ fit_step:
 	beq	.Lfp_out
 	bl	fit_scan0_done
 	b	.Lfp_out
-1:	cmp	r6, #FG_SETA
-	bne	2f
-	ldr	r0, =fit_r_seta
-	bl	fit_chunk
-	cmp	r0, #0
-	beq	.Lfp_out
-	bl	pool_first
-	str	r0, [r4, #FT_RP]
-	movs	r0, #FG_SETB
-	str	r0, [r4, #FT_STG]
-	b	.Lfp_out
-2:	cmp	r6, #FG_SETB
+1:	cmp	r6, #FG_SETB
 	bne	3f
 	ldr	r0, =fit_r_setb
 	bl	fit_chunk
@@ -470,7 +465,7 @@ fit_end:
 
 @ ----------------------------------------------------------------------------
 @ fit_chunk - r0 = per-record function (r0 = the record in the 16-byte form, recs.s RC_BUF; keeps
-@   r4..r11): up to FIT_CHUNK records from the cursor FT_RP (recs.s pool_read). r0 = 1 when the
+@   r4..r11): up to FIT_CHUNK records from the cursor FT_RP (recs.s pool_rdc). r0 = 1 when the
 @   records ended, else 0.
 @ ----------------------------------------------------------------------------
 	.global	fit_chunk
@@ -485,7 +480,7 @@ fit_chunk:
 .Lck_next:
 	cbz	r7, .Lck_end		@ the end
 	mov	r0, r7
-	bl	pool_read
+	bl	pool_rdc		@ the drift correction smoothed (recs.s)
 	mov	r7, r1			@ the next cursor
 	blx	r5
 	subs	r6, r6, #1
@@ -605,7 +600,6 @@ fit_pass_begin:
 	ldrb	r0, [r1, r0]
 	str	r0, [r4, #FT_MODE]
 	movs	r1, #0
-	str	r1, [r4, #FT_ZSM]
 	str	r1, [r4, #FT_PM]
 	str	r1, [r4, #FT_ZM]
 	str	r1, [r4, #FT_C6M]
@@ -627,24 +621,18 @@ fit_pass_begin:
 	adds	r2, r2, #4
 	subs	r12, r12, #2
 	bne	1b
-	push	{r0}
 	bl	pool_first
 	str	r0, [r4, #FT_RP]
-	pop	{r0}
-	tst	r0, #PM_D2
-	ite	ne
-	movne	r1, #FG_SETA
-	moveq	r1, #FG_SETB
-	str	r1, [r4, #FT_STG]
+	movs	r0, #FG_SETB
+	str	r0, [r4, #FT_STG]
 	pop	{r4, pc}
 
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ fit_keep - r0 = point record, r1 = 1: apply the D2 rule (FT_ZSM). r0 = 1 when the pass uses
-@   it: a point (not an end record) of a part in FT_U at the pass's frequency; phase passes: Re Z
-@   > 0 and |Im Z| <= Re Z / 2; D2: not (part above 11 kOhm and its cell in FT_ZSM). Changes
-@   r0..r3, r12, s0..s3.
+@ fit_keep - r0 = point record. r0 = 1 when the pass uses it: a point (not an end record) of a
+@   part in FT_U at the pass's frequency; phase passes: Re Z > 0 and |Im Z| <= Re Z / 2. Changes
+@   r0..r3, r12, s0..s2.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	fit_keep, %function
@@ -668,7 +656,7 @@ fit_keep:
 	cmp	r2, r12
 	bne	.Lkp_no4
 	tst	r4, #PM_COMP
-	beq	.Lkp_d2
+	beq	.Lkp_yes4
 	vldr	s0, [r0, #8]		@ re
 	vldr	s1, [r0, #12]		@ im
 	vcmp.f32	s0, #0
@@ -680,23 +668,6 @@ fit_keep:
 	vcmp.f32	s1, s2
 	vmrs	APSR_nzcv, fpscr
 	bgt	.Lkp_no4
-.Lkp_d2:
-	cbz	r1, .Lkp_yes4
-	ldr	r12, =FIT_RAM
-	add	r1, r12, r3, lsl #2
-	vldr	s0, [r1, #FT_LNZ]
-	ldr	r1, =F_LN11K
-	vmov	s1, r1
-	vcmp.f32	s0, s1
-	vmrs	APSR_nzcv, fpscr
-	ble	.Lkp_yes4		@ not above 11 kOhm (unordered: gt false, as Python)
-	bvs	.Lkp_yes4
-	ldrb	r1, [r0]
-	lsrs	r1, r1, #3		@ cell 8 c8 + c6
-	ldr	r2, [r12, #FT_ZSM]
-	lsrs	r2, r2, r1
-	tst	r2, #1
-	bne	.Lkp_no4
 .Lkp_yes4:
 	pop	{r4}
 	movs	r0, #1
@@ -709,35 +680,6 @@ fit_keep:
 
 	.ltorg
 
-@ fit_r_seta - r0 = record: a kept point (no D2) of a part <= 11 kOhm marks its cell in FT_ZSM.
-	.p2align 2
-	.thumb_func
-	.type	fit_r_seta, %function
-fit_r_seta:
-	push	{r4, r5, lr}
-	mov	r5, r0
-	movs	r1, #0
-	bl	fit_keep
-	cbz	r0, .Lsa_out
-	ldr	r4, =FIT_RAM
-	ldrb	r1, [r5, #1]		@ part
-	add	r1, r4, r1, lsl #2
-	vldr	s0, [r1, #FT_LNZ]
-	ldr	r1, =F_LN11K
-	vmov	s1, r1
-	vcmp.f32	s0, s1
-	vmrs	APSR_nzcv, fpscr
-	bgt	.Lsa_out		@ above 11 kOhm
-	ldrb	r1, [r5]
-	lsrs	r1, r1, #3
-	movs	r2, #1
-	lsls	r2, r2, r1
-	ldr	r3, [r4, #FT_ZSM]
-	orrs	r3, r3, r2
-	str	r3, [r4, #FT_ZSM]
-.Lsa_out:
-	pop	{r4, r5, pc}
-
 @ fit_r_setb - r0 = record: a kept point counts its c5, c6, cell, part and amplitude ranges.
 	.p2align 2
 	.thumb_func
@@ -746,8 +688,6 @@ fit_r_setb:
 	push	{r4, r5, r6, r7, lr}
 	mov	r5, r0
 	ldr	r4, =FIT_RAM
-	ldr	r1, [r4, #FT_MODE]
-	ubfx	r1, r1, #6, #1		@ D2
 	bl	fit_keep
 	cmp	r0, #0
 	beq	.Lsb_out
@@ -864,7 +804,8 @@ fit_setb_done:
 
 	.ltorg
 
-@ fit_cols - the columns of the pass (P without the lowest part when free; nu without FT_REF;
+@ fit_cols - the columns of the pass (P without the lowest part when free, else own constants of
+@   the link parts at 1 kHz phase, of the parts above 11 kOhm at 10 / 100 kHz; nu without FT_REF;
 @   zeta of every cell in FT_ZM; with curves c_V of every counted c5, c_I of every c6 in FT_C6M,
 @   two each). r0 = n. Keeps r4..r11.
 	.thumb_func
@@ -901,10 +842,28 @@ fit_cols:
 	b	10f
 9:	and	r7, r5, #7 | PM_COMP
 	cmp	r7, #2 | PM_COMP
-	bne	.Lco_nu
+	bne	11f
 	ldr	r7, =FIT_RAM + FT_LK	@ 1 kHz phase: each link part's own phase constant
 	ldr	r7, [r7]
-	ands	r6, r6, r7
+	b	15f
+11:	and	r7, r5, #7		@ 10 / 100 kHz: each part above 11 kOhm its own constant
+	cmp	r7, #3
+	blo	.Lco_nu
+	ldr	r2, =F_LN11K		@ (positive, as ln |Z|: compared as integers)
+	movs	r7, #0
+	movs	r3, #32
+12:	subs	r3, r3, #1
+	add	r12, r4, r3, lsl #2
+	ldr	r12, [r12, #FT_LNZ]
+	cmp	r12, r2
+	it	gt
+	orrgt	r7, r7, #1
+	cbz	r3, 13f
+	lsls	r7, r7, #1
+	b	12b
+13:	bics	r12, r6, r7
+	beq	.Lco_nu			@ no smaller part to pin them
+15:	ands	r6, r6, r7
 	beq	.Lco_nu
 	movs	r7, #32			@ none left out
 10:	movs	r3, #0
@@ -983,8 +942,6 @@ fit_r_row:
 	vpush	{s16, s17, s18, s19}
 	mov	r5, r0
 	ldr	r4, =FIT_RAM
-	ldr	r1, [r4, #FT_MODE]
-	ubfx	r1, r1, #6, #1
 	bl	fit_keep
 	cmp	r0, #0
 	beq	.Lrw_out
@@ -997,7 +954,7 @@ fit_r_row:
 	str	r1, [r8, r0, lsl #2]
 	bne	1b
 	mov	r3, #F_ONE
-	ubfx	r0, r7, #8, #8		@ P: every part (PM_FREE), the link parts (1 kHz phase)
+	ubfx	r0, r7, #8, #8		@ P: every part (PM_FREE), own constants (fit_cols)
 	add	r0, r0, r4
 	ldrb	r0, [r0, #FT_COLP]
 	cmp	r0, #0xFF
@@ -1092,7 +1049,20 @@ fit_r_row:
 	bl	fit_curve
 8:	vsub.f32	s1, s19, s0	@ dv - di
 	vsub.f32	s0, s18, s1
-6:	bl	fit_givens
+6:	vmov.f32	s16, s0		@ y
+	mov	r0, r5
+	bl	fit_wt			@ s0 = its weight
+	vsqrt.f32	s0, s0
+	ldr	r0, [r4, #FT_N]
+	add	r1, r8, r0, lsl #2
+9:	vldr	s1, [r8]		@ the row and y x sqrt w
+	vmul.f32	s1, s1, s0
+	vstr	s1, [r8]
+	adds	r8, r8, #4
+	cmp	r8, r1
+	bne	9b
+	vmul.f32	s0, s16, s0
+	bl	fit_givens
 .Lrw_out:
 	vpop	{s16, s17, s18, s19}
 	pop	{r4, r5, r6, r7, r8, pc}
@@ -1178,6 +1148,65 @@ fit_fix:
 	vmov.f32	s0, s16
 	vpop	{s16-s29}
 	pop	{r4, r5, r7, r8, r9, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ fit_nz - r0 = point record -> s0 = the square of its relative noise at 1 kHz and below: a fixed
+@   current noise, in ADC counts 1.1e-7 x R[c8] G[c6] (measured 2026-12-22 on 470 k / 2.2 M: 0.7
+@   counts at c8 3 c6 6), over the current amplitude A_I (word 1 bits 16..31 = 16 A_I).
+@ fit_wt - r0 = point record -> s0 = its weight 1 / (1 + noise^2 / (150 ppm)^2), 150 ppm = the
+@   scatter about the model without that noise; from 10 kHz (fi 3, 4, 7..10, 13, 14) the noise is
+@   1 / 5 (noise^2 x 0.04). Both change r1, r2, s0, s1.
+@ ----------------------------------------------------------------------------
+	.global	fit_nz
+	.thumb_func
+	.type	fit_nz, %function
+fit_nz:
+	ldrb	r1, [r0]		@ cell c5 | c6 << 3 | c8 << 6
+	lsrs	r2, r1, #6
+	ldr	r1, =fit_nc
+	add	r1, r1, r2, lsl #2
+	vldr	s0, [r1]		@ 16 x 1.1e-7 R[c8]
+	ldrb	r1, [r0]
+	ubfx	r1, r1, #3, #3
+	movs	r2, #1
+	lsls	r2, r2, r1		@ G[c6]
+	vmov	s1, r2
+	vcvt.f32.u32	s1, s1
+	vmul.f32	s0, s0, s1
+	ldrh	r1, [r0, #6]
+	cmp	r1, #1
+	it	lo
+	movlo	r1, #1
+	vmov	s1, r1
+	vcvt.f32.u32	s1, s1
+	vdiv.f32	s0, s0, s1
+	vmul.f32	s0, s0, s0
+	bx	lr
+
+	.global	fit_wt
+	.thumb_func
+	.type	fit_wt, %function
+fit_wt:
+	push	{r0, lr}
+	bl	fit_nz
+	pop	{r0, lr}
+	ldr	r2, =F_W150
+	vmov	s1, r2
+	vmul.f32	s0, s0, s1	@ noise^2 / (150 ppm)^2
+	ldrb	r1, [r0, #2]
+	ldr	r2, =FI_HIGH
+	lsrs	r2, r2, r1
+	tst	r2, #1
+	beq	1f
+	ldr	r2, =F_004
+	vmov	s1, r2
+	vmul.f32	s0, s0, s1
+1:	vmov.f32	s1, #1.0
+	vadd.f32	s0, s0, s1
+	vdiv.f32	s0, s1, s0
+	bx	lr
 
 	.ltorg
 

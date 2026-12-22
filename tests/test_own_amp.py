@@ -11,6 +11,7 @@ Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_amp.py [case prefixes]
 """
 import math
 import os
+import random
 import struct
 import sys
 
@@ -40,6 +41,7 @@ LOCK = O.OWN_OCAL + 0x48
 DAMP = O.OWN_OCAL + 0x10
 RAW = O.OWN_OCAL + 0xA0
 LOCK_ON = 0x01000000
+RND = random.Random(16)
 RFL = O.OWN_OCAL + _equ('OCS_RFL', INC)
 AM = dict(CELLS=0x238, ACELL=0xCC, KEY=0x00, ST=0x04, WHY=0x08, PART=0x0C, NPART=0x10, WP=0x14, PG=0x18, FSTEP=0x1C, NC=0x20,
           K=0x28, PH=0x2C, DRV=0x40, KEPT=0x78, FL=0x7C, REC=0x98, COV6=0xD8, COV5=0xDC, LINK=0xE0, FIN=0xE4,
@@ -163,6 +165,10 @@ class Sim:
         self.valid = True       # windows with readings
         self.drift = 0.0        # |Z| drift per window (relative)
         self.bad = None         # f(freq, cell, drive) -> 'lost' (no window closes), 'burst' (the same, overload noted), 'ovl' or None
+        self.auto_1v = None     # the auto cell at 1.0 / 1.1 V (None: as at 0.2 V)
+        self.zmul = 1.0         # |Z| of the part, x 1000 Ohm
+        self.noise = None       # f(drive) -> relative noise of a window (sigma)
+        self.settled = []       # (V_LEVEL) of every window in the settle check
         self.refs = []          # per amp_go: 1 a reference reading
         self.k = 0
         uc = r.m.uc
@@ -206,6 +212,8 @@ class Sim:
         freq = r.rd(O.V_FREQ)
         lock, damp = r.rd(LOCK), r.rd(DAMP)
         cell = (lock & 0xFF, lock >> 8 & 0xFF, lock >> 16 & 0xFF) if lock & LOCK_ON else AUTO.get(freq, (3, 3, 1))
+        if not lock & LOCK_ON and self.auto_1v and u2f(r.rd(O.V_LEVEL)) > 0.9:
+            cell = self.auto_1v
         drive = u2f(damp) if damp else u2f(r.rd(O.V_LEVEL))
         bad = self.bad(freq, cell, drive) if self.bad and lock & LOCK_ON else None
         if bad == 'burst':                  # overload in bursts: noted (OCS_RFL bit 1), no window closes
@@ -221,7 +229,12 @@ class Sim:
         av, ai = amps(cell, drive, FSTEPS[0] if freq not in FSCALE else freq)
         s = bad or status(av, ai)
         zr, zi = zof(freq if freq in FI else 1000)
+        zr, zi = f32(zr * self.zmul), f32(zi * self.zmul)
         zr = f32(zr * (1 + self.drift * self.win))
+        if self.noise:
+            zr = f32(zr * (1 + RND.gauss(0, self.noise(drive))))
+        if self.am('ST') == AS_SETTLE:
+            self.settled.append(u2f(r.rd(O.V_LEVEL)))
         n, fl, mx = self.n, 0, int(2048 + 0.9 * max(av, ai))
         if s == 'ovl':
             n, fl, mx = 0, 3, 4095
@@ -618,6 +631,85 @@ def a15_all_lost_ends():
     check(sim.am('WHY') == AW_LOST, 'end reason %d' % sim.am('WHY'))
     check(len(sim.gos) - n == 4 and 59000 <= sim.tick - t <= 62000, '%d more points, %d ms' % (len(sim.gos) - n, sim.tick - t))
     sim.settings_back()
+
+
+def pool(sim, fn):
+    """The copies in the pool read record by record with recs.s fn."""
+    out, c = [], sim.r.call('pool_first')
+    while c:
+        a = sim.r.call(fn, c)
+        c = sim.r.m.uc.reg_read(UC_ARM_REG_R1)
+        out.append(struct.unpack('<4I', sim.r.rd(a, 16)))
+    return out
+
+
+def is_ref(w):
+    return w[0] >> 24 < 0xF0 and w[0] >> 16 & 0xFF == 15
+
+
+@case
+def a16_high_ohm_at_1v():
+    """1.02.76: from 50 k up the settle check (after its first block) and the reference readings run at 1 V;
+    a noisy one ends within a minute though its blocks differ by more than 30 ppm; the first reference comes
+    before any other point. Below 50 k: everything at 0.2 V. The 1 V reading fails: 0.2 V."""
+    for zmul, bad, k in ((2200.0, None, 13), (470.0, 'ovl', 6), (1.0, None, 6)):
+        sim = Sim()
+        sim.zmul = zmul
+        sim.auto_1v = (1, 1, 1)
+        sim.noise = (lambda d: 1e-4 * 0.2 / d * 5) if zmul > 1 else None
+        if bad:
+            sim.bad = lambda f, c, d: bad if sim.refs and sim.refs[-1] and d > 0.9 else None
+        check(sim.start(1) == AR_OK, 'amp_start')
+        sim.run(until=lambda s: s.am('ST') != AS_SETTLE)
+        t = (sim.tick - 1000) / 1000
+        check(t <= (60 if zmul > 1 else 26), '%g: settled after %.1f s' % (zmul, t))
+        check(sim.am('FL') & 1 == 0, '%g: not settled' % zmul)
+        want = {f32(0.2), 1.0} if zmul > 1 else {f32(0.2)}
+        check(set(sim.settled) == want and sorted(sim.settled) == sim.settled, '%g: settle levels %r' % (zmul, set(sim.settled)))
+        sim.run()
+        check(sim.am('WHY') == AW_DONE, '%g: end reason %d' % (zmul, sim.am('WHY')))
+        check(sim.refs[0] == 1 and sum(sim.refs) >= 3, '%g: no reference first' % zmul)
+        kept = [w for w in pool(sim, 'pool_read') if is_ref(w)]
+        check(is_ref(pool(sim, 'pool_read')[0]), '%g: the first record is no reference' % zmul)
+        check({w[0] >> 24 & 15 for w in kept} == {k}, '%g: reference drives %r' % (zmul, {w[0] >> 24 & 15 for w in kept}))
+        check({w[0] & 0xFF for w in kept} == {1 | 1 << 3 | 1 << 6 if k == 13 else 3 | 3 << 3 | 1 << 6}, '%g: reference cell' % zmul)
+        check(len(kept) == sum(sim.refs) - (1 if bad else 0), '%g: %d references kept of %d' % (zmul, len(kept), sum(sim.refs)))
+        sim.settings_back()
+    return True
+
+
+@case
+def a17_drift_smoothed():
+    """1.02.76 (recs.s pool_rdc): a drifting part with noisy reference readings: the points read back x the
+    smoothed factor stand still, much better than as stored; quiet references change nothing; the references
+    come as stored; a second read gives the same."""
+    for noisy in (True, False):
+        sim = Sim()
+        sim.zmul = 2200.0
+        check(sim.start(1) == AR_OK, 'amp_start')
+        sim.run(until=lambda s: s.am('ST') != AS_SETTLE)
+        sim.drift = 5e-8 if noisy else 0.0         # about 100 ppm over the run
+        sim.noise = lambda d: 1.5e-4 if noisy and sim.am('REF') else 0.0
+        sim.run()
+        check(sim.am('WHY') == AW_DONE, 'end reason %d' % sim.am('WHY'))
+        raw = pool(sim, 'pool_read')
+        sim.r.call('pool_rdrst')
+        cor, again = pool(sim, 'pool_rdc'), pool(sim, 'pool_rdc')
+        check(cor == again, 'a second read differs')
+        check([w for w in raw if is_ref(w)] == [w for w in cor if is_ref(w)], 'references changed')
+
+        def scatter(ws):
+            v = [u2f(w[2]) / zof(1000)[0] for w in ws if w[0] >> 24 < 0xF0 and w[0] >> 16 & 0xFF == 2]
+            m = sum(v) / len(v)
+            return (sum((x / m - 1) ** 2 for x in v) / len(v)) ** 0.5
+        a, b = scatter(raw), scatter(cor)
+        O.NOTES.append('a17: %d references, points at 1 kHz scatter %.0f -> %.0f ppm' % (
+            sum(map(is_ref, raw)), a * 1e6, b * 1e6))
+        if noisy:
+            check(a > 5e-5 and b < 0.5 * a, 'scatter %.1e -> %.1e' % (a, b))
+        else:
+            check(raw == cor, 'quiet references: points changed')
+    return True
 
 
 def main():

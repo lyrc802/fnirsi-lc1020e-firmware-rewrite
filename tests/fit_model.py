@@ -33,9 +33,9 @@ NODES = (2047.5, 1600.0, 1141.0, 880.0, 680.0, 520.0, 400.0, 310.0, 240.0, 185.0
 NODE_AV = tuple(f32(a / 1000.0 - 1.141) for a in NODES)
 LN_C = tuple(f32(1.0 / k) for k in (9, 7, 5, 3))
 AT_C = tuple(f32(c) for c in (-1.0 / 11, 1.0 / 9, -1.0 / 7, 1.0 / 5, -1.0 / 3))
-# passes: (fi, comp 0 magnitude / 1 phase, free P, curves, D2 filter)
-PASSES = ((2, 0, 1, 1, 0), (2, 1, 0, 1, 0), (3, 0, 0, 1, 0), (3, 1, 0, 1, 0),
-          (4, 0, 0, 1, 0), (4, 1, 0, 1, 1), (0, 0, 0, 0, 0), (0, 1, 0, 0, 0))
+# passes: (fi, comp 0 magnitude / 1 phase, free P, curves)
+PASSES = ((2, 0, 1, 1), (2, 1, 0, 1), (3, 0, 0, 1), (3, 1, 0, 1),
+          (4, 0, 0, 1), (4, 1, 0, 1), (0, 0, 0, 0), (0, 1, 0, 0))
 SLOT = {0: 0, 2: 1, 3: 2, 4: 3}
 META_NOTE = b'amplitude fit'
 SEC_LEN = {2: 64, 3: 84, 4: 28, 5: 4}
@@ -266,6 +266,19 @@ def links_of(recs):
     return lk
 
 
+NZC = tuple(f32(1.76e-6 * r) for r in (100, 1e3, 1e4, 1e5))     # 16 x 1.1e-7 R[c8] (fit.s fit_nz)
+W150, HF = f32(1 / 150e-6 ** 2), f32(0.04)
+
+
+def weight(p):
+    """fit.s fit_wt (1.02.76): 1 / (1 + (predicted noise / 150 ppm)^2), the noise / 5 from 10 kHz up."""
+    nz = f32(f32(NZC[p['c8']] * float(1 << p['c6'])) / float(max(p['ai16'], 1)))
+    s = f32(f32(nz * nz) * W150)
+    if p['fi'] in (3, 4, 7, 8, 9, 10, 13, 14):
+        s = f32(s * HF)
+    return f32(1.0 / f32(s + 1.0))
+
+
 def fit(recs, sections=None, table=None, cs=None):
     """-> dict(body=bytes or None, why=..., P, g, gk, sets). sections: {id: body bytes} of the active
     record to copy (ids 2..5). table: the user table at V_CAL_COPY (0x5A0 bytes) for fit_fix, None =
@@ -284,22 +297,14 @@ def fit(recs, sections=None, table=None, cs=None):
     sets = {}
     ranges = {}
     out = dict(sets=sets, ranges=ranges)
-    for k, (fi, comp, free, curves, d2) in enumerate(PASSES):
-        def keep(p, zsm=None):
+    for k, (fi, comp, free, curves) in enumerate(PASSES):
+        def keep(p):
             if p['part'] not in U or p['fi'] != fi:
                 return False
             if comp and yph(p) is None:
                 return False
-            if zsm is not None and lnz0[p['part']] > LN11K and (zsm >> (8 * p['c8'] + p['c6'])) & 1:
-                return False
             return True
-        zsm = None
-        if d2:
-            zsm = 0
-            for p in pts:
-                if keep(p) and not lnz0[p['part']] > LN11K:
-                    zsm |= 1 << (8 * p['c8'] + p['c6'])
-        sel = [p for p in pts if keep(p, zsm)]
+        sel = [p for p in pts if keep(p)]
         pm = sorted({p['part'] for p in sel})
         cnt5 = [0] * 8
         c6m, zm = 0, 0
@@ -320,6 +325,10 @@ def fit(recs, sections=None, table=None, cs=None):
         elif fi == 2 and comp == 1:             # 1 kHz phase: each link part's own constant (fit.s FT_LK)
             for q in pm:
                 if q in links:
+                    cols[('P', q)] = len(cols)
+        elif fi in (3, 4) and any(not lnz0[q] > LN11K for q in pm):   # 10 / 100 kHz: own constants (1.02.76)
+            for q in pm:
+                if lnz0[q] > LN11K:
                     cols[('P', q)] = len(cols)
         for c in range(8):
             if cnt5[c] and c != ref:
@@ -370,7 +379,8 @@ def fit(recs, sections=None, table=None, cs=None):
                 dv = curve(*c1k['cv'][p['c5']], av) if (c1k['cvok'] >> p['c5']) & 1 else 0.0
                 di = curve(*c1k['ci'][p['c6']], ai) if (c1k['ciok'] >> p['c6']) & 1 else 0.0
                 y = f32(y - f32(dv - di))
-            q.add(x, y)
+            sw = f32(math.sqrt(weight(p)))
+            q.add([f32(v * sw) for v in x], f32(y * sw))
         b, ok = q.solve()
         g = lambda key: (b[cols[key]], ok[cols[key]]) if key in cols else (0.0, 0)
         s = dict(nu=[0.0] * 8, z=[0.0] * 32, cv=[(0.0, 0.0)] * 8, ci=[(0.0, 0.0)] * 8, nuok=0, zok=0, cvok=0, ciok=0)
@@ -396,7 +406,7 @@ def fit(recs, sections=None, table=None, cs=None):
             for qn in pm:
                 P[qn] = g(('P', qn))[0] if qn != pm[0] else 0.0
             # gauge (owner D1 = G3: known values, else G2 factory readings, else G1)
-            kv = [(lnf(u2f(ends[p][1])), p) for p in pm if finite(ends[p][1]) and 100.0 <= u2f(ends[p][1]) <= 33000.0]
+            kv = [(lnf(u2f(ends[p][1])), p) for p in pm if finite(ends[p][1]) and 9.0 <= u2f(ends[p][1]) <= 2.42e6]
             fv = [(lnf(u2f(ends[p][0])), p) for p in pm if finite(ends[p][0]) and u2f(ends[p][0]) > 0.0
                   and LN100 <= lnz0[p] <= LN1E5]
             if kv:              # 1.02.34: weighted by 1 / u^2 of the tolerance code (fit.s fit_kw)
@@ -404,6 +414,9 @@ def fit(recs, sections=None, table=None, cs=None):
                 for v, p in kv:
                     c = ends[p][2]
                     w = KW[c if c <= 4 else 0]
+                    kn = u2f(ends[p][1])
+                    e = f32(f32(f32(2e-3) / kn) + f32(kn * f32(1e-10)))
+                    w = f32(w / f32(f32(1.0) + f32(w * f32(f32(e * e) * f32(3e6)))))
                     acc = f32(acc + f32(w * f32(v - P[p])))
                     ws = f32(ws + w)
                 gg = f32(acc / ws)

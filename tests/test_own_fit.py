@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 """test_own_fit.py - the amplitude fit on the meter (firmware/own/fit.s, idea 2 step 5), emulator
-tests f01..f05. Sweep records are made from lyrc802's one-clip runs of 2026-12-15 (JSON files in
+tests f01..f11. Sweep records are made from lyrc802's one-clip runs of 2026-12-15 (JSON files in
 LC_AMP_DATA, default ~/projects/lc1020e/tools/ppm; the cases are skipped without them), written into
-the sweep area, then amp_fit_start and amp_step run until the fit ends. The record body is compared
-byte for byte with tests/fit_model.py, and the committed slot with the body.
+the record pool by the firmware (recs.s pool_begin / pool_put), then amp_fit_start, amp_save_start and
+amp_step run until the fit is saved. The committed record's body is compared byte for byte with
+tests/fit_model.py (its input: the records as recs.s pool_rdc gives them, the drift smoothed).
 
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_fit.py [case prefixes]
 """
@@ -19,6 +20,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from unicorn.arm_const import UC_ARM_REG_R1  # noqa: E402
 import test_own_ocal as O  # noqa: E402
 from test_own_ocal import check, _equ, INC  # noqa: E402
 import fit_model as M  # noqa: E402
@@ -32,7 +34,10 @@ STG = _equ('OCAL_STG', INC)
 AM_KEY, AM_ST, AM_WHY = 0x00, 0x04, 0x08
 FT = dict(PASS=0x04, G=0x34, GK=0x38, RES=0x3C, LEN=0x44, P=0x140, FCK=0x10A0)
 FCK_LEN = 4 + 8 * 16
-AW_STOP, AW_FITOK, AW_FITNONE = 2, 10, 11
+AW_STOP, AW_FITOK, AW_FITNONE, AW_FITRDY = 2, 10, 11, 15
+SPARE = _equ('SPARE_BASE', INC)
+PAGES = frozenset(range(AMP_BASE, AMP_END, 0x800)) | frozenset(range(SPARE, 0x08062000, 0x800))
+FCAL = _equ('FCAL_BASE', INC)
 PHYS = {'10km': '10k', '10kmA': '10k'}
 CASES = []
 
@@ -62,7 +67,7 @@ def sweep_records(fac=lambda first: first * 1.001, known=None, fac3=None, kcode=
         for key in sorted(fs, key=lambda k: ([2, 3, 4, 0].index(k[0]), k[1])):
             for (c5, c6, c8), r in fs[key]:
                 recs.append((c5 | c6 << 3 | c8 << 6 | pn << 8 | key[0] << 16,
-                             int(round(r['cv'] * 16)) | int(round(r['ci'] * 16)) << 16, M.f2u(r['re']), M.f2u(r['im'])))
+                             int(r['cv'] * 2 + 0.5) << 3 | int(r['ci'] * 2 + 0.5) << 19, M.f2u(r['re']), M.f2u(r['im'])))
                 if first is None and key[0] == 2:
                     first = math.hypot(r['re'], r['im'])
         kv = known.get(pn, 0.0) if known else 0.0
@@ -71,7 +76,6 @@ def sweep_records(fac=lambda first: first * 1.001, known=None, fac3=None, kcode=
             recs.append((fl | pn << 8 | 0xFF << 16 | 0xF1 << 24, M.f2u(r10), M.f2u(r100), M.f2u(r1)))
         kc = kcode.get(pn, 0) if kcode else 0     # 1.02.34: the tolerance code in flags bits 4..6
         recs.append((pn << 8 | kc << 20 | 0xF0 << 24, 0, M.f2u(fac(first)), M.f2u(kv)))
-    assert len(recs) < (AMP_END - AMP_BASE) // 16, len(recs)
     return recs
 
 
@@ -98,10 +102,26 @@ class Rig:
         if table is not None:
             r.wr(V_CAL_COPY, table)
             r.wr(V_PROBES, 0)
-        r.m.app_pages = r.m.app_pages | frozenset(range(AMP_BASE, AMP_END, 0x800))
-        img = struct.pack('<4I', 0x53504D41, 1, 0, 0) + b''.join(struct.pack('<4I', *w) for w in recs)
-        r.m.put(AMP_BASE, img + b'\xff' * (AMP_END - AMP_BASE - len(img)))
-        self.recs = recs
+        r.m.app_pages = r.m.app_pages | PAGES | frozenset((FCAL, FCAL + 0x800))
+        part, new = None, 1
+        for w in recs:                  # a copy per run of records of one part (its end record last)
+            if part is None:
+                part = w[0] >> 8 & 0xFF
+                check(r.call('pool_begin', part, new) == 0, 'pool_begin part %d' % part)
+                new = 0
+            check(r.call('pool_put', *w) == 0, 'pool_put')
+            if w[0] >> 24 == 0xF0:
+                r.call('pool_end')
+                part = None
+        self.recs = []
+        if recs:
+            r.call('pool_scan')
+            r.call('pool_rdrst')
+            c = r.call('pool_first')
+            while c:
+                a = r.call('pool_rdc', c)
+                c = r.m.uc.reg_read(UC_ARM_REG_R1)
+                self.recs.append(struct.unpack('<4I', r.rd(a, 16)))
 
     def co_sets(self):
         """{fi: meas.s co_act of the 0.2 V entry} as fit_model.co_load gives it: None, or (Re Zs, Im Zs,
@@ -120,9 +140,9 @@ class Rig:
     def ft(self, name):
         return self.r.rd(FIT_RAM + FT[name])
 
-    def run(self, key_at=None, limit=20000):
+    def run(self, key_at=None, limit=20000, save=False):
         r = self.r
-        check(r.call('amp_fit_start') == 0, 'amp_fit_start refused')
+        check(r.call('amp_fit_start' if not save else 'amp_save_start') == 0, 'the fit or Save refused')
         for i in range(limit):
             if r.rd(OWN_AMP + AM_ST) == 0:
                 return i
@@ -136,23 +156,23 @@ def full(recs, what, table=None):
     t = time.time()
     rig = Rig(recs, table)
     check(rig.r.rd(V_PROBES) != 1, '%s: the rig runs with the pointy probes (the model knows Kelvin only)' % what)
-    model = M.fit(recs, table=rig.r.rd(V_CAL_COPY, 0x5A0), cs=rig.co_sets())
+    model = M.fit(rig.recs, table=rig.r.rd(V_CAL_COPY, 0x5A0), cs=rig.co_sets())
     n = rig.run()
     why = rig.r.rd(OWN_AMP + AM_WHY)
+    check(why in (AW_FITRDY, AW_FITRDY + 1), '%s: the fit ended %d' % (what, why))
+    fck = rig.r.rd(FIT_RAM + FT['FCK'], FCK_LEN)
+    check(M.u2f(rig.ft('G')) == model['g'] and rig.ft('GK') == model['gk'], '%s: gauge differs' % what)
+    rig.run(save=True)
+    why = rig.r.rd(OWN_AMP + AM_WHY)
     check(why == AW_FITOK, '%s: end %d, detail 0x%x' % (what, why, rig.ft('RES')))
-    ln = rig.ft('LEN')
-    body = rig.r.rd(STG + 0x40, ln)
     mb = model['body']
-    check(ln == len(mb), '%s: body length %d, model %d' % (what, ln, len(mb)))
+    ln = len(mb)
+    body = rig.r.slot(0)[0x40:0x40 + ln]
     if body != mb:
         diff = [i for i in range(ln) if body[i] != mb[i]]
         raise AssertionError('%s: %d body bytes differ from the model, first at 0x%x (fw %s model %s)'
                              % (what, len(diff), diff[0], body[diff[0]:diff[0] + 8].hex(), mb[diff[0]:diff[0] + 8].hex()))
-    check(M.u2f(rig.ft('G')) == model['g'] and rig.ft('GK') == model['gk'], '%s: gauge differs' % what)
-    fck = rig.r.rd(FIT_RAM + FT['FCK'], FCK_LEN)
     check(fck == model['fck'], '%s: factory list differs:\n fw    %s\n model %s' % (what, fck.hex(), model['fck'].hex()))
-    slot = rig.r.slot(0)
-    check(slot[0x40:0x40 + ln] == mb, '%s: the committed slot is not the body' % what)
     check(rig.r.ocs('GFREQ') & 0x3F == 0x3F, '%s: GAIN not in use after the commit (GFREQ 0x%x)' % (what, rig.r.ocs('GFREQ')))
     print('  %s: %d passes, gauge kind %d g %.6f, body %d bytes, %.1f s' % (what, n, model['gk'], model['g'], ln, time.time() - t))
     return rig, model
@@ -197,7 +217,7 @@ def f06_factory_check():
 def f07_weighted_known_values():
     """1.02.34: two known values, a 0.1 % part (code 1) and a 0.01 % part (code 4): the gauge is
     their 1 / u^2 weighted mean (weights 1 and 100), byte for byte as the model; a third value
-    above 33 kOhm is left out."""
+    above 33 kOhm counts too (1.02.71: up to 2.42 MOhm)."""
     recs = sweep_records()
     firsts = {}
     for w in recs:
@@ -276,24 +296,40 @@ def f09_open_as_capacitance():
 
 
 @case
-def f10_redo_drop_record():
-    """1.02.40: a part followed by its drop record (a redone resistor) is not used: a 5 % off copy
-    of part 0 as a new part, then its drop record, fits to the same body as without it."""
+def f10_redo_newer_copy():
+    """A redone resistor: a 5 % off copy of part 0, then its good copy: only the newer one is used."""
     recs = sweep_records()
-    n = 1 + max(w[0] >> 8 & 0xFF for w in recs)
-    dup = []
+    own = [w for w in recs if w[0] >> 8 & 0xFF == 0]
+    off = [w if w[0] >> 24 == 0xF0 else (w[0], w[1], M.f2u(M.u2f(w[2]) * 1.05), M.f2u(M.u2f(w[3]) * 1.05)) for w in own]
+    plain = Rig(recs)
+    want = M.fit(plain.recs, table=plain.r.rd(V_CAL_COPY, 0x5A0), cs=plain.co_sets())['body']
+    _, model = full(off + recs, 'a redone part')
+    check(model['body'] == want, 'the older copy changed the fit')
+
+
+@case
+def f11_large_parts_own_constant():
+    """1.02.76: a part above 11 kOhm loses 10 % of |Z| and 0.2 rad at 100 kHz to its stray C: it goes into the
+    part's own constant, the level curves and gains of the record stay as without it (before: into every
+    cell's level curve)."""
+    recs = sweep_records()
+    firsts = {}
     for w in recs:
-        if w[0] >> 8 & 0xFF != 0:
-            continue
-        w0 = w[0] & ~0xFF00 | n << 8
-        if w[0] >> 24 == 0xF0:
-            dup.append((w0, w[1], w[2], w[3]))
-        else:
-            dup.append((w0, w[1], M.f2u(M.u2f(w[2]) * 1.05), M.f2u(M.u2f(w[3]) * 1.05)))
-    plain = M.fit(recs)['body']
-    _, model = full(recs + dup + [(n << 8 | 0xFF << 16 | 0xF2 << 24, 0, 0, 0)], 'a dropped part')
-    check(model['body'] == plain, 'the dropped part changed the fit')
-    check(M.fit(recs + dup)['body'] != plain, 'the copy without its drop record changes nothing (test too weak)')
+        if w[0] >> 24 < 0xF0 and w[0] >> 16 & 0xFF == 2:
+            firsts.setdefault(w[0] >> 8 & 0xFF, math.hypot(M.u2f(w[2]), M.u2f(w[3])))
+    big = max(firsts, key=firsts.get)
+    check(firsts[big] > 11000.0, 'no part above 11 kOhm in the data')
+    out = []
+    for w in recs:
+        if w[0] >> 24 < 0xF0 and w[0] >> 8 & 0xFF == big and w[0] >> 16 & 0xFF == 4:
+            z = complex(M.u2f(w[2]), M.u2f(w[3])) * 0.9 * complex(math.cos(0.2), -math.sin(0.2))
+            w = (w[0], w[1], M.f2u(z.real), M.f2u(z.imag))
+        out.append(w)
+    a, b = M.fit(recs), full(out, 'a large part with stray C')[1]
+    for comp, lim in ((0, 2e-5), (1, 2e-3)):        # phase: points beyond 26 deg fall out, not the same rows
+        for k in ('nu', 'z'):
+            d = max(abs(x - y) for x, y in zip(a['sets'][(3, comp)][k], b['sets'][(3, comp)][k]))
+            check(d < lim, 'comp %d %s moved by %.1e' % (comp, k, d))
 
 
 @case
@@ -308,8 +344,8 @@ def f04_stop():
 @case
 def f05_no_data():
     rig = Rig([])
-    rig.run()
-    check(rig.r.rd(OWN_AMP + AM_WHY) == AW_FITNONE, 'no data: end %d' % rig.r.rd(OWN_AMP + AM_WHY))
+    got = rig.r.call('amp_fit_start')
+    check(got == 3 and rig.r.rd(OWN_AMP + AM_ST) == 0, 'no data: answer %d (AR_NONEW 3)' % got)
 
 
 def main():

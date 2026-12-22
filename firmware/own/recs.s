@@ -26,7 +26,7 @@
 @   special (end F0, factory F1): two slots. A: X0 = byte 0 | byte 2 << 8 | 3 << 16 | byte 3
 @     << 18, X1 = w1, X2 = w2; B: X0 = w3, X1 = 0, X2 = 0 (programmed last: 0 = complete).
 @   Byte 1 (the part) is the page's. A record never crosses a page.
-@ Readers: pool_scan (the table), then pool_first / pool_read with a cursor (a slot address; 0 = end):
+@ Readers: pool_scan (the table), then pool_first / pool_read (the fits: pool_rdc) with a cursor (a slot address; 0 = end):
 @ the winning copies part by part, each in its order.
 @
 @ Never-brick: every erase and program goes through save.s flash_erase_page / flash_word inside
@@ -35,6 +35,7 @@
 @ the pages they give (check_never_brick A7). RAM written: OWN_REC only. Calling convention: AAPCS.
 
 	.syntax unified
+	.fpu fpv4-sp-d16
 	.arch armv7e-m
 	.thumb
 
@@ -453,6 +454,244 @@ pool_read:
 	mov	r1, r0
 	mov	r0, r4
 	pop	{r4, r5, r6, r7, r8, r9, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ pool_rdc - pool_read with the drift correction smoothed (1.02.76): amp.s stored every point x
+@   |R_0| / |R_j|, R_j = the last reference reading before it (fi 15, stored as read), R_0 = the first
+@   record of the copy (a reference reading; in runs before 1.02.76 step 0's first point). One reading's
+@   noise is then on every point of its segment (300 ppm on 2.2 M at 0.2 V). Here the point is
+@   multiplied by DR_F[j] = 1 + s_0 + u_j - (s_j + s_j+1) / 2: the reading's own noise out, the smoothed
+@   curve in, midway between the readings around it; u = R_j / R_0 - 1, s = u smoothed: minimum of
+@   sum (u - s)^2 / r + sum (s_j+1 - s_j)^2 / q, r = the readings' variance (mean second difference^2
+@   / 6; none below 4 readings), q = (30 ppm)^2 a step: quiet readings pass unchanged. The known value
+@   in the end record gets the last segment's. A reading beyond 2000 ppm (never stored by amp.s): no
+@   correction. Registers and answers as pool_read; also changes s0..s7.
+@ pool_rdrst - no factors yet (before a first pool_rdc: the pool may have changed). Changes r0, r1.
+@ ----------------------------------------------------------------------------
+	.global	pool_rdrst
+	.thumb_func
+	.type	pool_rdrst, %function
+pool_rdrst:
+	ldr	r1, =DR_RAM
+	mvn	r0, #0
+	str	r0, [r1, #DR_PART]
+	bx	lr
+
+	.global	pool_rdc
+	.thumb_func
+	.type	pool_rdc, %function
+pool_rdc:
+	push	{r4, r5, r6, r7, r8, lr}
+	mov	r5, r0			@ r5 = cursor
+	ldr	r4, =DR_RAM
+	bl	pool_apg
+	ldr	r1, =OWN_REC + RC_OWN
+	ldrb	r6, [r1, r0]
+	and	r6, r6, #15		@ r6 = part
+	ldr	r0, [r4, #DR_PART]
+	cmp	r0, r6
+	beq	1f
+	bl	pool_drift		@ a new part (r4..r6)
+1:	ldr	r8, [r4, #DR_C0]
+	movs	r0, #0
+	cmp	r8, r5
+	it	eq
+	streq	r0, [r4, #DR_J]		@ read again from its start
+	mov	r0, r5
+	bl	pool_read
+	mov	r7, r1			@ r7 = the next cursor
+	ldr	r2, [r0]
+	ldr	r3, [r4, #DR_J]
+	lsrs	r1, r2, #24
+	cmp	r1, #0xF0
+	bhi	.Lrc_out		@ the factory record
+	beq	.Lrc_end
+	ubfx	r1, r2, #16, #8
+	cmp	r1, #15
+	bne	2f
+	cmp	r5, r8
+	it	ne
+	addne	r3, r3, #1		@ a reference reading: the next segment; as read
+	str	r3, [r4, #DR_J]
+	b	.Lrc_out
+2:	bl	pool_drf
+	vldr	s1, [r0, #8]
+	vldr	s2, [r0, #12]
+	vmul.f32	s1, s1, s0
+	vmul.f32	s2, s2, s0
+	vstr	s1, [r0, #8]
+	vstr	s2, [r0, #12]
+	b	.Lrc_out
+.Lrc_end:
+	bl	pool_drf
+	vldr	s1, [r0, #12]		@ the known value (0: none)
+	vmul.f32	s1, s1, s0
+	vstr	s1, [r0, #12]
+.Lrc_out:
+	mov	r1, r7
+	pop	{r4, r5, r6, r7, r8, pc}
+
+@ pool_drf - r4 = DR_RAM, r3 = segment -> s0 = its factor (the last one at most). Changes r1, r3.
+	.thumb_func
+	.type	pool_drf, %function
+pool_drf:
+	ldr	r1, [r4, #DR_N]
+	subs	r1, r1, #1
+	cmp	r3, r1
+	it	hi
+	movhi	r3, r1
+	add	r1, r4, #DR_F
+	add	r1, r1, r3, lsl #2
+	vldr	s0, [r1]
+	bx	lr
+
+@ pool_drift - r4 = DR_RAM, r5 = cursor of the first record of part r6: the factors of the part.
+@   Keeps r4..r11; changes RC_BUF, s0..s7.
+	.thumb_func
+	.type	pool_drift, %function
+pool_drift:
+	push	{r7, r8, r9, lr}
+	str	r6, [r4, #DR_PART]
+	str	r5, [r4, #DR_C0]
+	movs	r7, #0			@ r7 = n
+	str	r7, [r4, #DR_J]
+	mov	r8, r5			@ r8 = cursor
+	add	r9, r4, #DR_U
+.Ldr_rec:
+	mov	r0, r8
+	bl	pool_read
+	mov	r8, r1
+	ldr	r2, [r0]
+	ubfx	r1, r2, #8, #8
+	cmp	r1, r6
+	bne	.Ldr_all		@ the next part
+	cbz	r7, 1f			@ R_0 = the first record
+	ubfx	r1, r2, #16, #8		@ fi
+	cmp	r1, #15
+	bne	.Ldr_next
+	lsrs	r1, r2, #24
+	cmp	r1, #0xF0
+	bhs	.Ldr_next
+	cmp	r7, #DR_MAX
+	bhs	.Ldr_next
+1:	vldr	s0, [r0, #8]
+	vldr	s1, [r0, #12]
+	vmul.f32	s0, s0, s0
+	vmla.f32	s0, s1, s1
+	vsqrt.f32	s0, s0		@ |R_j|
+	cbnz	r7, 2f
+	vmov.f32	s7, s0		@ s7 = |R_0| (pool_read: no FP register)
+2:	vsub.f32	s0, s0, s7
+	vdiv.f32	s0, s0, s7	@ u_j
+	add	r1, r9, r7, lsl #2
+	vstr	s0, [r1]
+	adds	r7, r7, #1
+	vabs.f32	s0, s0
+	vldr	s1, .Ldr_2000
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	bhi	.Ldr_none		@ not a reference of this copy's kind (or not ordered)
+.Ldr_next:
+	cmp	r8, #0
+	bne	.Ldr_rec
+.Ldr_all:
+	str	r7, [r4, #DR_N]
+	movs	r0, #0
+	vmov	s6, r0			@ s6 = L = r / q
+	cmp	r7, #4
+	blo	4f
+	subs	r2, r7, #2		@ r2 = second differences
+	mov	r1, r9
+	mov	r3, r2
+3:	vldr	s0, [r1]
+	vldr	s1, [r1, #4]
+	vldr	s2, [r1, #8]
+	vsub.f32	s0, s0, s1
+	vsub.f32	s2, s2, s1
+	vadd.f32	s0, s0, s2
+	vmla.f32	s6, s0, s0
+	adds	r1, r1, #4
+	subs	r3, r3, #1
+	bne	3b
+	vmov	s0, r2
+	vcvt.f32.u32	s0, s0
+	vdiv.f32	s6, s6, s0
+	vldr	s0, .Ldr_6q
+	vdiv.f32	s6, s6, s0
+4:	@ (1 + L neighbours) s_i - L s_i-1 - L s_i+1 = u_i: forward (e_i = L / m_i in DR_F), then back
+	add	r2, r4, #DR_S
+	add	r3, r4, #DR_F
+	vmov.f32	s5, #1.0
+	vmov	s3, r0			@ e_i-1 = 0
+	vmov	s4, r0			@ s_i-1 = 0
+	movs	r1, #0
+5:	vmov.f32	s1, s5		@ m = 1 + L (neighbours) - L e_i-1
+	cbz	r1, 6f
+	vadd.f32	s1, s1, s6
+6:	adds	r12, r1, #1
+	cmp	r12, r7
+	bhs	7f
+	vadd.f32	s1, s1, s6
+7:	vmls.f32	s1, s6, s3
+	add	r12, r9, r1, lsl #2
+	vldr	s0, [r12]
+	vmla.f32	s0, s6, s4
+	vdiv.f32	s4, s0, s1	@ s_i (forward)
+	vdiv.f32	s3, s6, s1	@ e_i
+	add	r12, r2, r1, lsl #2
+	vstr	s4, [r12]
+	add	r12, r3, r1, lsl #2
+	vstr	s3, [r12]
+	adds	r1, r1, #1
+	cmp	r1, r7
+	blo	5b
+	subs	r1, r7, #1		@ s_n-1 is done
+8:	subs	r1, r1, #1
+	bmi	9f
+	add	r12, r3, r1, lsl #2
+	vldr	s0, [r12]
+	add	r12, r2, r1, lsl #2
+	vldr	s1, [r12]
+	vldr	s2, [r12, #4]
+	vmla.f32	s1, s0, s2
+	vstr	s1, [r12]
+	b	8b
+9:	vldr	s4, [r2]		@ s_0
+	vmov.f32	s6, #0.5
+	movs	r1, #0
+10:	add	r12, r2, r1, lsl #2
+	vldr	s1, [r12]		@ s_j
+	vmov.f32	s2, s1
+	adds	r0, r1, #1
+	cmp	r0, r7
+	bhs	11f
+	vldr	s2, [r12, #4]		@ s_j+1 (the last segment: s_j)
+11:	vadd.f32	s1, s1, s2
+	vmul.f32	s1, s1, s6
+	add	r12, r9, r1, lsl #2
+	vldr	s0, [r12]
+	vsub.f32	s0, s0, s1	@ u_j - the curve
+	vadd.f32	s0, s0, s4
+	vadd.f32	s0, s0, s5
+	add	r12, r3, r1, lsl #2
+	vstr	s0, [r12]
+	mov	r1, r0
+	cmp	r1, r7
+	blo	10b
+	pop	{r7, r8, r9, pc}
+.Ldr_none:
+	movs	r0, #1
+	str	r0, [r4, #DR_N]
+	mov	r0, #0x3F800000
+	str	r0, [r4, #DR_F]
+	pop	{r7, r8, r9, pc}
+	.p2align 2
+.Ldr_2000:
+	.float	2.0e-3
+.Ldr_6q:
+	.float	5.4e-9			@ 6 q, q = (30 ppm)^2
 
 	.ltorg
 

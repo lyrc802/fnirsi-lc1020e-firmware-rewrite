@@ -10,7 +10,8 @@
 @ Per node, one scan of the pool: each point at the node's fi is paired with the point of the same
 @ part, cell and ladder drive at 1 kHz (the part's 1 kHz table, filled as its records stream; a
 @ later 1 kHz point of the same key replaces the earlier); y = ln z_f - ln z_1k (|Z| and phase,
-@ points beyond 45 deg left out), averaged per (part, cell): the model has no drive in it.
+@ points beyond 45 deg left out), averaged per (part, cell) with the weight w = 1 / (1 + 2 noise^2 /
+@   sigma^2) of fit.s fit_nz (1.02.76): the model has no drive in it.
 @ Model per row (part p, R = |Z| of its first 1 kHz point):
 @   y - dq_p = V[c5] - I[cell] - ln(1 + R (g 1e-6 + j w c_p 1e-12)) + ln(1 + j w1k R c_p 1e-12)
 @   dq_p = ln q(f, R) - ln q(1 kHz, R), q = Zs / R + 1 / (1 + R Yo): the clips as the readings
@@ -18,7 +19,7 @@
 @   node); c_p = the part's own C (pF, parts of 3 kOhm and more). V of the c5 with most rows = 0.
 @ Solved as alternating Gauss-Newton: the magnitude system (V re, I re, g) and the phase system
 @ (V im, I im, c_p), Q_ROUNDS rounds, each one solve per main-loop pass (fit.s fit_givens /
-@ fit_solve); Huber (k = 3, sigma^2 = (30e-6)^2 + (1.2e-8 f)^2 / count) from round 2. Mask bit
+@ fit_solve); Huber (k = 3, sigma^2 = ((30e-6)^2 + (1.2e-8 f)^2) / sum w) from round 2. Mask bit
 @ (c5, cell): both columns identified and se(V - I) <= 1 % in both systems of the last round
 @ (u = R^-T (e_V - e_I) over the identified columns, se^2 = sigma^2 |u|^2). A value of 4 or
 @ more: the node keeps no terms (fcal.s refuses such a record).
@@ -81,7 +82,7 @@
 @ parity SRAM
 	.equ	Q_NMAX,		48
 	.equ	Q_BODY,		PSRAM_BASE + 0x1320	@ the nodes, then the offset trailer
-	.equ	Q_ROWS,		PSRAM_BASE + 0x2200	@ 12 B: key part << 8 | cell, count, sum re, sum im
+	.equ	Q_ROWS,		PSRAM_BASE + 0x2200	@ 12 B: key part << 8 | cell, sum w x 1024, sum w re, sum w im
 	.equ	Q_TAB,		PSRAM_BASE + 0x2E00	@ 12 B: key cell | ladder << 8, ln z re, im
 	.equ	Q_NROW,		256
 	.equ	Q_NTAB,		384
@@ -90,7 +91,7 @@
 	.equ	Q_BODYLEN,	Q_NODES * FN_SIZE
 	.equ	Q_RECLEN,	Q_BODYLEN + OF_SIZE
 	.equ	Q_OMAX,		150		@ offset pairs per part (20 B each, at Q_ROWS)
-	.equ	Q_OAGG,		Q_TAB		@ 128 offset rows (c5, c8, frequency): count, sum re, sum im
+	.equ	Q_OAGG,		Q_TAB		@ 128 offset rows (c5, c8, frequency): sum w, sum w re, sum w im (w 1..255)
 	.equ	F_OGATE,	0x3D4CCCCD	@ 0.05: |ln on / off| beyond it is a failed point
 	.equ	F_OLIM,		0x3F000000	@ 0.5: an offset term at or beyond it: no trailer bits
 	.if	(Q_NMAX * (Q_NMAX + 3) / 2) * 4 > Q_BODY - PSRAM_BASE
@@ -421,15 +422,33 @@ fq_rec:
 	strh	r2, [r0, #2]
 	str	r2, [r0, #4]
 	str	r2, [r0, #8]
-5:	ldrh	r2, [r0, #2]
-	adds	r2, r2, #1
-	strh	r2, [r0, #2]
-	vldr	s0, [r0, #4]
-	vadd.f32	s0, s0, s16
-	vstr	s0, [r0, #4]
-	vldr	s0, [r0, #8]
-	vadd.f32	s0, s0, s17
-	vstr	s0, [r0, #8]
+5:	mov	r3, r0
+	mov	r0, r5			@ w = 1 / (1 + 2 noise^2 / sigma^2): both points of the pair
+	bl	fit_nz
+	vldr	s1, [r4, #QS_SIG2]
+	vadd.f32	s0, s0, s0
+	vdiv.f32	s0, s0, s1
+	vmov.f32	s1, #1.0
+	vadd.f32	s0, s0, s1
+	vdiv.f32	s0, s1, s0
+	vcvt.u32.f32	s0, s0, #10	@ in 1/1024, at least 1
+	vmov	r1, s0
+	cmp	r1, #1
+	it	lo
+	movlo	r1, #1
+	ldrh	r2, [r3, #2]
+	add	r2, r2, r1
+	cmp	r2, #0x10000
+	bhs	.Lqr_out		@ 64 full points: enough
+	strh	r2, [r3, #2]
+	vmov	s2, r1
+	vcvt.f32.u32	s2, s2, #10	@ s2 = w as counted
+	vldr	s0, [r3, #4]
+	vmla.f32	s0, s16, s2
+	vstr	s0, [r3, #4]
+	vldr	s0, [r3, #8]
+	vmla.f32	s0, s17, s2
+	vstr	s0, [r3, #8]
 .Lqr_out:
 	vpop	{s16, s17}
 	pop	{r4, r5, r6, r7, r8, pc}
@@ -722,7 +741,7 @@ fq_solve:
 	ldrh	r9, [r7]		@ key part << 8 | cell
 	ldrh	r0, [r7, #2]
 	vmov	s16, r0
-	vcvt.f32.u32	s16, s16	@ s16 = count
+	vcvt.f32.u32	s16, s16, #10	@ s16 = sum of the weights (stored in 1/1024)
 	vldr	s0, [r7, #4]
 	vldr	s1, [r7, #8]
 	vdiv.f32	s17, s0, s16
@@ -1223,8 +1242,19 @@ fq_orec:
 	cbz	r0, .Lqo_out		@ no on point before it
 	vstr	s16, [r0, #12]
 	vstr	s17, [r0, #16]
-	movs	r2, #1
-	strb	r2, [r0, #3]
+	mov	r3, r0
+	mov	r0, r5
+	bl	fit_wt			@ the pair's weight, 1..255 (0: no off point)
+	movs	r1, #255
+	vmov	s1, r1
+	vcvt.f32.u32	s1, s1
+	vmul.f32	s0, s0, s1
+	vcvtr.u32.f32	s0, s0
+	vmov	r2, s0
+	cmp	r2, #1
+	it	lo
+	movlo	r2, #1
+	strb	r2, [r3, #3]
 .Lqo_out:
 	vpop	{s16, s17}
 	pop	{r4, r5, r6, r7, r8, pc}
@@ -1275,14 +1305,17 @@ fq_oflush:
 	add	r1, r1, r1, lsl #1
 	ldr	r0, =Q_OAGG
 	add	r1, r0, r1, lsl #2
+	ldrb	r2, [r6, #3]		@ its weight
 	ldr	r0, [r1]
-	adds	r0, r0, #1
+	adds	r0, r0, r2
 	str	r0, [r1]
+	vmov	s4, r2
+	vcvt.f32.u32	s4, s4
 	vldr	s2, [r1, #4]
-	vadd.f32	s2, s2, s0
+	vmla.f32	s2, s0, s4
 	vstr	s2, [r1, #4]
 	vldr	s2, [r1, #8]
-	vadd.f32	s2, s2, s1
+	vmla.f32	s2, s1, s4
 	vstr	s2, [r1, #8]
 .Lof_skip:
 	adds	r6, r6, #20
@@ -1312,7 +1345,8 @@ fq_ocols:
 	and	r12, r3, #7
 	add	r12, r1, r12, lsl #1
 	ldrh	r1, [r12]
-	add	r1, r1, r0
+	adds	r0, r0, #15		@ in 1/16 full pairs (16 bits hold them), at least 1 with a pair
+	add	r1, r1, r0, lsr #4
 	strh	r1, [r12]
 	add	r1, r4, #QS_CNT5
 	adds	r3, r3, #1

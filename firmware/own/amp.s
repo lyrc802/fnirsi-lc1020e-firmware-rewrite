@@ -12,7 +12,8 @@
 @   in the record pool (recs.s pool_begin: its first page erased; a new calibration = a new run).
 @ - settle: the window's |Z_nom| (OCAL_RAW, unlocked, 1 kHz) averaged over 5 s blocks; a block
 @   with no usable window, or a change of the cell, starts again. Settled when the newest block
-@   differs from the one 20 s before by < 30 ppm; after 5 min it starts anyway with flag bit 0
+@   differs from the one 20 s before by < 30 ppm, or (1.02.76) by less than the blocks' own scatter
+@   and 300 ppm; from F_ZHI (50 k) up at 1 V, from the first block on; after 5 min it starts anyway with flag bit 0
 @   ("not settled", owner 2026-12-15), or ends with AW_NOPART when no block was ever filled.
 @ - steps (amp_freqs / amp_fis): 0..2 = 1 kHz, 10 kHz, 100 kHz (ladder sweep per cell), 3 = 100 Hz
 @   (one 0.2 V point per cell), 4..9 = 20 Hz, 50 Hz, 20 kHz, 30 kHz, 50 kHz, 70 kHz (one point per
@@ -37,9 +38,12 @@
 @   DC midpoints steady, or its 30 s bound), at most T_DC; unlocked meanwhile. view.s vw_bauto
 @   leaves the offset alone while a sweep runs.
 @ - reference readings (1.02.71): the resistor and the meter drift 70..170 ppm in |Z| over a run.
-@   Step 0's first probe (auto cell, 0.2 V, 1 kHz) is the reference Z0. Between two cells of steps
-@   0..9, T_REF after the last one, and as step 14 it is read again (amp_ref) and stored as read
-@   (fi 15); every point after it is stored x AM_SCL = |Z0| / |Z now|, so the fits see a
+@   Before step 0's first cell (1.02.76; before: its first probe) the reference Z0 is read at 1 kHz
+@   and stored as read (fi 15, the copy's first record): from F_ZHI (50 k) up in 1 V's auto cell at
+@   1 V (5 x less noise than 0.2 V), else, or when that reading fails, in 0.2 V's at 0.2 V (no
+@   self-heating of low parts). Between two cells of steps 0..9, T_REF after the last one, and as
+@   step 14 it is read again (amp_ref), stored the same way; the fits smooth these (recs.s
+@   pool_rdc); every point after it is stored x AM_SCL = |Z0| / |Z now|, so the fits see a
 @   resistor that stands still. |Z| more than 1000 ppm from Z0 (or no reading) REF_TRY times in a
 @   row: a clip or the resistor moved, the sweep ends AW_MOVED. Never a start over by itself.
 @   The known value goes into the end record x the last AM_SCL (it is the settled resistor's).
@@ -108,7 +112,8 @@
 						@ 0x08 AM_WHY (own.inc): why the last run ended (AW_*)
 	.equ	AM_PART,	0x0C		@ part number of the resistor in progress
 	.equ	AM_NPART,	0x10		@ part number of the next resistor
-						@ 0x14, 0x18 unused (were the area's write pointer and erase page)
+	.equ	AM_RFC,		0x14		@ the reference readings' cell and ladder drive (step 0's search)
+	.equ	AM_RFK,		0x18
 	.equ	AM_FSTEP,	0x1C		@ step 0..14 (amp_freqs)
 	.equ	AM_NC,		0x20		@ cells in AM_CELLS
 	.equ	AM_CI,		0x24		@ cell in progress
@@ -160,7 +165,7 @@
 	.equ	AM_CNTP,	0x120		@ amp_cover counts: per part (32) and c8 (4), bytes
 	.equ	AM_CNT6,	0x1A0		@   per c8 x 8 + c6 (32 bytes)
 	.equ	AM_CNT5,	0x1C0		@   per c5 (8 bytes)
-	.equ	AM_FAC,		0x1C8		@ |Z| shown when the settle check ended (f32; end record word 2)
+	.equ	AM_FAC,		0x1C8		@ |Z| shown at 0.2 V, 1 kHz: when the settle check ended, from F_ZHI up in step 0's search (f32; end record word 2)
 	.equ	AM_KNOWN,	0x1CC		@ known value of the resistor (f32, 0 none; set before amp_start,
 						@   end record word 3, then 0)
 	.equ	AM_FV,		0x1D0		@ |Z| shown when the auto cell was found, per frequency step
@@ -255,6 +260,10 @@
 	.equ	FI_REF,		15		@ fi of a stored reference reading
 	.equ	T_REF,		90000		@ ms between reference readings
 	.equ	LOST_MAX,	5		@ lost points in a row that end the sweep (AW_LOST)
+	.equ	LV_1V,		3		@ amp_levels / AM_ACL: 1.0 V
+	.equ	K_1V,		13		@ amp_ladder: 1.008 V
+	.equ	F_ZHI,		0x47435000	@ 50e3 Ohm: settle check and references at 1 V from here up
+	.equ	F_300PPM,	0x399D4952
 	.equ	REF_TRY,	3
 	.equ	N_NEED,		3000
 	.equ	N_BLK,		64		@ adaptive stop: smallest block
@@ -708,11 +717,31 @@ amp_settle:
 	bl	now
 	str	r0, [r4, #AM_TB]	@ the next block
 	ldr	r0, [r4, #AM_BN]
-	cbz	r0, .Lse_empty
+	cmp	r0, #0
+	beq	.Lse_empty
 	vmov	s1, r0
 	vcvt.f32.u32	s1, s1
 	vldr	s0, [r4, #AM_BSUM]
 	vdiv.f32	s0, s0, s1	@ the block's mean
+	ldr	r0, =V_LEVEL
+	ldr	r0, [r0]
+	cmp	r0, #F_1
+	beq	3f
+	ldr	r0, =F_ZHI
+	vmov	s1, r0
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	blt	3f
+	movs	r0, #LV_1V		@ from 50 k up the settle check runs at 1 V (less noise): once, anew
+	bl	amp_level
+	movs	r0, #0
+	str	r0, [r4, #AM_RN]
+	str	r0, [r4, #AM_BN]
+	str	r0, [r4, #AM_BSUM]
+	mvn	r0, #0
+	str	r0, [r4, #AM_BCELL]
+	b	.Lse_limit
+3:
 	add	r1, r4, #AM_RING
 	ldr	r0, [r1, #4]		@ the ring moves up one
 	str	r0, [r1, #0]
@@ -741,6 +770,27 @@ amp_settle:
 	vcmp.f32	s2, s3
 	vmrs	APSR_nzcv, fpscr
 	blt	.Lse_go			@ settled
+	vldr	s3, .Lse_300ppm		@ noisy (1.02.76): settled too when the change is within the blocks'
+	vmul.f32	s3, s3, s1	@   own scatter (d^2 < sum (d_i - d / 4)^2 over the 4 differences: about
+	vcmp.f32	s2, s3		@   2 sigma of noise alone), up to 300 ppm
+	vmrs	APSR_nzcv, fpscr
+	bge	.Lse_limit
+	vsub.f32	s2, s0, s1
+	vmov.f32	s3, #0.25
+	vmul.f32	s3, s2, s3	@ d / 4
+	vmul.f32	s2, s2, s2	@ d^2
+	movs	r0, #4
+2:	vldr	s4, [r1]
+	vldr	s5, [r1, #4]
+	adds	r1, r1, #4
+	vsub.f32	s4, s5, s4
+	vsub.f32	s4, s4, s3
+	vmls.f32	s2, s4, s4
+	subs	r0, r0, #1
+	bne	2b
+	vcmp.f32	s2, #0
+	vmrs	APSR_nzcv, fpscr
+	blt	.Lse_go
 	b	.Lse_limit
 .Lse_empty:
 	str	r0, [r4, #AM_RN]	@ no reading in 5 s: the ring starts again (r0 = 0)
@@ -775,6 +825,8 @@ amp_settle:
 	.p2align 2
 .Lse_30ppm:
 	.word	F_30PPM
+.Lse_300ppm:
+	.word	F_300PPM
 
 @ ----------------------------------------------------------------------------
 @ amp_freq_go - the lock and the test amplitude released, the frequency of AM_FSTEP set at 0.2 V,
@@ -825,7 +877,7 @@ amp_freq_cont:
 	@ fall through to amp_ref
 
 @ ----------------------------------------------------------------------------
-@ amp_ref - a reference reading: step 0's first cell at 0.2 V, 1 kHz (AM_REF 1; amp_done ends it).
+@ amp_ref - a reference reading: cell AM_RFC at drive AM_RFK, 1 kHz (AM_REF 1; amp_done ends it).
 @ amp_cell_due - entry AM_CI: a reference reading first when T_REF is over (steps 0..9, with a
 @   reference), else amp_cell_start. Keep r4..r11.
 @ ----------------------------------------------------------------------------
@@ -838,15 +890,27 @@ amp_ref:
 	str	r0, [r4, #AM_REF]
 	movs	r0, #0
 	str	r0, [r4, #AM_PH]
-	movs	r0, #K_PROBE
+	ldr	r0, [r4, #AM_RFK]
 	str	r0, [r4, #AM_K]
 	mov	r0, #1000
 	bl	amp_setf
-	ldr	r0, [r4, #AM_L1]
-	bic	r0, r0, #0xFF000000
-	ldr	r1, =F_0P2
+	ldr	r0, [r4, #AM_RFC]
+	ldr	r2, [r4, #AM_RFK]
+	ldr	r1, =amp_ladder
+	ldr	r1, [r1, r2, lsl #2]
 	pop	{r4, lr}
 	b	amp_go
+
+@ amp_rfdef - the reference in the 0.2 V auto cell at 0.2 V. Changes r0, r1.
+	.thumb_func
+	.type	amp_rfdef, %function
+amp_rfdef:
+	ldr	r1, =OWN_AMP
+	ldr	r0, [r1, #AM_ACL]
+	str	r0, [r1, #AM_RFC]
+	movs	r0, #K_PROBE
+	str	r0, [r1, #AM_RFK]
+	bx	lr
 
 @ amp_setf - r0 = Hz: the lock and the test amplitude released, the frequency, 0.2 V, the restart.
 	.thumb_func
@@ -870,13 +934,13 @@ amp_cell_due:
 	cmp	r0, #FSTEP_OFS
 	bhs	1f			@ the offset pass compares on / off at one factor
 	ldr	r0, [r4, #AM_PZR]
-	cbz	r0, 1f			@ no reference (yet)
+	cbz	r0, 2f			@ no reference yet: now, before step 0's first cell
 	ldr	r0, [r4, #AM_TREF]
 	bl	since
 	ldr	r1, =T_REF
 	cmp	r0, r1
 	blo	1f
-	pop	{r4, lr}
+2:	pop	{r4, lr}
 	b	amp_ref
 1:	pop	{r4, lr}
 	b	amp_cell_start
@@ -1082,6 +1146,21 @@ amp_auto:
 .Lau_list:
 	movs	r0, #0
 	bl	amp_level		@ back to 0.2 V
+	ldr	r0, [r4, #AM_FSTEP]
+	cbnz	r0, 5f
+	bl	amp_rfdef		@ step 0: where the reference is read
+	ldr	r1, [r4, #AM_FV]	@ |Z| shown at 0.2 V, 1 kHz
+	ldr	r2, =F_ZHI
+	cmp	r1, r2
+	blt	5f
+	str	r1, [r4, #AM_FAC]	@ the settle check's reading was at 1 V
+	ldr	r1, [r4, #AM_ACL + 4 * LV_1V]
+	adds	r2, r1, #1
+	beq	5f			@ no cell found at 1 V
+	str	r1, [r4, #AM_RFC]
+	movs	r1, #K_1V
+	str	r1, [r4, #AM_RFK]
+5:
 	bl	amp_cells
 	movs	r0, #0
 	str	r0, [r4, #AM_CI]
@@ -1625,17 +1704,6 @@ amp_next:
 	@ the probe
 	cmp	r6, #P_OK
 	bne	.Lnx_pfail
-	ldr	r0, [r4, #AM_FSTEP]
-	ldr	r1, [r4, #AM_CI]
-	orrs	r0, r0, r1
-	bne	1f
-	ldr	r0, [r4, #AM_RZR]	@ step 0, entry 0: the recheck's reference
-	str	r0, [r4, #AM_PZR]
-	ldr	r0, [r4, #AM_RZI]
-	str	r0, [r4, #AM_PZI]
-	bl	now
-	str	r0, [r4, #AM_TREF]
-1:
 	vldr	s0, [r4, #AM_RAV]
 	vldr	s1, [r4, #AM_RAI]
 	vcmp.f32	s1, s0
@@ -1871,7 +1939,13 @@ amp_refchk:
 	ldr	r4, =OWN_AMP
 	cmp	r0, #P_OK
 	bne	.Lrc_off
-	vldr	s0, [r4, #AM_RZR]
+	ldr	r0, [r4, #AM_PZR]
+	cbnz	r0, 1f
+	ldr	r0, [r4, #AM_RZR]	@ the first one: Z0
+	str	r0, [r4, #AM_PZR]
+	ldr	r0, [r4, #AM_RZI]
+	str	r0, [r4, #AM_PZI]
+1:	vldr	s0, [r4, #AM_RZR]
 	vldr	s1, [r4, #AM_RZI]
 	vmul.f32	s0, s0, s0
 	vmla.f32	s0, s1, s1
@@ -1896,7 +1970,10 @@ amp_refchk:
 	movs	r0, #0
 	pop	{r4, pc}
 .Lrc_off:
-	ldr	r0, [r4, #AM_RETRY]
+	ldr	r0, [r4, #AM_PZR]
+	cbnz	r0, 3f
+	bl	amp_rfdef		@ the first one failed: at 0.2 V
+3:	ldr	r0, [r4, #AM_RETRY]
 	adds	r0, r0, #1
 	str	r0, [r4, #AM_RETRY]
 	cmp	r0, #REF_TRY

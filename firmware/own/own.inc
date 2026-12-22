@@ -789,6 +789,20 @@
         .if     FIT_RAM + FIT_SIZE > BOOT_PREV
         .error  "own.inc: FIT_RAM runs into the boot words"
         .endif
+@ The drift factors of the part being read (recs.s pool_rdc, 1.02.76): no-init RAM after FIT_RAM.
+        .equ    DR_RAM,         FIT_RAM + FIT_SIZE
+        .equ    DR_PART,        0x00            @ part the factors belong to (0xFFFFFFFF none)
+        .equ    DR_C0,          0x04            @ cursor of its first record
+        .equ    DR_J,           0x08            @ reference readings passed since DR_C0 (segment)
+        .equ    DR_N,           0x0C            @ segments (readings kept, 1..DR_MAX)
+        .equ    DR_MAX,         48
+        .equ    DR_U,           0x10            @ f32 x DR_MAX: R_j / R_0 - 1
+        .equ    DR_S,           DR_U + 4 * DR_MAX       @ f32 x DR_MAX: the same smoothed
+        .equ    DR_F,           DR_S + 4 * DR_MAX       @ f32 x DR_MAX: factor of the segment's points
+        .equ    DR_SIZE,        DR_F + 4 * DR_MAX
+        .if     DR_RAM + DR_SIZE > BOOT_PREV
+        .error  "own.inc: DR_RAM runs into the boot words"
+        .endif
         .equ    OCS_GFL,        0x70            @ OWN_OCAL: MEASURE flags of the last publish (bit 0: GAIN applied)
         .if     O_AMP + AMP_SIZE > O_OCAL + OCAL_SIZE
         .error  "own.inc: O_AMP does not fit the unused end of O_OCAL"
