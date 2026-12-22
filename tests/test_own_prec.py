@@ -347,5 +347,29 @@ check(late and all(x[1] > 0 and x[2] > 0 for x in late), 'B class 0: errors %r' 
 check(early and all(x[1] == 0 and x[2] == 0 for x in early), 'B class 0, under 4 windows: no error yet %r' % early)
 print('B class 0: %r' % [(x[0], '%.3g' % x[1]) for x in seen[-4:]])
 
+# ---- v1.02.74: a change below the 1 % outlier limit, and one in the noise-limited class (no outlier test there):
+# the average starts again from windows after the change, nothing of the old value left, and the spread is not
+# swollen by the step (1.02.73: 1003.5 of 1005 0.75 s after the restart; open -> part 41 % high 1 s after it)
+V_Z = 0x200050C4
+
+
+def change(z0, z1, noise):
+    rig, out = eng_run(lambda f, t: z0 if t < 5.0 else z1, 7.6, noise)
+    ns = [o[1] for o in out if o[0] > 5.0]
+    k = [i for i, (a, b) in enumerate(zip(ns, ns[1:])) if b < a]
+    return rd(rig, V_Z, '<f'), ns, k, rd(rig, MO_CLS), out[-1][2]
+
+
+z, ns, k, cls, ser = change(1000.0, 1005.0, 12)
+check(len(k) == 1 and k[0] <= 3 and ns[k[0] + 1] == 2, 'step 0.5 %%: one restart within 4 windows, n %r' % ns)
+check(abs(z - 1005) < 0.2 and 0 < ser < 1e-4, 'step 0.5 %%: |Z| %.3f, error %g' % (z, ser))
+print('step 0.5 %%: |Z| %.3f, error %.2g, n %r' % (z, ser, ns))
+for name, z0, z1 in (('open -> part', -2e10j, -4e8j), ('part -> part', -6e8j, -4e8j)):
+    z, ns, k, cls, ser = change(z0, z1, 40)
+    check(cls == 0, '%s: class %d (want 0, noise-limited)' % (name, cls))
+    check(len(k) == 1 and k[0] <= 4 and ns[k[0] + 1] == 2, '%s: one restart within 5 windows, n %r' % (name, ns))
+    check(abs(z / 4e8 - 1) < 0.02 and 0 < ser < 0.01, '%s: |Z| %.4g (want 4e8), error %g' % (name, z, ser))
+    print('%s, noise-limited: |Z| %.4g, error %.2g, n %r' % (name, z, ser, ns))
+
 print('test_own_prec: %d checks, %d failed' % (checks, fails))
 sys.exit(1 if fails else 0)

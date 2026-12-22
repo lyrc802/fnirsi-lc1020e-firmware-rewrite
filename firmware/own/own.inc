@@ -752,6 +752,8 @@
         .equ    EN_SEP,         0x48            @ meas.s: standard error of the phase (rad) of the last PREC
                                                 @   publish (0: none; fmt.s fmt_limits; PR_SER the |Z| one)
         .equ    EN_WP,          0x4C            @ meas.s: the previous kept window's sums (4 floats)
+        .equ    EN_NV,          0x5C            @ meas.s (v1.02.74): differences in the spread EN_VR / EN_VP
+        .equ    EN_WQ,          0x60            @ meas.s (v1.02.74): the kept window before EN_WP (4 floats)
         .equ    ENG_NMAX,       240             @ meas.s: the slow memory, 240 windows of 250 ms = 60 s
         .equ    PR_Z,           0x00            @ ring of the last 9 accepted Zm (re, im) of meas.s
         .equ    PR_C,           0x50            @ ring of the last 9 accepted window samples of cal.s

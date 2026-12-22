@@ -2906,24 +2906,31 @@ prec_hampel:
 
 @ ----------------------------------------------------------------------------
 @ prec_se - for meas_publish, the standard errors fmt.s fmt_limits turns into digits (0: no limit
-@   from them). PREC with 4 or more windows in the slow estimate (v1.02.46): from the spread of
+@   from them). PREC with 2 or more windows in the slow estimate and a spread of 3 or more
+@   differences (4 windows from a reset; at once after a restart, v1.02.74): from the spread of
 @   the window means, PR_SER = sqrt(EN_VR / n) for |Z| and EN_SEP = sqrt(EN_VP / n) (radians) for
-@   the phase. Else, as before 1.02.46, PR_SER = sqrt(MO_M2 / (N (N - 1))) / |mu| of the
+@   the phase; noise-limited both sqrt((EN_VR + EN_VP) / (2 n)) / |y slow| (eng_y: the spread is
+@   absolute there and the same in all directions). Else, as before 1.02.46, PR_SER = sqrt(MO_M2 / (N (N - 1))) / |mu| of the
 @   acquisitions, in PREC for a resolved window of N >= 3, else 0; EN_SEP = PR_SER.
-@   Changes r0..r2, s0..s4.
+@   Changes r0..r2, r12, s0..s4, s8..s13.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	prec_se, %function
 prec_se:
 	ldr	r2, =OWN_ENG
 	ldr	r1, [r2, #EN_NS]
-	cmp	r1, #4
+	cmp	r1, #2
+	blo	.Lse_old
+	ldr	r0, [r2, #EN_NV]
+	cmp	r0, #3
 	blo	.Lse_old
 	ldr	r0, [r5, #VB_SPEED]
 	cmp	r0, #SPEED_PREC
 	bne	.Lse_old
 	vmov	s1, r1
 	vcvt.f32.u32	s1, s1		@ n
+	ldr	r0, [r4, #MO_CLS]
+	cbz	r0, .Lse_noise
 	vldr	s2, [r2, #EN_VP]
 	vdiv.f32	s2, s2, s1
 	vsqrt.f32	s2, s2
@@ -2934,6 +2941,27 @@ prec_se:
 	ldr	r2, =OWN_PREC
 	vstr	s0, [r2, #PR_SER]
 	bx	lr
+.Lse_noise:
+	push	{r2, lr}
+	add	r0, r2, #EN_SS
+	vldmia	r0, {s8-s11}
+	bl	eng_y
+	pop	{r2, lr}
+	vmul.f32	s3, s8, s8
+	vmla.f32	s3, s9, s9	@ |y slow|^2
+	vcmp.f32	s3, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	.Lse_old
+	vldr	s0, [r2, #EN_VR]
+	vldr	s2, [r2, #EN_VP]
+	vadd.f32	s0, s0, s2
+	vmov.f32	s2, #0.5
+	vmul.f32	s0, s0, s2
+	vdiv.f32	s0, s0, s1
+	vdiv.f32	s0, s0, s3
+	vsqrt.f32	s0, s0
+	ldr	r2, =OWN_PREC
+	b	.Lse_st
 .Lse_old:
 	ldr	r2, =OWN_PREC
 	movs	r0, #0
@@ -2982,14 +3010,22 @@ prec_se:
 @     weight 1 / 240): the reading follows a slow drift and its weights stay bounded;
 @   - the fast estimate EN_SF += (W - EN_SF) / 4 (about 1 s);
 @   - the spread: q = (W's Z) / (the previous window's Z, EN_WP) - 1, Re q the relative |Z|
-@     difference, Im q the phase difference (rad), each squared / 2 into a mean of the same memory:
-@     EN_VR, EN_VP (prec_se: the standard errors sqrt(EN_VR / n), sqrt(EN_VP / n)). Differences of
-@     neighbors, not deviations from slow: a drift does not swell the spread (it would hide itself
-@     from the drift test below);
-@   - from n = 8: q of fast against slow; |Re q|^2 > 2.25 EN_VR + F^2 or |Im q|^2 > 2.25 EN_VP + F^2
+@     difference, Im q the phase difference (rad), each squared / 2 into a mean of its own count
+@     EN_NV (up to ENG_NMAX - 1): EN_VR, EN_VP (prec_se: the standard errors sqrt(EN_VR / n),
+@     sqrt(EN_VP / n)). Differences of neighbors, not deviations from slow: a drift does not swell
+@     the spread (it would hide itself from the drift test below). From the 4th on one square counts
+@     at most 9 x the spread + F^2: a step of the part does not swell it either (eng_var, v1.02.74);
+@   - from n = 6: q of fast against slow; |Re q|^2 > 2.25 EN_VR + F^2 or |Im q|^2 > 2.25 EN_VP + F^2
 @     (fast's spread is 1 / 7 of a window's: 4 of its standard errors; F = 5e-5, half a count of
-@     9999) for 3 windows in a row (EN_DC) means the part drifted: slow starts again from fast
-@     with n = 4.
+@     9999) for 3 windows in a row (EN_DC) means the part changed or drifted: slow and fast start
+@     again from the mean of the last two windows, both after the first hit, so nothing of the old
+@     value stays (n = 2; until 1.02.73 from fast, with ~40 % of the old value in it). The spread is
+@     kept, as if from 8 windows: a noise that changed is learned in ~2 s.
+@   Noise-limited class (v1.02.74): q is not relative there. An open has I ~ 0, so Z = V / I and its
+@   ratios have no finite spread and the test saw nothing (open -> a small part blended for tens of
+@   seconds). q = y_A - y_B instead, y = the noisy channel / the reference channel MO_REF (I / V for
+@   a high Z, V / I for a low one: eng_y), linear in the noise; F^2 is x |y slow|^2, and prec_se
+@   divides by |y slow|.
 @   Every meas_reset (FAST's every close, a part change, a setting change, no reading, overload)
 @   sets n = 0; the next kept window starts slow, fast and the spread anew.
 @ eng_win - meas_publish (r4, r5 as there): s0..s3 = the sums to publish, V'r, V'i, I'r, I'i: PREC's
@@ -3037,33 +3073,43 @@ eng_win:
 	str	r1, [r6, #EN_VR]
 	str	r1, [r6, #EN_VP]
 	str	r1, [r6, #EN_DC]
+	str	r1, [r6, #EN_NV]
 .Lew_ret:
 	pop	{r6, pc}
 .Lew_upd:
+	vpush	{s16}
+	ldr	r1, =eng_f2
+	vldr	s16, [r1]		@ s16 = F^2 ...
+	ldr	r1, [r4, #MO_CLS]
+	cbnz	r1, .Lew_sc
+	add	r1, r6, #EN_SS
+	vldmia	r1, {s8-s11}
+	bl	eng_y
+	vmul.f32	s8, s8, s8
+	vmla.f32	s8, s9, s9
+	vmul.f32	s16, s16, s8	@ ... noise-limited: x |y slow|^2, q is absolute there
+.Lew_sc:
 	add	r1, r6, #EN_WP
 	vldmia	r1, {s4-s7}		@ the previous window
 	bl	eng_q			@ s8, s9 = Re q, Im q of this window against it (keeps r1)
-	vstmia	r1, {s0-s3}		@ this window is the previous one of the next
+	vstmia	r1, {s0-s3}		@ this window is the previous one of the next,
+	add	r1, r6, #EN_WQ
+	vstmia	r1, {s4-s7}		@ that one the one before it
 	vmov	s10, r0
 	vcvt.f32.u32	s10, s10	@ n
-	subs	r1, r0, #1
+	ldr	r1, [r6, #EN_NV]
+	adds	r1, r1, #1
+	cmp	r1, #ENG_NMAX - 1
+	it	hi
+	movhi	r1, #ENG_NMAX - 1
+	str	r1, [r6, #EN_NV]
 	vmov	s11, r1
-	vcvt.f32.u32	s11, s11	@ m = n - 1
-	vmov.f32	s12, #0.5	@ the difference of two windows: twice a window's variance
-	vmul.f32	s8, s8, s8
-	vmul.f32	s8, s8, s12
-	vmul.f32	s9, s9, s9
-	vmul.f32	s9, s9, s12
-	vldr	s13, [r6, #EN_VR]
-	vsub.f32	s8, s8, s13
-	vdiv.f32	s8, s8, s11
-	vadd.f32	s13, s13, s8
-	vstr	s13, [r6, #EN_VR]	@ VR += (d^2 - VR) / m
-	vldr	s13, [r6, #EN_VP]
-	vsub.f32	s9, s9, s13
-	vdiv.f32	s9, s9, s11
-	vadd.f32	s13, s13, s9
-	vstr	s13, [r6, #EN_VP]
+	vcvt.f32.u32	s11, s11	@ m = the differences in the spread
+	add	r2, r6, #EN_VR
+	bl	eng_var
+	vmov.f32	s8, s9
+	add	r2, r6, #EN_VP
+	bl	eng_var
 	add	r1, r6, #EN_SS
 	vldmia	r1, {s4-s7}		@ slow before this window
 	vsub.f32	s8, s0, s4	@ slow += (W - slow) / n
@@ -3092,7 +3138,7 @@ eng_win:
 	vsub.f32	s13, s3, s11
 	vmla.f32	s11, s13, s12
 	vstmia	r1, {s8-s11}
-	cmp	r0, #8
+	cmp	r0, #6
 	blo	.Lew_dc0
 	vmov.f32	s0, s8
 	vmov.f32	s1, s9
@@ -3102,17 +3148,15 @@ eng_win:
 	vmul.f32	s8, s8, s8
 	vmul.f32	s9, s9, s9
 	vmov.f32	s12, #2.25
-	ldr	r2, =eng_f2
-	vldr	s14, [r2]		@ F^2
 	vldr	s13, [r6, #EN_VR]
 	vmul.f32	s13, s13, s12
-	vadd.f32	s13, s13, s14
+	vadd.f32	s13, s13, s16
 	vcmpe.f32	s8, s13
 	vmrs	APSR_nzcv, fpscr
 	bgt	.Lew_hit
 	vldr	s13, [r6, #EN_VP]
 	vmul.f32	s13, s13, s12
-	vadd.f32	s13, s13, s14
+	vadd.f32	s13, s13, s16
 	vcmpe.f32	s9, s13
 	vmrs	APSR_nzcv, fpscr
 	ble	.Lew_dc0
@@ -3121,27 +3165,68 @@ eng_win:
 	adds	r1, r1, #1
 	cmp	r1, #3
 	blo	.Lew_dc
-	add	r1, r6, #EN_SF		@ drifted: slow starts again from fast, n = 4
-	vldmia	r1, {s0-s3}
+	add	r1, r6, #EN_WP		@ changed or drifted: slow and fast start again from
+	vldmia	r1, {s0-s3}		@ the mean of the last two windows, n = 2
+	add	r1, r6, #EN_WQ
+	vldmia	r1, {s4-s7}
+	vmov.f32	s12, #0.5
+	vadd.f32	s0, s0, s4
+	vadd.f32	s1, s1, s5
+	vadd.f32	s2, s2, s6
+	vadd.f32	s3, s3, s7
+	vmul.f32	s0, s0, s12
+	vmul.f32	s1, s1, s12
+	vmul.f32	s2, s2, s12
+	vmul.f32	s3, s3, s12
 	add	r1, r6, #EN_SS
 	vstmia	r1, {s0-s3}
-	movs	r1, #4
+	add	r1, r6, #EN_SF
+	vstmia	r1, {s0-s3}
+	movs	r1, #2
 	str	r1, [r6, #EN_NS]
+	movs	r1, #8
+	str	r1, [r6, #EN_NV]	@ the spread stays, as if from 8 windows
 .Lew_dc0:
 	movs	r1, #0
 .Lew_dc:
 	str	r1, [r6, #EN_DC]
 	add	r1, r6, #EN_SS
 	vldmia	r1, {s0-s3}
+	vpop	{s16}
 	pop	{r6, pc}
 .Lew_raw:
 	add	r0, r4, #MO_SUM
 	vldmia	r0, {s0-s3}
 	pop	{r6, pc}
 
+@ eng_var - for eng_win: one difference s8 into the mean of squares / 2 at r2 (EN_VR / EN_VP): r1 =
+@   s11 = m, its count with this one; from m = 4 at most 9 x the mean before + s16. Changes s8, s12, s13.
+	.thumb_func
+	.type	eng_var, %function
+eng_var:
+	vmov.f32	s12, #0.5	@ the difference of two windows: twice a window's variance
+	vmul.f32	s8, s8, s8
+	vmul.f32	s8, s8, s12
+	vldr	s13, [r2]
+	cmp	r1, #4
+	blo	1f
+	vmov.f32	s12, #9.0
+	vmul.f32	s12, s13, s12
+	vadd.f32	s12, s12, s16
+	vcmpe.f32	s8, s12
+	vmrs	APSR_nzcv, fpscr
+	it	gt
+	vmovgt.f32	s8, s12
+1:	vsub.f32	s8, s8, s13
+	vdiv.f32	s8, s8, s11
+	vadd.f32	s13, s13, s8	@ += (d^2 / 2 - mean) / m
+	vstr	s13, [r2]
+	bx	lr
+
 @ eng_q - s0..s3 = A (V re, im, I re, im), s4..s7 = B the same: s8 + j s9 = q = Z_A / Z_B - 1,
 @   Z = V / I (eng_div; the sums reach ~1e15, so no product of two of them). 0 when a Z is 0 or
-@   has no I. Keeps s0..s7. Changes r12, s8..s15.
+@   has no I. Noise-limited class: q = y_A - y_B (eng_y). r4 = OWN_MEAS. Keeps s0..s7. Changes
+@   r12, s8..s15.
 	.thumb_func
 	.type	eng_q, %function
 eng_q:
@@ -3150,14 +3235,17 @@ eng_q:
 	vmov.f32	s9, s1
 	vmov.f32	s10, s2
 	vmov.f32	s11, s3
-	bl	eng_div
+	bl	eng_y
 	vmov.f32	s14, s8
 	vmov.f32	s15, s9		@ Z_A
 	vmov.f32	s8, s4
 	vmov.f32	s9, s5
 	vmov.f32	s10, s6
 	vmov.f32	s11, s7
-	bl	eng_div			@ s8, s9 = Z_B
+	bl	eng_y			@ s8, s9 = Z_B
+	ldr	r12, [r4, #MO_CLS]
+	cmp	r12, #0
+	beq	.Leq_dif
 	vmul.f32	s10, s8, s8
 	vmla.f32	s10, s9, s9	@ |Z_B|^2
 	vcmp.f32	s10, #0
@@ -3173,11 +3261,34 @@ eng_q:
 	vdiv.f32	s9, s12, s10	@ Im q
 	vmov.f32	s8, s11
 	pop	{pc}
+.Leq_dif:
+	vsub.f32	s8, s14, s8
+	vsub.f32	s9, s15, s9
+	pop	{pc}
 .Leq_zero:
 	movs	r12, #0
 	vmov	s8, r12
 	vmov	s9, r12
 	pop	{pc}
+
+@ eng_y - s8..s11 = V re, im, I re, im: s8 + j s9 = V / I, but in the noise-limited class with V the
+@   reference channel (a high Z) I / V. r4 = OWN_MEAS. Changes r12, s8..s13.
+	.thumb_func
+	.type	eng_y, %function
+eng_y:
+	ldr	r12, [r4, #MO_CLS]
+	cmp	r12, #0
+	bne	eng_div
+	ldr	r12, [r4, #MO_REF]
+	cmp	r12, #0
+	bne	eng_div
+	vmov.f32	s12, s8
+	vmov.f32	s13, s9
+	vmov.f32	s8, s10
+	vmov.f32	s9, s11
+	vmov.f32	s10, s12
+	vmov.f32	s11, s13
+	b	eng_div
 
 @ eng_div - s8 + j s9 = (s8 + j s9) / (s10 + j s11), both first divided by max(|s10|, |s11|) (no
 @   overflow); 0 when s10 = s11 = 0. Changes r12, s8..s13.
