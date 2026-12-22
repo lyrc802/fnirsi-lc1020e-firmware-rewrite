@@ -51,7 +51,7 @@ Application mode (our build, `make own` in firmware/):
       save.s symbol; A5 applies to ocal.s unchanged
   A7  the same for own/amp.s and own/recs.s (lyrc802 idea 2, the sweep record pool) and the pool's
       pages: 0x0807B000..0x0807EFFF (0x0807F000, AMP_END, the exclusive end bound) and
-      0x0805A000..0x08065FFF (the spare pages and both OCAL slots, 0x08066000 the end bound);
+      0x08059000..0x08065FFF (the spare pages and both OCAL slots, 0x08066000 the end bound);
       amp.s, recs.s or save.s symbols allowed
   A8  the same for own/fcal.s (lyrc802 full coverage P2) and the frequency terms 0x08067000..
       0x08067FFF, 0x08068000 (FCAL_END) the exclusive end bound; fcal.s or save.s symbols allowed
@@ -284,13 +284,13 @@ ALLOWED_OWN_EXTRA = {
 # range table mem_ranges of own/cmd.s (range limits compared with the requested address).
 A1_DATA_SYMBOLS = {'mem_ranges': 32}
 # the gate of save.s gate_ok, each [lo, hi] with hi the exclusive end value of the range
-APP_GATE = ((0x0805A000, 0x08062000), (0x08062000, 0x08066000), (0x08066000, 0x08067000), (0x08067000, 0x08068000), (0x08068000, 0x08069000),
+APP_GATE = ((0x08059000, 0x08062000), (0x08062000, 0x08066000), (0x08066000, 0x08067000), (0x08067000, 0x08068000), (0x08068000, 0x08069000),
             (0x0806F000, 0x0807B000), (0x0807B000, 0x0807F000), (0x0807F000, 0x08080000))
 OCAL_SRC = os.path.join(REPO, 'firmware', 'own', 'ocal.s')
 OCAL_AREA = (0x08062000, 0x08066000)        # [lo, hi]: hi = OCAL_END, the exclusive end bound
 AMP_SRC = os.path.join(REPO, 'firmware', 'own', 'amp.s')
 RECS_SRC = os.path.join(REPO, 'firmware', 'own', 'recs.s')
-AMP_AREAS = ((0x0807B000, 0x0807F000), (0x0805A000, 0x08066000))   # [lo, hi]: hi the exclusive end bound
+AMP_AREAS = ((0x0807B000, 0x0807F000), (0x08059000, 0x08066000))   # [lo, hi]: hi the exclusive end bound
 FCAL_SRC = os.path.join(REPO, 'firmware', 'own', 'fcal.s')
 FCAL_AREAS = ((0x08067000, 0x08068000),)    # [lo, hi]: hi = FCAL_END, the exclusive end bound
 
@@ -470,7 +470,7 @@ def app_controls():
     open(amp_s, 'w').write(head +
         '.global amp_planted\n.thumb_func\n.type amp_planted, %function\namp_planted:\n'
         ' ldr r0, =0x0807B000\n ldr r1, =0x0807F000\n ldr r2, =0x0807F004\n ldr r3, =0x0807AFFC\n'
-        ' ldr r0, =0x0805A000\n ldr r1, =0x08066000\n ldr r3, =0x08059FFC\n'
+        ' ldr r0, =0x08059000\n ldr r1, =0x08066000\n ldr r3, =0x08058FFC\n'
         ' ldr r2, =0x0807B000\n str r1, [r2]\n bx lr\n.ltorg\n')
     open(save, 'w').write(head +
         '.global flash_word\n.thumb_func\n.type flash_word, %function\nflash_word:\n'
@@ -497,7 +497,7 @@ def app_controls():
               'A5 store to flash 0x08062000 in ocal_planted',
               'A7 flash address 0x0807F004',
               'A7 flash address 0x0807AFFC',
-              'A7 flash address 0x08059FFC',
+              'A7 flash address 0x08058FFC',
               'A5 store to flash 0x0807B000 in amp_planted']
     fails = 0
     for e in expect:

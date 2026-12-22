@@ -21,7 +21,7 @@
  *
  * Then the code (.text.own.*) and the constant data (.rodata.own.*) of own/*.s (some of them sit
  * in the code holes instead: link_units.ld); their end own_image_end must stay at or below
- * 0x0805A000 (the spare record area follows) and 0x08062000, the end of the application area of the
+ * 0x08059000 (the spare record area follows) and 0x08062000, the end of the application area of the
  * two-part bootloader (bootloader/src/slot.inc APP_END).
  *
  * Our RAM 0x20018000..0x2001DFFF and the no-init words 0x2001FFE8..0x2001FFFF are absolute
@@ -92,10 +92,10 @@ SECTIONS
     own_image_end = .;
   } > FLASH
   ASSERT(own_image_end <= 0x08062000, "our build does not end at or below 0x08062000")
-  /* lyrc802, on-meter calibration: the 16 pages 0x0805A000..0x08061FFF are the spare record area
+  /* lyrc802, on-meter calibration: the 18 pages 0x08059000..0x08061FFF are the spare record area
    * (own.inc SPARE_BASE; a firmware update erases only the pages of the image, so they survive an
    * update). Lower SPARE_BASE by a page only together with the record planning. */
-  ASSERT(own_image_end <= 0x0805A000, "our build reaches the spare record area 0x0805A000")
+  ASSERT(own_image_end <= 0x08059000, "our build reaches the spare record area 0x08059000")
 
   .ramcheck (NOLOAD) :
   {

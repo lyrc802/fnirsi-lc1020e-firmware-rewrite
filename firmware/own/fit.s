@@ -18,9 +18,10 @@
 @ 100 kHz phase (owner's D2, 2026-12-15): a part above 11 kOhm (its first 1 kHz point) only in
 @ cells that no smaller part reached. Phase rows need Re Z > 0 and |Im Z| <= Re Z / 2.
 @ Gauge (owner's D1 = G3, 2026-12-15), after the 1 kHz magnitude pass, one shift g of every P
-@ (and -g of every 1 kHz zeta): known values (end record word 3, 100 Ohm..33 kOhm) -> the mean
+@ (and -g of every 1 kHz zeta): known values (end record word 3, 9 Ohm..2.42 MOhm) -> the mean
 @ of ln known - P weighted by 1 / u^2 (1.02.34, owner 2026-12-17: u = tolerance / sqrt 3 for a
-@ 0.1 / 0.05 / 0.02 / 0.01 % part, 0.02 % for a measured one; end record flags bits 4..6); else the factory readings (word 2) of parts with |Z| 100 Ohm..100 kOhm -> the
+@ 0.1 / 0.05 / 0.02 / 0.01 % part, 0.02 % for a measured one; end record flags bits 4..6; 1.02.71:
+@ u^2 + e^2, e = 2 mOhm / R + R x 0.1 nS: what the short / open leave at the ends); else the factory readings (word 2) of parts with |Z| 100 Ohm..100 kOhm -> the
 @ median of ln reading - P; else the mean of ln |Z| (first 1 kHz point) - P.
 @ Fixture (1.02.36, owner 2026-12-17): each row's y has the Kelvin clips taken out first, the term
 @   meas_comp will add back (fit_fix): q = Zm / R for a true R through the stored short / open of
@@ -161,9 +162,12 @@
 	.equ	F_LN100,	0x40935D8E
 	.equ	F_LN1E5,	0x413834F1
 	.equ	F_LN11K,	0x4114E3F2
-	.equ	F_100,		0x42C80000
+	.equ	F_KLO,		0x41100000	@ 9: the 10 Ohm slot's low end
+	.equ	F_2M,		0x3B03126F	@ 0.002
+	.equ	F_1EM10,	0x2EDBE6FF	@ 1e-10
+	.equ	F_3E6,		0x4A371B00	@ 3e6
 	.equ	F_1E5,		0x47C35000
-	.equ	F_33K,		0x4700E800	@ 33000
+	.equ	F_KHI,		0x4A13B480	@ 2.42e6: the 2.2M slot's high end
 	.equ	F_1E6,		0x49742400
 	.equ	F_ONE,		0x3F800000
 	.equ	F_T03,		0x3B44504D	@ ln 1.003 (step 6 limit, 100 Hz .. 10 kHz)
@@ -1608,7 +1612,7 @@ fit_gauge:
 	vpush	{s16, s17}
 	ldr	r4, =FIT_RAM
 	ldr	r5, [r4, #FT_PM]
-	@ G3: known values 100 .. 33k Ohm, weighted by the tolerance code
+	@ G3: known values, weighted by the tolerance code and the leads' share e
 	movs	r6, #0			@ count
 	movs	r0, #0
 	vmov	s16, r0			@ acc
@@ -1619,7 +1623,7 @@ fit_gauge:
 	beq	2f
 	add	r8, r4, r7, lsl #2
 	ldr	r0, [r8, #FT_KNOWN]
-	bl	fit_inrange		@ r0 = 1: finite, 100 <= v <= 33000 (s0 = v)
+	bl	fit_inrange		@ r0 = 1: finite, 9 <= v <= 2.42M (s0 = v)
 	cbz	r0, 2f
 	bl	fit_ln
 	vldr	s1, [r8, #FT_P]
@@ -1632,6 +1636,20 @@ fit_gauge:
 	ldr	r1, =fit_kw
 	add	r1, r1, r0, lsl #2
 	vldr	s1, [r1]		@ w
+	vldr	s2, [r8, #FT_KNOWN]
+	ldr	r1, =F_2M
+	vmov	s3, r1
+	vdiv.f32	s3, s3, s2
+	ldr	r1, =F_1EM10
+	vmov	s4, r1
+	vmla.f32	s3, s2, s4	@ e = 0.002 / R + 1e-10 R
+	vmul.f32	s3, s3, s3
+	ldr	r1, =F_3E6		@ 1 / u^2 of a 0.1 % part (w = 1)
+	vmov	s4, r1
+	vmul.f32	s3, s3, s4
+	vmov.f32	s4, #1.0
+	vmla.f32	s4, s3, s1
+	vdiv.f32	s1, s1, s4	@ w / (1 + w e^2 3e6)
 	vmla.f32	s16, s1, s0
 	vadd.f32	s17, s17, s1
 	adds	r6, r6, #1
@@ -1756,7 +1774,7 @@ fit_gauge:
 	vpop	{s16, s17}
 	pop	{r4, r5, r6, r7, r8, pc}
 
-@ fit_inrange - r0 = f32 bits -> r0 = 1 when finite and 100 <= v <= 33000, s0 = v. Changes r1.
+@ fit_inrange - r0 = f32 bits -> r0 = 1 when finite and 9 <= v <= 2.42M, s0 = v. Changes r1.
 	.thumb_func
 	.type	fit_inrange, %function
 fit_inrange:
@@ -1764,12 +1782,12 @@ fit_inrange:
 	cmp	r1, #0x7F800000
 	beq	1f
 	vmov	s0, r0
-	ldr	r1, =F_100
+	ldr	r1, =F_KLO
 	vmov	s1, r1
 	vcmp.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
 	blt	1f
-	ldr	r1, =F_33K
+	ldr	r1, =F_KHI
 	vmov	s1, r1
 	vcmp.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr

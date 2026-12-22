@@ -1,10 +1,10 @@
 @ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 @ recs.s - the sweep record pool of the on-meter calibration (B1): every reading the amplitude sweep
-@ keeps, 12 bytes each, in 24 flash pages. Part of the FNIRSI LC1020E firmware rewrite (Thumb-2
+@ keeps, 12 bytes each, in 26 flash pages. Part of the FNIRSI LC1020E firmware rewrite (Thumb-2
 @ assembly). Notes: ~/projects/lc1020e/notes/on-meter-calibration-storage.md.
 @
 @ Pages (own.inc REC_*): page n < 8 at AMP_BASE + n x 2 KiB, n >= 8 at SPARE_BASE + (n - 8) x 2 KiB
-@ (the 16 spare pages after our program). The OCAL slots are not in the pool (1.02.70: a stale
+@ (the 18 spare pages after our program). The OCAL slots are not in the pool (1.02.70: a stale
 @ PG_OCAL had offered the active slot's first page, the gate refused it: "Flash write failed").
 @ Page header (slot 0): word 0 REC_MAGIC (programmed last), word 1 the run sequence, word 2 part |
 @ page index << 4 | copy number << 8; +0x7F8 ~word 1, +0x7FC ~word 2. A page counts only with all
@@ -224,16 +224,7 @@ pool_scan:
 4:	adds	r5, r5, #1
 	cmp	r5, #REC_NPG
 	blo	3b
-	mvn	r0, #0
-	add	r1, r4, #RC_OWN
-	str	r0, [r1, #0]
-	str	r0, [r1, #4]
-	str	r0, [r1, #8]
-	str	r0, [r1, #12]
-	str	r0, [r1, #16]
-	str	r0, [r1, #20]
-	movs	r0, #0
-	str	r0, [r4, #RC_FIN]
+	bl	pool_clr
 	movs	r5, #0			@ r5 = part
 .Lsc_part:
 	movs	r6, #0			@ r6 = 1: a complete copy found
@@ -293,6 +284,21 @@ pool_scan:
 	ldr	r0, [r4, #RC_SEQ]
 	add	sp, sp, #4 * REC_NPG
 	pop	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
+
+@ ----------------------------------------------------------------------------
+@ pool_clr - r4 = OWN_REC: no page owned (RC_OWN, REC_NPG bytes), no finished part. Changes r0..r2.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	pool_clr, %function
+pool_clr:
+	mvn	r0, #0
+	add	r1, r4, #RC_OWN
+	movs	r2, #REC_NPG
+1:	subs	r2, r2, #1
+	strb	r0, [r1, r2]
+	bne	1b
+	str	r2, [r4, #RC_FIN]	@ 0
+	bx	lr
 
 @ ----------------------------------------------------------------------------
 @ pool_ownfind - r1 = RC_OWN, r2 = byte wanted -> r0 = the page holding it, or REC_NPG. Changes r3.
@@ -591,7 +597,7 @@ pool_newpage:
 @ ----------------------------------------------------------------------------
 @ pool_begin - r0 = part (0..14), r1 = 1: a new run (sequence + 1). A new copy (copy number above
 @   any in the pool) with its first page. The caller has checked that a run exists when r1 = 0.
-@   Returns r0 = FL_OK, FL_GATE (bad part, no page) or the flash result; on a failure the caller
+@   Returns r0 = FL_OK, FL_GATE (bad part, not REC_PLAN pages to take) or the flash result; on a failure the caller
 @   calls pool_end. Keeps r4..r11.
 @ ----------------------------------------------------------------------------
 	.global	pool_begin
@@ -617,17 +623,23 @@ pool_begin:
 	ldr	r0, [r4, #RC_SEQ]	@ a new run: every page of the old one is free
 	adds	r0, r0, #1
 	str	r0, [r4, #RC_SEQ]
-	mvn	r0, #0
-	add	r1, r4, #RC_OWN
-	str	r0, [r1, #0]
-	str	r0, [r1, #4]
-	str	r0, [r1, #8]
-	str	r0, [r1, #12]
-	str	r0, [r1, #16]
-	str	r0, [r1, #20]
-	movs	r0, #0
-	str	r0, [r4, #RC_FIN]
-2:	bl	pool_newpage
+	bl	pool_clr
+2:	add	r1, r4, #RC_OWN		@ room for a whole resistor (REC_PLAN pages), else not begun:
+	movs	r0, #0			@   r0 = pages free or of the part's old copy (pool_free)
+	movs	r2, #0
+3:	ldrb	r3, [r1, r2]
+	cmp	r3, #0xFF
+	beq	4f
+	and	r3, r3, #15
+	cmp	r3, r5
+	bne	5f
+4:	adds	r0, r0, #1
+5:	adds	r2, r2, #1
+	cmp	r2, #REC_NPG
+	blo	3b
+	cmp	r0, #REC_PLAN
+	blo	.Lbg_bad
+	bl	pool_newpage
 	pop	{r4, r5, r6, pc}
 .Lbg_bad:
 	movs	r0, #FL_GATE

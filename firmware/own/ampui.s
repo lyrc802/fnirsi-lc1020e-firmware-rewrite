@@ -13,13 +13,16 @@
 @     within 10 %; 120k / 470k / 2.2M are link parts: their own 1 kHz phase in fit.s, amp.s
 @     KO_LINK), on battery: Start / Cancel;
 @   RESUME (some stored, not all 7): n of 7 done, next: Continue / Redo / Cancel;
-@   REDO: UP / DOWN choose a resistor, "Add a precision part" or "All seven (start over)": Redo /
-@     Back. A resistor -> its CLIP (the same part number: recs.s keeps the old copy until the new
-@     one is complete). A precision part -> the two questions (PASK / PVAL). All seven -> a new run
-@     at the next start;
+@   REDO: UP / DOWN choose a resistor or "All seven (start over)": Redo / Back. A resistor ->
+@     PASK (the same part number: recs.s keeps the old copy until the new one is complete, or
+@     reuses its pages when none is free). All seven -> a new run at the next start;
+@   PASK (before every resistor, 1.02.71, owner's design): is this one a precision part / its
+@     exact value known? No -> CLIP; Yes -> PVAL: value (5 digits from the nominal, within the
+@     resistor's +-10 %) and tolerance (0.1 .. 0.01 %, measured) -> CLIP. Swept like any other;
+@     the value goes into its end record and sets the scale (fit.s gauge);
 @   CLIP: "Clip in 47 Ohm" while the meter measures at the sweep's settings (amp_record): nothing,
 @     a wrong value (the line blinks orange, "Reads x: not 47 Ohm"), or 2 s inside the window
-@     (+-10 %; a precision part +-2 % of the typed value) -> amp_start by itself;
+@     (+-10 %; a precision part +-5 % of the typed value) -> amp_start by itself;
 @   RUN: points kept and the stage, any key stops; then DONE (Next / Cancel) or FAIL (why; Try
 @     again / Cancel);
 @   with all 7 stored the fit runs by itself (FIT, any key stops; fit.s ends with nothing written)
@@ -29,10 +32,9 @@
 @   Save (amp_save_start; "Saving...", keys do nothing) -> SAVED: redo Cal. Kelvin clips (button
 @     Kelvin: back to that Settings row) and Cal. probes / Done; or NOSAVE why (Try again / Cancel).
 @   "Cancel" leaves without saving (the resistors stay stored).
-@ Which required resistors are stored is read from the flash (au_count): an end record without
-@ a known value whose settle reading lies in a window; one with a known value is a precision part;
-@ an end record without flags bit 7 (written before 1.02.68) makes the run an old one: nothing
-@ counts (INTRO; Start erases it).
+@ Which resistors are stored is read from the flash (au_count): the end records' part numbers
+@ 0..6; an end record without flags bit 7 (written before 1.02.68) makes the run an old one:
+@ nothing counts (INTRO; Start erases it).
 @ Keys: au_key (view.s own_vw_key) takes every key but power while open; ctl.s key_step has
 @ already called ocal_unlock, so any key during RUN / FIT stops (AM_KEY, amp.s).
 @ pwr_step (power.s) holds the idle time while AM_ST != 0.
@@ -54,7 +56,7 @@
 	.equ	AU_L1,		0x08		@ live labels (CLIP, RUN, FIT, PVAL)
 	.equ	AU_L2,		0x0C
 	.equ	AU_SEL,		0x10		@ chosen button; PVAL: field 0..nf-1, then the buttons
-	.equ	AU_SCALE,	0x14		@ PVAL value scale 0..3
+						@ 0x14 free
 	.equ	AU_NEW,		0x18		@ 1: the next start is a new calibration (area erased)
 	.equ	AU_T,		0x1C		@ tick of the last live text
 	.equ	AU_GO,		0x20		@ deferred: GO_OPEN / GO_LEAVE (au_step)
@@ -63,10 +65,10 @@
 						@   ENDF / NOSAVE: 100 + the start's refusal (0: AM_WHY)
 	.equ	AU_DIG,		0x2C		@ 5 digit bytes, most significant first (8 bytes)
 	.equ	AU_BUF,		0x34		@ text buffer, 44 bytes
-	.equ	AU_NPREC,	0x60		@ precision parts stored
-	.equ	AU_PK,		0x64		@ 0 a required part; 1 a 0.1 % part; 2 a measured part
-	.equ	AU_TOL,		0x68		@ PVAL tolerance 0..3 (0.1 / 0.05 / 0.02 / 0.01 %)
-	.equ	AU_IDX,		0x6C		@ the part's number - 1 (required: 0..6)
+	.equ	AU_NPREC,	0x60		@ how many of the stored ones have a known value
+	.equ	AU_PK,		0x64		@ 1: a precision part (AU_KV, AU_TOL), 0 not
+	.equ	AU_TOL,		0x68		@ PVAL tolerance 0..4 (0.1 / 0.05 / 0.02 / 0.01 %, measured)
+	.equ	AU_IDX,		0x6C		@ the resistor 0..6 (= its part number)
 	.equ	AU_LO,		0x70		@ the window (f32 Ohm)
 	.equ	AU_HI,		0x74
 	.equ	AU_KV,		0x78		@ a precision part's value (f32 Ohm)
@@ -78,7 +80,7 @@
 	.equ	AU_NAME,	0x9C		@ the part's value as text (20 bytes)
 	.equ	AU_DRIFT,	0xB0		@ bit i: required resistor i drifted at its recheck (au_count)
 	.equ	AU_PSEL,	0xB4		@ END / ENDP: the Redo choice the screen names (0 none)
-	.equ	AU_RSEL,	0xB8		@ REDO: 0..6 a resistor, 7 a precision part, 8 all seven
+	.equ	AU_RSEL,	0xB8		@ REDO: 0..6 a resistor, 7 all seven
 	.equ	AU_END,		0xBC
 	.if	AU_END > AUI_SIZE
 	.error	"ampui.s: the state does not fit AUI_SIZE"
@@ -120,13 +122,13 @@
 	.equ	T_TEXT,		400		@ ms between RUN / FIT texts
 	.equ	T_CLIP,		250		@ ms between CLIP checks
 	.equ	T_STEADY,	2000		@ ms in the window before the start
-	.equ	NPREC_MAX,	2
 	.equ	NREQ,		7		@ required resistors (req_win)
 	.equ	REQ_ALL,	(1 << NREQ) - 1
 	.equ	NREQ_LINK,	4		@ from this one: link parts (KO_LINK: own 1 kHz phase)
-	.equ	RS_PREC,	NREQ		@ REDO choices after the resistors
-	.equ	RS_ALL,		NREQ + 1
-	.equ	NRSEL,		NREQ + 2
+	.equ	RS_ALL,		NREQ		@ REDO: the choice after the resistors
+	.equ	NRSEL,		NREQ + 1
+	.equ	NTOL,		5		@ PVAL tolerances (tol_names; the last: measured)
+	.equ	NPVF,		6		@ PVAL fields: 5 digits, the tolerance
 	.equ	ITEM_AMP,	13		@ the menu item (lang.s)
 	.equ	ITEM_KEL,	5		@ Cal. Kelvin clips
 	.equ	KEY_RIGHT,	0x04
@@ -144,7 +146,6 @@
 	.equ	AM_TS,		0x9C
 	.equ	AM_KNOWN,	0x1CC
 	.equ	AM_KOPT,	0x1E4
-	.equ	KO_1K,		8
 	.equ	KO_LINK,	16
 	.equ	AS_SETTLE,	1
 	.equ	AS_AUTO,	2
@@ -175,10 +176,8 @@
 	.equ	F_1,		0x3F800000	@ 1.0
 	.equ	F_1E3,		0x447A0000	@ 1000.0
 	.equ	F_5E6,		0x4A989680	@ 5e6
-	.equ	F_100,		0x42C80000
-	.equ	F_33K,		0x4700E800	@ 33000
-	.equ	F_098,		0x3F7AE148	@ 0.98
-	.equ	F_102,		0x3F828F5C	@ 1.02
+	.equ	F_095,		0x3F733333	@ 0.95
+	.equ	F_105,		0x3F866666	@ 1.05
 
 	.section .text.own.ampui,"ax",%progbits
 	.p2align 2
@@ -288,13 +287,14 @@ au_key:
 	movhs	r0, #0
 	strb	r0, [r3, r1]
 	b	.Lky_show
-8:	ite	eq
-	moveq	r3, #AU_SCALE		@ 5 the scale, 6 the tolerance: 0..3, around
-	movne	r3, #AU_TOL
-	ldr	r0, [r4, r3]
+8:	ldr	r0, [r4, #AU_TOL]	@ the tolerance: around
 	adds	r0, r0, r2
-	and	r0, r0, #3
-	str	r0, [r4, r3]
+	it	mi
+	movmi	r0, #NTOL - 1
+	cmp	r0, #NTOL
+	it	hs
+	movhs	r0, #0
+	str	r0, [r4, #AU_TOL]
 .Lky_show:
 	bl	au_show
 .Lky_yes:
@@ -316,11 +316,7 @@ au_nsel:
 	cmp	r2, #M_PVAL
 	it	ne
 	bxne	lr
-	ldr	r2, [r3, #AU_PK]
-	movs	r1, #6			@ 5 digits and the scale; a 0.1 % part also the tolerance
-	cmp	r2, #1
-	it	eq
-	moveq	r1, #7
+	movs	r1, #NPVF
 	add	r0, r0, r1
 	bx	lr
 
@@ -374,16 +370,12 @@ au_press:
 .Lpr_again:
 	pop	{r4, lr}
 	b	au_clip
-.Lpr_redo:				@ REDO: all seven = Start over; a precision part = the
-	ldr	r0, [r4, #AU_RSEL]	@   questions; else that resistor's CLIP (its stored part
-	cmp	r0, #RS_ALL		@   is replaced when the new one is finished)
+.Lpr_redo:				@ REDO: all seven = Start over, else that resistor (its
+	ldr	r0, [r4, #AU_RSEL]	@   stored part is replaced when the new one is finished)
+	cmp	r0, #RS_ALL
 	beq	.Lpr_new
-	cmp	r0, #RS_PREC
-	beq	.Lpr_next
 	str	r0, [r4, #AU_IDX]
-	movs	r0, #0
-	str	r0, [r4, #AU_PK]
-	b	.Lpr_again
+	b	.Lpr_back
 .Lpr_rmenu:				@ the choice the end screen named, else the first
 	ldr	r0, [r4, #AU_PSEL]
 	str	r0, [r4, #AU_RSEL]
@@ -392,35 +384,30 @@ au_press:
 .Lpr_resume:
 	pop	{r4, lr}
 	b	au_resume
-.Lpr_yes:				@ the value editor: 1.0000 kOhm, 0.1 %
-	movs	r0, #1
-	str	r0, [r4, #AU_DIG]	@ digits 1 0 0 0 0
+.Lpr_yes:				@ the value editor: the nominal value, 0.1 %
+	bl	au_nom
 	movs	r0, #0
-	str	r0, [r4, #AU_DIG + 4]
 	str	r0, [r4, #AU_TOL]
 	str	r0, [r4, #AU_RES]
-	movs	r0, #2
-	str	r0, [r4, #AU_SCALE]
 	movs	r0, #M_PVAL
 	b	.Lpr_mode
-.Lpr_skip:				@ 0.1 % -> known value -> the fit
-	ldr	r0, [r4, #AU_PK]
-	cmp	r0, #1
-	bne	.Lpr_fit
-	movs	r0, #2
+.Lpr_skip:				@ No: a plain resistor
+	movs	r0, #0
 	str	r0, [r4, #AU_PK]
+	b	.Lpr_again
 .Lpr_back:
 	movs	r0, #M_PASK
 	b	.Lpr_mode
-.Lpr_val:				@ 100 Ohm..33 kOhm -> the window +-2 %, CLIP
+.Lpr_val:				@ within the resistor's window -> CLIP at +-5 % of it
 	bl	au_known
-	ldr	r0, =F_100
-	vmov	s1, r0
+	ldr	r0, [r4, #AU_IDX]
+	ldr	r1, =req_win
+	add	r1, r1, r0, lsl #3
+	vldr	s1, [r1]
 	vcmp.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
 	blt	1f
-	ldr	r0, =F_33K
-	vmov	s1, r0
+	vldr	s1, [r1, #4]
 	vcmp.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
 	ble	2f
@@ -429,21 +416,20 @@ au_press:
 	bl	au_show
 	b	.Lpr_out
 2:	vstr	s0, [r4, #AU_KV]
-	ldr	r0, =F_098
+	ldr	r0, =F_095
 	vmov	s1, r0
 	vmul.f32	s1, s0, s1
 	vstr	s1, [r4, #AU_LO]
-	ldr	r0, =F_102
+	ldr	r0, =F_105
 	vmov	s1, r0
 	vmul.f32	s1, s0, s1
 	vstr	s1, [r4, #AU_HI]
 	add	r0, r4, #AU_NAME
 	movs	r1, #99			@ no field marked
 	bl	au_vtxt
-	ldr	r0, [r4, #AU_NPREC]
-	str	r0, [r4, #AU_IDX]
-	pop	{r4, lr}
-	b	au_clip
+	movs	r0, #1
+	str	r0, [r4, #AU_PK]
+	b	.Lpr_again
 .Lpr_save:
 	pop	{r4, lr}
 	b	au_save
@@ -535,15 +521,7 @@ au_step:
 	ldr	r0, [r0, #AM_WHY]
 	cmp	r0, #AW_DONE
 	bne	5f
-	ldr	r1, [r4, #AU_PK]	@ a required one counts even if its settle reading
-	cbnz	r1, 6f			@   left the window
-	ldr	r1, [r4, #AU_IDX]
-	movs	r2, #1
-	lsls	r2, r2, r1
-	ldr	r1, [r4, #AU_DONE]
-	orrs	r1, r1, r2
-	str	r1, [r4, #AU_DONE]
-6:	movs	r0, #M_DONE
+	movs	r0, #M_DONE
 	ldr	r1, [r4, #AU_DONE]
 	cmp	r1, #REQ_ALL
 	bne	3f
@@ -587,11 +565,9 @@ au_begin:
 	moveq	r0, #M_FIT
 	movne	r0, #M_RUN
 	b	3f
-1:	str	r0, [r4, #AU_PK]	@ the precision questions start at 0.1 % again
+1:	str	r0, [r4, #AU_PK]
 	bl	au_count		@ (both 0 without a header)
 	ldr	r1, [r4, #AU_DONE]
-	ldr	r2, [r4, #AU_NPREC]
-	orrs	r1, r1, r2
 	movs	r0, #M_INTRO
 	cbz	r1, 3f
 	pop	{r4, lr}
@@ -619,8 +595,7 @@ au_resume:
 	b	au_fit
 
 @ au_count - the stored resistors from the flash (amp_scan; the end records of the complete copies):
-@   AU_DONE (the settle reading of an end record without a known value inside a required window),
-@   AU_DRIFT (such a record with flags bit 3), AU_NPREC (end records with a known value). An end
+@   AU_DONE (their part numbers 0..6), AU_DRIFT (flags bit 3), AU_NPREC (with a known value). An end
 @   record without flags bit 7 (an old run): all 0. r0 = 1 when the pool holds a run of ours.
 @   Keeps r4..r11.
 	.thumb_func
@@ -646,36 +621,25 @@ au_count:
 	bne	.Lcn_rec
 	tst	r0, #FL_W7 << 16
 	beq	.Lcn_old
-	ldr	r1, [r5, #-4]		@ the known value
-	cbz	r1, 1f
-	ldr	r1, [r4, #AU_NPREC]
-	adds	r1, r1, #1
-	str	r1, [r4, #AU_NPREC]
-	b	.Lcn_rec
-1:	vldr	s0, [r5, #-8]		@ the settle reading
-	ldr	r1, =req_win
-	movs	r7, #0
-2:	vldmia	r1!, {s1, s2}
-	vcmp.f32	s0, s1
-	vmrs	APSR_nzcv, fpscr
-	blt	3f
-	vcmp.f32	s0, s2
-	vmrs	APSR_nzcv, fpscr
-	bgt	3f
+	ubfx	r7, r0, #8, #8		@ the part
+	cmp	r7, #NREQ
+	bhs	.Lcn_rec		@ an extra precision part of 1.02.68..70: not one of the 7
 	movs	r2, #1
 	lsls	r2, r2, r7
 	ldr	r3, [r4, #AU_DONE]
 	orrs	r3, r3, r2
 	str	r3, [r4, #AU_DONE]
-	ldr	r3, [r4, #AU_DRIFT]	@ the drift of the last one in the window
 	tst	r0, #FL_DRIFT << 16
-	ite	ne
-	orrne	r3, r3, r2
-	biceq	r3, r3, r2
+	beq	1f
+	ldr	r3, [r4, #AU_DRIFT]
+	orrs	r3, r3, r2
 	str	r3, [r4, #AU_DRIFT]
-3:	adds	r7, r7, #1
-	cmp	r7, #NREQ
-	blo	2b
+1:	ldr	r1, [r5, #-4]		@ the known value
+	cmp	r1, #0
+	beq	.Lcn_rec
+	ldr	r1, [r4, #AU_NPREC]
+	adds	r1, r1, #1
+	str	r1, [r4, #AU_NPREC]
 	b	.Lcn_rec
 .Lcn_out:
 	movs	r0, #1
@@ -697,8 +661,7 @@ au_cnt0:
 	str	r0, [r1, #AU_NPREC]
 	bx	lr
 
-@ au_next - the next step: the first required resistor not stored (CLIP), else a precision part
-@   (PASK; the kind asked last, 0.1 % first) while fewer than 2, else the fit.
+@ au_next - the next step: the first resistor not stored (PASK), else the fit.
 	.thumb_func
 	.type	au_next, %function
 au_next:
@@ -706,21 +669,10 @@ au_next:
 	ldr	r0, [r3, #AU_DONE]
 	mvn	r0, r0
 	ands	r0, r0, #REQ_ALL
-	beq	1f
+	beq	au_fit
 	rbit	r0, r0
 	clz	r0, r0			@ the first one missing
 	str	r0, [r3, #AU_IDX]
-	movs	r0, #0
-	str	r0, [r3, #AU_PK]
-	b	au_clip
-1:	ldr	r0, [r3, #AU_NPREC]
-	cmp	r0, #NPREC_MAX
-	bhs	au_fit
-	ldr	r0, [r3, #AU_PK]
-	cmp	r0, #0
-	it	eq
-	moveq	r0, #1
-	str	r0, [r3, #AU_PK]
 	movs	r0, #M_PASK
 	b	au_mode
 
@@ -742,9 +694,9 @@ au_next_name:
 1:	ldr	r1, =s_nx_fit
 	bx	lr
 
-@ au_clip - CLIP of the part in AU_PK / AU_IDX (a required one: its window and name from the
-@   table; a precision part: AU_LO / AU_HI / AU_NAME set by PVAL): the sweep's settings while
-@   waiting (amp_record), the screen.
+@ au_clip - CLIP of resistor AU_IDX (its window and name from the table; a precision part, AU_PK:
+@   AU_LO / AU_HI / AU_NAME set by PVAL): the sweep's settings while waiting (amp_record), the
+@   screen.
 	.thumb_func
 	.type	au_clip, %function
 au_clip:
@@ -879,30 +831,23 @@ au_start:
 	push	{r4, lr}
 	ldr	r4, =OWN_AUI
 	ldr	r3, =OWN_AMP
-	ldr	r0, [r4, #AU_PK]
 	movs	r1, #0			@ r1 = known value, r2 = options
 	movs	r2, #0
-	cbnz	r0, 3f
-	ldr	r0, [r4, #AU_IDX]	@ a required one: 120k / 470k / 2.2M are link parts (own
-	cmp	r0, #NREQ_LINK		@   1 kHz phase in fit.s), swept like the others
+	ldr	r0, [r4, #AU_IDX]	@ 120k / 470k / 2.2M are link parts (own 1 kHz phase in
+	str	r0, [r3, #AM_NPART]	@   fit.s), swept like the others; a redo writes the same part
+	cmp	r0, #NREQ_LINK		@   again: the new copy replaces the old one once complete
 	it	hs
 	movhs	r2, #KO_LINK
-	b	1f
-3:	ldr	r1, [r4, #AU_KV]
-	movs	r2, #KO_1K		@ a measured part: code 0
-	cmp	r0, #1
-	bne	1f
-	ldr	r0, [r4, #AU_TOL]	@ a 0.1 % part: code 1..4
+	ldr	r0, [r4, #AU_PK]
+	cbz	r0, 1f
+	ldr	r1, [r4, #AU_KV]	@ a precision part: tolerance code 1..4, measured 0
+	ldr	r0, [r4, #AU_TOL]
 	adds	r0, r0, #1
-	orrs	r2, r2, r0
+	cmp	r0, #NTOL
+	it	lo
+	orrlo	r2, r2, r0
 1:	str	r1, [r3, #AM_KNOWN]
 	str	r2, [r3, #AM_KOPT]
-	ldr	r0, [r4, #AU_IDX]	@ the part: a required one's index, a precision part NREQ + its
-	ldr	r1, [r4, #AU_PK]	@   number (a redo writes the same part again: the new copy
-	cmp	r1, #0			@   replaces the old one once complete)
-	it	ne
-	addne	r0, r0, #NREQ
-	str	r0, [r3, #AM_NPART]
 	ldr	r0, [r4, #AU_NEW]
 	bl	amp_start
 	cbz	r0, 2f
@@ -973,10 +918,10 @@ au_end:
 2:	cmp	r1, #AW_FITCOV
 	bne	3f
 	ldr	r2, =FIT_RAM
-	ldr	r2, [r2, #FT_RES]	@ the part: a required one's index, else a precision part
+	ldr	r2, [r2, #FT_RES]	@ the part (7, 8: an extra one of 1.02.68..70)
 	cmp	r2, #NREQ
 	it	hs
-	movhs	r2, #RS_PREC
+	movhs	r2, #0
 	str	r2, [r3, #AU_PSEL]
 3:	movs	r0, #M_END
 	b	au_mode
@@ -1181,18 +1126,14 @@ au_title:
 	mov	r0, r4
 	pop	{r4, pc}
 
-@ au_rtitle - r0 = title label: "Resistor n of 6" / "Precision resistor n" (AU_PK, AU_IDX).
+@ au_rtitle - r0 = title label: "Resistor n of 7" (AU_IDX).
 	.thumb_func
 	.type	au_rtitle, %function
 au_rtitle:
 	ldr	r3, =OWN_AUI
 	ldr	r2, [r3, #AU_IDX]
 	adds	r2, r2, #1
-	ldr	r3, [r3, #AU_PK]
 	ldr	r1, =f_rtitle
-	cmp	r3, #0
-	it	ne
-	ldrne	r1, =f_ptitle
 	b.w	fn_080228d0
 
 @ au_cpy - r0 = out, r1 = text: copied with its 0 -> r0 = the 0's address. Changes r1, r2.
@@ -1309,15 +1250,15 @@ au_ohm:
 	bl	au_unit
 	pop	{r4, r5, pc}
 
-@ au_vtxt - r0 = out, r1 = the field in [ ] (0..4 a digit, 5 the scale, else none): the PVAL
-@   value ("4.9900 kΩ") -> r0 = the 0's address. Keeps r4..r11.
+@ au_vtxt - r0 = out, r1 = the field in [ ] (0..4 a digit, else none): the PVAL
+@   value ("9.9900 kΩ", AU_IDX's place of the point and unit) -> r0 = the 0's address. Keeps r4..r11.
 	.thumb_func
 	.type	au_vtxt, %function
 au_vtxt:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_AUI
 	mov	r6, r1			@ r6 = field
-	ldr	r5, [r4, #AU_SCALE]
+	ldr	r5, [r4, #AU_IDX]
 	ldr	r1, =sc_point
 	ldrb	r5, [r1, r5]		@ r5 = digits before the point
 	movs	r1, #0			@ r1 = digit
@@ -1342,22 +1283,33 @@ au_vtxt:
 	blo	1b
 	movs	r2, #' '
 	strb	r2, [r0], #1
-	cmp	r6, #5
-	itt	eq
-	moveq	r2, #'['
-	strbeq	r2, [r0], #1
-	ldr	r1, [r4, #AU_SCALE]	@ the unit: Ohm for scales 0, 1; kOhm for 2, 3
-	lsrs	r1, r1, #1
+	ldr	r1, [r4, #AU_IDX]
+	ldr	r2, =sc_unit
+	ldrb	r1, [r2, r1]
 	bl	au_unit
-	cmp	r6, #5
-	bne	3f
-	movs	r2, #']'
-	strb	r2, [r0], #1
-	movs	r2, #0
-	strb	r2, [r0]
-3:	pop	{r4, r5, r6, pc}
+	pop	{r4, r5, r6, pc}
 
-@ au_known -> s0 = the PVAL value in Ohm: the digits as one number x the scale's factor.
+@ au_nom - AU_DIG = the nominal value of resistor AU_IDX. Changes r0..r3, r12.
+	.thumb_func
+	.type	au_nom, %function
+au_nom:
+	push	{r4, lr}
+	ldr	r3, =OWN_AUI
+	ldr	r0, [r3, #AU_IDX]
+	ldr	r1, =req_nom
+	ldrh	r0, [r1, r0, lsl #1]
+	add	r3, r3, #AU_DIG
+	movs	r1, #4			@ from the last digit
+	movs	r12, #10
+1:	udiv	r2, r0, r12
+	mls	r4, r2, r12, r0
+	strb	r4, [r3, r1]
+	mov	r0, r2
+	subs	r1, r1, #1
+	bpl	1b
+	pop	{r4, pc}
+
+@ au_known -> s0 = the PVAL value in Ohm: the digits as one number x the resistor's factor.
 	.thumb_func
 	.type	au_known, %function
 au_known:
@@ -1373,7 +1325,7 @@ au_known:
 	blo	1b
 	vmov	s0, r0
 	vcvt.f32.u32	s0, s0
-	ldr	r1, [r3, #AU_SCALE]
+	ldr	r1, [r3, #AU_IDX]
 	ldr	r2, =sc_mult
 	add	r2, r2, r1, lsl #2
 	vldr	s1, [r2]
@@ -1398,7 +1350,7 @@ au_popc:
 @ ----------------------------------------------------------------------------
 @ The modes' own parts: r0 = panel, r1 = title label (AAPCS).
 @ ----------------------------------------------------------------------------
-@ RESUME: n of 6 done, next, precision parts.
+@ RESUME: n of 7 done, next, how many are precision parts.
 	.thumb_func
 	.type	x_resume, %function
 x_resume:
@@ -1604,57 +1556,40 @@ au_orange:
 	pop	{r4, lr}
 	b.w	cs_color
 
-@ PASK: the title and the question of AU_PK, precision parts so far.
+@ PASK: the title, the resistor (22 px) over the question (ln_pask).
 	.thumb_func
 	.type	x_pask, %function
 x_pask:
-	push	{r4, r5, r6, lr}
-	ldr	r4, =OWN_AUI
+	push	{r4, r5, lr}
 	mov	r5, r0
-	ldr	r6, [r4, #AU_PK]
 	mov	r0, r1
-	cmp	r6, #1
-	ite	eq
-	ldreq	r1, =s_tpa
-	ldrne	r1, =s_tpb
-	bl	fn_0802285c
+	bl	au_rtitle
 	mov	r0, r5
-	cmp	r6, #1
-	ite	eq
-	ldreq	r1, =ln_pa
-	ldrne	r1, =ln_pb
-	bl	au_lines
-	ldr	r2, [r4, #AU_NPREC]
-	cbz	r2, 1f
-	mov	r0, r5
-	movs	r3, #156
-	push	{r2}
-	bl	au_at
-	pop	{r2}
-	ldr	r1, =f_pcount
-	bl	fn_080228d0
-1:	pop	{r4, r5, r6, pc}
+	movs	r3, #40
+	bl	au_big
+	bl	au_reqn
+	pop	{r4, r5, lr}
+	b	fn_0802285c
 
-@ PVAL: the value (L1) and for a 0.1 % part the tolerance (L2), the fields marked; a refusal.
+@ au_reqn -> r1 = the nominal name of resistor AU_IDX ("10 kΩ"). Changes r2 only.
+	.thumb_func
+	.type	au_reqn, %function
+au_reqn:
+	ldr	r1, =OWN_AUI
+	ldr	r1, [r1, #AU_IDX]
+	ldr	r2, =req_names
+	ldr	r1, [r2, r1, lsl #2]
+	bx	lr
+
+@ PVAL: the value and the tolerance, the chosen field marked; a refusal.
 	.thumb_func
 	.type	x_pval, %function
 x_pval:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_AUI
 	mov	r5, r0
-	ldr	r6, [r4, #AU_PK]
 	mov	r0, r1
-	cmp	r6, #1
-	ite	eq
-	ldreq	r1, =s_tpa
-	ldrne	r1, =s_tpb
-	bl	fn_0802285c
-	mov	r0, r5
-	cmp	r6, #1
-	ite	eq
-	ldreq	r1, =ln_va
-	ldrne	r1, =ln_vb
-	bl	au_lines
+	bl	au_rtitle
 	add	r0, r4, #AU_BUF
 	ldr	r1, [r4, #AU_SEL]
 	bl	au_vtxt
@@ -1663,14 +1598,12 @@ x_pval:
 	movs	r2, #24
 	movs	r3, #66
 	bl	ky_label
-	cmp	r6, #1
-	bne	1f
 	mov	r0, r5
 	movs	r2, #24
 	movs	r3, #118
 	bl	au_label
 	ldr	r1, [r4, #AU_SEL]
-	cmp	r1, #6
+	cmp	r1, #NPVF - 1
 	ite	eq
 	ldreq	r1, =f_fsel
 	ldrne	r1, =f_s
@@ -1678,14 +1611,21 @@ x_pval:
 	ldr	r3, =tol_names
 	ldr	r2, [r3, r2, lsl #2]
 	bl	fn_080228d0
-1:	ldr	r0, [r4, #AU_RES]
-	cbz	r0, 2f
+	ldr	r0, [r4, #AU_RES]
+	cbz	r0, 1f
 	mov	r0, r5
 	movs	r3, #146
 	bl	au_at
-	ldr	r1, =s_range
-	bl	au_orange
-2:	pop	{r4, r5, r6, pc}
+	mov	r6, r0
+	bl	au_reqn
+	mov	r2, r1
+	mov	r0, r6
+	ldr	r1, =f_range
+	bl	fn_080228d0
+	mov	r0, r6
+	ldr	r1, =cs_orange
+	bl	cs_color
+1:	pop	{r4, r5, r6, pc}
 
 @ END / ENDP / ENDF: the resistors, then END the scale and a coverage warning, ENDP the resistor
 @   that drifted, ENDF why.
@@ -1695,7 +1635,7 @@ x_end:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_AUI
 	mov	r5, r0
-	movs	r3, #40			@ "Resistors: n (+ m precision)"
+	movs	r3, #40			@ "Resistors: n (, m precision)"
 	bl	au_at
 	mov	r6, r0
 	ldr	r0, [r4, #AU_DONE]
@@ -1746,8 +1686,7 @@ x_end:
 	bl	fn_0802285c
 3:	pop	{r4, r5, r6, pc}
 
-@ au_pname - r0 = label, r1 = format with one %s: the resistor AU_PSEL names (a precision part:
-@   "A precision part"), orange.
+@ au_pname - r0 = label, r1 = format with one %s: the resistor AU_PSEL names, orange.
 	.thumb_func
 	.type	au_pname, %function
 au_pname:
@@ -1755,14 +1694,8 @@ au_pname:
 	mov	r4, r0
 	ldr	r2, =OWN_AUI
 	ldr	r2, [r2, #AU_PSEL]
-	cmp	r2, #NREQ
-	ite	lo
-	ldrlo	r3, =req_names
-	ldrhs	r3, =s_aprec
-	it	lo
-	ldrlo	r2, [r3, r2, lsl #2]
-	it	hs
-	movhs	r2, r3
+	ldr	r3, =req_names
+	ldr	r2, [r3, r2, lsl #2]
 	bl	fn_080228d0
 	mov	r0, r4
 	ldr	r1, =cs_orange
@@ -1932,9 +1865,9 @@ au_modes:
 	.byte	A_NEXT, A_LEAVE, 0, 0
 	.word	0, ln_fail, x_fail, b_again			@ FAIL
 	.byte	A_AGAIN, A_LEAVE, 0, 0
-	.word	0, 0, x_pask, b_yes				@ PASK
-	.byte	A_YES, A_SKIP, A_LEAVE, 0
-	.word	0, 0, x_pval, b_val				@ PVAL
+	.word	0, ln_pask, x_pask, b_yes			@ PASK
+	.byte	A_SKIP, A_YES, A_LEAVE, 0
+	.word	0, ln_pval, x_pval, b_val				@ PVAL
 	.byte	A_VAL, A_BACK, 0, 0
 	.word	s_ready, ln_end, x_end, b_end			@ END
 	.byte	A_SAVE, A_RMENU, A_LEAVE, 0
@@ -1960,7 +1893,7 @@ b_saved:	.word	2, s_bkelv, s_bdone
 b_exit:		.word	1, s_bexit
 b_next:		.word	2, s_bnext, s_bexit
 b_again:	.word	2, s_bagain, s_bexit
-b_yes:		.word	3, s_byes, s_bskip, s_bexit
+b_yes:		.word	3, s_bno, s_byes, s_bexit
 b_val:		.word	2, s_bnext, s_bback
 @ box specs (keys.s cs_box): w, h, x, y; fill r g b, edge r g b, radius, border
 au_full:	.hword	320, 240, 0, 0
@@ -1972,8 +1905,8 @@ au_btn:		.hword	96, 32, 0, 196
 req_win:	.float	9.0, 11.0, 42.3, 51.7, 900.0, 1100.0, 9000.0, 11000.0
 		.float	108000.0, 132000.0, 423000.0, 517000.0, 1980000.0, 2420000.0
 redo_names:				@ REDO's choices (req_names = the first NREQ)
-req_names:	.word	s_r10, s_r47, s_r1k, s_r10k, s_r120k, s_r470k, s_r2m2, s_rprec, s_rall
-sc_mult:	.float	0.001, 0.01, 0.1, 1.0	@ PVAL value: the digits as a number x this = Ohm
+req_names:	.word	s_r10, s_r47, s_r1k, s_r10k, s_r120k, s_r470k, s_r2m2, s_rall
+sc_mult:	.float	0.001, 0.001, 0.1, 1.0, 10.0, 10.0, 100.0	@ PVAL per resistor: the digits x this = Ohm
 @ line tables: text, x, y | MUTED | BIG
 ln_intro:	.word	s_kel1			@ 1.02.37: the fit takes the clips out with their
 		.hword	12, 30			@   short + open (fit.s fit_fix), so they come first
@@ -2010,35 +1943,19 @@ ln_run:		.word	s_hands
 ln_fail:	.word	s_again
 		.hword	12, 104 | MUTED
 		.word	0
-ln_pa:		.word	s_better
-		.hword	12, 40 | MUTED
-		.word	s_pa1
-		.hword	12, 66
+ln_pask:	.word	s_pa1
+		.hword	12, 76
 		.word	s_pa2
-		.hword	12, 86
-		.word	s_prange
-		.hword	12, 116 | MUTED
+		.hword	12, 96
+		.word	s_pa3
+		.hword	12, 128 | MUTED
+		.word	s_pa4
+		.hword	12, 148 | MUTED
 		.word	0
-ln_pb:		.word	s_better
-		.hword	12, 40 | MUTED
-		.word	s_pb1
-		.hword	12, 66
-		.word	s_pb2
-		.hword	12, 86
-		.word	s_pb3
-		.hword	12, 106
-		.word	s_prange
-		.hword	12, 132 | MUTED
-		.word	0
-ln_va:		.word	s_vprint
+ln_pval:	.word	s_vexact
 		.hword	12, 44
 		.word	s_vtol
 		.hword	12, 96
-		.word	s_hval
-		.hword	12, 170 | MUTED
-		.word	0
-ln_vb:		.word	s_vmeas
-		.hword	12, 44
 		.word	s_hval
 		.hword	12, 170 | MUTED
 		.word	0
@@ -2079,13 +1996,15 @@ ln_redo:	.word	s_rd1
 fstep_names:	.word	s_f1k, s_f10k, s_f100k, s_f100, s_f20, s_f50, s_f20k, s_f30k, s_f50k, s_f70k
 		.word	s_o100, s_o1k, s_o10k, s_o100k, s_fchk
 gauge_names:	.word	cs_empty, s_gk1, s_gk2, s_gk3
-tol_names:	.word	s_t1, s_t2, s_t3, s_t4
+tol_names:	.word	s_t1, s_t2, s_t3, s_t4, s_t5
 start_why:	.word	cs_empty, s_busy, s_busy, s_nonew, s_full	@ amp_start's answers
 sweep_why:	.word	s_w_unknown, cs_empty, s_w2_, s_w3_, s_w4_, s_w5_, s_w6_, s_w7_, s_w8_, s_w9_
 fit_why:	.word	s_w_unknown, s_busy, s_busy, s_r_nonew, s_busy	@ 100 + amp_fit_start's
 		.word	s_fw10, s_fw11, s_fw12, s_fw13, s_fw14		@ the fit's 10..14
 		.word	s_w2_, s_w3_					@ Stop, left
-sc_point:	.byte	2, 3, 1, 2		@ PVAL value: digits before the point per scale
+req_nom:	.hword	10000, 47000, 10000, 10000, 12000, 47000, 22000	@ PVAL: the nominal digits
+sc_point:	.byte	2, 2, 1, 2, 3, 3, 1	@ digits before the point
+sc_unit:	.byte	0, 0, 1, 1, 1, 1, 2	@ au_unit
 unit_ch:	.byte	0, 'k', 'M'
 au_white:	.byte	0xFF, 0xFF, 0xFF
 
@@ -2095,16 +2014,15 @@ s_bexit:	.asciz	"Cancel"		@ was "Exit" (owner 2026-12-17: says it is not saved)
 s_bcont:	.asciz	"Continue"
 s_bredo:	.asciz	"Redo"
 s_redot:	.asciz	"Redo a resistor"
-s_rd1:		.asciz	"Measure again or add:"
+s_rd1:		.asciz	"Measure again:"
 s_rd2:		.asciz	"\xe2\x96\xb2\xe2\x96\xbc choose"
 s_rd3:		.asciz	"The old one is kept until the"
 s_rd4:		.asciz	"new one is done."
 s_rall:		.asciz	"All seven (start over)"
-s_rprec:	.asciz	"Add a precision part"
 s_bnext:	.asciz	"Next"
 s_bagain:	.asciz	"Try again"
 s_byes:		.asciz	"Yes"
-s_bskip:	.asciz	"Skip"
+s_bno:		.asciz	"No"
 s_bback:	.asciz	"Back"
 s_bsave:	.asciz	"Save"
 s_bdone:	.asciz	"Done"
@@ -2124,7 +2042,6 @@ s_r10k:		.asciz	"10 k\xce\xa9"
 s_r120k:	.asciz	"120 k\xce\xa9"
 s_r470k:	.asciz	"470 k\xce\xa9"
 s_r2m2:		.asciz	"2.2 M\xce\xa9"
-s_aprec:	.asciz	"A precision part"
 f_ndone:	.asciz	"Resistors done: %d of 7"
 f_nprec:	.asciz	"Precision resistors: %d"
 f_next:		.asciz	"Next: %s"
@@ -2132,7 +2049,6 @@ s_nx_fit:	.asciz	"the fit"
 s_rcont:	.asciz	"Continue: measure the next one."
 s_rover:	.asciz	"Start over: erase them first."
 f_rtitle:	.asciz	"Resistor %d of 7"
-f_ptitle:	.asciz	"Precision resistor %d"
 f_clipin:	.asciz	"Clip in %s"
 s_waiting:	.asciz	"Waiting for the resistor"
 f_reads:	.asciz	"Reads %s"
@@ -2171,19 +2087,12 @@ s_nsettled:	.asciz	", not settled"
 s_unclip:	.asciz	"Unclip it."
 f_xfail:	.asciz	"%s not kept"
 s_again:	.asciz	"Try again measures it once more."
-s_better:	.asciz	"Optional: better absolute accuracy"
-s_tpa:		.asciz	"Precision resistor"
-s_tpb:		.asciz	"Known value"
-s_pa1:		.asciz	"Do you have a precision resistor,"
-s_pa2:		.asciz	"0.1 % or better?"
-s_pb1:		.asciz	"Do you have a resistor whose exact"
-s_pb2:		.asciz	"value you know (measured on a"
-s_pb3:		.asciz	"better meter)? Any tolerance."
-s_prange:	.asciz	"100 \xce\xa9 to 33 k\xce\xa9 (best 1k to 10k)"
-f_pcount:	.asciz	"Precision resistors: %d of 2"
-s_vprint:	.asciz	"Value printed on it:"
+s_pa1:		.asciz	"Is it a precision resistor, or do"
+s_pa2:		.asciz	"you know its exact value?"
+s_pa3:		.asciz	"Yes: it also sets the scale."
+s_pa4:		.asciz	"No: fine too, just within 10 %."
+s_vexact:	.asciz	"Its exact value:"
 s_vtol:		.asciz	"Tolerance:"
-s_vmeas:	.asciz	"Measured value:"
 s_hval:		.asciz	"\xe2\x97\x80\xe2\x96\xb6 move  \xe2\x96\xb2\xe2\x96\xbc change  OK next"
 f_fsel:		.asciz	"[%s]"
 f_s:		.asciz	"%s"
@@ -2191,10 +2100,11 @@ s_t1:		.asciz	"0.1 %"
 s_t2:		.asciz	"0.05 %"
 s_t3:		.asciz	"0.02 %"
 s_t4:		.asciz	"0.01 %"
-s_range:	.asciz	"From 100 \xce\xa9 to 33 k\xce\xa9, please"
+s_t5:		.asciz	"measured"
+f_range:	.asciz	"Not within 10 %% of %s"
 s_ready:	.asciz	"Ready to save"
 f_nres:		.asciz	"Resistors: %d"
-f_nresp:	.asciz	"Resistors: %d + %d precision"
+f_nresp:	.asciz	"Resistors: %d, %d precision"
 s_esave:	.asciz	"Save stores it and puts it in use."
 s_ecanc:	.asciz	"Cancel keeps the one in use."
 f_cov:		.asciz	"%s: a range has no correction."

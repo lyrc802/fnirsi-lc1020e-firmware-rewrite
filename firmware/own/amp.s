@@ -75,7 +75,7 @@
 @   a link part, bit 3 drifted at the recheck twice, bits 4..6 the tolerance code of a known value: 0 measured, 1..4 = 0.1 / 0.05 /
 @   0.02 / 0.01 %, bit 7 always set since 1.02.68: parts of older runs lack it), byte 3 0xF0; word 1 the points kept; word 2 the |Z| shown at the settle end
 @   (V_Z, f32); word 3 the known value AM_KNOWN (f32, 0 none).
-@   A precision part (AM_KOPT bit 3, 1.02.34) is swept at 1 kHz only and has no factory record.
+@   A precision part (word 3 not 0) is one of the 7 resistors, swept like any other (1.02.71).
 @   A link part (AM_KOPT bit 4, 1.02.57; the 120k / 470k / 2.2M since 1.02.68, swept like any other
 @   part) has end record flags bit 2 (fit.s: its own 1 kHz phase constant = its stray C).
 @   factory readings (step 6, written just before the end record): byte 0 bit 0 / 1 / 2 a GAIN was
@@ -161,7 +161,6 @@
 	.equ	AM_FG,		0x1E0		@ bit step: a GAIN was applied to that reading
 	.equ	AM_KOPT,	0x1E4		@ precision part (set with AM_KNOWN before amp_start, then 0):
 						@   bits 0..2 tolerance code (end record flags bits 4..6),
-						@   bit 3 1 kHz only (no 10 kHz / 100 kHz / 100 Hz, no F1 record),
 						@   bit 4 a link part (end record flags bit 2)
 	.equ	AM_COVEND,	0x1E8		@ amp_cover clears AM_CNTP..here
 	.equ	AM_LI,		0x1E8		@ auto search: level index 0..4 (amp_levels)
@@ -221,7 +220,6 @@
 @ numbers
 	.equ	REC_END_TAG,	0xF0		@ byte 3 of an end record
 	.equ	REC_FAC_TAG,	0xF1		@ byte 3 of a factory-readings record
-	.equ	KO_1K,		8		@ AM_KOPT: 1 kHz only
 	.equ	KO_LINK,	16		@ AM_KOPT: a link part (end record flags bit 2)
 	.equ	FL_LINK,	4		@ end record flags: a link part
 	.equ	FL_W7,		0x80		@ end record flags: written by 1.02.68 or later (7-part wizard)
@@ -1645,7 +1643,7 @@ amp_next:
 
 @ ----------------------------------------------------------------------------
 @ amp_nstep - the entries of the step are done: the next step (amp_freq_go; the recheck only with
-@   a reference), or the resistor's end: the factory-readings record (not for a 1 kHz-only part),
+@   a reference), or the resistor's end: the factory-readings record,
 @   the end record, AW_DONE. Keep r4..r11.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -1653,9 +1651,6 @@ amp_next:
 amp_nstep:
 	push	{r4, lr}
 	ldr	r4, =OWN_AMP
-	ldr	r0, [r4, #AM_KOPT]
-	tst	r0, #KO_1K
-	bne	.Lns_end		@ a precision / link part: 1 kHz only, no factory record
 	ldr	r0, [r4, #AM_FSTEP]
 	subs	r0, r0, #FSTEP_OFS
 	cmp	r0, #FSTEP_CHK - FSTEP_OFS
@@ -1696,7 +1691,6 @@ amp_nstep:
 	bl	pool_put
 	cmp	r0, #FL_OK
 	bne	.Lns_flash
-.Lns_end:
 	ldr	r0, [r4, #AM_PART]	@ the end record (the copy is complete with it)
 	lsls	r0, r0, #8
 	ldr	r1, [r4, #AM_KOPT]	@ flags: bits 0, 1, 3 and the tolerance code in 4..6
