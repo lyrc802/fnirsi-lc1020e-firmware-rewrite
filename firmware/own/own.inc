@@ -445,19 +445,20 @@
         .equ    AMP_BASE,       0x0807B000      @ record 0 = header; also the only value that opens the gate
         .equ    AMP_END,        0x0807F000      @ end of the area (exclusive) = settings copy A (SET_A)
         .equ    AMP_PAGES,      8
-@ Spare record pages (lyrc802, on-meter calibration): the 3 pages after our program, kept free by
+@ Spare record pages (lyrc802, on-meter calibration): the 16 pages after our program, kept free by
 @ link_own.ld (ASSERT own_image_end <= SPARE_BASE); an update erases only its image's pages. The
-@ record pool (below) uses them with the AMP pages and both OCAL slots. 1.02.65: 0x08060800 (was
-@ 0x08060000; the 2 KiB below went to code, B5).
-        .equ    SPARE_BASE,     0x08060800
+@ record pool (below) uses them with the AMP pages (the OCAL slots are not in the pool). 1.02.70:
+@ 0x0805A000 (was 0x08060800 with the slots in the pool: 15 usable pages, too few for 7 resistors
+@ of ~440 points = 3 pages each).
+        .equ    SPARE_BASE,     0x0805A000
         .equ    SPARE_END,      0x08062000      @ = OCAL_BASE
         .if     SPARE_END != OCAL_BASE
         .error  "own.inc: the spare pages must end at the OCAL area"
         .endif
-@ The record pool (recs.s): 19 pages, page n < 8 at AMP_BASE + n x 2 KiB, page n >= 8 at SPARE_BASE +
-@ (n - 8) x 2 KiB (the spare pages, then OCAL slot 0, slot 1). Slot 0 of a page is its header, then
+@ The record pool (recs.s): 24 pages, page n < 8 at AMP_BASE + n x 2 KiB, page n >= 8 at SPARE_BASE +
+@ (n - 8) x 2 KiB (the 16 spare pages). Slot 0 of a page is its header, then
 @ REC_SLOTS - 1 records of 12 bytes; the page's last 8 bytes are the header's check words.
-        .equ    REC_NPG,        19
+        .equ    REC_NPG,        24              @ at most 32 (RC_BUSY / RC_FIN bit masks)
         .equ    REC_NAMP,       8               @ pages in the AMP area
         .equ    REC_SLOTS,      170             @ 12-byte slots per page (0 the header)
         .equ    REC_HCHK,       0x7F8           @ = 12 x REC_SLOTS: ~run sequence, ~header word 2
@@ -467,8 +468,11 @@
         .if     REC_HCHK != 12 * REC_SLOTS
         .error  "own.inc: REC_HCHK"
         .endif
-        .if     SPARE_BASE + (REC_NPG - REC_NAMP) * 0x800 != OCAL_END
-        .error  "own.inc: pool pages 8.. must end at OCAL_END"
+        .if     SPARE_BASE + (REC_NPG - REC_NAMP) * 0x800 != SPARE_END
+        .error  "own.inc: pool pages 8.. must end at SPARE_END"
+        .endif
+        .if     REC_NPG > 32
+        .error  "own.inc: REC_NPG: the page bit masks are 32 bits"
         .endif
 @ Frequency terms (lyrc802, full coverage P2, fcal.s): written by nothing but fcal.s through the
 @ save.s gate (SVO_FCAL); the 2 pages between settings copy B and the record pages (free flash,
@@ -801,19 +805,22 @@
         .if     O_REC + REC_SIZE > O_OCAL + OCAL_SIZE
         .error  "own.inc: O_REC does not fit the unused end of O_OCAL"
         .endif
-        .equ    RC_OWN,         0x00            @ 20 bytes: per pool page part | page index << 4 of a
+        .equ    RC_OWN,         0x00            @ 24 bytes (REC_NPG): per pool page part | page index << 4 of a
                                                 @   winning copy, 0xFF none
-        .equ    RC_SEQ,         0x14            @ run sequence in force (the highest in the pool, 0 none)
-        .equ    RC_GEN,         0x18            @ highest copy number in the pool
-        .equ    RC_FIN,         0x1C            @ bit part: the part has a winning copy
-        .equ    RC_BUSY,        0x20            @ bit page: the pages of the copy being written
-        .equ    RC_WP,          0x24            @ next slot of the copy being written (0: none open)
-        .equ    RC_WPG,         0x28            @ its page
-        .equ    RC_WIDX,        0x2C            @ its page index in the copy
-        .equ    RC_PART,        0x30            @ its part
-        .equ    RC_CGEN,        0x34            @ its copy number
-        .equ    RC_BUF,         0x38            @ 16 bytes: the record rec_read decoded
-        .equ    RC_END,         0x48
+        .equ    RC_SEQ,         0x18            @ run sequence in force (the highest in the pool, 0 none)
+        .equ    RC_GEN,         0x1C            @ highest copy number in the pool
+        .equ    RC_FIN,         0x20            @ bit part: the part has a winning copy
+        .equ    RC_BUSY,        0x24            @ bit page: the pages of the copy being written
+        .equ    RC_WP,          0x28            @ next slot of the copy being written (0: none open)
+        .equ    RC_WPG,         0x2C            @ its page
+        .equ    RC_WIDX,        0x30            @ its page index in the copy
+        .equ    RC_PART,        0x34            @ its part
+        .equ    RC_CGEN,        0x38            @ its copy number
+        .equ    RC_BUF,         0x3C            @ 16 bytes: the record rec_read decoded
+        .equ    RC_END,         0x4C
+        .if     REC_NPG > RC_SEQ
+        .error  "own.inc: RC_OWN holds one byte per pool page"
+        .endif
         .if     RC_END > REC_SIZE
         .error  "own.inc: the record pool state does not fit REC_SIZE"
         .endif

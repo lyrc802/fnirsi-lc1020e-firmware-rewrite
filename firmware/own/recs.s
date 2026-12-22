@@ -1,11 +1,11 @@
 @ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 @ recs.s - the sweep record pool of the on-meter calibration (B1): every reading the amplitude sweep
-@ keeps, 12 bytes each, in 19 flash pages. Part of the FNIRSI LC1020E firmware rewrite (Thumb-2
+@ keeps, 12 bytes each, in 24 flash pages. Part of the FNIRSI LC1020E firmware rewrite (Thumb-2
 @ assembly). Notes: ~/projects/lc1020e/notes/on-meter-calibration-storage.md.
 @
 @ Pages (own.inc REC_*): page n < 8 at AMP_BASE + n x 2 KiB, n >= 8 at SPARE_BASE + (n - 8) x 2 KiB
-@ (3 spare pages after our program, then OCAL slot 0 and slot 1). The OCAL slot that holds the
-@ active calibration record is never written (pool_free skips it, save.s gate_ok refuses it).
+@ (the 16 spare pages after our program). The OCAL slots are not in the pool (1.02.70: a stale
+@ PG_OCAL had offered the active slot's first page, the gate refused it: "Flash write failed").
 @ Page header (slot 0): word 0 REC_MAGIC (programmed last), word 1 the run sequence, word 2 part |
 @ page index << 4 | copy number << 8; +0x7F8 ~word 1, +0x7FC ~word 2. A page counts only with all
 @ five. Slots 1..169: records.
@@ -40,9 +40,7 @@
 
 	.include "own/own.inc"
 
-	.equ	OCS_ACT_R,	0x04		@ ocal.s OCS_ACT: the active OCAL slot 0 / 1, 0xFF none
 	.equ	REC_END_TAG,	0xF0
-	.equ	PG_OCAL,	12		@ first pool page of OCAL slot 0
 
 	.section .text.own.recs,"ax",%progbits
 	.p2align 2
@@ -233,6 +231,7 @@ pool_scan:
 	str	r0, [r1, #8]
 	str	r0, [r1, #12]
 	str	r0, [r1, #16]
+	str	r0, [r1, #20]
 	movs	r0, #0
 	str	r0, [r4, #RC_FIN]
 	movs	r5, #0			@ r5 = part
@@ -453,7 +452,7 @@ pool_read:
 
 @ ----------------------------------------------------------------------------
 @ pool_free - r0 = a page the copy being written may take, or REC_NPG: first one of no winning
-@   copy (not the copy's own, not in the active OCAL slot); else one of the part's own winning
+@   copy (not the copy's own); else one of the part's own winning
 @   copy (the redo: that copy is given up, its RC_OWN entries and RC_FIN bit cleared).
 @   Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
@@ -463,16 +462,7 @@ pool_free:
 	push	{r4, r5}
 	ldr	r4, =OWN_REC
 	ldr	r12, [r4, #RC_BUSY]	@ r12 = bit page: not to take
-	ldr	r1, =OWN_OCAL
-	ldr	r1, [r1, #OCS_ACT_R]
-	cmp	r1, #1
-	bhi	1f
-	lsls	r1, r1, #2
-	adds	r1, r1, #PG_OCAL
-	movs	r2, #0xF
-	lsls	r2, r2, r1
-	orr	r12, r12, r2		@ the active slot's 4 pages
-1:	add	r1, r4, #RC_OWN
+	add	r1, r4, #RC_OWN
 	movs	r0, #0
 2:	lsr	r2, r12, r0
 	tst	r2, #1
@@ -634,6 +624,7 @@ pool_begin:
 	str	r0, [r1, #8]
 	str	r0, [r1, #12]
 	str	r0, [r1, #16]
+	str	r0, [r1, #20]
 	movs	r0, #0
 	str	r0, [r4, #RC_FIN]
 2:	bl	pool_newpage

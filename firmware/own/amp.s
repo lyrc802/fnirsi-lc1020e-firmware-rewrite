@@ -1478,7 +1478,10 @@ amp_done:
 	movs	r0, #AW_FULL
 	b	.Ldn_end
 .Ldn_flash:
-	movs	r0, #AW_FLASH
+	cmp	r0, #FL_GATE		@ no page left is "storage full", not a flash failure
+	ite	eq
+	moveq	r0, #AW_FULL
+	movne	r0, #AW_FLASH
 .Ldn_end:
 	bl	amp_end
 .Ldn_out:
@@ -1717,7 +1720,10 @@ amp_nstep:
 	bl	amp_end
 	pop	{r4, pc}
 .Lns_flash:
-	movs	r0, #AW_FLASH
+	cmp	r0, #FL_GATE
+	ite	eq
+	moveq	r0, #AW_FULL
+	movne	r0, #AW_FLASH
 	bl	amp_end
 	pop	{r4, pc}
 
