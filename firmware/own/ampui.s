@@ -27,7 +27,7 @@
 @     again / Cancel);
 @   with all 7 stored the fit runs by itself (FIT, any key stops; fit.s ends with nothing written)
 @     -> END: Save / Redo / Cancel (a cell left without its 1 kHz term names the resistor as a
-@     warning); ENDP: a resistor drifted at its recheck -> Redo / Cancel, no Save; ENDF: the fit
+@     warning); ENDF: the fit
 @     failed or was stopped -> Try again / Redo / Cancel;
 @   Save (amp_save_start; "Saving...", keys do nothing) -> SAVED: redo Cal. Kelvin clips (button
 @     Kelvin: back to that Settings row) and Cal. probes / Done; or NOSAVE why (Try again / Cancel).
@@ -56,7 +56,7 @@
 	.equ	AU_L1,		0x08		@ live labels (CLIP, RUN, FIT, PVAL)
 	.equ	AU_L2,		0x0C
 	.equ	AU_SEL,		0x10		@ chosen button; PVAL: field 0..nf-1, then the buttons
-						@ 0x14 free
+						@ 0x14, 0xB0 free
 	.equ	AU_NEW,		0x18		@ 1: the next start is a new calibration (area erased)
 	.equ	AU_T,		0x1C		@ tick of the last live text
 	.equ	AU_GO,		0x20		@ deferred: GO_OPEN / GO_LEAVE (au_step)
@@ -78,8 +78,7 @@
 	.equ	AU_NB,		0x88		@ buttons on the panel
 	.equ	AU_SPEC,	0x8C		@ a button's box spec (16 bytes)
 	.equ	AU_NAME,	0x9C		@ the part's value as text (20 bytes)
-	.equ	AU_DRIFT,	0xB0		@ bit i: required resistor i drifted at its recheck (au_count)
-	.equ	AU_PSEL,	0xB4		@ END / ENDP: the Redo choice the screen names (0 none)
+	.equ	AU_PSEL,	0xB4		@ END: the Redo choice the screen names (0 none)
 	.equ	AU_RSEL,	0xB8		@ REDO: 0..6 a resistor, 7 all seven
 	.equ	AU_END,		0xBC
 	.if	AU_END > AUI_SIZE
@@ -100,7 +99,6 @@
 	.equ	M_ENDF,		12		@ the fit failed or was stopped
 	.equ	M_NOSAVE,	13
 	.equ	M_REDO,		14
-	.equ	M_ENDP,		15		@ a resistor drifted: Redo, no Save
 	.equ	MT_SIZE,	20		@ mode table entry
 	.equ	A_LEAVE,	0		@ button actions (au_press)
 	.equ	A_NEW,		1
@@ -146,12 +144,14 @@
 	.equ	AM_TS,		0x9C
 	.equ	AM_KNOWN,	0x1CC
 	.equ	AM_KOPT,	0x1E4
+	.equ	AM_REF,		0x2E8		@ 1: a reference reading (amp.s checks the offset)
 	.equ	KO_LINK,	16
 	.equ	AS_SETTLE,	1
 	.equ	AS_AUTO,	2
 	.equ	AS_DC,		4		@ amp.s: the DC wait after an offset change
 	.equ	AW_DONE,	1
 	.equ	AW_FULL,	9
+	.equ	AW_MOVED,	17
 	.equ	AW_FITOK,	10
 	.equ	AW_FITBAD,	13
 	.equ	AW_FITWR,	14
@@ -165,7 +165,6 @@
 	.equ	FG_FQ,		7
 	.equ	NPASS,		8
 	.equ	REC_END_TAG,	0xF0
-	.equ	FL_DRIFT,	8		@ end record flags (amp.s)
 	.equ	FL_W7,		0x80
 	.equ	B_MENU_W,	0x200011A8	@ the vendor's menu item word
 
@@ -595,7 +594,7 @@ au_resume:
 	b	au_fit
 
 @ au_count - the stored resistors from the flash (amp_scan; the end records of the complete copies):
-@   AU_DONE (their part numbers 0..6), AU_DRIFT (flags bit 3), AU_NPREC (with a known value). An end
+@   AU_DONE (their part numbers 0..6), AU_NPREC (with a known value). An end
 @   record without flags bit 7 (an old run): all 0. r0 = 1 when the pool holds a run of ours.
 @   Keeps r4..r11.
 	.thumb_func
@@ -629,12 +628,7 @@ au_count:
 	ldr	r3, [r4, #AU_DONE]
 	orrs	r3, r3, r2
 	str	r3, [r4, #AU_DONE]
-	tst	r0, #FL_DRIFT << 16
-	beq	1f
-	ldr	r3, [r4, #AU_DRIFT]
-	orrs	r3, r3, r2
-	str	r3, [r4, #AU_DRIFT]
-1:	ldr	r1, [r5, #-4]		@ the known value
+	ldr	r1, [r5, #-4]		@ the known value
 	cmp	r1, #0
 	beq	.Lcn_rec
 	ldr	r1, [r4, #AU_NPREC]
@@ -650,14 +644,13 @@ au_count:
 	movs	r0, #0
 	pop	{r4, r5, r6, r7, pc}
 
-@ au_cnt0 - AU_DONE, AU_DRIFT, AU_NPREC = 0. Changes r0, r1.
+@ au_cnt0 - AU_DONE, AU_NPREC = 0. Changes r0, r1.
 	.thumb_func
 	.type	au_cnt0, %function
 au_cnt0:
 	ldr	r1, =OWN_AUI
 	movs	r0, #0
 	str	r0, [r1, #AU_DONE]
-	str	r0, [r1, #AU_DRIFT]
 	str	r0, [r1, #AU_NPREC]
 	bx	lr
 
@@ -890,9 +883,8 @@ au_run:					@ r0 = the start, r1 = the mode for a refusal
 	pop	{r4, r5, r6, lr}
 	b	au_mode
 
-@ au_end - the end screen for the fit's result (AM_WHY): failed or stopped -> ENDF; ready with a
-@   drifted resistor -> ENDP (no Save); else END (AW_FITCOV: the part named as a warning).
-@   AU_PSEL = the Redo choice it names (0 none).
+@ au_end - the end screen for the fit's result (AM_WHY): failed or stopped -> ENDF; else END
+@   (AW_FITCOV: the part named as a warning, AU_PSEL = its Redo choice, 0 none).
 	.thumb_func
 	.type	au_end, %function
 au_end:
@@ -908,14 +900,7 @@ au_end:
 	beq	1f
 	movs	r0, #M_ENDF
 	b	au_mode
-1:	ldr	r2, [r3, #AU_DRIFT]
-	cbz	r2, 2f
-	rbit	r2, r2
-	clz	r2, r2			@ the first one that drifted
-	str	r2, [r3, #AU_PSEL]
-	movs	r0, #M_ENDP
-	b	au_mode
-2:	cmp	r1, #AW_FITCOV
+1:	cmp	r1, #AW_FITCOV
 	bne	3f
 	ldr	r2, =FIT_RAM
 	ldr	r2, [r2, #FT_RES]	@ the part (7, 8: an extra one of 1.02.68..70)
@@ -1536,7 +1521,10 @@ x_fail:
 	bl	au_at
 	ldr	r1, =OWN_AMP
 	ldr	r1, [r1, #AM_WHY]
-	cmp	r1, #AW_FULL
+	cmp	r1, #AW_MOVED
+	it	eq
+	moveq	r1, #AW_FULL + 1
+	cmp	r1, #AW_FULL + 1
 	it	hi
 	movhi	r1, #0
 	ldr	r2, =sweep_why
@@ -1627,8 +1615,7 @@ x_pval:
 	bl	cs_color
 1:	pop	{r4, r5, r6, pc}
 
-@ END / ENDP / ENDF: the resistors, then END the scale and a coverage warning, ENDP the resistor
-@   that drifted, ENDF why.
+@ END / ENDF: the resistors, then END the scale and a coverage warning, ENDF why.
 	.thumb_func
 	.type	x_end, %function
 x_end:
@@ -1656,12 +1643,7 @@ x_end:
 	bne	1f
 	pop	{r4, r5, r6, lr}	@ ENDF: why
 	b	au_why
-1:	cmp	r1, #M_ENDP
-	bne	2f
-	ldr	r1, =f_drift		@ ENDP: "x drifted while measured"
-	bl	au_pname
-	pop	{r4, r5, r6, pc}
-2:	ldr	r1, =FIT_RAM		@ END: the scale
+1:	ldr	r1, =FIT_RAM		@ END: the scale
 	ldr	r2, [r1, #FT_GK]
 	cmp	r2, #3
 	it	hi
@@ -1790,6 +1772,10 @@ au_live:
 	ldr	r2, [r5, #AM_KEPT]
 	bl	fn_080228d0
 	ldr	r0, [r5, #AM_FSTEP]	@ r6 = the frequency's name (steps 0..14)
+	ldr	r1, [r5, #AM_REF]
+	cmp	r1, #0
+	it	ne
+	movne	r0, #14			@ a reference reading: "1 kHz check"
 	cmp	r0, #14
 	it	hi
 	movhi	r0, #0
@@ -1881,14 +1867,11 @@ au_modes:
 	.byte	A_FIT, A_LEAVE, 0, 0
 	.word	s_redot, ln_redo, x_redo, b_redo		@ REDO
 	.byte	A_REDO, A_RESUME, 0, 0
-	.word	s_tagain, ln_endp, x_end, b_redoc		@ ENDP
-	.byte	A_RMENU, A_LEAVE, 0, 0
 b_intro:	.word	2, s_bstart, s_bexit
 b_resume:	.word	3, s_bcont, s_bredo, s_bexit
 b_redo:		.word	2, s_bredo, s_bback
 b_end:		.word	3, s_bsave, s_bredo, s_bexit
 b_endf:		.word	3, s_bagain, s_bredo, s_bexit
-b_redoc:	.word	2, s_bredo, s_bexit
 b_saved:	.word	2, s_bkelv, s_bdone
 b_exit:		.word	1, s_bexit
 b_next:		.word	2, s_bnext, s_bexit
@@ -1964,11 +1947,6 @@ ln_end:		.word	s_esave
 		.word	s_ecanc
 		.hword	12, 160 | MUTED
 		.word	0
-ln_endp:	.word	s_pd2
-		.hword	12, 88
-		.word	s_pd3
-		.hword	12, 108 | MUTED
-		.word	0
 ln_endf:	.word	s_fagain
 		.hword	12, 88 | MUTED
 		.word	0
@@ -1998,7 +1976,7 @@ fstep_names:	.word	s_f1k, s_f10k, s_f100k, s_f100, s_f20, s_f50, s_f20k, s_f30k,
 gauge_names:	.word	cs_empty, s_gk1, s_gk2, s_gk3
 tol_names:	.word	s_t1, s_t2, s_t3, s_t4, s_t5
 start_why:	.word	cs_empty, s_busy, s_busy, s_nonew, s_full	@ amp_start's answers
-sweep_why:	.word	s_w_unknown, cs_empty, s_w2_, s_w3_, s_w4_, s_w5_, s_w6_, s_w7_, s_w8_, s_w9_
+sweep_why:	.word	s_w_unknown, cs_empty, s_w2_, s_w3_, s_w4_, s_w5_, s_w6_, s_w7_, s_w8_, s_w9_, s_w17_
 fit_why:	.word	s_w_unknown, s_busy, s_busy, s_r_nonew, s_busy	@ 100 + amp_fit_start's
 		.word	s_fw10, s_fw11, s_fw12, s_fw13, s_fw14		@ the fit's 10..14
 		.word	s_w2_, s_w3_					@ Stop, left
@@ -2109,10 +2087,6 @@ s_esave:	.asciz	"Save stores it and puts it in use."
 s_ecanc:	.asciz	"Cancel keeps the one in use."
 f_cov:		.asciz	"%s: a range has no correction."
 s_cov2:		.asciz	"Redo it if you can; Save works too."
-s_tagain:	.asciz	"Measure again"
-f_drift:	.asciz	"%s drifted while measured."
-s_pd2:		.asciz	"Measure it again: press Redo."
-s_pd3:		.asciz	"Repeats? Use another resistor."
 s_notfit:	.asciz	"Not fitted"
 s_fagain:	.asciz	"Try again fits once more."
 s_busy:		.asciz	"Not started: the meter is busy"
@@ -2126,6 +2100,7 @@ s_w5_:		.asciz	"Lost the reading of a cell"
 s_w6_:		.asciz	"No steady range found"
 s_w7_:		.asciz	"No part found: clip one in"
 s_w8_:		.asciz	"Flash write failed"
+s_w17_:		.asciz	"The resistor or a clip moved"
 s_w9_:		.asciz	"Storage full: save, or start over"
 s_notsaved:	.asciz	"Not saved"
 s_unch:		.asciz	"The calibration in use is unchanged."

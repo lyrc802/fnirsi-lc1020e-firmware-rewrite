@@ -448,7 +448,7 @@
 @ Spare record pages (lyrc802, on-meter calibration): the 18 pages after our program, kept free by
 @ link_own.ld (ASSERT own_image_end <= SPARE_BASE); an update erases only its image's pages. The
 @ record pool (below) uses them with the AMP pages (the OCAL slots are not in the pool).
-@ Size: the 7 resistors need at most 23 pages (lyrc802's tools/ppm/pool_bound.py), 26 are there.
+@ Size: the 7 resistors need at most 25 pages (lyrc802's tools/ppm/pool_bound.py), 26 are there.
         .equ    SPARE_BASE,     0x08059000
         .equ    SPARE_END,      0x08062000      @ = OCAL_BASE
         .if     SPARE_END != OCAL_BASE
@@ -459,7 +459,7 @@
 @ REC_SLOTS - 1 records of 12 bytes; the page's last 8 bytes are the header's check words.
         .equ    REC_NPG,        26              @ at most 32 (RC_BUSY / RC_FIN bit masks)
         .equ    REC_NAMP,       8               @ pages in the AMP area
-        .equ    REC_PLAN,       4               @ pages one resistor can need at most (534 records)
+        .equ    REC_PLAN,       4               @ pages one resistor can need at most (574 records)
         .equ    REC_SLOTS,      170             @ 12-byte slots per page (0 the header)
         .equ    REC_HCHK,       0x7F8           @ = 12 x REC_SLOTS: ~run sequence, ~header word 2
         .equ    REC_NPART,      15              @ parts 0..14
