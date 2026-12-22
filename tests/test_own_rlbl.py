@@ -3,8 +3,8 @@
 
 Runs own_range_ptr of firmware/build/own/app_own.elf under Unicorn for every Func (and AUTO
 class), frequency and range, and checks the text it returns and the MF_RLBL word it stores:
-the vendor names for range AUTO, R, Z, AUTO undecided / R and frequencies outside the six; a
-C or L band (no unit letter) otherwise. Also checks every band text against C = 1 / (2 pi f |Z|), L = |Z| /
+the vendor names for R, Z, AUTO undecided / R and frequencies outside the six; a C or L band (no
+unit letter) otherwise; range AUTO as the range in use (byte 0x200011C8 0..3, v1.02.6). Also checks every band text against C = 1 / (2 pi f |Z|), L = |Z| /
 (2 pi f) at the boundaries R / sqrt(10), R * sqrt(10), and its width (70 pixels at most, the columns are 80 apart, in the font 0x0802ce5c, its characters only
 only characters of the font 0x0802ce5c).
 
@@ -20,6 +20,7 @@ BIN = os.path.join(REPO, 'firmware', 'build', 'own', 'APP_OWN.bin')
 APP = 0x08006000
 V_FREQ, V_FUNC, V_RANGE = 0x20001144, 0x20001148, 0x2000114C
 NAMES = 0x20000244
+V_C8 = 0x200011C8                    # the range in use, 0..3
 OWN_FUNC = 0x20018000 + 0x5DE0
 MF_AUTO, MF_RLBL = 0x10, 0xA0
 RET = 0x20000F00                     # a halt address in RAM (bkpt never reached: stop at it)
@@ -69,8 +70,8 @@ def cstr(a):
     return bytes(b[:b.index(0)]).decode()
 
 
-def run(func, cls, freq, rng):
-    w(V_FUNC, func); w(OWN_FUNC + MF_AUTO, cls); w(V_FREQ, freq); w(V_RANGE, rng)
+def run(func, cls, freq, rng, used=0):
+    uc.mem_write(V_C8, bytes([used])); w(V_FUNC, func); w(OWN_FUNC + MF_AUTO, cls); w(V_FREQ, freq); w(V_RANGE, rng)
     w(OWN_FUNC + MF_RLBL, 0)
     uc.reg_write(UC_ARM_REG_SP, 0x20001F00)
     uc.reg_write(UC_ARM_REG_LR, RET | 1)
@@ -125,12 +126,13 @@ FREQS = (60, 100, 120, 1000, 10000, 100000)
 for func, cls, kind in ((0, 0, None), (0, 1, None), (0, 2, 'C'), (0, 3, 'L'), (1, 0, None),
                         (2, 0, 'C'), (2, 3, 'C'), (3, 0, 'L'), (3, 2, 'L'), (4, 0, None)):
     for f in FREQS + (500,):
-        for rng in range(5):
-            r1, stored, kept = run(func, cls, f, rng)
-            tag = 'func %d class %d %d Hz range %d' % (func, cls, f, rng)
+        for sel, used in [(r, (r + 1) % 4) for r in range(1, 5)] + [(0, u) for u in range(4)]:
+            r1, stored, kept = run(func, cls, f, sel, used)
+            rng = sel or used + 1            # AUTO: the range in use
+            tag = 'func %d class %d %d Hz range %d (in use %d)' % (func, cls, f, sel, used + 1)
             check(kept, tag + ': r4 kept')
             check(stored == r1, tag + ': MF_RLBL = r1')
-            if rng == 0 or kind is None or f not in FREQS:
+            if kind is None or f not in FREQS:
                 check(name_at.get(r1) == VENDOR[rng], tag + ': vendor name, got 0x%08X' % r1)
                 continue
             t = cstr(r1)

@@ -60,7 +60,13 @@ F1_ENTRIES = 'own_f1_glyphs'            # glyph entries of F1 (our font since th
 # per-language pointer tables {row 0 address: words per row} and the 18 freed ranges (check_pack.py)
 TABLES, FREED = P.TABLES, P.FREED
 ENTRY_BRANCH = 0x0800F294              # b.w own_menu (4 bytes; the target follows from the symbol)
-VISIBLE = [0, 2, 3, 4, 5, 6, 7]          # 7: Keys (own/keys.s, redraw)
+# the settings menu (lang.s om_item, three pages): item numbers in screen order, and their labels
+PAGES = [[9, 12, 5, 10, 13], [2, 3, 4, 0, 8], [11, 7, 6]]
+VISIBLE = sum(PAGES, [])
+NAMES = {9: b'Probes', 12: b'Mains', 5: b'Cal. Kelvin clips', 10: b'Cal. probes', 13: b'Cal. amplitude',
+         2: b'Brightness', 3: b'Volume', 4: b'Off Time', 0: b'Sorting', 8: b'Settle beep',
+         11: b'Screen saver', 7: b'Keys', 6: b'System'}
+V_SBEEP, V_PROBES = 0x20001180, 0x2000117C
 
 
 def case(fn):
@@ -153,14 +159,14 @@ def tap(rig, mask, ms=60):
 
 
 def goto_item(rig, n):
-    """Keys 0x20 / 2 until the menu item is n (at most 6 presses, else the case fails)."""
-    for _ in range(6):
+    """Keys 0x20 / 2 until the menu item is n (at most 12 presses, else the case fails)."""
+    for _ in range(12):
         cur = rig.rd(V_MENU)
         if cur == n:
             return
         check(cur in VISIBLE and rig.rd(V_DIALOG) == 0, 'goto item %d: item %d dialog %d' % (n, cur, rig.rd(V_DIALOG)))
         tap(rig, KEY_ADD if VISIBLE.index(cur) < VISIBLE.index(n) else KEY_UP)
-    check(rig.rd(V_MENU) == n, 'goto item %d: item %d after 6 presses' % (n, rig.rd(V_MENU)))
+    check(rig.rd(V_MENU) == n, 'goto item %d: item %d after 12 presses' % (n, rig.rd(V_MENU)))
 
 
 def enter_settings(rig):
@@ -169,35 +175,44 @@ def enter_settings(rig):
 
 
 def check_redraw(rig, calls, what):
-    """The last own_menu run: rows, labels, highlight and values of the visible list (lang.s)."""
+    """The last own_menu run: rows, labels, highlight and values of the visible page (lang.s)."""
     item = rig.rd(V_MENU)
     check(item in VISIBLE, '%s: menu item %d' % (what, item))
     rows = [rig.rd(ROWS + 4 * i) for i in range(5)]
     labels = [rig.rd(LABELS + 4 * i) for i in range(5)]
-    page = [6, 7] if item >= 6 else [0, 2, 3, 4, 5]
+    page = next(p for p in PAGES if item in p)
     lab = [(c[0], text_at(rig, c[1])) for c in calls.in_menu('fn_080228d0') if c[0] in labels]
-    want = [(labels[r], text_at(rig, rig.rd(0x20000078 + 4 * n))) for r, n in enumerate(page)]
+    want = [(labels[r], NAMES[n]) for r, n in enumerate(page)]
     check(lab == want, '%s: labels %r, expected %r' % (what, lab, want))
-    names = [t for _, t in lab]
-    expect_names = [b'Sorting', b'Brightness', b'Volume', b'Off Time', b'Calibration'] if item < 6 else [b'System', b'Keys']
-    check(names == expect_names, '%s: label texts %r' % (what, names))
+    for n in page:                                 # the vendor's own items: their words of the label table
+        if n in (0, 2, 3, 4, 6, 7):
+            t = text_at(rig, rig.rd(0x20000078 + 4 * n))
+            check(t == NAMES[n], '%s: label table item %d: %r' % (what, n, t))
     shown = [c[0] for c in calls.in_menu('fn_08023558')]
     check(shown == rows[:len(page)], '%s: rows shown %r, expected the first %d' % (what, shown, len(page)))
     pic_sel, pic_row, pic_arrow, pic_bar = (rig.s[n] for n in (PIC_SEL, PIC_ROW, PIC_ARROW, PIC_BAR))
     pics = [(c[0], c[1]) for c in calls.in_menu('fn_08021c14') if c[0] in rows]
     want_pics = [(rows[r], pic_sel if n == item else pic_row) for r, n in enumerate(page)]
     check(pics == want_pics, '%s: row pictures %r' % (what, [(hex(a), hex(b)) for a, b in pics]))
+    # the values, row by row: arrows (items 0, 5, 6, 7, 10, 13), bars (2, 3), a text (the others)
+    sb = rig.rd(V_SBEEP)
+    onoff = {0: b'OFF', 1: b'ON'}
+    texts = {4: lambda: text_at(rig, rig.rd(0x20000184 + 4 * rig.rd(V_OFFTIME))), 8: lambda: onoff[sb & 1],
+             9: lambda: b'Pointy' if rig.rd(V_PROBES) == 1 else b'Kelvin',
+             11: lambda: (b'OFF', b'5min', b'10min', b'20min')[sb >> 1 & 3],
+             12: lambda: b'50 Hz' if sb & 0x20 else b'60 Hz'}
+    want_pic, want_txt = [], []
+    for n in page:
+        if n in (2, 3):
+            want_pic += [pic_bar] * (rig.rd(V_BRIGHT if n == 2 else V_VOLUME) // 10)
+        elif n in texts:
+            want_txt.append(texts[n]())
+        else:
+            want_pic.append(pic_arrow)
     other = [c[1] for c in calls.in_menu('fn_08021c14') if c[0] not in rows]
-    if item >= 6:
-        check(other == [pic_arrow, pic_arrow], '%s: value pictures %r' % (what, [hex(x) for x in other]))
-        check(not [c for c in calls.in_menu('fn_080228d0') if c[0] not in labels], '%s: off time text on page 2' % what)
-    else:
-        bars = rig.rd(V_BRIGHT) // 10 + rig.rd(V_VOLUME) // 10
-        check(other.count(pic_arrow) == 2 and other.count(pic_bar) == bars and len(other) == 2 + bars,
-              '%s: value pictures %r, expected 2 arrows and %d bars' % (what, [hex(x) for x in other], bars))
-        off = [text_at(rig, c[1]) for c in calls.in_menu('fn_080228d0') if c[0] not in labels]
-        want_off = text_at(rig, rig.rd(0x20000184 + 4 * rig.rd(V_OFFTIME)))
-        check(off == [want_off], '%s: off time text %r, expected %r' % (what, off, want_off))
+    check(other == want_pic, '%s: value pictures %r, expected %r' % (what, [hex(x) for x in other], [hex(x) for x in want_pic]))
+    got = [text_at(rig, c[1]) for c in calls.in_menu('fn_080228d0') if c[0] not in labels]
+    check(got == want_txt, '%s: value texts %r, expected %r' % (what, got, want_txt))
 
 
 # ---------------------------------------------------------------- language words
@@ -239,14 +254,13 @@ def l02_every_restore_path_stores_english():
     check(rig.rd(V_SCREEN) == 1, 'RESTORE_DEFAULTS: screen %d' % rig.rd(V_SCREEN))
     check_english_ram(rig, 'RESTORE_DEFAULTS')
     check_english_copies(rig, 'RESTORE_DEFAULTS')
-    # the menu: item 6 (five presses of 0x20), key 8 (dialog), key 8 (restore box: byte
+    # the menu: item 6 (System, the last one), key 8 (dialog), key 8 (restore box: byte
     # 0x2000000C = 1, 0x200011B4 = 0), key 4 (0x200011B4 = 1), key 8 (fn_0800b4c8 through
     # own_restore_guard, fn_08009974 / fn_0800f5e8)
     rig = Ctl(a=copy_image(blk, 2), b=copy_image(blk, 1)).up()
     n_ops = len(rig.flash_ops())
     enter_settings(rig)
-    for _ in range(5):
-        tap(rig,KEY_ADD)
+    goto_item(rig, 6)
     check(rig.rd(V_MENU) == 6, 'menu restore: item %d' % rig.rd(V_MENU))
     tap(rig,KEY_OK)
     tap(rig,KEY_OK)
@@ -316,47 +330,47 @@ def l03_write_block_with_chinese_words():
 # ---------------------------------------------------------------- the menu
 
 @case
-def l04_menu_six_items():
-    """own_menu: 0 -> 2 -> 3 -> 4 -> 5 -> 6, clamped at 6; back to 0, clamped at 0; every redraw with
-    the labels, the highlight, the shown rows and the values of the visible list; page 2 holds item 6
-    alone; items 2, 3, 4 change their value with key 4; items 0, 5, 6 open their dialog (title of the
+def l04_menu_items():
+    """own_menu: entered on Probes (item 9), down the 13 items of the three pages (PAGES), clamped at System;
+    back up, clamped at Probes; every redraw with the labels, the highlight, the shown rows and the values
+    of the visible page; items 2, 3, 4 change their value with key 4; items 0, 5, 6 open their dialog (title of the
     item) and the long key 8 closes it."""
     rig = Ctl().up()
     calls = menu_calls(rig)
     enter_settings(rig)
-    check(rig.rd(V_MENU) == 0, 'settings entered on item %d' % rig.rd(V_MENU))
+    check(rig.rd(V_MENU) == 9, 'settings entered on item %d' % rig.rd(V_MENU))
     seq = []
-    for key, want in [(KEY_ADD, n) for n in (2, 3, 4, 5, 6, 7, 7)] + [(KEY_UP, n) for n in (6, 5, 4, 3, 2, 0, 0)]:
+    want_seq = VISIBLE[1:] + VISIBLE[-1:] + VISIBLE[-2::-1] + VISIBLE[:1]
+    for key, want in zip([KEY_ADD] * len(VISIBLE) + [KEY_UP] * len(VISIBLE), want_seq):
         calls.clear()
         tap(rig,key)
         seq.append(rig.rd(V_MENU))
         check(len(calls.log['own_menu']) >= 1, 'key 0x%X: own_menu not run' % key)
         check_redraw(rig, calls, 'key 0x%X to item %d' % (key, want))
-    want_seq = [2, 3, 4, 5, 6, 7, 7, 6, 5, 4, 3, 2, 0, 0]   # 7: Keys (redraw)
     check(seq == want_seq, 'menu items %r, expected %r' % (seq, want_seq))
     # values: items 2 / 3 / 4, key 4 (fn_0800f5e8), shown at the next redraw
-    for steps, addr, delta in ((1, V_BRIGHT, 10), (2, V_VOLUME, 10), (3, V_OFFTIME, 1)):
-        goto_item(rig, VISIBLE[steps])
+    for item, addr, delta in ((2, V_BRIGHT, 10), (3, V_VOLUME, 10), (4, V_OFFTIME, 1)):
+        goto_item(rig, item)
         v0 = rig.rd(addr)
         if (addr == V_OFFTIME and v0 >= 3) or (addr != V_OFFTIME and v0 > 90):
             tap(rig,KEY_DOWN10)
             v0 = rig.rd(addr)
         calls.clear()
         tap(rig,KEY_UP4)
-        check(rig.rd(addr) == v0 + delta, 'item %d: 0x%08X %d -> %d' % (VISIBLE[steps], addr, v0, rig.rd(addr)))
-        check_redraw(rig, calls, 'item %d after key 4' % VISIBLE[steps])
+        check(rig.rd(addr) == v0 + delta, 'item %d: 0x%08X %d -> %d' % (item, addr, v0, rig.rd(addr)))
+        check_redraw(rig, calls, 'item %d after key 4' % item)
     # dialogs of items 0, 5, 6: title "%s%s" with the item's label (0x08009974, 0x20000078 + 4 n)
-    for n in (0, 5, 6):
+    for n in (5, 6, 0):                            # 0 last: its long key 8 goes on to the compare screen (keys.s)
         goto_item(rig, n)
         calls.clear()
         tap(rig,KEY_OK)
         check(rig.rd(V_DIALOG) == 1 and rig.rd(V_MENU) == n and rig.rd(V_CAL_RUN) == 0,
               'item %d: dialog %d item %d cal %d' % (n, rig.rd(V_DIALOG), rig.rd(V_MENU), rig.rd(V_CAL_RUN)))
         titles = [text_at(rig, c[2]) for c in calls.log['fn_080228d0'] if text_at(rig, c[1]) == b'%s%s']
-        want = text_at(rig, rig.rd(0x20000078 + 4 * n))
+        want = b'Calibrate' if n == 5 else NAMES[n]          # item 5: "Calibrate" + " Kelvin clips" / " probes"
         check(want in titles, 'item %d: dialog title %r not among %r' % (n, want, titles))
         tap(rig,KEY_OK, 1200)
-        check(rig.rd(V_DIALOG) == 0 and rig.rd(V_SCREEN) == 3 and rig.rd(V_MENU) == n,
+        check(rig.rd(V_DIALOG) == 0 and rig.rd(V_SCREEN) == (3 if n else 2) and rig.rd(V_MENU) == n,
               'item %d: dialog not closed (dialog %d screen %d)' % (n, rig.rd(V_DIALOG), rig.rd(V_SCREEN)))
     return True
 
@@ -431,6 +445,7 @@ def l06_factory_suffix_and_omega():
     tap(rig,0x0400, 1200)
     calls.clear()
     enter_settings(rig)
+    goto_item(rig, 0)                              # Sorting
     tap(rig,KEY_OK)
     fact = [(text_at(rig, c[2]), text_at(rig, c[3])) for c in calls.log['fn_080228d0'] if text_at(rig, c[1]) == b'%s%s']
     check((b'SETTINGS', b'(FACT)') in fact and (b'Sorting', b'(FACT)') in fact, 'titles %r' % fact)
@@ -449,8 +464,8 @@ def l06_factory_suffix_and_omega():
 @case
 def l07_freed_bytes_never_read():
     """Every flash data read lands inside a kept piece: in our build the data 0x0802AE94..d_08051530
-    is the kept pieces of V1.1 and the bytes left of the 18 freed ranges (check_pack.py PieceMap), so
-    a read hook over those left bytes and over the typed RAM image (read only by copy_init at reset)
+    is the kept pieces of V1.1 (the freed ranges leave no byte now: check_pack.py FREED), so a read hook
+    over the typed RAM image (read only by copy_init at reset)
     sees no read through the measure screen, the compare screen, every settings item, the dialogs of
     items 0, 5, 6, the restore box and factory mode; a hook over a kept range of the same font data
     (F1 entries 0..75) sees reads (the hook works)."""
@@ -470,7 +485,7 @@ def l07_freed_bytes_never_read():
             at = pm.remainder_at(a)
             rig.m.uc.hook_add(UC_HOOK_MEM_READ, hit, begin=at, end=at + r - 1)
             left += r
-    check(left == 14, 'bytes left of the freed ranges: %d' % left)
+    check(left == 0, 'bytes left of the freed ranges: %d' % left)      # whole words since the picture shrink (1.02.67)
     img = rig.s['d_08051530']
     rig.m.uc.hook_add(UC_HOOK_MEM_READ, hit, begin=img, end=img + P.RAM_IMAGE_SIZE - 1)
     rig.m.uc.hook_add(UC_HOOK_MEM_READ, ctl, begin=rig.s[F1_ENTRIES], end=rig.s[F1_ENTRIES] + 0x25F)
@@ -489,7 +504,10 @@ def l07_freed_bytes_never_read():
                 tap(rig, KEY_OK)                    # the restore box (byte 0x2000000C = 1)
                 tap(rig, KEY_OK)                    # 0x200011B4 = 0: the box closes
             tap(rig, KEY_OK, 1200)
-            check(rig.rd(V_DIALOG) == 0 and rig.rd(V_SCREEN) == 3, 'item %d: dialog not closed' % n)
+            check(rig.rd(V_DIALOG) == 0 and rig.rd(V_SCREEN) == (3 if n else 2), 'item %d: dialog not closed' % n)
+            if n == 0:                              # Sorting: on to the compare screen (keys.s); back to the menu
+                tap(rig, 0x0400, 1200)
+                enter_settings(rig)
     rig.run(0.5)
     check(control[0] > 0, 'control range never read: the read hook does not fire')
     check(not reads, '%d reads outside the kept pieces, first (address, pc) %r'
