@@ -23,7 +23,7 @@
 @   CLIP: "Clip in 47 Ohm" while the meter measures at the sweep's settings (amp_record): nothing,
 @     a wrong value (the line blinks orange, "Reads x: not 47 Ohm"), or 2 s inside the window
 @     (+-10 %; a precision part +-5 % of the typed value) -> amp_start by itself;
-@   RUN: points kept and the stage, any key stops; then DONE (Next / Cancel) or FAIL (why; Try
+@   RUN: a progress bar (au_prog), points kept and the stage, any key stops; then DONE (Next / Cancel) or FAIL (why; Try
 @     again / Cancel);
 @   with all 7 stored the fit runs by itself (FIT, any key stops; fit.s ends with nothing written)
 @     -> END: Save / Redo / Cancel (a cell left without its 1 kHz term names the resistor as a
@@ -56,7 +56,7 @@
 	.equ	AU_L1,		0x08		@ live labels (CLIP, RUN, FIT, PVAL)
 	.equ	AU_L2,		0x0C
 	.equ	AU_SEL,		0x10		@ chosen button; PVAL: field 0..nf-1, then the buttons
-						@ 0x14, 0xB0 free
+	.equ	AU_BAR,		0x14		@ RUN: the progress bar's fill
 	.equ	AU_NEW,		0x18		@ 1: the next start is a new calibration (area erased)
 	.equ	AU_T,		0x1C		@ tick of the last live text
 	.equ	AU_GO,		0x20		@ deferred: GO_OPEN / GO_LEAVE (au_step)
@@ -78,9 +78,11 @@
 	.equ	AU_NB,		0x88		@ buttons on the panel
 	.equ	AU_SPEC,	0x8C		@ a button's box spec (16 bytes)
 	.equ	AU_NAME,	0x9C		@ the part's value as text (20 bytes)
+	.equ	AU_PG,		0xB0		@ RUN: progress in 1/1000 (never goes back)
 	.equ	AU_PSEL,	0xB4		@ END: the Redo choice the screen names (0 none)
 	.equ	AU_RSEL,	0xB8		@ REDO: 0..6 a resistor, 7 all seven
-	.equ	AU_END,		0xBC
+	.equ	AU_BW,		0xBC		@ RUN: the fill's width drawn
+	.equ	AU_END,		0xC0
 	.if	AU_END > AUI_SIZE
 	.error	"ampui.s: the state does not fit AUI_SIZE"
 	.endif
@@ -141,6 +143,11 @@
 	.equ	AM_NC,		0x20
 	.equ	AM_CI,		0x24
 	.equ	AM_DRV,		0x40
+	.equ	AM_OP,		0x2E0		@ offset pass 0..2, AM_DCN after it (amp.s checks the offsets)
+	.equ	AM_DCN,		0x2E4
+	.equ	DCN_CELLS,	1
+	.equ	FSTEP_OFS,	10		@ the offset pass 10..13
+	.equ	FSTEP_CHK,	14
 	.equ	AM_TS,		0x9C
 	.equ	AM_KNOWN,	0x1CC
 	.equ	AM_KOPT,	0x1E4
@@ -172,6 +179,8 @@
 	.equ	FONT_L,		d_0802f0d8	@ 22 px
 	.equ	MUTED,		0x8000		@ line table: y | MUTED | BIG
 	.equ	BIG,		0x4000
+	.equ	BAR_W,		290		@ RUN: the progress bar's inside, px
+	.equ	BAR_H,		8
 	.equ	F_1,		0x3F800000	@ 1.0
 	.equ	F_1E3,		0x447A0000	@ 1000.0
 	.equ	F_5E6,		0x4A989680	@ 5e6
@@ -1434,6 +1443,15 @@ x_run:
 	ldr	r1, =f_meas
 	add	r2, r4, #AU_NAME
 	bl	fn_080228d0
+	mov	r0, r5
+	ldr	r1, =au_barf		@ the bar: its frame, the fill in it (au_live sets the width)
+	bl	cs_box
+	mov	r0, r5
+	ldr	r1, =au_bari
+	bl	cs_box
+	str	r0, [r4, #AU_BAR]
+	movs	r0, #0
+	str	r0, [r4, #AU_BW]
 	movs	r3, #82
 	b	x_live2
 @ FIT: the live lines at y 50.
@@ -1724,6 +1742,74 @@ au_why:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
+@ au_prog - the sweep's progress -> r0 = AU_PG (1/1000, at most 990: the rest is the store). Each
+@   step has its share (prog_tab, by the time it takes), inside a step by the cells done; the
+@   offset steps go over their cells three times. Never goes back; the settle check starts it
+@   again. Changes r1..r3, r12.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	au_prog, %function
+au_prog:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =OWN_AUI
+	ldr	r5, =OWN_AMP
+	ldr	r6, =prog_tab
+	ldr	r0, [r5, #AM_ST]
+	cmp	r0, #AS_SETTLE
+	bne	1f
+	ldr	r0, [r5, #AM_TS]	@ settling: its share in a minute
+	bl	since
+	ldrh	r1, [r6]
+	mul	r0, r0, r1
+	movw	r2, #60000
+	udiv	r0, r0, r2
+	cmp	r0, r1
+	it	hi
+	movhi	r0, r1
+	str	r0, [r4, #AU_PG]
+	pop	{r4, r5, r6, pc}
+1:	ldr	r1, [r5, #AM_FSTEP]
+	cmp	r1, #FSTEP_CHK
+	it	hi
+	movhi	r1, #FSTEP_CHK
+	add	r6, r6, r1, lsl #1
+	ldrh	r12, [r6]		@ r12 = the step's start
+	cmp	r1, #FSTEP_CHK
+	beq	4f			@ one reading
+	cmp	r0, #AS_AUTO
+	beq	4f			@ no cell yet
+	ldr	r2, [r5, #AM_CI]	@ r2 of r3 cells done
+	ldr	r3, [r5, #AM_NC]
+	cmp	r0, #AS_DC
+	bne	2f
+	ldr	r0, [r5, #AM_DCN]
+	cmp	r0, #DCN_CELLS
+	bne	4f			@ the step's first DC wait
+	movs	r2, #0			@ before a pass: AM_CI is the last pass's
+2:	cmp	r1, #FSTEP_OFS
+	blo	3f
+	ldr	r0, [r5, #AM_OP]
+	mla	r2, r0, r3, r2
+	add	r3, r3, r3, lsl #1
+3:	cbz	r3, 4f
+	cmp	r2, r3
+	it	hi
+	movhi	r2, r3
+	ldrh	r0, [r6, #2]
+	sub	r0, r0, r12
+	mul	r0, r0, r2
+	udiv	r0, r0, r3
+	add	r12, r12, r0
+4:	ldr	r0, [r4, #AU_PG]
+	cmp	r0, r12
+	it	lo
+	movlo	r0, r12
+	str	r0, [r4, #AU_PG]
+	pop	{r4, r5, r6, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
 @ au_live - RUN / FIT: the two live lines for the state now.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -1767,9 +1853,26 @@ au_live:
 	bl	fn_0802285c
 	b	.Ltx_out
 .Ltx_run:
-	ldr	r0, [r4, #AU_L1]	@ "n points so far"
+	bl	au_prog
+	mov	r6, r0
+	movw	r1, #BAR_W
+	mul	r1, r1, r0
+	movw	r0, #1000
+	udiv	r1, r1, r0
+	adds	r1, r1, #1		@ never empty
+	ldr	r0, [r4, #AU_BW]
+	cmp	r0, r1
+	beq	1f
+	str	r1, [r4, #AU_BW]
+	ldr	r0, [r4, #AU_BAR]
+	movs	r2, #BAR_H
+	movs	r3, #0
+	bl	fn_080263a8		@ its size
+1:	ldr	r0, [r4, #AU_L1]	@ "p %, n points so far"
 	ldr	r1, =f_sofar
-	ldr	r2, [r5, #AM_KEPT]
+	movs	r2, #10
+	udiv	r2, r6, r2
+	ldr	r3, [r5, #AM_KEPT]
 	bl	fn_080228d0
 	ldr	r0, [r5, #AM_FSTEP]	@ r6 = the frequency's name (steps 0..14)
 	ldr	r1, [r5, #AM_REF]
@@ -1883,6 +1986,14 @@ au_full:	.hword	320, 240, 0, 0
 		.byte	0x0A, 0x14, 0x24, 0x0A, 0x14, 0x24, 0, 0
 au_btn:		.hword	96, 32, 0, 196
 		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 6, 1
+au_barf:	.hword	BAR_W + 5, BAR_H + 4, 12, 130	@ RUN: the progress bar's frame, its fill
+		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 0, 1
+au_bari:	.hword	1, BAR_H, 14, 132
+		.byte	0xFF, 0x9F, 0x1C, 0xFF, 0x9F, 0x1C, 0, 0
+@ where each step starts (1/1000): 1 kHz, 10 kHz, 100 kHz, 100 Hz, 20 Hz, 50 Hz, 20 / 30 / 50 /
+@ 70 kHz, the offset pass x 4, the 1 kHz check
+prog_tab:	.hword	20, 215, 410, 605, 630, 720, 780, 815, 850, 885, 920, 937, 954, 971, 988
+	.p2align 2
 @ the required resistors (on-meter calibration design 2, 2026-12-21): accepted within +-10 % (f32
 @ low, high)
 req_win:	.float	9.0, 11.0, 42.3, 51.7, 900.0, 1100.0, 9000.0, 11000.0
@@ -1919,9 +2030,9 @@ ln_clip:	.word	s_auto1
 		.hword	12, 144 | MUTED
 		.word	0
 ln_run:		.word	s_hands
-		.hword	12, 140 | MUTED
+		.hword	12, 152 | MUTED
 		.word	s_anykey
-		.hword	12, 160 | MUTED
+		.hword	12, 172 | MUTED
 		.word	0
 ln_fail:	.word	s_again
 		.hword	12, 104 | MUTED
@@ -2035,7 +2146,7 @@ s_auto1:	.asciz	"It starts by itself once the"
 s_auto2:	.asciz	"reading is right. Then hands off."
 f_meas:		.asciz	"Measuring %s"
 s_hands:	.asciz	"Hands off until it is done."
-f_sofar:	.asciz	"%d points so far"
+f_sofar:	.asciz	"%d %%, %d points so far"
 f_warm:		.asciz	"Warming up %d:%02d, at most 5:00"
 f_auto:		.asciz	"%s: finding the range"
 f_point:	.asciz	"%s  cell %d of %d  %d.%03d V"

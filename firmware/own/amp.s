@@ -194,6 +194,9 @@
 	.equ	AM_SCL,		AM_REF + 4	@ |Z0| / |Z| of the last one (f32): the points' factor
 	.equ	AM_TREF,	AM_SCL + 4	@ its tick
 	.equ	AM_END,		AM_TREF + 4
+	.if	(AM_OP != 0x2E0) || (AM_DCN != 0x2E4) || (AM_REF != 0x2E8)
+	.error	"amp.s: ampui.s has other offsets of AM_OP / AM_DCN / AM_REF"
+	.endif
 	.if	AM_END > AMP_SIZE
 	.error	"amp.s: the state does not fit AMP_SIZE"
 	.endif
