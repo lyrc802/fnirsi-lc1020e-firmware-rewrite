@@ -1060,7 +1060,9 @@
         .equ    MF_A3T,         0xE8            @ meas.s (zombu4 revision 18, 8c84749): tick | 1 of the last
                                                 @   c8 step down by the vendor's ADC3 rule (fn_0800b000
                                                 @   0x0800B01C), 0 none; the x 1.25 step waits A3_LOCK after it
-        .equ    MF_END,         0xEC
+        .equ    MF_CUSTL,       0xEC            @ view.s / meas.s: the custom level set last (f32, 0 none):
+                                                @ in the LEVEL cycle until power-off
+        .equ    MF_END,         0xF0
         .if     MF_END > FUNC_SIZE
         .error  "own.inc: the OWN_FUNC words do not fit O_FUNC"
         .endif

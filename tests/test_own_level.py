@@ -5,10 +5,10 @@ Usage (from the repository root, after `make -C firmware own`):
     PYTHONPATH=tests venv/bin/python tests/test_own_level.py [case-name-prefix ...]
 
 Specification: firmware/own/view.s (vw_cval, vw_apply, vw_bauto, own_lowf), lang.s (item 12 "Mains" on page 1,
-row 2), keys.s (long LEVEL is eaten), save.s load_fix (bias 0 and V_SBEEP bits 3..4 cleared at load).
+row 2), view.s vw_fed* / meas.s own_level_step (the custom level), save.s load_fix (bias 0 and V_SBEEP bits 3..4 cleared at load).
   Every item starts at 0.2 V with no offset (there is no IN / OUT of circuit any more).
-  OFFSET (KEY 0x0100) turns the 0.5 V offset on (MANUAL on) and off; a hand offset goes off by itself when the
-  part comes off (a publish of a part, then one of open probes); long LEVEL (KEY 0x0800) does nothing.
+  OFFSET (KEY 0x0100) turns the 0.5 V offset on (MANUAL while it is on) and off; a hand offset goes off by itself when the
+  part comes off (a publish of a part, then one of open probes); long LEVEL (KEY 0x0800) opens the custom level.
   Mains (V_SBEEP bit 5, SB_MAINS50): the low test frequency of ELCO C is 100 Hz (60 Hz mains), 120 Hz (50 Hz).
 """
 
@@ -25,7 +25,11 @@ OWN_MAN = 0x2001CC40
 MN_ON = OWN_MAN
 LV2, B5 = 0x3E4CCCCD, 0x3F000000
 SB_MAINS50 = 0x20
+OWN_OCAL, OCS_LOCK, OCS_LOCKT, LOCK_ON = 0x20018000 + 0x4F00, 0x48, 0x4C, 0x01000000
+MS_TICK = 0x20000480
 KEY_OFFSET, KEY_LEVEL, KEY_RANGE = 0x0100, 0x0800, 0x0080
+K_UP, K_DOWN, K_LEFT, K_RIGHT, K_OK = 0x0002, 0x0020, 0x0010, 0x0004, 0x0008
+OWN_PICK, VW_WIN, VW_WL1, VW_WL2, VW_FED, VW_FVAL, O_TEXT = 0x20018000 + 0x4800, 0x3C, 0x40, 0x44, 0x168, 0x16C, 0x24
 MENU_ROWS = 0x200058F0
 CASES, fails = [], 0
 
@@ -51,6 +55,15 @@ def wr(rig, a, v):
     rig.m.uc.mem_write(a, struct.pack('<I', v & 0xFFFFFFFF))
 
 
+def f32(u):
+    return struct.unpack('<f', struct.pack('<I', u))[0]
+
+
+def text(rig, obj):
+    """The text of a label object."""
+    return bytes(rig.m.uc.mem_read(rd(rig, obj + O_TEXT), 40)).split(b'\0')[0].decode('latin-1') if obj else None
+
+
 def rig_for(func, sbeep, src):
     blk = M.block_with(**{'0x%08x' % V_FUNC: func, '0x%08x' % V_SBEEP: sbeep})
     return M.own_rig(src, block=blk)
@@ -72,7 +85,7 @@ def c01_c_item_02v_no_offset():
 
 @case
 def c02_offset_key():
-    """OFFSET: 0.5 V on (level stays 0.2 V, MANUAL on), again: off."""
+    """OFFSET: 0.5 V on (level stays 0.2 V, MANUAL by the offset only: MN_BIAS 2), again: off and AUTO (1.02.53)."""
     rig = rig_for(2, 0, DutSource('C', 1e-7))
     rig.run(2.0)
     seen = []
@@ -80,20 +93,93 @@ def c02_offset_key():
         rig.press(KEY_OFFSET)
         rig.run(1.0)
         seen.append((rd(rig, V_BIAS), rd(rig, V_LEVEL), rd(rig, MN_ON)))
-    check(seen == [(B5, LV2, 1), (0, LV2, 1)], 'OFFSET presses give %r, want [(B5, 0.2 V, MANUAL), (0, 0.2 V, MANUAL)]' % seen)
+    check(seen == [(B5, LV2, 2), (0, LV2, 0)], 'OFFSET presses give %r, want [(B5, 0.2 V, 2), (0, 0.2 V, AUTO)]' % seen)
     return True
 
 
 @case
-def c03_long_level_does_nothing():
-    """A long LEVEL (held well past the repeat) changes neither level nor offset nor MANUAL."""
+def c03_custom_level_editor():
+    """Long LEVEL opens the custom level window (nothing set by the hold itself); LEFT / RIGHT pick tenths / hundredths,
+    UP / DOWN carry within 0.05 .. 1.10 V (0.20 V with the offset on); OK sets it (MANUAL), long OK cancels; it joins
+    the LEVEL cycle; OFFSET lowers a level above 0.2 V to 0.2 V; the field shows 2 decimals only when needed."""
     rig = rig_for(2, 0, DutSource('C', 1e-7))
     rig.run(2.0)
-    before = (rd(rig, V_LEVEL), rd(rig, V_BIAS), rd(rig, MN_ON), rd(rig, V_SBEEP))
-    rig.press(KEY_LEVEL, 2500)
-    rig.run(1.0)
-    after = (rd(rig, V_LEVEL), rd(rig, V_BIAS), rd(rig, MN_ON), rd(rig, V_SBEEP))
-    check(after == before, 'long LEVEL: %r -> %r' % (before, after))
+
+    def lab(off):
+        return text(rig, rd(rig, OWN_PICK + off))
+
+    def field():
+        return text(rig, rd(rig, 0x200059FC))
+
+    def keys(*masks):
+        for k in masks:
+            rig.press(k)
+            rig.run(0.15)
+
+    def lvl():
+        return round(f32(rd(rig, V_LEVEL)), 6)
+
+    def hold(k, ms=1500):
+        rig.press(k, ms)
+        rig.run(0.3)
+    before = (rd(rig, V_LEVEL), rd(rig, V_BIAS), rd(rig, MN_ON))
+    hold(KEY_LEVEL, 2500)
+    check((rd(rig, V_LEVEL), rd(rig, V_BIAS), rd(rig, MN_ON)) == before, 'the hold changed a setting')
+    check(rd(rig, OWN_PICK + VW_FED) == 2, 'long LEVEL: the level editor is not open')
+    check((lab(VW_WL1), lab(VW_WL2)) == ('0.[2]0 V', '0.05 to 1.10 V'), 'window %r / %r' % (lab(VW_WL1), lab(VW_WL2)))
+    keys(K_UP, K_RIGHT, *[K_UP] * 5)
+    check(lab(VW_WL1) == '0.3[5] V', 'edited %r' % lab(VW_WL1))
+    keys(K_OK)
+    check((lvl(), rd(rig, MN_ON), field(), rd(rig, OWN_PICK + VW_WIN)) == (0.35, 1, '0.35V', 0),
+          'OK: %r' % ((lvl(), rd(rig, MN_ON), field(), rd(rig, OWN_PICK + VW_WIN)),))
+    seen = []
+    for _ in range(5):
+        keys(KEY_LEVEL)
+        seen.append((lvl(), field()))
+    check(seen == [(0.6, '0.6V'), (0.1, '0.1V'), (0.2, '0.2V'), (0.35, '0.35V'), (0.6, '0.6V')], 'LEVEL cycle %r' % seen)
+    hold(KEY_LEVEL)
+    keys(*[K_UP] * 8)
+    check(lab(VW_WL1) == '1.[1]0 V', 'upper limit %r' % lab(VW_WL1))
+    keys(*[K_DOWN] * 12)
+    check(lab(VW_WL1) == '0.[0]5 V', 'lower limit %r' % lab(VW_WL1))
+    hold(K_OK)
+    check((lvl(), rd(rig, OWN_PICK + VW_WIN)) == (0.6, 0), 'long OK did not cancel: %r' % lvl())
+    keys(KEY_LEVEL, KEY_LEVEL, KEY_LEVEL)
+    check(lvl() == 0.35, 'cancel lost the custom level: %r' % lvl())
+    keys(KEY_OFFSET)
+    check((rd(rig, V_BIAS), rd(rig, V_LEVEL)) == (B5, LV2), 'OFFSET at 0.35 V: level %r' % lvl())
+    seen = []
+    for _ in range(3):
+        keys(KEY_LEVEL)
+        seen.append(lvl())
+    check(seen == [0.1, 0.2, 0.1], 'LEVEL cycle with the offset %r' % seen)
+    hold(KEY_LEVEL)
+    keys(*[K_UP] * 3)
+    check((lab(VW_WL1), lab(VW_WL2)) == ('0.[2]0 V', '0.05 to 0.20 V (offset on)'), 'offset: %r / %r' % (lab(VW_WL1), lab(VW_WL2)))
+    keys(K_RIGHT, K_DOWN, K_OK)
+    check((lvl(), rd(rig, V_BIAS)) == (0.19, B5), 'offset: %r' % lvl())
+    keys(KEY_LEVEL)
+    check(lvl() == 0.2, 'the custom level is in the offset cycle: %r' % lvl())
+    return True
+
+
+@case
+def c03b_custom_level_measures():
+    """1 kohm at 0.05, 0.35, 1.0 and 1.1 V set in the window: every reading after the first two within 0.5 %."""
+    for want in (5, 35, 100, 110):
+        rig = rig_for(1, 0, DutSource('R', 1000.0))
+        rig.run(1.5)
+        rig.press(KEY_LEVEL, 1500)
+        rig.run(0.2)
+        wr(rig, OWN_PICK + VW_FVAL, want)
+        rig.press(K_OK)
+        rig.run(3.0)
+        check(abs(f32(rd(rig, V_LEVEL)) - want / 100) < 1e-6, 'level %r' % f32(rd(rig, V_LEVEL)))
+        pubs = rig.probe.normal()
+        t0 = max(q['t'] for q in pubs) - 1.8
+        z = [M.u32f(q['Z']) for q in pubs if q['t'] > t0][2:]
+        check(len(z) >= 2 and all(abs(v / 1000 - 1) < 0.005 for v in z), '%.2f V: %r' % (want / 100, z[:6]))
+        print('  %.2f V: %d windows, %.2f .. %.2f ohm' % (want / 100, len(z), min(z), max(z)))
     return True
 
 
@@ -177,13 +263,14 @@ class Phases(M.OpenGauss):
     def __init__(self, part):
         super().__init__(80.0)
         self.part, self.opn, self.dmid = part, [1e9, 1e9], lambda t: 0.0
+        self.dadc = (1, 2)                           # the channels dmid moves
 
     def samples(self, path, adc, channel, times):
         if times and self.opn[0] <= times[0] < self.opn[1]:
             out = super().samples(path, adc, channel, times)
         else:
             out = self.part.samples(path, adc, channel, times)
-        if adc not in (1, 2) or isinstance(out, int):
+        if adc not in self.dadc or isinstance(out, int):
             return out
         return [max(0, min(4095, int(round(v + self.dmid(t))))) for v, t in zip(out, times)]
 
@@ -192,9 +279,10 @@ class Phases(M.OpenGauss):
 def c08_offset_kept_while_dc_unsettled():
     """v1.02.49 (owner chose B, 2026-12-20; 0.1 V lost the offset in P0): a publish that looks open does not end a
     hand offset (a) while the bias wait runs (MF_BIASP != 0: DC midpoints decaying 300 e^(-t / 1 s) counts after the
-    OFFSET press, open from 1 to 2 s after it, then the part again) or (b) while a DC midpoint is more than 600
-    counts off 2048 (+1700 counts, open, 2 s, long after the wait); (c) a real lift (open, midpoints centered)
-    still ends it."""
+    OFFSET press, open from 1 to 2 s after it, then the part again) or (b) with the codes locked (OCAL_LOCK)
+    while a DC midpoint is more than 600 counts off 2048 (+1700 counts, open, 2 s, long after the wait); (c) a
+    real lift (open, midpoints centered) still ends it; (d) unlocked the off-center open is a lift and ends it at
+    once (1.02.52, owner 2026-12-20)."""
     src = Phases(DutSource('R', 1000.0))
     rig = rig_for(1, 0, src)
     rig.run(2.5)
@@ -206,14 +294,31 @@ def c08_offset_kept_while_dc_unsettled():
     check(rd(rig, M.OWN_FUNC + 0x80) != 0, '(a) the bias wait (MF_BIASP) already over 1.9 s after the press')
     rig.run(6.0)
     check(rd(rig, V_BIAS) == B5, '(a) open during the bias wait: bias %#x, want 0.5 V' % rd(rig, V_BIAS))
+    c = [bytes(rig.m.uc.mem_read(0x200011C0 + n, 1))[0] for n in (5, 6, 8)]     # OCAL_LOCK on the codes in use
+    wr(rig, OWN_OCAL + OCS_LOCKT, rd(rig, MS_TICK))
+    wr(rig, OWN_OCAL + OCS_LOCK, c[0] | c[1] << 8 | c[2] << 16 | LOCK_ON)
     t1 = rig.m.now()
+    src.dadc = (2,)                                  # I only: V would clip (an overload is open, 1.02.50)
     src.dmid = lambda t: 1700.0 if t1 <= t < t1 + 2.0 else 0.0
     src.opn[:] = [t1, t1 + 2.0]
     rig.run(1.9)
-    check(rd(rig, V_BIAS) == B5, '(b) open with the DC off center: bias %#x, want 0.5 V' % rd(rig, V_BIAS))
+    check(rd(rig, V_BIAS) == B5, '(b) locked, open with the DC off center: bias %#x, want 0.5 V' % rd(rig, V_BIAS))
+    wr(rig, OWN_OCAL + OCS_LOCK, 0)
     src.opn[1] = 1e9
     rig.run(5.0)
     check(rd(rig, V_BIAS) == 0, '(c) a lift, DC centered: bias %#x, want 0' % rd(rig, V_BIAS))
+    # (d) a new rig, not locked
+    src = Phases(DutSource('R', 1000.0))
+    rig = rig_for(1, 0, src)
+    rig.run(2.5)
+    rig.press(KEY_OFFSET)
+    rig.run(6.0)
+    check(rd(rig, V_BIAS) == B5, '(d) the offset on: bias %#x, want 0.5 V' % rd(rig, V_BIAS))
+    t2 = rig.m.now()
+    src.dmid = lambda t: 1700.0 if t >= t2 else 0.0
+    src.opn[:] = [t2, 1e9]
+    rig.run(1.9)
+    check(rd(rig, V_BIAS) == 0, '(d) unlocked, open with the DC off center: bias %#x, want 0' % rd(rig, V_BIAS))
     return True
 
 

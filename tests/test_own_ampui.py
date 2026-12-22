@@ -241,6 +241,26 @@ def u03_probes_open_fails():
 
 
 @case
+def u09_open_is_stored():
+    """An Open right after the dialog's idle passes held type 0 (short): swept to the end, stored as an open (1.02.79)."""
+    rig = new_rig(5e7)
+    tx = Texts(rig)
+    open_screen(rig, tx, 1)
+    go(rig, M_KCHK, KEY_OK)
+    row = lambda typ: struct.unpack('<f', bytes(rig.m.uc.mem_read(0x20000B20 + 0x90 * 2 + 4 * typ, 4)))[0]   # 1 kHz, 0.1 V
+    short0 = row(0)
+    go(rig, M_KRUN, KEY_DOWN, KEY_OK)
+    rig.run(0.5)
+    check(rig.rd(V_CAL_TYPE) == 11 and rig.rd(OWN_CAL + 0x3C) == 11, 'type %d, recorded %d'
+          % (rig.rd(V_CAL_TYPE), rig.rd(OWN_CAL + 0x3C)))
+    end = rig.m.run_for(seconds=120.0, until=lambda mm: rig.rd(V_CAL_RUN) == 0)
+    rig.run(0.5)
+    check(end is None and rig.rd(OWN_CAL + 0x24) == 0 and mode(rig) != M_KFAIL,
+          'not stored: end %r why %d point %d mode %d' % (end, rig.rd(OWN_CAL + 0x24), rig.rd(OWN_CAL + 0x20), mode(rig)))
+    check(row(11) > 1e7 and row(0) == short0, 'open entry %g, short %g (was %g)' % (row(11), row(0), short0))
+
+
+@case
 def u04_steps_done():
     rig = new_rig(1000.0)
     tx = Texts(rig)

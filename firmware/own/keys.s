@@ -1171,7 +1171,7 @@ ky_rows:
 	.word	k_auto, s_part, s_none
 	.word	k_sec, s_mode, s_none
 	.word	k_freq, s_freq, l_freq
-	.word	k_level, s_level, s_none		@ (long LEVEL: nothing since v1.02.17)
+	.word	k_level, s_level, l_level
 	.word	k_offset, s_bias, l_bias
 	.word	k_range, s_range, l_range
 	.word	k_speed, s_speed, l_speed
@@ -1201,6 +1201,7 @@ s_part:		.asciz	"next part"
 s_mode:		.asciz	"next mode"
 s_freq:		.asciz	"next freq"
 l_freq:		.asciz	"custom f."
+l_level:	.asciz	"custom V"
 s_level:	.asciz	"next level"
 s_bias:		.asciz	"next bias"
 l_bias:		.asciz	"clear CNT"

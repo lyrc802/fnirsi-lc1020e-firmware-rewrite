@@ -474,7 +474,7 @@ ds_cursor:
 	b.w	fn_0800da6c		@ the cursor labels and values redrawn
 
 @ ds_bias - cursor 2, bias 0x2000113C = r0 (0 or 0x3F000000); with 0.5 V and the level bits
-@   above 0x3F000000 (signed, ui_42.s .L0800da1c): level = 0x3E4CCCCD (0.2 V, v1.02.14); fn_08009f10,
+@   above 0.2 V (signed, ui_42.s .L0800da1c): level = 0x3E4CCCCD (0.2 V, v1.02.14); fn_08009f10,
 @   fn_0800da6c (tail call; app_01.s 704 + fn_0800d940 mode 2). Stack: 8 bytes.
 	.thumb_func
 	.type	ds_bias, %function
@@ -486,10 +486,10 @@ ds_bias:
 	str	r0, [r4, #B_BIAS]	@ the bias
 	cbz	r0, .Ldb_restart	@ 0 V: the level stays
 	ldr	r1, [r4, #B_LEVEL]	@ 0.5 V: the level bits
-	cmp	r1, #0x3F000000		@ above 0.5 V (signed)?
+	ldr	r2, =0x3E4CCCCD
+	cmp	r1, r2			@ above 0.2 V (signed)?
 	ble	.Ldb_restart		@ no: the level stays
-	ldr	r1, =0x3E4CCCCD		@ yes: 0.2 V
-	str	r1, [r4, #B_LEVEL]	@ stored
+	str	r2, [r4, #B_LEVEL]	@ yes: 0.2 V
 .Ldb_restart:
 	bl	fn_08009f10		@ the measurement restart
 	pop	{r4, lr}		@ restore

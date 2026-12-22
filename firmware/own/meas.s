@@ -199,6 +199,7 @@
 
 @ ---- vendor words, as offsets from V_BLOCK = 0x2000057C ----
 	.equ	VB_LEVEL,	0xBBC		@ 0x20001138 level (float volts)
+	.equ	F_LVL02,	0x3E4CCCCD	@ 0.2 V
 	.equ	VB_BIAS,	0xBC0		@ 0x2000113C bias (float volts)
 	.equ	VB_FREQ,	0xBC8		@ 0x20001144 frequency, Hz
 	.equ	VB_SPEED,	0xBD4		@ 0x20001150 speed 0 / 1 / 2
@@ -4749,16 +4750,38 @@ own_dac_null:
 @   next above (up) / below (down) the frequency now, around; step 0: no change. Then the vendor's exit .L0800da38: pop {r4, r5, r6, r7}, b.w fn_08009f10
 @   (the measurement restarts at the new frequency).
 @ ============================================================================
+@ own_level_step - the same for the level (mode 1, b.w at 0x0800D9DC): level_cycle with the custom
+@   level (MF_CUSTL); with the offset on only what is at most 0.2 V. Positive floats order as their bits.
+@ ============================================================================
+	.global	own_level_step
+	.thumb_func
+	.type	own_level_step, %function
+own_level_step:
+	ldr	r3, =OWN_FUNC
+	ldr	r6, [r3, #MF_CUSTL]	@ r6 = the custom level (0 none)
+	ldr	r3, =level_cycle
+	ldr	r1, [r2, #VB_BIAS]
+	cbz	r1, 1f
+	adds	r3, r3, #level_cycleo - level_cycle
+	ldr	r1, =F_LVL02
+	cmp	r6, r1
+	it	hi
+	movhi	r6, #0
+1:	addw	r2, r2, #VB_LEVEL
+	b	.Lfs_step
+
 	.global	own_freq_step
 	.thumb_func
 	.type	own_freq_step, %function
 own_freq_step:
-	ldr	r1, [r2, #VB_FREQ]	@ r1 = the frequency now
-	cmp	r0, #0
-	beq	.Lfs_out		@ step 0
 	ldr	r3, =OWN_FUNC
 	ldr	r6, [r3, #MF_CUST]	@ r6 = the custom frequency (0 none)
 	ldr	r3, =freq_cycle
+	addw	r2, r2, #VB_FREQ
+.Lfs_step:				@ r2 = the word, r3 = its cycle (6 words, 0: none), r6 = the custom one
+	ldr	r1, [r2]		@ r1 = the value now
+	cmp	r0, #0
+	beq	.Lfs_out		@ step 0
 	movs	r4, #0			@ down: r4 = the largest below, r5 = the largest
 	movs	r5, #0
 	cmp	r0, #0
@@ -4807,7 +4830,7 @@ own_freq_step:
 	cmp	r12, #0
 	it	eq
 	moveq	r4, r5			@ none past it: around
-	str	r4, [r2, #VB_FREQ]
+	str	r4, [r2]
 .Lfs_out:
 	pop	{r4, r5, r6, r7}
 	b.w	fn_08009f10
@@ -5489,6 +5512,10 @@ meas_ck:
 @ freq_cycle - the frequency key cycle of own_freq_step (S2.12), Hz
 freq_cycle:
 	.word	60, 100, 120, 1000, 10000, 100000
+level_cycle:				@ 0.1, 0.2, 0.6 V (0: no entry)
+	.word	0x3DCCCCCD, F_LVL02, 0x3F19999A, 0, 0, 0
+level_cycleo:				@ with the offset on
+	.word	0x3DCCCCCD, F_LVL02, 0, 0, 0, 0
 
 @ hold_words - block offsets of the six words a hold latches (meas_hold, S2.7 / D2): frequency,
 @   level, bias, range, speed, circuit

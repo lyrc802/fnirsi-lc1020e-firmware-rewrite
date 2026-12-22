@@ -850,6 +850,8 @@ ck_start:
 	movne	r0, #11
 	ldr	r1, =V_CAL_TYPE
 	str	r0, [r1]
+	ldr	r1, =OWN_CAL		@ cal.s's recording of it too: it was taken in an idle pass, before
+	str	r0, [r1, #CAO_STYPE]	@   this one (an open was then checked and refused as a short, 1.02.79)
 	ldr	r1, =V_DIALOG
 	movs	r0, #1
 	str	r0, [r1, #4]		@ 0x200011B0: the start is allowed

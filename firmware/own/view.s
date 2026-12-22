@@ -136,10 +136,15 @@
 	.equ	VW_FOUND,	0x15C		@ L: a part seen since the item was set (lifting -> AUTO)
 	.equ	VW_LPSEQ,	0x160		@ vw_lfind: the publish seen last
 	.equ	VW_RPSEQ,	0x164		@ vw_rfind: the publish seen last
-	.equ	VW_FED,		0x168		@ 1: VW_WIN is the frequency editor (vw_fed_open)
-	.equ	VW_FVAL,	0x16C		@ the editor's value, Hz (6 digits)
-	.equ	VW_FCUR,	0x170		@ its cursor: digit 0..5 from the left
-	.equ	VW_FKEY,	0x174		@ the mask of a long key still held (FREQ: the editor it opened; LEVEL: Circuit), 0 none
+	.equ	VW_FED,		0x168		@ VW_WIN is an editor (vw_fed_open): FED_F, FED_L; 0 the health window
+	.equ	FED_F,		1		@   the custom frequency
+	.equ	FED_L,		2		@   the custom level
+	.equ	LVL_MIN,	5		@ the custom level, hundredths of a volt: what the amplitude
+	.equ	LVL_MAX,	110		@   calibration sweeps (amp.s amp_ladder, 0.05 .. 1.1 V)
+	.equ	LVL_MAXO,	20		@   and with the offset (its pass: at most 0.2 V)
+	.equ	VW_FVAL,	0x16C		@ the editor's value: Hz (6 digits) / hundredths of a volt
+	.equ	VW_FCUR,	0x170		@ its cursor: digit 0..5 from the left / 0 tenths, 1 hundredths
+	.equ	VW_FKEY,	0x174		@ the mask of a long key still held (FREQ / LEVEL: the editor it opened), 0 none
 	.equ	VW_BUSY,	0x178		@ label: MEASURING... (vw_busy)
 	.equ	VW_BPSEQ,	0x17C		@ vw_busy: the publish seen last
 	.equ	VW_BN,		0x180		@ vw_busy catch: N, |Z|, first tick (vw_stable)
@@ -342,9 +347,10 @@ own_vw_key:
 	bne	.Lk_m1
 	cmp	r5, #KEY_CODE_HELD
 	bne	.Lk_m2
-	bl	vw_fed_open		@ long FREQ: the custom frequency (owner 2026-12-01)
-	mov	r0, #KEY_2000
-	str	r0, [r4, #VW_FKEY]
+	movs	r0, #FED_F		@ long FREQ: the custom frequency (owner 2026-12-01)
+.Lk_fed:
+	bl	vw_fed_open
+	str	r6, [r4, #VW_FKEY]	@ the held key repeats and its release: eaten
 	b	.Lk_eat
 .Lk_m1:
 	cmp	r6, #KEY_0080
@@ -353,13 +359,12 @@ own_vw_key:
 	beq	.Lk_long		@ long RANGE: AUTO (on HEALTH the health window again)
 	b	.Lk_m2
 .Lk_m3:
-	cmp	r6, #KEY_0800		@ long LEVEL: nothing (v1.02.17; it toggled IN / OUT in 1.02.15 / 16)
+	cmp	r6, #KEY_0800
 	bne	.Lk_m2
 	cmp	r5, #KEY_CODE_HELD
 	bne	.Lk_m2
-	mov	r0, #KEY_0800		@ the held key repeats and its release: eaten
-	str	r0, [r4, #VW_FKEY]
-	b	.Lk_eat
+	movs	r0, #FED_L		@ long LEVEL: the custom level (owner 2026-12-22)
+	b	.Lk_fed
 .Lk_m2:
 	cmp	r5, #KEY_CODE_SHORT
 	bne	.Lk_pass
@@ -4409,6 +4414,7 @@ vw_rset:
 	.type	vw_fset, %function
 vw_fset:
 	ldr	r1, =V_FREQ
+vw_vset:				@ r1 = the setting's word, r0 = its value
 	str	r0, [r1]
 	push	{r4, lr}
 	bl	fn_08009f10		@ the measurement restart
@@ -4775,28 +4781,44 @@ vw_win_close:
 @   closes it. It joins the FREQ cycle (MF_CUST, one, replaced by the next; until power-off;
 @   meas.s own_freq_step), and save.s
 @   stage_freq_fix never saves it (1 kHz instead). The window shares VW_WIN with the health
-@   window (VW_FED 1 marks it).
+@   window (VW_FED marks it).
+@ The custom level (owner 2026-12-22): long LEVEL opens the same window with "0.[3]5 V" and the
+@   limits (LVL_MIN .. LVL_MAX, with the offset on LVL_MAXO). LEFT / RIGHT: tenths / hundredths; UP / DOWN
+@   add or take one of them, carried, within the limits; the other keys as above. It joins the
+@   LEVEL cycle (MF_CUSTL, meas.s own_level_step) until power-off (save.s load_fix: another
+@   level than the three is not loaded).
+@ vw_fed_open - r0 = FED_F / FED_L.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	vw_fed_open, %function
 vw_fed_open:
-	push	{r4, r5, r6, lr}
+	push	{r4, r5, r6, r7, r8, lr}
+	mov	r8, r0
 	ldr	r4, =OWN_PICK
+	cmp	r8, #FED_L
+	bne	.Lfo_f
+	bl	vw_lvl100
+	bl	vw_lclamp
+	movs	r1, #0			@ the cursor on the tenths
+	ldr	r7, =vt_ltitle
+	b	.Lfo_val
+.Lfo_f:
 	ldr	r0, =V_FREQ
 	ldr	r0, [r0]
 	bl	vw_fclamp
+	movs	r1, #2			@ the cursor on the thousands
+	ldr	r7, =vt_ftitle
+.Lfo_val:
 	str	r0, [r4, #VW_FVAL]
-	movs	r0, #2			@ the cursor on the thousands
-	str	r0, [r4, #VW_FCUR]
+	str	r1, [r4, #VW_FCUR]
 	movs	r0, #126
 	bl	vw_panel
 	movs	r5, r0
 	beq	.Lfo_out
 	str	r5, [r4, #VW_WIN]
-	movs	r0, #1
-	str	r0, [r4, #VW_FED]
+	str	r8, [r4, #VW_FED]
 	mov	r0, r5
-	ldr	r1, =vt_ftitle
+	mov	r1, r7
 	movs	r2, #6
 	bl	vw_wlabel
 	mov	r0, r5
@@ -4826,7 +4848,37 @@ vw_fed_open:
 .Lfo_draw:
 	bl	vw_fed_draw
 .Lfo_out:
-	pop	{r4, r5, r6, pc}
+	pop	{r4, r5, r6, r7, r8, pc}
+
+@ vw_lvl100 - r0 = the level in force, hundredths of a volt, rounded. Changes s0, s1.
+	.thumb_func
+	.type	vw_lvl100, %function
+vw_lvl100:
+	ldr	r0, =V_LEVEL
+	vldr	s0, [r0]
+	vldr	s1, =0x42C80000		@ 100.0
+	vmul.f32	s0, s0, s1
+	vcvtr.u32.f32	s0, s0
+	vmov	r0, s0
+	bx	lr
+
+@ vw_lclamp - r0 = hundredths of a volt (signed) -> r0 within the limits, r1 = the upper one.
+	.thumb_func
+	.type	vw_lclamp, %function
+vw_lclamp:
+	ldr	r1, =V_BIAS
+	ldr	r1, [r1]
+	cmp	r1, #0
+	ite	eq
+	moveq	r1, #LVL_MAX
+	movne	r1, #LVL_MAXO
+	cmp	r0, r1
+	it	gt
+	movgt	r0, r1
+	cmp	r0, #LVL_MIN
+	it	lt
+	movlt	r0, #LVL_MIN
+	bx	lr
 
 @ vw_fclamp - r0 = Hz -> r0 within 20 .. 200000. Changes r1.
 	.thumb_func
@@ -4859,7 +4911,12 @@ vw_fed_key:
 	ldr	r0, [r4, #VW_FCUR]
 	cmp	r6, #KEY_0004		@ right
 	bne	.Lfk_left
-	cmp	r0, #5
+	ldr	r1, [r4, #VW_FED]
+	cmp	r1, #FED_L
+	ite	eq
+	moveq	r1, #1			@ the last digit
+	movne	r1, #5
+	cmp	r0, r1
 	it	lo
 	addlo	r0, r0, #1
 	b	.Lfk_cur
@@ -4890,6 +4947,9 @@ vw_fed_key:
 	str	r0, [r4, #VW_SWAL]	@ the rest of this long press is eaten
 	b	.Lfk_eat
 .Lfk_set:
+	ldr	r0, [r4, #VW_FED]
+	cmp	r0, #FED_L
+	beq	.Lfk_lset
 	ldr	r0, [r4, #VW_FVAL]
 	bl	vw_fclamp
 	push	{r0, r1}
@@ -4903,10 +4963,41 @@ vw_fed_key:
 	beq	.Lfk_eat
 	bl	vw_fset			@ set by hand, the measurement restarted
 	b	.Lfk_eat
+.Lfk_lset:
+	bl	vw_win_close
+	ldr	r0, [r4, #VW_FVAL]
+	bl	vw_lclamp		@ (the offset may have come on over USB)
+	vmov	s0, r0
+	vcvt.f32.u32	s0, s0
+	vldr	s1, =0x42C80000		@ 100.0: 0.1, 0.2, 0.6 give the key's own floats
+	vdiv.f32	s0, s0, s1
+	vmov	r0, s0
+	ldr	r1, =OWN_FUNC
+	str	r0, [r1, #MF_CUSTL]	@ the one custom level of the LEVEL cycle (replaced)
+	ldr	r1, =V_LEVEL
+	ldr	r2, [r1]
+	cmp	r2, r0
+	beq	.Lfk_eat
+	bl	vw_vset			@ set by hand, the measurement restarted
+	b	.Lfk_eat
 .Lfk_close:
 	bl	vw_win_close
 	b	.Lfk_eat
 .Lfk_digit:
+	ldr	r2, [r4, #VW_FED]
+	cmp	r2, #FED_L
+	bne	.Lfk_fdig
+	cmp	r0, #0
+	it	eq
+	addeq	r1, r1, r1, lsl #2	@ the tenths: 10 (5 x 2) hundredths
+	it	eq
+	lsleq	r1, r1, #1
+	ldr	r0, [r4, #VW_FVAL]
+	add	r0, r0, r1
+	bl	vw_lclamp
+	str	r0, [r4, #VW_FVAL]
+	b	.Lfk_draw
+.Lfk_fdig:
 	ldr	r2, =vw_pow10
 	rsb	r0, r0, #5
 	ldr	r2, [r2, r0, lsl #2]	@ r2 = the digit's weight
@@ -4932,7 +5023,8 @@ vw_fed_key:
 	movs	r0, #1
 	pop	{r4, pc}
 
-@ vw_fed_draw - the digit line (the digit under the cursor in [ ]) and the frequency made.
+@ vw_fed_draw - the digit line (the digit under the cursor in [ ]) and the frequency made / the
+@   level's limits.
 	.thumb_func
 	.type	vw_fed_draw, %function
 vw_fed_draw:
@@ -4941,6 +5033,9 @@ vw_fed_draw:
 	ldr	r5, [r4, #VW_FCUR]
 	add	r7, r4, #VW_TXT1	@ r7 = write pointer
 	ldr	r8, [r4, #VW_FVAL]
+	ldr	r0, [r4, #VW_FED]
+	cmp	r0, #FED_L
+	beq	.Lfd_lvl
 	movs	r6, #0			@ digit i = 0..5
 .Lfd_dig:
 	ldr	r2, =vw_pow10
@@ -4982,10 +5077,51 @@ vw_fed_draw:
 	pop	{r0, r2}
 	movs	r2, #1
 	bl	vw_ftext		@ the frequency made, in full
+.Lfd_w2:
 	ldr	r0, [r4, #VW_WL2]
 	add	r1, r4, #VW_TXT2
 	bl	vw_set_text
 	pop	{r4, r5, r6, r7, r8, pc}
+.Lfd_lvl:
+	movs	r2, #100
+	udiv	r0, r8, r2
+	mls	r3, r0, r2, r8		@ the hundredths part
+	adds	r0, r0, #'0'
+	strb	r0, [r7], #1
+	movs	r0, #'.'
+	strb	r0, [r7], #1
+	movs	r2, #10
+	udiv	r0, r3, r2		@ tenths
+	mls	r3, r0, r2, r3		@ hundredths
+	adds	r0, r0, #'0'
+	adds	r3, r3, #'0'
+	movs	r1, #'['
+	movs	r2, #']'
+	cbnz	r5, 1f
+	strb	r1, [r7], #1		@ "0.[3]5"
+	strb	r0, [r7], #1
+	strb	r2, [r7], #1
+	strb	r3, [r7], #1
+	b	2f
+1:	strb	r0, [r7], #1		@ "0.3[5]"
+	strb	r1, [r7], #1
+	strb	r3, [r7], #1
+	strb	r2, [r7], #1
+2:	mov	r0, r7
+	ldr	r1, =vt_sv
+	bl	vw_cat
+	ldr	r0, [r4, #VW_WL1]
+	add	r1, r4, #VW_TXT1
+	bl	vw_set_text
+	movs	r0, #0
+	bl	vw_lclamp		@ r1 = the upper limit
+	cmp	r1, #LVL_MAX
+	ite	eq
+	ldreq	r1, =vt_llim
+	ldrne	r1, =vt_llimo
+	add	r0, r4, #VW_TXT2
+	bl	vw_cat
+	b	.Lfd_w2
 
 @ ----------------------------------------------------------------------------
 @ vw_ftext - r0 = destination, r1 = frequency word, r2 = 1 in full / 0 short: the frequency the
@@ -5104,6 +5240,24 @@ own_freq_label:
 .Lfl_out:
 	add	sp, sp, #32
 	pop	{r4, r5, r6, pc}
+
+@ own_level_label - fn_0800da6c (0x0800DAC8, .ifdef OWN) in place of its bl fn_080228d0 for the
+@   LEVEL field: r0 = the label, r1 = the vendor's "%0.1fV", r2 / r3 = the level (double). A level
+@   that is no whole tenth: 2 decimals. Keeps r4..r11.
+	.global	own_level_label
+	.thumb_func
+	.type	own_level_label, %function
+own_level_label:
+	push	{r0, r1, r2, lr}
+	bl	vw_lvl100
+	movs	r1, #10
+	udiv	r2, r0, r1
+	mls	r12, r2, r1, r0
+	cmp	r12, #0
+	pop	{r0, r1, r2, lr}
+	it	ne
+	ldrne	r1, =vt_lfmt
+	b.w	fn_080228d0
 	.ltorg
 
 @ ----------------------------------------------------------------------------
@@ -5824,6 +5978,11 @@ vt_skhz:	.asciz	" kHz"
 vt_ftitle:	.asciz	"Frequency"
 vt_fhint:	.asciz	"OK set, long OK cancel"
 vt_feq:		.asciz	"= "
+vt_ltitle:	.asciz	"Level"
+vt_sv:		.asciz	" V"
+vt_llim:	.asciz	"0.05 to 1.10 V"
+vt_llimo:	.asciz	"0.05 to 0.20 V (offset on)"
+vt_lfmt:	.asciz	"%0.2fV"
 vt_empty:	.asciz	""
 vv_0:	.asciz	"6.3"
 vv_1:	.asciz	"10"
