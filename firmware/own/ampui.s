@@ -1991,8 +1991,9 @@ au_barf:	.hword	BAR_W + 5, BAR_H + 4, 12, 130	@ RUN: the progress bar's frame, i
 au_bari:	.hword	1, BAR_H, 14, 132
 		.byte	0xFF, 0x9F, 0x1C, 0xFF, 0x9F, 0x1C, 0, 0
 @ where each step starts (1/1000): 1 kHz, 10 kHz, 100 kHz, 100 Hz, 20 Hz, 50 Hz, 20 / 30 / 50 /
-@ 70 kHz, the offset pass x 4, the 1 kHz check
-prog_tab:	.hword	20, 215, 410, 605, 630, 720, 780, 815, 850, 885, 920, 937, 954, 971, 988
+@ 70 kHz, the offset pass x 4, the 1 kHz check (from the reference readings of the 10k / 120k / 470k
+@ runs of 2026-12-21 / 22, one per ~100 s; the offset pass has none: estimated)
+prog_tab:	.hword	33, 222, 356, 490, 540, 635, 752, 780, 805, 838, 860, 892, 924, 956, 988
 	.p2align 2
 @ the required resistors (on-meter calibration design 2, 2026-12-21): accepted within +-10 % (f32
 @ low, high)

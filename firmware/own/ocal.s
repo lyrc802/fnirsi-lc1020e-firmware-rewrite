@@ -97,8 +97,7 @@
 	.equ	OCS_TTICK,	0x68		@ trace: tick of the change
 	.equ	OCS_TCNT,	0x6C		@ trace: entries recorded
 						@ 0x70 OCS_GFL (own.inc): MEASURE flags bits 0, 1, 4, 5, 6 of the last publish
-	.equ	OCS_RFL,	0x74		@ raw flags since the last close: bit 0 saturated, bit 1
-						@ overload published
+						@ 0x74 OCS_RFL (own.inc)
 	.equ	OCS_RST,	0x78		@ 1: a record was loaded, meas_watch restarts the settle
 						@ 0x7C OCS_KIND (own.inc): byte, kind of the last meas_change
 	.equ	OCS_MSEQ,	0x80		@ monitor snapshot of the last published window: number

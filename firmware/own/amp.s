@@ -58,8 +58,10 @@
 @   change was below 300. A started window with N > 0 and a finite Z is taken (the last one counts). Ends:
 @   N >= 3000 or the adaptive stop (ok: blocks of >= 64 samples between taken windows give the
 @   per-sample variance; done when 8 blocks say the window mean is within ~10 ppm / 10 urad,
-@   amp_seacc / amp_seok), 12 s after the change (ok with a window taken, else lost: the sweep ends
-@   AW_LOST), overload flags 0 + 1 with N 0 for 1.5 s (overload), clip: ADC max >= 4094 or min
+@   amp_seacc / amp_seok), 12 s after the change (ok with a window taken, else lost: treated as an
+@   overload, one drive lower or the next entry; LOST_MAX in a row end the sweep AW_LOST. v1.02.75), overload flags 0 + 1 with N 0 for 1.5 s (overload) or T_BURST without a
+@   window taken but an overload noted (OCS_RFL bit 1: hum on top of the signal clips in bursts, each
+@   burst starts meas.s's settle time again and no window closes; 2.2 M at 30 kHz; v1.02.75), clip: ADC max >= 4094 or min
 @   <= 1, flags bit 0 / 2 (not on the first window taken: they cover the time before it), or
 @   A_V / A_I > 2047.5 counts. Kept (written) when ok and both A_V and A_I within 200..2047.5.
 @ - after the last step the factory-readings record (step 6), the end record, settings back, the coverage masks (amp_cover).
@@ -193,7 +195,8 @@
 	.equ	AM_REF,		AM_DCN + 4	@ 1: the point in progress is a reference reading (ampui.s too)
 	.equ	AM_SCL,		AM_REF + 4	@ |Z0| / |Z| of the last one (f32): the points' factor
 	.equ	AM_TREF,	AM_SCL + 4	@ its tick
-	.equ	AM_END,		AM_TREF + 4
+	.equ	AM_NLOST,	AM_TREF + 4	@ lost points in a row (outside the offset pass)
+	.equ	AM_END,		AM_NLOST + 4
 	.if	(AM_OP != 0x2E0) || (AM_DCN != 0x2E4) || (AM_REF != 0x2E8)
 	.error	"amp.s: ampui.s has other offsets of AM_OP / AM_DCN / AM_REF"
 	.endif
@@ -213,7 +216,7 @@
 	.equ	AW_STOP,	2		@ a key or a USB lock release
 	.equ	AW_LEFT,	3		@ screen not 1, a calibration, the power-off path
 	.equ	AW_STALL,	4		@ no acquisition for 1.5 s
-	.equ	AW_LOST,	5		@ no window of the locked cell within 12 s
+	.equ	AW_LOST,	5		@ LOST_MAX points in a row without a window within 12 s
 	.equ	AW_NOAUTO,	6		@ no steady cell within 20 s after a frequency change
 	.equ	AW_NOPART,	7		@ no usable reading in 5 min of settling
 	.equ	AW_FLASH,	8		@ an erase or a program failed
@@ -251,6 +254,7 @@
 	.equ	T_DC,		35000		@ longest DC wait (meas.s's own bound is 30 s)
 	.equ	FI_REF,		15		@ fi of a stored reference reading
 	.equ	T_REF,		90000		@ ms between reference readings
+	.equ	LOST_MAX,	5		@ lost points in a row that end the sweep (AW_LOST)
 	.equ	REF_TRY,	3
 	.equ	N_NEED,		3000
 	.equ	N_BLK,		64		@ adaptive stop: smallest block
@@ -260,6 +264,7 @@
 	.equ	T_STALL,	1500
 	.equ	T_OVL,		1500
 	.equ	T_POINT,	12000
+	.equ	T_BURST,	3000		@ no window and an overload noted: overload in bursts
 	.equ	T_AUTO,		30000
 	.equ	T_BLOCK,	5000
 	.equ	T_SETTLE,	300000
@@ -361,6 +366,7 @@ amp_init:
 	str	r0, [r4, #AM_NL1]
 	str	r0, [r4, #AM_PZR]
 	str	r0, [r4, #AM_RETRY]
+	str	r0, [r4, #AM_NLOST]
 	str	r0, [r4, #AM_REF]
 	mov	r0, #F_1
 	str	r0, [r4, #AM_SCL]
@@ -1315,7 +1321,18 @@ amp_point:
 	ldr	r5, =OWN_OCAL + OCS_RAW
 	ldr	r0, [r4, #AM_T0]
 	bl	since
-	movw	r1, #T_POINT
+	ldr	r1, [r4, #AM_NREC]
+	cbnz	r1, 1f
+	movw	r1, #T_BURST
+	cmp	r0, r1
+	blo	.Lpt_win
+	ldr	r1, =OWN_OCAL
+	ldr	r1, [r1, #OCS_RFL]
+	tst	r1, #2
+	itt	ne
+	movne	r0, #P_OVL		@ overload in bursts: no window closes between them
+	bne	.Lpt_done
+1:	movw	r1, #T_POINT
 	cmp	r0, r1
 	blo	.Lpt_win
 	ldr	r0, [r4, #AM_NREC]
@@ -1451,7 +1468,7 @@ amp_point:
 	.word	F_FS
 
 @ ----------------------------------------------------------------------------
-@ amp_done - r0 = the point's result (P_*): lost ends the sweep; an ok point with both amplitudes
+@ amp_done - r0 = the point's result (P_*): LOST_MAX lost in a row end the sweep; an ok point with both amplitudes
 @   200..2047.5 written (room for the factory and end records kept: else AW_FULL); then amp_next.
 @   Keep r4..r11.
 @ ----------------------------------------------------------------------------
@@ -1461,20 +1478,28 @@ amp_done:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_AMP
 	mov	r6, r0
-	cmp	r6, #P_LOST
-	bne	1f
-	ldr	r0, [r4, #AM_FSTEP]
-	subs	r0, r0, #FSTEP_OFS
-	cmp	r0, #FSTEP_CHK - FSTEP_OFS
-	bhs	.Ldn_lost		@ lost ends the sweep, except in the offset pass (skipped)
-	b	.Ldn_next
-1:
 	ldr	r0, [r4, #AM_REF]
-	cbz	r0, 2f
-	mov	r0, r6			@ a reference reading: off -> read again or ended there
+	cbz	r0, 1f
+	mov	r0, r6			@ a reference reading: off or lost -> read again or ended there
 	bl	amp_refchk
 	cmp	r0, #0
 	bne	.Ldn_out
+	b	2f
+1:	cmp	r6, #P_LOST
+	itt	ne
+	movne	r0, #0
+	strne	r0, [r4, #AM_NLOST]
+	bne	2f
+	ldr	r0, [r4, #AM_FSTEP]
+	subs	r0, r0, #FSTEP_OFS
+	cmp	r0, #FSTEP_CHK - FSTEP_OFS
+	blo	.Ldn_next		@ the offset pass: skipped, not counted
+	ldr	r0, [r4, #AM_NLOST]
+	adds	r0, r0, #1
+	str	r0, [r4, #AM_NLOST]
+	cmp	r0, #LOST_MAX
+	bhs	.Ldn_lost
+	b	.Ldn_next		@ as an overload (amp_next)
 2:	cmp	r6, #P_OK
 	bne	.Ldn_next
 	vldr	s0, [r4, #AM_RAV]
@@ -1581,7 +1606,7 @@ amp_done:
 	.word	F_2
 
 @ ----------------------------------------------------------------------------
-@ amp_next - r0 = the point's result (P_OK, P_OVL, P_CLIP): the next point of the cell, the next
+@ amp_next - r0 = the point's result (P_OK, P_OVL, P_CLIP, P_LOST = as P_OVL): the next point of the cell, the next
 @   cell, the next frequency, or the resistor's end (file header). Keep r4..r11.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -1833,7 +1858,7 @@ amp_l1put:
 9:	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ amp_refchk - r0 = the result of a reference reading (P_OK, P_OVL, P_CLIP; AM_RZR / RZI): r0 = 0
+@ amp_refchk - r0 = the result of a reference reading (P_*; AM_RZR / RZI): r0 = 0
 @   good: AM_SCL, AM_TREF set; else 1: read again, or the REF_TRY-th in a row: the sweep ended
 @   (AW_MOVED). Keep r4..r11.
 @ amp_refend - after a good one: step 14 the resistor's end, else back to the step's frequency and

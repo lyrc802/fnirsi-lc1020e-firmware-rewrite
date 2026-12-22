@@ -1099,6 +1099,8 @@
         .equ    OCS_DAMP,       0x10            @ OCAL_LEVEL test amplitude (f32 bits, 0 none)
         .equ    OCS_LOCK,       0x48            @ 0, or c5 | c6 << 8 | c8 << 16 | LOCK_ON
         .equ    LOCK_ON,        0x01000000
+        .equ    OCS_RFL,        0x74            @ raw flags since the last close: bit 0 saturated, bit 1
+                                                @ overload (the third saturated in a row, no record of it)
         .equ    OCS_RAW,        0xA0            @ the OCAL_RAW record (ocal_raw at every window close):
         .equ    RW_WIN,         0
         .equ    RW_C5,          4

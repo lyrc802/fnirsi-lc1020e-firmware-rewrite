@@ -40,9 +40,10 @@ LOCK = O.OWN_OCAL + 0x48
 DAMP = O.OWN_OCAL + 0x10
 RAW = O.OWN_OCAL + 0xA0
 LOCK_ON = 0x01000000
+RFL = O.OWN_OCAL + _equ('OCS_RFL', INC)
 AM = dict(CELLS=0x238, ACELL=0xCC, KEY=0x00, ST=0x04, WHY=0x08, PART=0x0C, NPART=0x10, WP=0x14, PG=0x18, FSTEP=0x1C, NC=0x20,
           K=0x28, PH=0x2C, DRV=0x40, KEPT=0x78, FL=0x7C, REC=0x98, COV6=0xD8, COV5=0xDC, LINK=0xE0, FIN=0xE4,
-          KNOWN=0x1CC, KOPT=0x1E4, DROP=0x1E8)
+          KNOWN=0x1CC, KOPT=0x1E4, DROP=0x1E8, REF=0x238 + 4 * 24 + 4 * 18 + 8)
 AW_DONE, AW_STOP, AW_LEFT, AW_STALL, AW_LOST, AW_NOAUTO, AW_NOPART, AW_FLASH, AW_FULL = range(1, 10)
 AR_OK, AR_BUSY, AR_NOTNOW, AR_NONEW, AR_FULL = range(5)
 AS_SETTLE, AS_AUTO, AS_POINT = 1, 2, 3
@@ -161,6 +162,8 @@ class Sim:
         self.tarm = True        # acquisitions running
         self.valid = True       # windows with readings
         self.drift = 0.0        # |Z| drift per window (relative)
+        self.bad = None         # f(freq, cell, drive) -> 'lost' (no window closes), 'burst' (the same, overload noted), 'ovl' or None
+        self.refs = []          # per amp_go: 1 a reference reading
         self.k = 0
         uc = r.m.uc
 
@@ -176,6 +179,7 @@ class Sim:
 
         def go(uc_, a, size, user):
             self.gos.append((uc_.reg_read(UC_ARM_REG_R0), uc_.reg_read(UC_ARM_REG_R1)))
+            self.refs.append(r.rd(OWN_AMP + AM['REF']))
         a = r.s['amp_go'] & ~1
         uc.hook_add(UC_HOOK_CODE, go, begin=a, end=a)
         w = r.wr
@@ -203,12 +207,19 @@ class Sim:
         lock, damp = r.rd(LOCK), r.rd(DAMP)
         cell = (lock & 0xFF, lock >> 8 & 0xFF, lock >> 16 & 0xFF) if lock & LOCK_ON else AUTO.get(freq, (3, 3, 1))
         drive = u2f(damp) if damp else u2f(r.rd(O.V_LEVEL))
+        bad = self.bad(freq, cell, drive) if self.bad and lock & LOCK_ON else None
+        if bad == 'burst':                  # overload in bursts: noted (OCS_RFL bit 1), no window closes
+            r.wr(RFL, r.rd(RFL) | 2)
+        if bad in ('lost', 'burst'):
+            self.key = None                 # the engine restarted its window at the change
+            return
+        r.wr(RFL, 0)
         key = (cell, damp, freq)
         self.n = 300 if key != self.key else min(self.n + 300, 60000)
         self.key = key
         self.win += 1
         av, ai = amps(cell, drive, FSTEPS[0] if freq not in FSCALE else freq)
-        s = status(av, ai)
+        s = bad or status(av, ai)
         zr, zi = zof(freq if freq in FI else 1000)
         zr = f32(zr * (1 + self.drift * self.win))
         n, fl, mx = self.n, 0, int(2048 + 0.9 * max(av, ai))
@@ -554,6 +565,59 @@ def a13_cells_grid():
                 most = max(most, n)
     check(most == 14, 'most cells %d (expected 14)' % most)
     return True
+
+
+@case
+def a14_lost_is_an_overload():
+    """1.02.75 (2.2 M at 30 kHz, 2026-12-22): a point whose window never closes goes on as an overloaded one (one
+    drive lower, the next entry): the same points and records as a run where the same states overload, for an
+    overload in bursts (found after T_BURST, a whole frequency of them) and for points lost without a sign of
+    one (12 s each, fewer than LOST_MAX in a row); a lost reference reading is read again."""
+    cells = {}
+
+    def run(kind, bad):
+        cells.clear()
+        sim = Sim()
+        hits, ref = [], []
+
+        def f(freq, cell, drive):
+            if sim.refs and sim.refs[-1]:
+                if kind != 'ovl' and not ref:      # the first reference reading: lost once
+                    ref.append(len(sim.refs))
+                return 'lost' if ref and ref[0] == len(sim.refs) else None
+            for bf, bd in bad:
+                if freq == bf and drive > bd and (bf != 70000 or cells.setdefault(bf, cell) == cell):
+                    hits.append(len(sim.gos))
+                    return kind
+        sim.bad = f
+        check(sim.start(1) == AR_OK, 'amp_start')
+        sim.run(limit=80000)
+        check(sim.am('WHY') == AW_DONE, '%s: end reason %d after %d points (step %d)' % (
+            kind, sim.am('WHY'), len(sim.gos), sim.am('FSTEP')))
+        check(kind == 'ovl' or ref, 'no reference reading')
+        return [g for g, x in zip(sim.gos, sim.refs) if not x], sim.am('KEPT') - sum(sim.refs) + len(ref), len(set(hits))
+    # (frequency, from this drive up); 70 kHz: one cell only
+    for kind, bad, least in (('burst', ((30000, 0.0), (10000, 0.35), (100000, 0.19), (70000, 0.0)), 20),
+                             ('lost', ((10000, 0.35), (100000, 0.19), (70000, 0.9)), 10)):
+        ovl, got = run('ovl', bad), run(kind, bad)
+        check(ovl[2] >= least, 'only %d points overloaded' % ovl[2])
+        check(ovl == got, 'overloaded: %d points, %d kept, %d bad; %s: %d, %d, %d' % (
+            len(ovl[0]), ovl[1], ovl[2], kind, len(got[0]), got[1], got[2]))
+        O.NOTES.append('a14: %d points, %d kept, %d of them %s' % (len(got[0]), got[1], got[2], kind))
+
+
+@case
+def a15_all_lost_ends():
+    """No window at all any more: LOST_MAX (5) points of 12 s, then AW_LOST, the settings back."""
+    sim = Sim()
+    check(sim.start(1) == AR_OK, 'amp_start')
+    sim.run(until=lambda s: s.am('FSTEP') == 1 and s.am('ST') == AS_POINT and s.am('REF') == 0)
+    n, t = len(sim.gos), sim.tick
+    sim.bad = lambda *a: 'lost'
+    sim.run()
+    check(sim.am('WHY') == AW_LOST, 'end reason %d' % sim.am('WHY'))
+    check(len(sim.gos) - n == 4 and 59000 <= sim.tick - t <= 62000, '%d more points, %d ms' % (len(sim.gos) - n, sim.tick - t))
+    sim.settings_back()
 
 
 def main():
