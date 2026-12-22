@@ -26,7 +26,6 @@
 	.equ	FC_CHUNK,	500		@ chunk bytes at most (a multiple of 4)
 	.equ	FC_ABSMAX,	0x40800000	@ 4.0f: every V / I value below it in magnitude
 	.equ	FC_FMIN,	20
-	.equ	FC_FMAX,	200000
 
 	.section .text.own.fcal,"ax",%progbits
 
@@ -82,33 +81,11 @@ fcal_term:
 .Lft_pair:
 	mov	r4, r0			@ r4 = node B
 	subw	r5, r0, #FN_SIZE	@ r5 = node A
-	ldr	r0, [r4, #FN_F]
-	ldr	r1, [r5, #FN_F]
-	vmov	s0, r0
-	vmov	s1, r1
-	vcvt.f32.u32	s0, s0
-	vcvt.f32.u32	s1, s1
-	vdiv.f32	s0, s0, s1	@ f_B / f_A
-	bl	meas_log2
-	vmov	r3, s0			@ r3 = log2 (f_B / f_A)
-	ldr	r1, [r5, #FN_F]
-	vmov	s0, r8
-	vmov	s1, r1
-	vcvt.f32.u32	s0, s0
-	vcvt.f32.u32	s1, s1
-	vdiv.f32	s0, s0, s1	@ f / f_A
-	bl	meas_log2		@ keeps r3
-	vmov	s1, r3
-	vdiv.f32	s0, s0, s1	@ w
-	vmov.f32	s1, #1.0
-	vcmpe.f32	s0, s1
-	vmrs	APSR_nzcv, fpscr
-	it	gt
-	vmovgt.f32	s0, s1
-	vcmpe.f32	s0, #0
-	vmrs	APSR_nzcv, fpscr
-	it	lt
-	vsublt.f32	s0, s0, s0	@ w = 0 (log2 is approximate near A)
+	ldr	r0, [r5, #FN_F]
+	ldr	r1, [r4, #FN_F]
+	vmov	s3, r8
+	vcvt.f32.u32	s3, s3
+	bl	meas_logw
 	vmov	r8, s0			@ r8 = w
 	mov	r0, r4
 	bl	fc_node			@ T_B (keeps r3, r12)
@@ -338,14 +315,16 @@ fcal_ofs:
 	subs	r3, r3, r2
 	cmp	r3, #OF_SIZE
 	it	ne
+	cmpne	r3, #OF_SIZE2
+	it	ne
 	cmpne	r3, #OF_SIZE1
 	bne	.Lfo_no			@ no trailer
 	add	r4, r4, #FH_SIZE
 	add	r4, r4, r2		@ r4 = the trailer
 	ldr	r2, [r4]
 	ldr	r3, =OF_MAGIC
-	subs	r2, r2, r3		@ r2 = 0 "OFS1", OF_MAGICD "OFS2"
-	bics	r3, r2, #OF_MAGICD
+	subs	r2, r2, r3		@ r2 = 0 "OFS1", OF_MAGICD "OFS2", 2 OF_MAGICD "OFS3"
+	bics	r3, r2, #3 * OF_MAGICD
 	bne	.Lfo_no
 	ldr	r1, =V_FREQ
 	vldr	s2, [r1]
@@ -370,22 +349,27 @@ fcal_ofs:
 	movs	r0, #1
 	pop	{r4, r5, r6, r7, pc}
 .Lfo_t3:
-	lsrs	r3, r3, #12		@ the known rows
-	ands	r3, r3, #3
-	beq	.Lfo_no
-	movs	r6, #2			@ r6 = the row's c5: 2 up to c5 2, else 3; the known one
-	cmp	r3, #1
-	beq	2f
+	lsrs	r3, r3, #12		@ the known rows: bit 0 c5 2, 1 c5 3, 2 c5 1
+	adr	r2, .Lfo_ord		@ the nearest known one
 	cmp	r5, #2
-	bhi	3f
-	cmp	r3, #3
-	beq	2f
-3:	movs	r6, #3
-2:	add	r1, r4, #OF_T3
-	add	r1, r1, r7, lsl #2
-	cmp	r6, #3
 	it	eq
-	addeq	r1, r1, #96
+	addeq	r2, r2, #4
+	it	hi
+	addhi	r2, r2, #8
+2:	ldrsb	r0, [r2], #1
+	cmp	r0, #0
+	blt	.Lfo_no			@ none
+	lsr	r1, r3, r0
+	tst	r1, #1
+	beq	2b
+	add	r1, r4, #OF_T3
+	add	r1, r1, r7, lsl #2
+	movs	r6, #96
+	mla	r1, r0, r6, r1		@ its values
+	cmp	r0, #2
+	ite	eq
+	moveq	r6, #1			@ r6 = its c5
+	addne	r6, r0, #2
 	vldr	s3, .Lfo_01		@ between which two frequencies, t = 0..1 (linear in f)
 	vldr	s0, .Lfo_001
 	vldr	s1, .Lfo_009
@@ -458,6 +442,9 @@ fo_term:
 	vmla.f32	s1, s3, s2
 	bx	lr
 	.p2align 2
+.Lfo_ord:	.byte	2, 0, 1, -1		@ the rows by nearness: c5 0 / 1, c5 2, c5 3 and up
+		.byte	0, 1, 2, -1
+		.byte	1, 0, 2, -1
 .Lfo_001:	.float	0.01
 .Lfo_009:	.float	0.09
 .Lfo_01:	.float	0.1
@@ -597,9 +584,9 @@ fc_prog:
 	mov	r0, r4
 	pop	{r4, r5, r6, pc}
 
-@ fc_nodes - r0 = body length -> r0 = N, the nodes in it without the trailer ("OFS2" is longer than
-@   a node: known by what is left over). Changes r1, r2.
-	.if	OF_SIZE <= FN_SIZE || OF_SIZE >= 2 * FN_SIZE || OF_SIZE - FN_SIZE == OF_SIZE1
+@ fc_nodes - r0 = body length -> r0 = N, the nodes in it without the trailer ("OFS2" / "OFS3" are longer
+@   than a node: known by what is left over). Changes r1, r2.
+	.if	OF_SIZE2 <= FN_SIZE || OF_SIZE >= 2 * FN_SIZE || OF_SIZE - FN_SIZE == OF_SIZE1 || OF_SIZE2 - FN_SIZE == OF_SIZE1
 	.error	"fcal.s: fc_nodes cannot tell the trailers apart"
 	.endif
 	.thumb_func
@@ -609,6 +596,8 @@ fc_nodes:
 	udiv	r2, r0, r1
 	mls	r1, r2, r1, r0
 	cmp	r1, #OF_SIZE - FN_SIZE
+	it	ne
+	cmpne	r1, #OF_SIZE2 - FN_SIZE
 	it	eq
 	subeq	r2, r2, #1
 	mov	r0, r2
@@ -616,7 +605,7 @@ fc_nodes:
 
 @ fc_check - r0 = body length (N x FN_SIZE, + a trailer; programmed) -> r0 = 0 when every node passes, else
 @   1 + the first bad node: f above the previous node's (the first at least 20 Hz), at most
-@   200 kHz; every V / I word finite with magnitude below 4. Masks: any value.
+@   F_MAX_HZ; every V / I word finite with magnitude below 4. Masks: any value.
 @   Changes r1..r3, r12.
 	.thumb_func
 	.type	fc_check, %function
@@ -633,7 +622,7 @@ fc_check:
 	ldr	r0, [r4, #FN_F]
 	cmp	r0, r12
 	bls	.Lfc_bad		@ not above the previous (the first: below 20 Hz)
-	ldr	r1, =FC_FMAX
+	ldr	r1, =F_MAX_HZ
 	cmp	r0, r1
 	bhi	.Lfc_bad
 	mov	r12, r0

@@ -337,7 +337,7 @@ call('own_beep', 0)                                 # (leave the beeper as found
 # save.s stage_freq_fix: no saved copy holds 60 Hz or a custom frequency (60 -> 100, other -> 1000)
 STAGE_FREQ = 0x20018000 + 0x2400 + 0xBC8
 for f, want in ((60, 100), (100, 100), (120, 120), (1000, 1000), (10000, 10000), (100000, 100000),
-                (20, 1000), (1325, 1000), (50000, 1000), (200000, 1000)):
+                (20, 1000), (1325, 1000), (50000, 1000), (99999, 1000)):
     wr(STAGE_FREQ, f)
     call('stage_freq_fix')
     check(rdw(STAGE_FREQ) == want, 'stage_freq_fix(%d) -> %d, expected %d' % (f, rdw(STAGE_FREQ), want))

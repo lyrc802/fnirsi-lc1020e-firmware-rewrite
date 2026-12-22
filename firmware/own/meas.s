@@ -200,6 +200,7 @@
 @ ---- vendor words, as offsets from V_BLOCK = 0x2000057C ----
 	.equ	VB_LEVEL,	0xBBC		@ 0x20001138 level (float volts)
 	.equ	F_LVL02,	0x3E4CCCCD	@ 0.2 V
+	.equ	F_LVL035,	0x3EB33333	@ 0.35 V: the highest with the offset
 	.equ	VB_BIAS,	0xBC0		@ 0x2000113C bias (float volts)
 	.equ	VB_FREQ,	0xBC8		@ 0x20001144 frequency, Hz
 	.equ	VB_SPEED,	0xBD4		@ 0x20001150 speed 0 / 1 / 2
@@ -924,6 +925,18 @@ meas_acq:
 	b	.Lac_ret		@ not ranged, MO_FL bits 3 / 4 kept, not used
 .Lac_v:
 	ldr	r3, =OWN_FUNC
+	bl	meas_c8top
+	ldrb	r1, [r5, #VB_C8]
+	cmp	r1, r0
+	bls	.Lac_v0
+	ldr	r0, [r4, #MO_FL]	@ rule 7: the DC offset overdrives this range: (c8 - 1, c6 + 3), x 0.8
+	bic	r0, r0, #FL_OOB
+	str	r0, [r4, #MO_FL]
+	subs	r0, r1, #1
+	movs	r1, #3
+	bl	meas_c8step
+	b	.Lac_ranged
+.Lac_v0:
 	movw	r2, #PP_LO
 	movw	r12, #RH_LIM
 	cmp	r7, r12
@@ -966,12 +979,10 @@ meas_acq:
 	movlo	r1, r11			@ r1 = H_I, the history maximum of I
 	cmp	r0, #3
 	bne	.Lac_ix2		@ not c6 3: a x 2 step
-	ldr	r0, [r5, #VB_RANGE]	@ 0x2000114C range: 0 auto
-	cmp	r0, #0
-	bne	.Lac_ix2		@ forced range: c6 3 -> 4 is x 2
-	ldrb	r0, [r5, #VB_C8]
-	cmp	r0, #3
-	bhs	.Lac_ix2		@ c8 3: no c8 + 1
+	bl	meas_c8top
+	ldrb	r11, [r5, #VB_C8]
+	cmp	r11, r0
+	bhs	.Lac_ix2		@ c8 3, the forced range or the highest the offset allows (rule 7): x 2 steps on it
 	@ zombu4's rule 3 (8c84749): the own x 1.25 step (c8, c6 3) -> (c8 + 1, c6 0)
 	movw	r11, #RH_X		@ 2800
 	cmp	r1, r11
@@ -1082,8 +1093,14 @@ meas_acq:
 	mov	r0, r7
 	bl	fn_0800b20c		@ V gain; 0 = it changed c5
 	cbz	r0, .Lac_ranged
+	ldr	r0, [r5, #VB_BIAS]
+	cbz	r0, .Lac_vend
+	bl	meas_irange		@ rule 7: I gain and range with the offset
+	b	.Lac_a3
+.Lac_vend:
 	mov	r0, r8
 	bl	fn_0800b000		@ I gain and range
+.Lac_a3:
 	ldrb	r0, [r5, #VB_C8]	@ zombu4's rule 5: the ADC3 record (vendor-ranging path only)
 	cmp.w	r0, r10, lsr #16	@ c8 now against c8 before
 	bhs	.Lac_ranged		@ c8 not lowered
@@ -1200,9 +1217,224 @@ meas_acq:
 	ldr	r0, [r4, #MO_FL]
 	orr	r0, r0, #FL_USED
 	str	r0, [r4, #MO_FL]	@ an acquisition for the window since our last step
+	bl	meas_c8lim
 	bl	meas_win
 .Lac_ret:
 	pop	{r7, r8, r9, r10, r11, pc}
+
+@ ----------------------------------------------------------------------------
+@ Rule 7, the DC offset's headroom (lyrc802 1.02.80; notes calibration-audit 7): the offset drives a direct
+@   current through the part and the range resistor (100 ohm x 10^c8); above ~1.4 V there (seen fine at 1.39 V, bad at 2.0 V:
+@   |Z| +16 %, V and I -30 / -40 %) the current amplifier is overdriven while neither ADC clips. So the ranges it would
+@   overdrive are not used; the gain comes from c6 (4 .. 7) of the highest one allowed, in a forced range too.
+@ meas_c8low - the offset goes on (any way: key, USB, health check, sweep; called by own_dac_setup before the DAC has it): first the lowest
+@   gains and range (owner 2026-12-22): never overdriven, and the jump of the DC does not hold V and I at a rail (seen on 10 ohm at c5 7 or
+@   c6 3: 1.5 s); MF_C8R 3; meas_c8lim then lets it up. Not with locked codes. Changes r0..r3, r5, r12.
+@ meas_c8lim - after an acquisition's bins (MO_X): MF_C8R from Z = V / I (nominal gains, 1..2 %; + 130 ohm source):
+@   volts at c8 3 = 1e5 ohm x 0.5 V x (G + sqrt 2 / 0.5 V x level / |Z + 130|), G the direct conductance: capacitive or above 100 k 1 / (Rp + 130), Rp = |Z|^2 / R (a
+@   capacitor carries none), else 1 / (R + 130) (an inductor's wire). Ranges off from the top while the volts are
+@   above HD_UP, on the range in use above HD_DN. No offset: 0. Changes r0..r3, s0..s8.
+@ meas_c8top - r0 = the highest c8 allowed: 3 - MF_C8R, a forced range no higher than that range. r3 = OWN_FUNC. Changes r0, r11.
+@ meas_c8step - r0 = the new c8, r1 = added to c6 (signed; kept in 0..7). Changes r0..r3, r12.
+@ meas_irange - in place of fn_0800b000 with the offset, r8 = I p-p as passed on: ADC3 p-p above A3_OV, or next to no
+@   current at the lowest gain when that was reached by a step down (c6 0, below I_NONE, MF_C8R byte 2: far beyond the headroom; ADC3 shows too little of it at 100 kHz: 14 on 5.1k at 0.05 V, meter
+@   2026-12-22): overdriven, MF_C8R 3, c8 - 1;
+@   above the band c6 - 1, at c6 0 (c8 - 1, c6 3); below it c6 + 1, from c6 3 below the top range (c8 + 1, c6 - 3); in band that
+@   step too while x 1.25 fits, else from c6 4 (c8 + 1, c6 - 4): the cell must not depend on where the ranging came from. Changes r0..r3, r11, r12.
+@ ----------------------------------------------------------------------------
+	.equ	HD_UP,		0x37EAE18B	@ 1.4 V / 1e5 ohm / 0.5 V (at c8 3)
+	.equ	HD_DN,		0x37FBA882	@ 1.5 V / 1e5 ohm / 0.5 V
+	.equ	F_HD130,	0x43020000	@ 130 ohm
+	.equ	F_HDZ2,		0x501502F9	@ (100 kohm)^2: no inductor above
+	.equ	I_NONE,		256		@ counts p-p; in use c6 0 has 1500 and more
+
+	.thumb_func
+	.type	meas_c8lim, %function
+meas_c8lim:
+	push	{r3, lr}
+	ldr	r3, =OWN_FUNC
+	movs	r2, #0
+	ldr	r0, [r5, #VB_BIAS]
+	cmp	r0, #0
+	beq	.Lhl_out		@ no offset: no limit
+	vldr	s1, [r4, #MO_X]		@ Vr, Vi, Ir, Ii
+	vldr	s2, [r4, #MO_X + 4]
+	vldr	s3, [r4, #MO_X + 8]
+	vldr	s4, [r4, #MO_X + 12]
+	vmul.f32	s5, s3, s3
+	vmla.f32	s5, s4, s4	@ |I|^2
+	vmul.f32	s6, s1, s3	@ (no current at all: NaN, only the lowest range)
+	vmla.f32	s6, s2, s4
+	vdiv.f32	s6, s6, s5	@ Re V / I
+	vmul.f32	s7, s2, s3
+	vmls.f32	s7, s1, s4
+	vdiv.f32	s7, s7, s5	@ Im V / I
+	bl	meas_kval
+	vmov.f32	s2, #10.0
+	ldrb	r1, [r5, #VB_C8]
+	ldr	r0, =F_HD130
+	vmov	s3, r0
+	vmul.f32	s6, s6, s0
+	vadd.f32	s6, s6, s3	@ R + 130
+	vmul.f32	s7, s7, s0	@ X
+	vmul.f32	s5, s6, s6
+	vmla.f32	s5, s7, s7	@ |Z + 130|^2
+	ldr	r12, =F_HDZ2
+	vmov	s8, r12
+	vcmp.f32	s5, s8
+	vmrs	APSR_nzcv, fpscr
+	bhi	3f			@ empty clips: the phase is noise
+	vmov	r12, s7
+	cmp	r12, #0
+	blt	3f
+	vmov	r12, s6
+	cmp	r12, r0
+	it	lt
+	vmovlt.f32	s6, s3
+	vmov.f32	s8, #1.0
+	vdiv.f32	s8, s8, s6	@ G = 1 / (R + 130)
+	b	4f
+3:	vmov.f32	s8, s5
+	vmls.f32	s8, s3, s6	@ |Z|^2 + 130 R
+	vsub.f32	s6, s6, s3	@ R
+	vdiv.f32	s8, s6, s8	@ capacitive: G = 1 / (|Z|^2 / R + 130), its parallel resistance
+4:	vsqrt.f32	s5, s5
+	ldr	r0, [r5, #VB_LEVEL]
+	vmov	s1, r0
+	vmov.f32	s4, #2.875	@ sqrt 2 / 0.5 V, 1.6 % to the safe side
+	vmul.f32	s1, s1, s4
+	vdiv.f32	s1, s1, s5
+	vadd.f32	s8, s8, s1	@ + the level's peak
+5:	rsbs	r0, r2, #3		@ r0 = the range looked at
+	beq	.Lhl_out		@ c8 0 always stays
+	cmp	r0, r1
+	ite	eq
+	ldreq	r0, =HD_DN
+	ldrne	r0, =HD_UP
+	vmov	s1, r0
+	vcmp.f32	s8, s1
+	vmrs	APSR_nzcv, fpscr
+	bls	.Lhl_out
+	vdiv.f32	s8, s8, s2
+	adds	r2, r2, #1
+	b	5b
+.Lhl_out:
+	str	r2, [r3, #MF_C8R]
+	pop	{r3, pc}
+
+	.ltorg
+
+	.thumb_func
+	.type	meas_c8top, %function
+meas_c8top:
+	ldrb	r0, [r3, #MF_C8R]
+	rsb	r0, r0, #3
+	ldr	r11, [r5, #VB_RANGE]
+	cmp	r11, #0
+	beq	1f
+	sub	r11, r11, #1
+	cmp	r0, r11
+	it	hi
+	movhi	r0, r11
+1:	bx	lr
+
+	.thumb_func
+	.type	meas_c8low, %function
+meas_c8low:
+	ldr	r5, =V_BLOCK
+	ldr	r3, =OWN_FUNC
+	ldr	r0, [r5, #VB_BIAS]
+	cbz	r0, 2f			@ off: the limit goes with it
+	ldr	r1, =OWN_MEAS
+	ldr	r1, [r1, #MO_BIAS]
+	cmp	r0, r1
+	beq	1f			@ on already
+	ldr	r1, =OWN_OCAL
+	ldr	r0, [r1, #OCS_LOCK]
+	cbnz	r0, 1f			@ locked codes stay
+	movs	r1, #3
+	str	r1, [r3, #MF_C8R]
+	b	meas_lockset		@ r0 = 0: codes 0 0 0
+2:	str	r0, [r3, #MF_C8R]
+1:	bx	lr
+
+	.thumb_func
+	.type	meas_c8step, %function
+meas_c8step:
+	push	{r7, lr}
+	mov	r7, r1
+	strb	r0, [r5, #VB_C8]
+	bl	fn_080093b8		@ the range, r0 = c8
+	ldrb	r0, [r5, #VB_C6]
+	add	r0, r0, r7
+	usat	r0, #3, r0
+	strb	r0, [r5, #VB_C6]
+	bl	fn_0800af58		@ c6 from the byte
+	pop	{r7, pc}
+
+	.thumb_func
+	.type	meas_irange, %function
+meas_irange:
+	push	{r7, lr}
+	ldr	r3, =OWN_FUNC
+	bl	meas_c8top
+	mov	r12, r0			@ r12 = the top range
+	ldrb	r0, [r5, #VB_C8]
+	ldrb	r2, [r5, #VB_C6]
+	ldrh	r1, [r5, #VB_PP3]
+	cbz	r0, 1f
+	cbnz	r2, 4f
+	ldrb	r7, [r3, #MF_C8R + 2]
+	cbz	r7, 4f
+	cmp	r8, #I_NONE
+	blo	5f
+4:	ldrh	r7, [r5, #VB_FREQ + 1]	@ f / 256
+	cmp	r7, #A3_FHI
+	ite	lo
+	movlo	r7, #A3_OV
+	movhs	r7, #A3_OVH
+	cmp	r1, r7
+	bls	1f
+5:	movs	r1, #3			@ overdriven (a part clipped in with the offset on): down to the lowest
+	str	r1, [r3, #MF_C8R]	@   range, until Z is known
+	b	.Lir_dn
+1:	movw	r1, #PP_HI
+	cmp	r8, r1
+	bls	2f
+	mvn	r1, #0			@ above the band: c6 - 1
+	strb	r1, [r3, #MF_C8R + 2]
+	cbnz	r2, .Lir_step
+	cbz	r0, .Lir_out
+	movs	r1, #3
+.Lir_dn:
+	subs	r0, r0, #1
+	b	.Lir_step
+2:	movs	r1, #0
+	strb	r1, [r3, #MF_C8R + 2]
+	cmp	r0, r12
+	bhs	3f
+	cmp	r2, #3
+	blo	3f
+	movw	r1, #RH_X
+	cmp	r8, r1
+	ite	hi
+	mvnhi	r1, #3			@ x 1.25 would land above the band: c6 - 4, x 0.625
+	mvnls	r1, #2			@ (c8 + 1, c6 - 3)
+	bls	6f
+	cmp	r2, #4
+	blo	.Lir_out
+6:	adds	r0, r0, #1
+	b	.Lir_step
+3:	movw	r1, #PP_LO
+	cmp	r8, r1
+	bhs	.Lir_out
+	cmp	r2, #7
+	bhs	.Lir_out
+	movs	r1, #1
+.Lir_step:
+	bl	meas_c8step
+.Lir_out:
+	pop	{r7, pc}
 
 @ ----------------------------------------------------------------------------
 @ meas_hroom - the gain look-ahead of the step-up rule (owner 2026-12-02): r0 = maximum, r1 =
@@ -1446,6 +1678,25 @@ meas_rhmul:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
+@ meas_slot - the acquisition at r7 into slot MO_ST of MO_BUF, MO_ST + 1 (= r6); flags of cmp r6, #3. Changes r0..r3.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	meas_slot, %function
+meas_slot:
+	push	{r3, lr}
+	ldr	r6, [r4, #MO_ST]
+	add	r1, r4, #MO_BUF
+	add	r2, r6, r6, lsl #1
+	add	r1, r1, r2, lsl #3
+	mov	r0, r7
+	movs	r2, #6
+	bl	meas_copyw
+	adds	r6, r6, #1
+	str	r6, [r4, #MO_ST]
+	cmp	r6, #3
+	pop	{r3, pc}
+
+@ ----------------------------------------------------------------------------
 @ meas_kval - s0 = K = R[c8] G[c6] / G[c5] of the codes now (the tables of meas_win). Changes
 @   r0, r1, s1.
 @ ----------------------------------------------------------------------------
@@ -1650,22 +1901,8 @@ meas_bin:
 meas_win:
 	push	{r6, r7, r8, r9, r10, lr}
 	ldr	r8, =meas_k
-	ldrb	r0, [r5, #VB_C8]
-	ldr	r1, =d_0802aeec		@ range resistors 100, 1k, 10k, 100k (words)
-	ldr	r0, [r1, r0, lsl #2]
-	vmov	s0, r0
-	vcvt.f32.u32	s0, s0
-	ldr	r1, =d_0802aee4		@ gains 1, 2, 4 .. 128 (bytes)
-	ldrb	r0, [r5, #VB_C6]
-	ldrb	r0, [r1, r0]
-	vmov	s1, r0
-	vcvt.f32.u32	s1, s1
-	vmul.f32	s0, s0, s1
-	ldrb	r0, [r5, #VB_C5]
-	ldrb	r0, [r1, r0]
-	vmov	s1, r0
-	vcvt.f32.u32	s1, s1
-	vdiv.f32	s16, s0, s1	@ s16 = K
+	bl	meas_kval
+	vmov.f32	s16, s0		@ s16 = K
 	vstr	s16, [r4, #MO_K]
 	@ class of this acquisition
 	ldr	r0, [r4, #MO_CLS]
@@ -1799,16 +2036,7 @@ meas_win:
 	cmp	r0, #1
 	beq	.Lwn_test
 	bhi	.Lwn_steady
-	ldr	r6, [r4, #MO_ST]	@ phase 0: hold it in slot MO_ST
-	add	r1, r4, #MO_BUF
-	add	r2, r6, r6, lsl #1
-	add	r1, r1, r2, lsl #3
-	mov	r0, r7
-	movs	r2, #6
-	bl	meas_copyw
-	adds	r6, r6, #1
-	str	r6, [r4, #MO_ST]
-	cmp	r6, #3
+	bl	meas_slot		@ phase 0: hold it
 	blo	.Lwn_ret
 	bl	meas_start
 	b	.Lwn_ret
@@ -2042,16 +2270,7 @@ meas_outlier:
 	cmp	r0, #0
 	bne	.Lou_in
 	bl	meas_rej_inc		@ an outlier: not in the sums
-	ldr	r6, [r4, #MO_ST]
-	add	r1, r4, #MO_BUF
-	add	r2, r6, r6, lsl #1
-	add	r1, r1, r2, lsl #3
-	mov	r0, r7
-	movs	r2, #6
-	bl	meas_copyw
-	adds	r6, r6, #1
-	str	r6, [r4, #MO_ST]
-	cmp	r6, #3
+	bl	meas_slot
 	blo	.Lou_ret
 	add	r0, r4, #MO_BUF
 	bl	meas_median
@@ -3808,13 +4027,12 @@ own_fplan:
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ fp_calc - the plan of any frequency: r0 = f (clamped to 20 .. 200000) -> r0 = n, r1 = k, r3 = P.
-@   k = the power of two at or above both f / 6250 (sampling 128 f / k at most 800 kS/s, the
-@   vendor's 100 kHz rate) and f / 4500 (at most 16; a finer grid of P, below), rounded up: 1 below
-@   4.5 kHz, 4 at 10 kHz, 16 at 50 / 100 kHz, 32 from 128 kHz, the vendor's and the old sweep's.
+@ fp_calc - the plan of any frequency: r0 = f (clamped to 20 .. F_MAX_HZ) -> r0 = n, r1 = k, r3 = P.
+@   k = the power of two at or above f / 4500, at most 16: 1 below 4.5 kHz, 4 at 10 kHz, 16 at 50 /
+@   100 kHz (sampling 128 f / k at most 800 kS/s, the vendor's 100 kHz rate).
 @   P must be a multiple of q = 64 / k (TIM1 count k P / 64 whole); of those the nearest to
 @   72 MHz / f (either side, the nearer first) that has an n of fp_n. 20 Hz: P 3600000, n 180,
-@   k 1; 10100 Hz: P 7120, n 178 (made 10112.4 Hz); 200 kHz: P 360, n 15, k 32. No plan within 200
+@   k 1; 10100 Hz: P 7120, n 178 (made 10112.4 Hz); 100 kHz: P 720, n 36, k 16. No plan within 200
 @   tries (never: at most 11 for any whole Hz): the 1 kHz plan. Changes r2, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -3824,27 +4042,20 @@ fp_calc:
 	cmp	r0, #20
 	it	lo
 	movlo	r0, #20
-	ldr	r1, =200000
+	ldr	r1, =F_MAX_HZ
 	cmp	r0, r1
 	it	hi
 	movhi	r0, r1
 	ldr	r4, =72000000
 	add	r4, r4, r0, lsr #1
 	udiv	r4, r4, r0		@ r4 = P0 = 72 MHz / f, rounded
-	movw	r1, #6249
-	add	r2, r0, r1
-	movw	r1, #6250
-	udiv	r2, r2, r1		@ f / 6250 rounded up
 	movw	r1, #4499
-	add	r3, r0, r1
+	add	r2, r0, r1
 	movw	r1, #4500
-	udiv	r3, r3, r1		@ f / 4500 rounded up
-	cmp	r3, #16
+	udiv	r2, r2, r1		@ f / 4500 rounded up
+	cmp	r2, #16
 	it	hi
-	movhi	r3, #16
-	cmp	r2, r3
-	it	lo
-	movlo	r2, r3
+	movhi	r2, #16
 	movs	r5, #1			@ r5 = k
 .Lfc_k:
 	cmp	r5, r2
@@ -3891,7 +4102,7 @@ fp_calc:
 @   bin when j n mod s is 0, 2 or s - 2 (measured 2026-12-20: n 32 at 10.1 kHz, s 32, read +330 ppm /
 @   -0.18 deg). Orders j 1 .. 4 are checked (higher ones lie far up and are filtered: 10050 Hz,
 @   n 128, read clean); at s 8 or 4 every even order lands for any n, so only the odd ones count
-@   there. n down to 12 lets 150 / 200 kHz keep their own P (n 15). Changes r1, r2, r12.
+@   there. Changes r1, r2, r12.
 	.thumb_func
 	.type	fp_n, %function
 fp_n:
@@ -3963,7 +4174,7 @@ own_fact:
 @   whose entries are blended, s0 = w, the weight of B (0: A alone). The six of the FREQ key: their
 @   own entry (60 Hz the 100 Hz one, S2.12), w = 0. Any other: the frequency made (own_fact)
 @   between two of fplan_cal, w = log2 (f / A) / log2 (B / A) (owner 2026-12-01: blend the two
-@   nearest by log frequency); below 100 Hz the 100 Hz entry, above 100 kHz the 100 kHz entry.
+@   nearest by log frequency); below 100 Hz the 100 Hz entry, 100 kHz made: that entry.
 @   r2 = 1 for the five with an entry of their own; else (60 Hz too: the 100 Hz entry's open is
 @   not its own) r2 = 0 and s3 = the frequency made (meas_publish's lead model, B2).
 @   Changes r0..r3, r12, s0..s3.
@@ -4020,31 +4231,12 @@ own_fcal:
 	mov	r5, r6
 	b	.Lfk_up
 .Lfk_top:
-	ldr	r0, [r4, r5, lsl #2]	@ above 100 kHz: the 100 kHz entry
+	ldr	r0, [r4, r5, lsl #2]	@ 100 kHz made (99999 Hz): its entry
 	b	.Lfk_one
 .Lfk_pair:
 	ldr	r0, [r4, r5, lsl #2]	@ A
-	vmov	s2, r0
-	vcvt.f32.u32	s2, s2
-	vdiv.f32	s0, s1, s2	@ B / A
 	push	{r0, r1}
-	vpush	{s2, s3}
-	bl	meas_log2
-	vpop	{s2, s3}
-	vmov	r4, s0			@ log2 (B / A)
-	vdiv.f32	s0, s3, s2	@ f / A
-	bl	meas_log2
-	vmov	s1, r4
-	vdiv.f32	s0, s0, s1	@ w
-	vmov.f32	s1, #1.0
-	vcmpe.f32	s0, s1
-	vmrs	APSR_nzcv, fpscr
-	it	gt
-	vmovgt.f32	s0, s1
-	vcmpe.f32	s0, #0
-	vmrs	APSR_nzcv, fpscr
-	it	lt
-	vsublt.f32	s0, s0, s0	@ w = 0 (log2 is approximate near A)
+	bl	meas_logw		@ w
 	movs	r2, #0
 	pop	{r0, r1}
 	pop	{r4, r5, r6, pc}
@@ -4055,6 +4247,36 @@ own_fcal:
 	movs	r3, #0
 	vmov	s0, r3			@ w = 0
 	pop	{r4, r5, r6, pc}
+
+@ meas_logw - s3 = f, r0 = f_A, r1 = f_B (Hz, whole) -> s0 = w = log2 (f / f_A) / log2 (f_B / f_A), kept in 0..1 (log2 is
+@   approximate near A). Also fcal_term. Changes r0, r1, s0..s2.
+	.global	meas_logw
+	.thumb_func
+	.type	meas_logw, %function
+meas_logw:
+	push	{r4, lr}
+	vpush	{s4, s5}
+	vmov	s4, r0
+	vmov	s0, r1
+	vcvt.f32.u32	s4, s4
+	vcvt.f32.u32	s0, s0
+	vdiv.f32	s0, s0, s4
+	bl	meas_log2
+	vmov.f32	s5, s0
+	vdiv.f32	s0, s3, s4
+	bl	meas_log2
+	vdiv.f32	s0, s0, s5
+	vmov.f32	s1, #1.0
+	vcmpe.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	it	gt
+	vmovgt.f32	s0, s1
+	vcmpe.f32	s0, #0
+	vmrs	APSR_nzcv, fpscr
+	it	lt
+	vsublt.f32	s0, s0, s0
+	vpop	{s4, s5}
+	pop	{r4, pc}
 
 @ meas_log2 - s0 = x > 0: s0 = log2 x (exponent + m (1.3466 - 0.3466 m), m the mantissa - 1;
 @   within 0.005). Changes r0, r1, s0, s1, s2.
@@ -4335,6 +4557,7 @@ own_dac_setup:
 	mov	r8, r0			@ the frequency across the call
 	ldr	r0, .Lds_tim8		@ TIM8, the table's timer (18f port)
 	bl	fn_0800c33c		@ its RCC reset (APB2PRST bit 13): stopped, no more DAC trigger
+	bl	meas_c8low
 	bl	ocal_damp_now		@ r0 = the OCAL_LEVEL test amplitude (f32 bits) or 0 (ocal.s)
 	str	r0, [sp, #0x38]		@ the amplitude used, for ocal_dac_note (0 = the level float)
 	cbz	r0, .Lds_lvl
@@ -4499,7 +4722,7 @@ own_dac_setup:
 @      the table stays within 1 code of own_dac_setup's rule (repeated).
 @   Python (scratchpad mp6 / mp9), worst harmonic / worst image spur (the image weighted by the hold's
 @   sinc, analog filter unknown) at 0.2 V: 100 kHz 1047 / 169 (rule) -> 77 / 33; 10 kHz 616 / 137 ->
-@   128 / 51; 200 kHz 1496 / 736 -> 73 / 25; 33,333 Hz 1127 / 498 -> 169 / 82.
+@   128 / 51; 33,333 Hz 1127 / 498 -> 169 / 82.
 @   About N T 7 x 2 sine_radians calls: ~25 ms at most (n 172, T 32), 100 kHz ~4 ms. AAPCS.
 @   Frame: +0x000 S_h (re, im) x 32, +0x100 (c, s) of entry i x 32, +0x200 h x 32 halfwords,
 @   +0x240 moved bits (6 words, 192 entries).
@@ -4751,7 +4974,7 @@ own_dac_null:
 @   (the measurement restarts at the new frequency).
 @ ============================================================================
 @ own_level_step - the same for the level (mode 1, b.w at 0x0800D9DC): level_cycle with the custom
-@   level (MF_CUSTL); with the offset on only what is at most 0.2 V. Positive floats order as their bits.
+@   level (MF_CUSTL); with the offset on level_cycleo and at most 0.35 V. Positive floats order as their bits.
 @ ============================================================================
 	.global	own_level_step
 	.thumb_func
@@ -4763,7 +4986,7 @@ own_level_step:
 	ldr	r1, [r2, #VB_BIAS]
 	cbz	r1, 1f
 	adds	r3, r3, #level_cycleo - level_cycle
-	ldr	r1, =F_LVL02
+	ldr	r1, =F_LVL035
 	cmp	r6, r1
 	it	hi
 	movhi	r6, #0
@@ -5515,7 +5738,7 @@ freq_cycle:
 level_cycle:				@ 0.1, 0.2, 0.6 V (0: no entry)
 	.word	0x3DCCCCCD, F_LVL02, 0x3F19999A, 0, 0, 0
 level_cycleo:				@ with the offset on
-	.word	0x3DCCCCCD, F_LVL02, 0, 0, 0, 0
+	.word	0x3DCCCCCD, F_LVL02, F_LVL035, 0, 0, 0
 
 @ hold_words - block offsets of the six words a hold latches (meas_hold, S2.7 / D2): frequency,
 @   level, bias, range, speed, circuit

@@ -1931,6 +1931,46 @@ ocal_gain:
 	add	sp, sp, #16
 	pop	{r4, r5, r6, r7, r8, pc}
 
+@ ocal_gent - r1 = GAIN entry of a frequency, r0 = c5, r2 = 8 c8 + c6 -> ne: known in both parts, s0 / s1 =
+@   zeta, s2 / s3 = nu, s10 / s11 = zeta nu; eq: not. ocal_g1k - r0 = c5, r1 = 8 c8 + c6 -> the same for the
+@   1 kHz entry of the record in force (fq.s). Both change r0..r3, r12.
+	.global	ocal_g1k
+	.thumb_func
+	.type	ocal_g1k, %function
+ocal_g1k:
+	mov	r2, r1
+	ldr	r1, =OWN_OCAL
+	ldr	r1, [r1, #OCS_GAIN]
+	cmp	r1, #0
+	it	eq
+	bxeq	lr
+	add	r1, r1, #2 * GE_SIZE
+	.thumb_func
+	.type	ocal_gent, %function
+ocal_gent:
+	ldr	r3, [r1, #GE_ZM]
+	ldr	r12, [r1, #GE_ZP]
+	and	r3, r3, r12
+	lsrs	r3, r3, r2
+	ldrb	r12, [r1, #GE_NM]
+	lsr	r12, r12, r0
+	and	r3, r3, r12
+	ldrb	r12, [r1, #GE_NP]
+	lsr	r12, r12, r0
+	and	r3, r3, r12
+	add	r2, r1, r2, lsl #3
+	vldr	s0, [r2, #GE_ZETA]
+	vldr	s1, [r2, #GE_ZETA + 4]
+	add	r0, r1, r0, lsl #3
+	vldr	s2, [r0, #GE_NU]
+	vldr	s3, [r0, #GE_NU + 4]
+	vmul.f32	s10, s0, s2
+	vmls.f32	s10, s1, s3
+	vmul.f32	s11, s0, s3
+	vmla.f32	s11, s1, s2
+	tst	r3, #1
+	bx	lr
+
 	.thumb_func
 	.type	ocal_gcell, %function
 ocal_gcell:
@@ -1961,24 +2001,8 @@ ocal_gcell:
 	cmp	r3, #4
 	bhs	.Lgc_out
 	add	r2, r2, r3, lsl #3	@ r2 = 8 c8 + c6
-	ldr	r3, [r1, #GE_ZM]
-	ldr	r12, [r1, #GE_ZP]
-	and	r3, r3, r12
-	lsrs	r3, r3, r2
-	tst	r3, #1
-	beq	.Lgc_out		@ zeta not identified in both parts
-	ldrb	r3, [r1, #GE_NM]
-	ldrb	r12, [r1, #GE_NP]
-	and	r3, r3, r12
-	lsrs	r3, r3, r0
-	tst	r3, #1
-	beq	.Lgc_out		@ nu not identified in both parts
-	add	r2, r1, r2, lsl #3
-	vldr	s0, [r2, #GE_ZETA]	@ zeta re
-	vldr	s1, [r2, #GE_ZETA + 4]	@ zeta im
-	add	r0, r1, r0, lsl #3
-	vldr	s2, [r0, #GE_NU]	@ nu re
-	vldr	s3, [r0, #GE_NU + 4]	@ nu im
+	bl	ocal_gent
+	beq	.Lgc_out		@ zeta or nu not identified
 	vmul.f32	s8, s0, s0
 	vmla.f32	s8, s1, s1
 	vsqrt.f32	s8, s8
@@ -1987,10 +2011,6 @@ ocal_gcell:
 	vmla.f32	s9, s3, s3
 	vsqrt.f32	s9, s9
 	vstr	s9, [r4, #OCS_MNU]	@ |nu|
-	vmul.f32	s10, s0, s2
-	vmls.f32	s10, s1, s3	@ Re zeta nu
-	vmul.f32	s11, s0, s3
-	vmla.f32	s11, s1, s2	@ Im zeta nu
 	movs	r5, #1			@ applied
 	ldr	r0, [r4, #OCS_OFF]
 	cmp	r0, #0

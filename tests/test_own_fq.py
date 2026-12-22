@@ -49,10 +49,18 @@ def main():
         rig.wr(_equ('V_PROBES', INC), 0)
     m.app_pages = m.app_pages | frozenset((FCAL, FCAL + 0x800))
     rig.wr(FIT_RAM + 0x14, (1 << len(PARTS)) - 1)          # FT_U
+    ocs, stg = O.OWN_OCAL, _equ('SPARE_BASE', INC)          # a GAIN record in force: per cell its own 1 kHz gain
+    ge = [(1 << 32) - 1, (1 << 32) - 1, 0xFF, 0xFF, 0]
+    G5 = [complex(1 + rnd.uniform(-.01, .01), rnd.uniform(-.01, .01)) for _ in range(8)]
+    G6 = [complex(1 + rnd.uniform(-.01, .01), rnd.uniform(-.01, .01)) for _ in range(32)]
+    e = struct.pack('<IIBBH', *ge) + b''.join(struct.pack('<2f', z.real, z.imag) for z in G6 + G5)
+    check(len(e) == 332, 'GAIN entry size')
+    m.uc.mem_write(stg, e * 6)
+    rig.wr(ocs + 0x28, stg)
     truth = {}
     z1k = {}
-    for p, (R, _) in enumerate(PARTS):
-        z1k[p] = R * cmath.exp(1j * rnd.uniform(-2e-3, 2e-3))
+    for p, (R, cp) in enumerate(PARTS):                      # a big part's phase at 1 kHz is its own C
+        z1k[p] = R * cmath.exp(1j * (rnd.uniform(-2e-3, 2e-3) if R < 3000 else -math.atan(2e-9 * math.pi * R * cp)))
     check(rig.call('fq_start') is not None, 'fq_start')
     passes = 0
     while rig.rd(FQ + SUB) != 0 and passes < 400:
@@ -75,22 +83,26 @@ def main():
         wf, w1 = 2 * math.pi * f * 1e-12, 2 * math.pi * 1e3 * 1e-12
         for p, (R0, cp) in enumerate(PARTS):
             R = abs(z1k[p])
-            lq = -cmath.log(1 + R * (G_US * 1e-6 * k + 1j * wf * cp)) + cmath.log(1 + 1j * w1 * R * cp)
+            lq = -cmath.log(1 + R * (G_US * 1e-6 * k * (1 + p) * (f > 1000) + 1j * wf * cp)) + cmath.log(1 + 1j * w1 * R * cp)
+            if R < 3000:                                 # the scale: nothing of their own; the big ones each their loss
+                lq = 0
             for (c5, c6, c8) in CELLS[p]:
                 cell = 8 * c8 + c6
                 for lad in (0, 1):
-                    zk = z1k[p] * (1 + 1e-3 * lad)
+                    zk = z1k[p]
                     zf = zk * cmath.exp(V[c5] - I[cell] + lq)
                     for fi, z in ((2, zk), (FIS[node], zf)):
+                        z = z / (G5[c5] * G6[cell])     # as read: the gain takes it out
                         w0 = c5 | cell << 3 | p << 8 | fi << 16 | lad << 24
-                        rig.wr(REC, struct.pack('<4I', w0, 0, f2u(z.real), f2u(z.imag)))
+                        rig.wr(REC, struct.pack('<4I', w0, 24000 | 24000 << 16, f2u(z.real), f2u(z.imag)))
                         rig.call('fq_rec', REC)
         rig.call('fq_cols')
         if rig.rd(FQ + SUB) == 2:
             dq = [u2f(rig.rd(FQ + DQ + 4 * i)) for i in range(2 * len(PARTS))]
             print('  node %6d Hz: %d rows, ref c5 %d, firmware dq (re, im) %s' % (
                 f, rig.rd(FQ + NR), rig.rd(FQ + REF), ' '.join('%.1e' % v for v in dq[:6])))
-            rig.wr(FQ + DQ, bytes(16 * 8))
+            if os.environ.get('FQ_CLIPS'):
+                rig.wr(FQ + DQ, bytes(16 * 8))
     check(passes < 400, 'the fit did not end')
     st = rig.rd(FQ + ST)
     check(st == 0x80000000, 'fc_store answered 0x%x' % st)
@@ -122,13 +134,15 @@ def main():
 OFI = ((11, 0, 100), (12, 2, 1000), (13, 3, 10000), (14, 4, 100000))   # on fi, off fi, Hz
 
 
-# the auto cells at 0.2 / 0.1 V of 1.02.77's first run: c8 0 shares no c5 with the rest, c8 3 is the table
-OCELLS = [((6, 2, 0), (7, 3, 0)), ((4, 3, 0), (5, 3, 0)), ((2, 2, 1), (3, 3, 1)), ((2, 2, 2), (3, 2, 2)),
-          ((2, 2, 3), (3, 3, 3)), ((2, 4, 3), (3, 5, 3)), ((2, 6, 3), (3, 6, 3))]
+# the auto cells at 0.2 / 0.1 V of 1.02.77's first run, at 0.35 V as expected (V gain one lower): c8 0 shares no c5
+# with the rest, c8 3 is the table
+OCELLS = [((6, 2, 0), (7, 3, 0), (5, 1, 0)), ((4, 3, 0), (5, 3, 0), (4, 2, 0)), ((2, 2, 1), (3, 3, 1), (1, 1, 1)),
+          ((2, 2, 2), (3, 2, 2), (1, 1, 2)), ((2, 2, 3), (3, 3, 3), (1, 1, 3)), ((2, 4, 3), (3, 5, 3), (1, 3, 3)),
+          ((2, 6, 3), (3, 6, 3), (1, 5, 3))]
 
 
 def offset_points(rig, rnd, z1k):
-    """The B4 offset pass per part: its auto cells at 0.2 and 0.1 V on, off, on at the 4 frequencies (100 kHz: c8 3
+    """The B4 offset pass per part: its auto cells at 0.2, 0.1 and 0.35 V on, off, on at the 4 frequencies (100 kHz: c8 3
     only, the others clip there). Truth O = Vo[c5] + Io[c8], a + b f / 100 kHz with b a phase only; c8 3 any value per
     (c5, c6) at 1 kHz and below / 10 kHz / 100 kHz. Also an earlier off point (the sweep's: no pair), one failed on point
     (+20 %: no pair) and one pair whose on points differ by 0.5 % (hum: no pair)."""
@@ -138,7 +152,7 @@ def offset_points(rig, rnd, z1k):
           for cells in OCELLS for c5, c6, c8 in cells if c8 == 3}
     put = lambda w0, z: (rig.wr(REC, struct.pack('<4I', w0, 16000 << 16 | 16000, f2u(z.real), f2u(z.imag))), rig.call('fq_orec', REC))
     for p in range(len(PARTS)):
-        pts = [(c, lad, on) for c, lad in zip(OCELLS[p], (6, 3)) for on in OFI if on[2] < 1e5 or c[2] == 3]
+        pts = [(c, lad, on) for c, lad in zip(OCELLS[p], (6, 3, 8)) for on in OFI if on[2] < 1e5 or c[2] == 3]
         cb = lambda c: c[0] | (8 * c[2] + c[1]) << 3 | p << 8
         for c, lad, (fon, foff, f) in pts:
             put(cb(c) | foff << 16 | lad << 24, z1k[p] * 1.5)        # earlier: no pair
@@ -160,12 +174,12 @@ def q03_offset(rig, otruth):
     m = rig.m
     Vo, Io, T3 = otruth
     hdr = struct.unpack('<4I', m.get(FCAL, 16))
-    check(hdr[1] == 10 * FN + 392 and hdr[3] == 10, 'q03: body length %d, N %d' % (hdr[1], hdr[3]))
-    t = m.get(FCAL + 16 + 10 * FN, 392)
-    check(t[:4] == b'OFS2', 'q03: no OFS2')
+    check(hdr[1] == 10 * FN + 488 and hdr[3] == 10, 'q03: body length %d, N %d' % (hdr[1], hdr[3]))
+    t = m.get(FCAL + 16 + 10 * FN, 488)
+    check(t[:4] == b'OFS3', 'q03: no OFS3')
     mask = struct.unpack_from('<I', t, 196)[0]
     print('  offset mask 0x%x, ref c5 %d' % (mask, rig.rd(FQ + REF)))
-    check(mask == 0x37FC, 'q03: mask 0x%x' % mask)
+    check(mask == 0x77FE, 'q03: mask 0x%x' % mask)
     vfreq = _equ('V_FREQ', INC)
 
     def ofs(c5, c6, c8, f):
@@ -181,7 +195,7 @@ def q03_offset(rig, otruth):
     worst = {0: 0.0, 3: 0.0}
     for cells in OCELLS:
         for c5, c6, c8 in cells:
-            for f in (100, 1000, 4000, 10000, 55000, 100000, 200000):
+            for f in (100, 1000, 4000, 10000, 55000, 100000):
                 if c8 < 3 and f > 10000:
                     continue
                 o = t3(c5, c6, f) if c8 == 3 else Vo[c5][0] + Io[c8][0] + (Vo[c5][1] + Io[c8][1]) * f / 1e5
@@ -196,7 +210,17 @@ def q03_offset(rig, otruth):
     near(ofs(2, 0, 3, 1000), T3[2, 2][0])                           # outside: the nearest
     near(ofs(3, 7, 3, 1000), T3[3, 6][0])
     near(ofs(6, 6, 3, 1000), T3[3, 6][0] + ofs(6, 2, 0, 1000) - ofs(3, 2, 0, 1000))     # another c5: the row of c5 3
-    check(ofs(0, 4, 3, 1000) == 0 and ofs(1, 2, 1, 1000) == 0, 'q03: fcal_ofs gave a cell with no pairs')
+    near(ofs(1, 4, 3, 1000), (T3[1, 3][0] + T3[1, 5][0]) / 2)       # c5 1: its own row
+    check(ofs(0, 4, 3, 1000) == 0 and ofs(0, 2, 1, 1000) == 0, 'q03: fcal_ofs gave a cell with no pairs')
+    # a record of 1.02.78 ("OFS2": no row of c5 1): still read, c5 1 by the row of c5 2
+    want = ofs(2, 4, 3, 1000) + ofs(1, 2, 1, 1000) - ofs(2, 2, 1, 1000)
+    old = m.get(FCAL, 16 + 10 * FN + 488)
+    rig.wr(PSRAM, old[16:16 + 10 * FN] + b'OFS2' + t[4:196] + struct.pack('<I', 0x37FE) + t[200:392])
+    check(rig.call('fc_store', PSRAM, 10 * FN + 392) == 0, 'q03: OFS2 not stored')
+    near(ofs(1, 4, 3, 1000), want)
+    near(ofs(2, 4, 3, 1000), T3[2, 4][0])
+    rig.wr(PSRAM, old[16:])
+    check(rig.call('fc_store', PSRAM, len(old) - 16) == 0 and m.get(FCAL, len(old)) == old, 'q03: OFS3 not back')
     print('q03: PASS')
 
 

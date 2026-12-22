@@ -562,7 +562,7 @@ fn_0800d8f0:
 @ After a change in the modes 0 to 2 it tail-calls fn_08009f10.
 @ Our build: mode 0 branches to own_freq_step (own/meas.s, .ifdef OWN at 0x0800D97A), the
 @ cycle 60 -> 100 -> 120 -> 1000 -> 10000 -> 100000 -> 60 and back (S2.12); mode 1 branches to
-@ own_level_step at 0x0800D9DC (the custom level); mode 2 lowers a level above 0.2 V to 0.2 V.
+@ own_level_step at 0x0800D9DC (the custom level); mode 2 lowers a level above 0.35 V to 0.35 V.
 @ ----------------------------------------------------------------------------
 	.section .text.fn_0800d940,"ax",%progbits
 	.p2align 2
@@ -579,7 +579,7 @@ fn_0800d940:
 	ldr	r5, .L0800da54		@ 0x3dcccccd
 	ldrd	r3, r4, [r1, #0x3bc]	@ r3 = 0x20001138, r4 = 0x2000113c
 .ifdef OWN
-	ldr.w	r7, .L0800da5c		@ 0x0800D958: 0.2 V, the highest level with the offset
+	ldr.w	r7, .L0800da5c		@ 0x0800D958: 0.35 V, the highest level with the offset
 .else
 	mov.w	r7, #0x3f000000
 .endif
@@ -717,7 +717,7 @@ fn_0800d940:
 	.word	0x2000057c
 .L0800da50:
 .ifdef OWN
-	.word	0x3e4ccccd		@ 0x0800DA50: the middle level 0.2 V (v1.02.14, was 0.3 V)
+	.word	0x3eb33333		@ 0x0800DA50: 0.35 V, what mode 2 sets
 .else
 	.word	0x3e99999a
 .endif
@@ -726,7 +726,11 @@ fn_0800d940:
 .L0800da58:
 	.word	0x000186a0
 .L0800da5c:
+.ifdef OWN
+	.word	0x3eb33333		@ 0x0800DA5C: 0.35 V, the highest level with the offset
+.else
 	.word	0x3e4ccccd
+.endif
 .L0800da60:
 	.word	0x3f19999a
 .L0800da64:

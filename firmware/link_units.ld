@@ -194,6 +194,7 @@
     KEEP(*(.text.fn_08009ba0))
     KEEP(*(.text.fn_08009bfc))
     /* hole 0x08009BA0..0x08009C13 (116 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.rodata.own.fplan))
     . = 0x08009C14 - 0x08006198;
     KEEP(*(.text.fn_08009c14))
     KEEP(*(.text.fn_08009e30))
@@ -209,6 +210,7 @@
     KEEP(*(.text.own.xtal))
     KEEP(*(.text.own.boot))
     KEEP(*(.rodata.own.xtal))
+    KEEP(*(.rodata.own.fit))
     . = 0x0800A9EC - 0x08006198;
     KEEP(*(.text.fn_0800a9ec))
     KEEP(*(.text.copy_words_from_0x08068000_plus_offset))

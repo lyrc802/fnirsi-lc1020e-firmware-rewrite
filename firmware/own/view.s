@@ -141,7 +141,7 @@
 	.equ	FED_L,		2		@   the custom level
 	.equ	LVL_MIN,	5		@ the custom level, hundredths of a volt: what the amplitude
 	.equ	LVL_MAX,	110		@   calibration sweeps (amp.s amp_ladder, 0.05 .. 1.1 V)
-	.equ	LVL_MAXO,	20		@   and with the offset (its pass: at most 0.2 V)
+	.equ	LVL_MAXO,	35		@   and with the offset (its pass; peak 0.495 V: no reverse voltage)
 	.equ	VW_FVAL,	0x16C		@ the editor's value: Hz (6 digits) / hundredths of a volt
 	.equ	VW_FCUR,	0x170		@ its cursor: digit 0..5 from the left / 0 tenths, 1 hundredths
 	.equ	VW_FKEY,	0x174		@ the mask of a long key still held (FREQ / LEVEL: the editor it opened), 0 none
@@ -810,8 +810,10 @@ vw_slow:
 	.equ	VW_MPIC,	OWN_MAN + MN_PIC - OWN_PICK	@ (as a vw_obj offset)
 	.equ	MN_CPIC,	0x28		@ the OFFSET value label made red (vw_bred, v1.02.17)
 	.equ	MN_RPIC,	0x2C		@ the RANGE value label made blue (vw_rblue, v1.02.45)
-	.equ	MN_BPART,	0x30		@ 1: a part seen with the offset on (vw_bauto)
+	.equ	MN_BPART,	0x30		@ a part seen with the offset on: 1 + the open readings since in the bias wait (vw_bauto)
 	.equ	MN_BSEQ,	0x34		@ the publish vw_bauto saw last (MF_PSEQ)
+	.equ	V_MAXV,		0x200011CA	@ ADC1 maximum, minimum; ADC2's at +8
+	.equ	BA_N,		3		@ vw_bauto: open readings in a row, the last one ends the offset
 	.equ	BA_MIDOFF,	600		@ vw_bauto: a DC midpoint this far off 2048 = a clipped channel (v1.02.49; p0_runs.py "DC OFF CENTER")
 	.equ	MN_HB,		0x38		@ health window: DC offset 0 OFF, 1 ON (ELCO / TANTAL; until power-off)
 	.equ	MN_WL3,		0x3C		@ health window: its DC offset line (label)
@@ -1036,7 +1038,7 @@ vw_lbg:
 @ vw_bauto - the offset (V_BIAS) by itself (v1.02.17; one measuring mode, owner 2026-12-14): an offset is
 @   only ever set by hand (OFFSET key) or by the health check (vw_hbias). An offset set by hand goes back
 @   to 0 when the part comes off: a publish of a part (MN_BPART), then a publish of open probes (vw_is_open; the overload /
-@   no-reading set counts as open, 1.02.50); publishes during the bias wait (MF_BIASP != 0) and with a DC
+@   no-reading set counts as open, 1.02.50); during the bias wait (MF_BIASP != 0) only clean ones count, an open BA_N in a row; publishes with a DC
 @   midpoint more than BA_MIDOFF counts off 2048 while the codes are locked (OCAL_LOCK, 1.02.51) count as neither (v1.02.49),
 @   also in MANUAL (the one automatic change MANUAL allows); never while the amplitude sweep runs (AM_ST, B4). The health check with its Bias ON sets its own
 @   (B5 while the check runs). Each change: measurement restart, the values redrawn. Changes r0..r3, r12, s0..s2.
@@ -1045,6 +1047,11 @@ vw_lbg:
 vw_bauto:
 	push	{r4, lr}
 	ldr	r4, =OWN_MAN
+	ldr	r0, =OWN_AMP		@ lyrc802 B4 2026-12-21: the amplitude sweep sets the offset itself
+	ldr	r0, [r0, #AM_ST]	@   (offset pass): nothing here touches it while it runs, the
+					@   health check's Bias ON included (1.02.80)
+	cmp	r0, #0
+	bne.w	.Lba_out
 	bl	vw_hbias
 	cbz	r0, .Lba_hand
 	ldr	r2, =V_BIAS
@@ -1054,7 +1061,7 @@ vw_bauto:
 	str	r1, [r2]
 	cmp	r1, #0
 	beq	.Lba_restart
-	ldr	r2, =V_LEVEL		@ with the offset: at most 0.2 V (as the vendor's OFFSET key, ds_bias)
+	ldr	r2, =V_LEVEL		@ with the check's offset: at most 0.2 V
 	ldr	r3, [r2]
 	ldr	r1, =LV2
 	cmp	r3, r1
@@ -1062,10 +1069,6 @@ vw_bauto:
 	strgt	r1, [r2]
 	b	.Lba_restart
 .Lba_hand:
-	ldr	r0, =OWN_AMP		@ lyrc802 B4 2026-12-21: the amplitude sweep sets the offset itself
-	ldr	r0, [r0, #AM_ST]	@   (offset pass): never turned off here while it runs
-	cmp	r0, #0
-	bne	.Lba_out
 	ldr	r0, =V_BIAS
 	ldr	r0, [r0]
 	cbnz	r0, .Lba_on
@@ -1080,15 +1083,37 @@ vw_bauto:
 	str	r0, [r4, #MN_BSEQ]
 	ldr	r0, =V_HOLD
 	ldr	r0, [r0]
-	cbnz	r0, .Lba_out		@ HOLD: the reading is not the probes'
-	ldr	r0, =OWN_FUNC		@ lyrc802 1.02.49 (owner chose B, 2026-12-20): neither while the DC
-	ldr	r0, [r0, #MF_BIASP]	@   still settles after a bias change (S4.4 wait: the published
-	cbnz	r0, .Lba_out		@   transient looked open at 0.1 V and took the offset off)
+	cmp	r0, #0
+	bne	.Lba_out		@ HOLD: the reading is not the probes'
+	ldr	r0, =OWN_FUNC		@ while the DC still settles after a bias change (S4.4 wait) a published
+	ldr	r0, [r0, #MF_BIASP]	@   transient can look open (0.1 V, 1.02.49): only readings with no ADC at a
+	cbz	r0, .Lba_set		@   rail and ADC3 quiet count, and a lift needs BA_N of them in a row
+	ldr	r2, =V_MAXV		@   (1.02.80; before, a lift was ignored for up to 11 s, owner 2026-12-22)
+	ldrh	r0, [r2]
+	ldrh	r1, [r2, #8]
+	cmp	r0, r1
+	it	lo
+	movlo	r0, r1
+	cmp	r0, #4080
+	bhs	.Lba_out
+	ldrh	r0, [r2, #2]
+	ldrh	r1, [r2, #10]
+	cmp	r0, r1
+	it	hi
+	movhi	r0, r1
+	cmp	r0, #16
+	bls	.Lba_out
+	ldrh	r0, [r2, #V_PP3 - V_MAXV]
+	cmp	r0, #A3_OV
+	bhi	.Lba_out
+	b	.Lba_lock
+.Lba_set:
 	ldr	r0, =V_THETA
 	ldr	r0, [r0]
 	ldr	r1, =0xC3C80000		@ theta -400, the overload / no-reading set: open (1.02.50, owner 2026-12-20:
 	cmp	r0, r1			@   a lift with the offset took 3-4 s; 1.02.19 made it neutral for a large
 	beq	.Lba_open		@   ELCO charging after the offset went on: that is inside the bias wait)
+.Lba_lock:
 	ldr	r0, =OWN_OCAL		@ only with the codes locked (OCAL_LOCK, 1.02.51: a lift moves the DC
 	ldr	r0, [r0, #OCS_LOCK]	@   off center too, and autorange steps down when the offset lacks room;
 	tst	r0, #LOCK_ON		@   on 1.02.50 a lift still took 3-4 s, owner 2026-12-20):
@@ -1108,8 +1133,16 @@ vw_bauto:
 	bhi	.Lba_out
 .Lba_judge:
 	bl	vw_is_open
-	cbnz	r0, .Lba_open
-	movs	r0, #1
+	cbz	r0, .Lba_part
+	ldr	r0, =OWN_FUNC
+	ldr	r0, [r0, #MF_BIASP]
+	cbz	r0, .Lba_open
+	ldr	r0, [r4, #MN_BPART]
+	cbz	r0, .Lba_out
+	cmp	r0, #BA_N
+	bhs	.Lba_open
+.Lba_part:
+	adds	r0, r0, #1
 	str	r0, [r4, #MN_BPART]	@ a part on the probes
 	b	.Lba_out
 .Lba_open:
@@ -3437,6 +3470,10 @@ vw_hhas:
 	.type	vw_hstep, %function
 vw_hstep:
 	push	{r4, r5, r6, lr}
+	ldr	r0, =OWN_AMP
+	ldr	r0, [r0, #AM_ST]	@ lyrc802 1.02.80: the amplitude sweep runs: no step, its frequency stays
+	cmp	r0, #0
+	bne.w	.Lhp_out
 	ldr	r4, =OWN_PICK
 	ldr	r0, [r4, #VW_HON]
 	cmp	r0, #0
@@ -4069,7 +4106,7 @@ vw_fhint_paint:
 @   publish of a part until the reading is final: settled (vw_stable) with no automatic switch
 @   still to come (CERAMIC / FILM auto frequency asking another band: VW_AFF; L AUTO item 0 with
 @   an inductor: vw_lfind applies a band; Func R range AUTO: vw_rfind locks it; Func AUTO with a
-@   class: vw_finder switches Func; FAST waits only for the last two, v1.02.13). A frequency, range
+@   class: vw_finder switches Func; FAST waits only for the last two, v1.02.13). A frequency, range, level, offset
 @   or list item change starts it again, so does a part change of meas.s (MF_PCHG, VW_BPCH);
 @   open probes clear it (not within 1.5 s of such a change:
 @   the restart may publish open once). Not shown under hold, on a health
@@ -4086,8 +4123,12 @@ vw_busy:
 	mov	r5, r0			@ r5 = the item in force (0: no list)
 	ldr	r0, =V_FREQ		@ a setting changed: measuring again
 	ldr	r0, [r0]
-	ldr	r1, =V_RANGE
-	ldr	r1, [r1]
+	ldr	r2, =V_LEVEL
+	ldr	r1, [r2, #V_RANGE - V_LEVEL]
+	ldr	r3, [r2]
+	eors	r1, r3
+	ldr	r3, [r2, #V_BIAS - V_LEVEL]
+	eors	r1, r3			@ range, level and offset in one word
 	ldr	r2, [r4, #VW_BFREQ]
 	ldr	r3, [r4, #VW_BRNG]
 	cmp	r0, r2
@@ -4469,19 +4510,7 @@ vw_win_open:
 	ldr	r1, [r4, #VW_CH]
 	ldr	r2, =vw_wtitles
 	ldr	r1, [r2, r1, lsl #2]
-	mov	r0, r5
-	movs	r2, #6
-	bl	vw_wlabel		@ the title of the type (white)
-	mov	r0, r5
-	ldr	r1, =vt_empty
-	movs	r2, #34
-	bl	vw_wlabel
-	str	r0, [r4, #VW_WL1]
-	mov	r0, r5
-	ldr	r1, =vt_empty
-	movs	r2, #60
-	bl	vw_wlabel
-	str	r0, [r4, #VW_WL2]
+	bl	vw_wbase		@ the title of the type (white), two empty lines
 	ldr	r1, =OWN_MAN
 	movs	r0, #0
 	str	r0, [r1, #MN_WL3]	@ (a window gone with a screen rebuild left its word)
@@ -4496,11 +4525,42 @@ vw_win_open:
 .Lwo_hint:
 	bl	vw_hbline
 	add	r2, r0, #92
-	mov	r0, r5
 	ldr	r1, =vt_whint
+	bl	vw_whint
+.Lwo_draw:
+	bl	vw_win_draw
+.Lwo_out:
+	pop	{r4, r5, r6, pc}
+
+@ vw_wbase - r5 = window, r4 = OWN_PICK, r1 = title: it and the two empty lines VW_WL1, VW_WL2. Keeps r4..r11.
+	.thumb_func
+	.type	vw_wbase, %function
+vw_wbase:
+	push	{r3, lr}
+	mov	r0, r5
+	movs	r2, #6
 	bl	vw_wlabel
-	cbz	r0, .Lwo_draw
-	mov	r6, r0
+	mov	r0, r5
+	ldr	r1, =vt_empty
+	movs	r2, #34
+	bl	vw_wlabel
+	str	r0, [r4, #VW_WL1]
+	mov	r0, r5
+	ldr	r1, =vt_empty
+	movs	r2, #60
+	bl	vw_wlabel
+	str	r0, [r4, #VW_WL2]
+	pop	{r3, pc}
+
+@ vw_whint - r5 = window, r1 = text, r2 = y: the hint line in the row-2 blue. Uses r6.
+	.thumb_func
+	.type	vw_whint, %function
+vw_whint:
+	push	{r3, lr}
+	mov	r0, r5
+	bl	vw_wlabel
+	movs	r6, r0
+	beq	1f
 	movs	r0, #ROW2_R
 	movs	r1, #ROW2_G
 	movs	r2, #ROW2_B
@@ -4508,11 +4568,8 @@ vw_win_open:
 	uxth	r1, r0
 	mov	r0, r6
 	movs	r2, #0
-	bl	fn_08026694		@ the hint in the row-2 blue
-.Lwo_draw:
-	bl	vw_win_draw
-.Lwo_out:
-	pop	{r4, r5, r6, pc}
+	bl	fn_08026694
+1:	pop	{r3, pc}
 
 @ vw_hbline - r0 = 26 when the type VW_CH has the DC offset line (ELCO, TANTAL; v1.02.17), else 0. Changes r0.
 	.thumb_func
@@ -4776,7 +4833,7 @@ vw_win_close:
 @ The custom frequency (owner 2026-12-01, replaces the sweep): long FREQ on screen 1 opens a window
 @   with the frequency as 6 digits ("00[1]325 Hz") and the frequency the meter makes from it
 @   (own_fplan: 72 MHz / P, "= 1325.10 Hz"). LEFT / RIGHT move between the digits, UP / DOWN
-@   change the one under the cursor (held: repeated), OK sets it (clamped to 20 Hz .. 200 kHz)
+@   change the one under the cursor (held: repeated), OK sets it (clamped to 20 Hz .. 100 kHz)
 @   by hand (auto frequency off, RANGE shows MANUAL), POWER closes it and acts, any other key
 @   closes it. It joins the FREQ cycle (MF_CUST, one, replaced by the next; until power-off;
 @   meas.s own_freq_step), and save.s
@@ -4817,35 +4874,11 @@ vw_fed_open:
 	beq	.Lfo_out
 	str	r5, [r4, #VW_WIN]
 	str	r8, [r4, #VW_FED]
-	mov	r0, r5
 	mov	r1, r7
-	movs	r2, #6
-	bl	vw_wlabel
-	mov	r0, r5
-	ldr	r1, =vt_empty
-	movs	r2, #34
-	bl	vw_wlabel
-	str	r0, [r4, #VW_WL1]
-	mov	r0, r5
-	ldr	r1, =vt_empty
-	movs	r2, #60
-	bl	vw_wlabel
-	str	r0, [r4, #VW_WL2]
-	mov	r0, r5
+	bl	vw_wbase
 	ldr	r1, =vt_fhint
 	movs	r2, #92
-	bl	vw_wlabel
-	cbz	r0, .Lfo_draw
-	mov	r6, r0
-	movs	r0, #ROW2_R
-	movs	r1, #ROW2_G
-	movs	r2, #ROW2_B
-	bl	rgb_to_565_0801d792
-	uxth	r1, r0
-	mov	r0, r6
-	movs	r2, #0
-	bl	fn_08026694		@ the hint in the row-2 blue
-.Lfo_draw:
+	bl	vw_whint
 	bl	vw_fed_draw
 .Lfo_out:
 	pop	{r4, r5, r6, r7, r8, pc}
@@ -4880,14 +4913,14 @@ vw_lclamp:
 	movlt	r0, #LVL_MIN
 	bx	lr
 
-@ vw_fclamp - r0 = Hz -> r0 within 20 .. 200000. Changes r1.
+@ vw_fclamp - r0 = Hz -> r0 within 20 .. F_MAX_HZ. Changes r1.
 	.thumb_func
 	.type	vw_fclamp, %function
 vw_fclamp:
 	cmp	r0, #20
 	it	lo
 	movlo	r0, #20
-	ldr	r1, =200000
+	ldr	r1, =F_MAX_HZ
 	cmp	r0, r1
 	it	hi
 	movhi	r0, r1
@@ -5981,7 +6014,7 @@ vt_feq:		.asciz	"= "
 vt_ltitle:	.asciz	"Level"
 vt_sv:		.asciz	" V"
 vt_llim:	.asciz	"0.05 to 1.10 V"
-vt_llimo:	.asciz	"0.05 to 0.20 V (offset on)"
+vt_llimo:	.asciz	"0.05 to 0.35 V (offset on)"
 vt_lfmt:	.asciz	"%0.2fV"
 vt_empty:	.asciz	""
 vv_0:	.asciz	"6.3"

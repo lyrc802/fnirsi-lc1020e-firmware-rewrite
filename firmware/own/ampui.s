@@ -82,7 +82,7 @@
 	.equ	AU_FLOW,	0xC1		@ byte: the checklist 0 alone, 1 before the resistors, 2 after Save
 	.equ	AU_KSTEP,	0xC2		@ byte: its step 0 short, 1 open
 	.equ	AU_KDONE,	0xC3		@ byte: bit i: step i done on this visit
-	.equ	AU_END,		0xC4
+	.equ	AU_END,		AUI_SIG + 4
 	.if	AU_END > AUI_SIZE
 	.error	"ampui.s: the state does not fit AUI_SIZE"
 	.endif
@@ -179,8 +179,8 @@
 	.equ	AM_NC,		0x20
 	.equ	AM_CI,		0x24
 	.equ	AM_FL,		0x7C		@ bit 0: not settled
-	.equ	AM_OP,		0x2E0		@ offset pass 0..2, AM_DCN after it (amp.s checks the offsets)
-	.equ	AM_DCN,		0x2E4
+	.equ	AM_OP,		0x100		@ offset pass 0..2, AM_DCN after it (amp.s checks the offsets)
+	.equ	AM_DCN,		0x104
 	.equ	DCN_CELLS,	1
 	.equ	FSTEP_OFS,	10		@ the offset pass 10..13
 	.equ	FSTEP_CHK,	14
@@ -624,6 +624,8 @@ au_step:
 	beq	.Lst_whole
 	cmp	r0, #GO_AMP
 	beq	.Lst_amp
+	movs	r0, #M_MENU
+	str	r0, [r4, #AU_MODE]	@ (before it: own_menu draws no rows then)
 	bl	au_scr3			@ OPEN, MENU
 	movs	r0, #M_MENU
 .Lst_to:
@@ -709,6 +711,7 @@ au_step:
 4:	movs	r0, #M_FAIL
 	cmp	r1, #AW_DONE
 	bne	.Lst_to
+	bl	au_signal
 	movs	r0, #M_DONE
 	ldr	r1, [r4, #AU_DONE]
 	cmp	r1, #REQ_ALL
@@ -880,13 +883,29 @@ ck_ended:
 	strb	r2, [r3, #AU_KDONE]
 	ldr	r0, =OWN_CAL
 	ldr	r0, [r0, #CAO_MISS]	@ (the 31.6 kHz check missed: this step again)
-	cmp	r0, #0
-	bne	ck_list
+	push	{r4, lr}
+	cbnz	r0, 1f
 	cmp	r2, #3
 	itt	ne
 	eorne	r1, r1, #1		@ the other step is next
 	strbne	r1, [r3, #AU_KSTEP]
+	bl	au_signal
+	b	2f
+1:	movs	r0, #1
+	bl	own_beep
+2:	pop	{r4, lr}
 	b	ck_list
+
+@ au_signal - a resistor, short or open is done (owner 2026-12-22): three beeps with the light green, red,
+@   green, then green until the next one measures or the screen is left (cmp.s own_cmp_step).
+	.thumb_func
+	.type	au_signal, %function
+au_signal:
+	ldr	r1, =OWN_AUI
+	movs	r0, #1
+	str	r0, [r1, #AUI_SIG]
+	movs	r0, #3
+	b.w	own_beep
 
 @ au_resume - RESUME while some required resistor is missing; with all 7: END for a fit still in
 @   RAM (AW_FITRDY / AW_FITCOV), else the fit runs.
@@ -1243,6 +1262,14 @@ au_modes_at:
 	ldr	r2, =OWN_AUI
 	str	r0, [r2, #AU_MODE]
 	str	r1, [r2, #AU_SEL]
+	cmp	r0, #M_MENU		@ measuring again, or left: the "done" light off
+	it	ne
+	cmpne	r0, #M_KRUN
+	it	ne
+	cmpne	r0, #M_RUN
+	itt	eq
+	moveq	r1, #0
+	streq	r1, [r2, #AUI_SIG]
 	.thumb_func
 	.type	au_show, %function
 au_show:
@@ -1363,6 +1390,7 @@ au_close:
 	ldr	r1, =OWN_AUI
 	movs	r0, #M_OFF
 	str	r0, [r1, #AU_MODE]
+	str	r0, [r1, #AUI_SIG]
 	.thumb_func
 	.type	au_del, %function
 au_del:
@@ -1853,14 +1881,13 @@ x_kchk:
 	ldrb	r0, [r4, #AU_KDONE]
 	lsrs	r0, r0, r6
 	lsls	r0, r0, #31
-	itete	mi
-	ldrmi	r1, =s_done
-	ldrpl	r1, =s_todo
-	movwmi	r2, #258 | GREEN
-	movwpl	r2, #258 | ORANGE
+	bpl	3f			@ no word until it is done on this visit
+	ldr	r1, =s_done
+	movw	r2, #258 | GREEN
 	mov	r0, r9
 	movs	r3, #9
 	bl	au_put
+3:
 	adds	r6, r6, #1
 	cmp	r6, #2
 	blo	1b
@@ -3000,7 +3027,6 @@ s_kapart:	.asciz	"Clips apart, touching nothing"
 s_pwire:	.asciz	"Both tips on one bare wire"
 s_papart:	.asciz	"Tips apart, touching nothing"
 s_done:		.asciz	"done"
-s_todo:		.asciz	"to do"
 f_miss:		.asciz	"31.6 kHz check off by %d %%: redo it"
 s_kall:		.asciz	"Both done and saved"
 s_kprb:		.asciz	"You use probes? Calibrate them too."

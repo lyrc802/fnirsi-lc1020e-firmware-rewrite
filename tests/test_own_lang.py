@@ -62,7 +62,7 @@ F1_ENTRIES = 'own_f1_glyphs'            # glyph entries of F1 (our font since th
 TABLES, FREED = P.TABLES, P.FREED
 ENTRY_BRANCH = 0x0800F294              # b.w own_menu (4 bytes; the target follows from the symbol)
 # the settings menu (lang.s om_item, three pages): item numbers in screen order, and their labels
-PAGES = [[9, 12, 5], [2, 3, 4, 0, 8], [11, 7, 6]]
+PAGES = [[9, 12, 5, 2, 3], [4, 0, 8, 11, 7], [6]]
 VISIBLE = sum(PAGES, [])
 NAMES = {9: b'Probes', 12: b'Mains', 5: b'Calibration',
          2: b'Brightness', 3: b'Volume', 4: b'Off Time', 0: b'Sorting', 8: b'Settle beep',

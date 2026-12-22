@@ -30,9 +30,9 @@
 @   fn_080265be / fn_0802662a (P, 0, 0), fn_08026380(P, 0).
 @   Then for i = 0..4: fn_08023050(row i, 1) and fn_08023520(value object i) (all five rows
 @   stay objects: fn_0800e6c8 calls fn_08023050 on each).
-@   Rows: page 1 (positions 0..2) = items 9 (Probes), 12 (Mains: 60 Hz / 50 Hz, ours), 5 (Calibration:
-@   ampui.s); page 2 (positions 3..7) = items 2 (Brightness), 3 (Volume), 4 (Off Time), 0 (Sorting), 8
-@   (Settle beep); page 3 (positions 8..10) = items 11 (Screen saver), 7 (Keys) and 6 (System, last)
+@   Rows: page 1 (positions 0..4) = items 9 (Probes), 12 (Mains: 60 Hz / 50 Hz, ours), 5 (Calibration:
+@   ampui.s), 2 (Brightness), 3 (Volume); page 2 (positions 5..9) = items 4 (Off Time), 0 (Sorting), 8
+@   (Settle beep), 11 (Screen saver), 7 (Keys); page 3 (position 10) = item 6 (System, last)
 @   (om_item / om_pos, om_page). A new menu with item 0 (the vendor's entry value) starts on Probes. Per
 @   row r with item n:
 @   fn_080228d0(label r, word 0x20000054[9 language + n]; items 9, 11, 12: own_s_*),
@@ -56,8 +56,8 @@
 	.equ	MENU_LABELS,	0x14		@ value objects (fn_0800f294: r6, r9, r8)
 	.equ	MENU_VALUES,	0x28
 	.equ	MENU_LAST,	10		@ last position (items 7 Keys, 8 Settle beep, 9 Probes, 11 Screen saver, 12 Mains: ours)
-	.equ	MENU_PAGE2,	3		@ first position of page 2 (Brightness, Volume, Off Time, Sorting, Settle beep)
-	.equ	MENU_PAGE3,	8		@ page 3: Screen saver, Keys, System
+	.equ	MENU_PAGE2,	5		@ first position of page 2 (Off Time, Sorting, Settle beep, Screen saver, Keys)
+	.equ	MENU_PAGE3,	10		@ page 3: System
 	.equ	MENU_ITEMS,	12		@ highest item number (Mains)
 	.equ	V_UI_WORDS,	0x2000000C	@ +8: word 0x20000014, parent of the rows
 	.equ	T_MENU_TXT,	0x20000054	@ menu labels, 9 pointers per language
@@ -184,10 +184,14 @@ own_menu:
 	adds	r4, r4, #1
 	cmp	r4, #5
 	blt	.Lom_hide_row
+	ldr	r0, =OWN_AUI		@ a calibration screen covers the menu (ampui.s AU_MODE): no rows, a pass
+	ldr	r0, [r0]		@   that draws both came too close to the watchdog's 0.67 s
+	cmp	r0, #0
+	bne	.Lom_out
 	movs	r4, #0			@ r4 = row
 .Lom_row:
-	ldr	r8, =om_item		@ r8 = item of the row: page 1 rows 0..2 = positions 0..2,
-	bl	om_page			@ page 2 rows 0..4 = positions 3..7, page 3 rows 0..2 = 8..10
+	ldr	r8, =om_item		@ r8 = item of the row: page 1 rows 0..4 = positions 0..4,
+	bl	om_page			@ page 2 rows 0..4 = positions 5..9, page 3 row 0 = 10
 	add	r8, r8, r0
 	ldrb	r8, [r8, r4]
 	ldr.w	r0, [r5, #B_LANGUAGE]
@@ -347,8 +351,8 @@ om_page:
 @ the menu order (owner 2026-12-02: System stays last; 2026-12-22: one Calibration): position ->
 @ vendor item, item -> position
 om_item:
-	.byte	9, 12, 5, 2, 3, 4, 0, 8, 11, 7, 6	@ Probes, Mains, Calibration | Brightness, Volume,
-					@ Off Time, Sorting, Settle beep | Screen saver, Keys, System
+	.byte	9, 12, 5, 2, 3, 4, 0, 8, 11, 7, 6	@ Probes, Mains, Calibration, Brightness, Volume |
+					@ Off Time, Sorting, Settle beep, Screen saver, Keys | System
 om_pos:
 	.byte	6, 0, 3, 4, 5, 2, 10, 9, 7, 0, 0, 8, 1	@ items 0..12 (1 Language, 10 none: position 0)
 	.p2align 1

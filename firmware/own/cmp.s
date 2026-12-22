@@ -852,8 +852,18 @@ own_cmp_step:
 	movs	r0, #0
 	str	r0, [r4, #MF_LEDT]
 .Lcs_idle:
-	movs	r0, #0
-	bl	cmp_led			@ idle (written only when it was set)
+	ldr	r0, =OWN_AUI
+	ldr	r0, [r0, #AUI_SIG]
+	cbz	r0, .Lcs_led		@ idle (written only when it was set)
+	ldr	r1, [r4, #MF_BEEPN]	@ a calibration step is done (ampui.s au_signal): green, red at the
+	cmp	r1, #2			@   second beep
+	it	eq
+	moveq	r0, #2
+	ldr	r1, [r4, #MF_LED]
+	cmp	r0, r1
+	beq	.Lcs_beep
+.Lcs_led:
+	bl	cmp_led
 .Lcs_beep:
 	ldr	r5, [r4, #MF_BEEPS]
 	cmp	r5, #0

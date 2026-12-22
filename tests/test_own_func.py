@@ -853,7 +853,7 @@ def f29_sixty_hertz():
                   % (step, f, rig.rd(V_FREQ), len(f10) - n0))
     # a frequency outside the list (a custom one, meas.s own_freq_step) steps to the next one above / below, around;
     # step 0 leaves it
-    for f0, step, w in ((50, 0, 50), (50, 1, 60), (50, -1, 100000), (150000, 1, 60)):
+    for f0, step, w in ((50, 0, 50), (50, 1, 60), (50, -1, 100000), (70000, 1, 100000)):
         rig.wr(V_FREQ, f0)
         fcall(rig, 'fn_0800d940', step & 0xFFFFFFFF)
         check(rig.rd(V_FREQ) == w, 'frequency %d, step %d: %d, want %d' % (f0, step, rig.rd(V_FREQ), w))

@@ -100,8 +100,8 @@ def c02_offset_key():
 @case
 def c03_custom_level_editor():
     """Long LEVEL opens the custom level window (nothing set by the hold itself); LEFT / RIGHT pick tenths / hundredths,
-    UP / DOWN carry within 0.05 .. 1.10 V (0.20 V with the offset on); OK sets it (MANUAL), long OK cancels; it joins
-    the LEVEL cycle; OFFSET lowers a level above 0.2 V to 0.2 V; the field shows 2 decimals only when needed."""
+    UP / DOWN carry within 0.05 .. 1.10 V (0.35 V with the offset on); OK sets it (MANUAL), long OK cancels; it joins
+    the LEVEL cycle; OFFSET keeps 0.35 V and lowers a level above it to 0.35 V; the field shows 2 decimals only when needed."""
     rig = rig_for(2, 0, DutSource('C', 1e-7))
     rig.run(2.0)
 
@@ -147,19 +147,23 @@ def c03_custom_level_editor():
     keys(KEY_LEVEL, KEY_LEVEL, KEY_LEVEL)
     check(lvl() == 0.35, 'cancel lost the custom level: %r' % lvl())
     keys(KEY_OFFSET)
-    check((rd(rig, V_BIAS), rd(rig, V_LEVEL)) == (B5, LV2), 'OFFSET at 0.35 V: level %r' % lvl())
+    check((rd(rig, V_BIAS), lvl()) == (B5, 0.35), 'OFFSET at 0.35 V: level %r' % lvl())
+    keys(KEY_OFFSET, KEY_LEVEL)
+    check((rd(rig, V_BIAS), lvl()) == (0, 0.6), 'offset off, LEVEL: level %r' % lvl())
+    keys(KEY_OFFSET)
+    check((rd(rig, V_BIAS), lvl()) == (B5, 0.35), 'OFFSET at 0.6 V: level %r' % lvl())
     seen = []
-    for _ in range(3):
+    for _ in range(4):
         keys(KEY_LEVEL)
         seen.append(lvl())
-    check(seen == [0.1, 0.2, 0.1], 'LEVEL cycle with the offset %r' % seen)
+    check(seen == [0.1, 0.2, 0.35, 0.1], 'LEVEL cycle with the offset %r' % seen)
     hold(KEY_LEVEL)
     keys(*[K_UP] * 3)
-    check((lab(VW_WL1), lab(VW_WL2)) == ('0.[2]0 V', '0.05 to 0.20 V (offset on)'), 'offset: %r / %r' % (lab(VW_WL1), lab(VW_WL2)))
+    check((lab(VW_WL1), lab(VW_WL2)) == ('0.[3]5 V', '0.05 to 0.35 V (offset on)'), 'offset: %r / %r' % (lab(VW_WL1), lab(VW_WL2)))
     keys(K_RIGHT, K_DOWN, K_OK)
-    check((lvl(), rd(rig, V_BIAS)) == (0.19, B5), 'offset: %r' % lvl())
+    check((lvl(), rd(rig, V_BIAS)) == (0.34, B5), 'offset: %r' % lvl())
     keys(KEY_LEVEL)
-    check(lvl() == 0.2, 'the custom level is in the offset cycle: %r' % lvl())
+    check(lvl() == 0.35, 'the custom level is in the offset cycle: %r' % lvl())
     return True
 
 
@@ -279,7 +283,8 @@ class Phases(M.OpenGauss):
 def c08_offset_kept_while_dc_unsettled():
     """v1.02.49 (owner chose B, 2026-12-20; 0.1 V lost the offset in P0): a publish that looks open does not end a
     hand offset (a) while the bias wait runs (MF_BIASP != 0: DC midpoints decaying 300 e^(-t / 1 s) counts after the
-    OFFSET press, open from 1 to 2 s after it, then the part again) or (b) with the codes locked (OCAL_LOCK)
+    OFFSET press) with an ADC at a rail (from 1 to 2 s after it, then the part again), (a2) but does when no ADC is: a part taken off
+    before the DC has settled (1.02.80; it was ignored for up to 11 s, owner 2026-12-22); or (b) with the codes locked (OCAL_LOCK)
     while a DC midpoint is more than 600 counts off 2048 (+1700 counts, open, 2 s, long after the wait); (c) a
     real lift (open, midpoints centered) still ends it; (d) unlocked the off-center open is a lift and ends it at
     once (1.02.52, owner 2026-12-20)."""
@@ -287,7 +292,7 @@ def c08_offset_kept_while_dc_unsettled():
     rig = rig_for(1, 0, src)
     rig.run(2.5)
     tb = rig.m.now()
-    src.dmid = lambda t: 300.0 * M.math.exp(-(t - tb)) if t >= tb else 0.0
+    src.dmid = lambda t: 2040.0 if tb + 1 <= t < tb + 2 else 300.0 * M.math.exp(-(t - tb)) if t >= tb else 0.0
     src.opn[:] = [tb + 1.0, tb + 2.0]
     rig.press(KEY_OFFSET)
     rig.run(1.9)
@@ -295,6 +300,7 @@ def c08_offset_kept_while_dc_unsettled():
     rig.run(6.0)
     check(rd(rig, V_BIAS) == B5, '(a) open during the bias wait: bias %#x, want 0.5 V' % rd(rig, V_BIAS))
     c = [bytes(rig.m.uc.mem_read(0x200011C0 + n, 1))[0] for n in (5, 6, 8)]     # OCAL_LOCK on the codes in use
+    rig.m.uc.mem_write(0x20018000 + 0x3060 + 0x11, b'\1')                      # DTR (usb.s UO_LINE): the lock goes without it
     wr(rig, OWN_OCAL + OCS_LOCKT, rd(rig, MS_TICK))
     wr(rig, OWN_OCAL + OCS_LOCK, c[0] | c[1] << 8 | c[2] << 16 | LOCK_ON)
     t1 = rig.m.now()
@@ -307,6 +313,18 @@ def c08_offset_kept_while_dc_unsettled():
     src.opn[1] = 1e9
     rig.run(5.0)
     check(rd(rig, V_BIAS) == 0, '(c) a lift, DC centered: bias %#x, want 0' % rd(rig, V_BIAS))
+    # (a2) a new rig: off 1.5 s after the press
+    src = Phases(DutSource('R', 1000.0))
+    rig = rig_for(1, 0, src)
+    rig.run(2.5)
+    tb2 = rig.m.now()
+    src.dmid = lambda t: 300.0 * M.math.exp(-(t - tb2) / 2) if t >= tb2 else 0.0
+    src.opn[:] = [tb2 + 1.5, 1e9]
+    rig.press(KEY_OFFSET)
+    rig.run(1.3)
+    check(rd(rig, V_BIAS) == B5 and rd(rig, M.OWN_FUNC + 0x80) != 0, '(a2) no offset or no bias wait before the lift')
+    rig.run(1.7)
+    check(rd(rig, V_BIAS) == 0, '(a2) a lift in the bias wait: bias %#x, want 0' % rd(rig, V_BIAS))
     # (d) a new rig, not locked
     src = Phases(DutSource('R', 1000.0))
     rig = rig_for(1, 0, src)
@@ -319,6 +337,28 @@ def c08_offset_kept_while_dc_unsettled():
     src.opn[:] = [t2, 1e9]
     rig.run(1.9)
     check(rd(rig, V_BIAS) == 0, '(d) unlocked, open with the DC off center: bias %#x, want 0' % rd(rig, V_BIAS))
+    return True
+
+
+@case
+def c09_level_and_offset_measure_again():
+    """1.02.80 (owner 2026-12-22): a new level or offset shows MEASURING again (VW_BST 1) until the reading is steady (2, where the
+    settle beep sounds), as a new frequency or range does."""
+    rig = rig_for(1, 0, DutSource('R', 1000.0))
+    bst = lambda: rd(rig, OWN_PICK + 0x18C)
+
+    def settle(what):
+        for _ in range(60):
+            rig.run(0.25)
+            if bst() == 2:
+                return
+        check(False, '%s: never ready (%d)' % (what, bst()))
+    settle('start')
+    for what, key in (('LEVEL', KEY_LEVEL), ('OFFSET on', KEY_OFFSET), ('OFFSET off', KEY_OFFSET)):
+        rig.press(key)
+        rig.run(0.2)
+        check(bst() == 1, '%s: %d, want measuring' % (what, bst()))
+        settle(what)
     return True
 
 

@@ -765,6 +765,9 @@ off_step:
 	str	r0, [r4, #CT_FLAGS]
 	movs	r0, #0
 	bl	fn_08009e60		@ backlight off
+	ldr	r0, =OWN_AUI
+	movs	r1, #0
+	str	r1, [r0, #AUI_SIG]	@ and the "done" light (ampui.s au_signal)
 	movs	r0, #E_POWERED_OFF
 	movs	r1, #0
 	movs	r2, #0

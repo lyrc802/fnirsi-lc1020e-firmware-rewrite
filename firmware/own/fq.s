@@ -7,18 +7,21 @@
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
 @
 @ Nodes (f ascending): 20, 50, 100 Hz, 1 kHz (zero, every mask bit), 10, 20, 30, 50, 70, 100 kHz.
-@ Per node, one scan of the pool: each point at the node's fi is paired with the point of the same
-@ part, cell and ladder drive at 1 kHz (the part's 1 kHz table, filled as its records stream; a
-@ later 1 kHz point of the same key replaces the earlier); y = ln z_f - ln z_1k (|Z| and phase,
-@ points beyond 45 deg left out), averaged per (part, cell) with the weight w = 1 / (1 + 2 noise^2 /
+@ Per node, one scan of the pool: each point at the node's fi against the part's 1 kHz value, both with the 1 kHz
+@ gain F of their cell (the record just saved: what the readings use): y = ln (z_f F) - mean ln (z_1k F) (|Z| and phase,
+@ the mean over the part's 1 kHz points, weights fit_wt; 1.02.80: up to then the point of the same cell and drive
+@ at 1 kHz, so cells used only at high f, as 2.2M's, had no term; a cell without a 1 kHz gain: left out;
+@ |im| > 4 re left out), averaged per (part, cell) with the weight w = 1 / (1 + noise^2 /
 @   sigma^2) of fit.s fit_nz (1.02.76): the model has no drive in it.
 @ Model per row (part p, R = |Z| of its first 1 kHz point):
-@   y - dq_p = V[c5] - I[cell] - ln(1 + R (g 1e-6 + j w c_p 1e-12)) + ln(1 + j w1k R c_p 1e-12)
+@   y - dq_p = V[c5] - I[cell] + K_p
 @   dq_p = ln q(f, R) - ln q(1 kHz, R), q = Zs / R + 1 / (1 + R Yo): the clips as the readings
-@   take them out (meas.s co_lead at f, 0.2 V entries); g = the leads' extra leak (uS, one per
-@   node); c_p = the part's own C (pF, parts of 3 kOhm and more). V of the c5 with most rows = 0.
-@ Solved as alternating Gauss-Newton: the magnitude system (V re, I re, g) and the phase system
-@ (V im, I im, c_p), Q_ROUNDS rounds, each one solve per main-loop pass (fit.s fit_givens /
+@   take them out (meas.s co_lead at f, 0.2 V entries). K_p (complex, one per node, above 1 kHz) only for the parts of 3 kOhm
+@   and more: what the part itself does against 1 kHz (its own C and losses; up to 1.02.79 a common leak g and
+@   a C per part: 1..2 % wrong terms on c8 3 at 20..100 kHz, the losses are not common). The parts below 3 kOhm
+@   (K = 0) are the scale. V of the c5 with most rows = 0.
+@ Solved per system, the magnitude (re) and the phase (im), same columns: V, I, K; Q_ROUNDS rounds, each one solve
+@ of the residual per main-loop pass (fit.s fit_givens /
 @ fit_solve); Huber (k = 3, sigma^2 = ((30e-6)^2 + (1.2e-8 f)^2) / sum w) from round 2. Mask bit
 @ (c5, cell): both columns identified and se(V - I) <= 1 % in both systems of the last round
 @ (u = R^-T (e_V - e_I) over the identified columns, se^2 = sigma^2 |u|^2). A value of 4 or
@@ -50,32 +53,34 @@
 	.equ	QS_SUB,		0x00		@ 0 not running, 1 scan, 2 solve, 3 write
 	.equ	QS_NODE,	0x04		@ node 0..9 (fq_hz)
 	.equ	QS_IT,		0x08		@ 2 round + system (0 magnitude, 1 phase)
-	.equ	QS_PART,	0x0C		@ part of the 1 kHz table
-	.equ	QS_NT,		0x10		@ 1 kHz table entries
+	.equ	QS_PART,	0x0C		@ part of the 1 kHz value
+	.equ	QS_NT,		0x10		@ offset pairs of the part
 	.equ	QS_NR,		0x14		@ rows
 	.equ	QS_REF,		0x18		@ c5 with V = 0
 	.equ	QS_FI,		0x1C		@ the node's fi
-	.equ	QS_WF,		0x20		@ 2 pi f 1e-12
+	.equ	QS_PR,		0x20		@ the part's 1 kHz value: sum w re
 	.equ	QS_SIG2,	0x24		@ sigma^2
-	.equ	QS_CM,		0x28		@ bit part: c_p column
+	.equ	QS_CM,		0x28		@ bit part: K column
 	.equ	QS_ZM,		0x2C		@ bit cell: rows
 	.equ	QS_VM,		0x30		@ bit c5: rows
-	.equ	QS_NB,		0x34		@ V + I columns (= the g column)
+	.equ	QS_PI,		0x34		@   sum w im
 	.equ	QS_ST,		0x38		@ 0x80000000 | fc_store's answer (0 written), 0 not run
 	.equ	QS_CNT5,	0x3C		@ rows per c5 (8 halfwords)
-	.equ	QS_NIM,		0x4C		@ columns of the phase system
+	.equ	QS_NIM,		0x4C		@ columns
 	.equ	QS_R,		0x50		@ R per part (16 f32)
 	.equ	QS_DQ,		0x90		@ dq per part (16 x re, im)
-	.equ	QS_VR,		0x110		@ V re [8], V im [8], I re [32], I im [32], g, c [16]
+	.equ	QS_VR,		0x110		@ V re [8], V im [8], I re [32], I im [32], K re [16], K im [16]
 	.equ	QS_VI,		0x130
 	.equ	QS_IR,		0x150
 	.equ	QS_II,		0x1D0
-	.equ	QS_G,		0x250
-	.equ	QS_C,		0x254
-	.equ	QS_COLV,	0x294		@ column maps (0xFF none): V [8], I [32], c [16]
-	.equ	QS_COLI,	0x29C
-	.equ	QS_COLC,	0x2BC
-	.equ	QS_END,		0x2CC
+	.equ	QS_KR,		0x250
+	.equ	QS_KI,		0x290
+	.equ	QS_COLV,	0x2D0		@ column maps (0xFF none): V [8], I [32], K [16]
+	.equ	QS_COLI,	0x2D8
+	.equ	QS_COLC,	0x2F8
+	.equ	QS_PW,		0x308		@   sum w
+	.equ	QS_PH,		0x30C		@ phase at 1 kHz per part (16 f32)
+	.equ	QS_END,		0x34C
 	.if	QS_END > FT_RNGS - FT_SETS
 	.error	"fq.s: the state does not fit fit.s FT_SETS"
 	.endif
@@ -83,7 +88,7 @@
 	.equ	Q_NMAX,		48
 	.equ	Q_BODY,		PSRAM_BASE + 0x1320	@ the nodes, then the offset trailer
 	.equ	Q_ROWS,		PSRAM_BASE + 0x2200	@ 12 B: key part << 8 | cell, sum w x 1024, sum w re, sum w im
-	.equ	Q_TAB,		PSRAM_BASE + 0x2E00	@ 12 B: key cell | ladder << 8, ln z re, im
+	.equ	Q_TAB,		PSRAM_BASE + 0x2E00
 	.equ	Q_NROW,		256
 	.equ	Q_NTAB,		384
 	.equ	Q_ROUNDS,	4
@@ -92,7 +97,7 @@
 	.equ	Q_RECLEN,	Q_BODYLEN + OF_SIZE
 	.equ	Q_OMAX,		150		@ offset pairs per part (20 B each, at Q_ROWS)
 	.equ	Q_OAGG,		Q_TAB		@ 128 offset rows (c5, c8, frequency): sum w, sum w re, sum w im (w 1..255)
-	.equ	Q_OT3,		Q_OAGG + 128 * 12	@ c8 3: 48 rows (c5 2 / 3, 3 frequencies, c6) of the same kind
+	.equ	Q_OT3,		Q_OAGG + 128 * 12	@ c8 3: 72 rows (c5 2 / 3 / 1, 3 frequencies, c6) of the same kind
 	.equ	F_OGATE,	0x3D4CCCCD	@ 0.05: |ln on / off| beyond it is a failed point
 	.equ	F_OSRE,		0x40400000	@ 3: weight of "slope 0", ln |Z| (a pair at f has up to 16 f / 100 kHz)
 	.equ	F_OSIM,		0x3CF5C28F	@ 0.03: the same, phase
@@ -103,18 +108,17 @@
 	.error	"fq.s: R and z run into the body"
 	.endif
 @ (the trailer may run into Q_ROWS: it is written after the last scan)
-	.if	Q_BODY + Q_BODYLEN > Q_ROWS || Q_BODY + Q_RECLEN > Q_TAB || Q_OMAX * 20 > 12 * Q_NROW || (128 + 48) * 12 > 12 * Q_NTAB || Q_ROWS + 12 * Q_NROW > Q_TAB || Q_TAB + 12 * Q_NTAB > PSRAM_BASE + PSRAM_SIZE
+	.if	Q_BODY + Q_BODYLEN > Q_ROWS || Q_BODY + Q_RECLEN > Q_TAB || Q_OMAX * 20 > 12 * Q_NROW || (128 + 72) * 12 > 12 * Q_NTAB || Q_ROWS + 12 * Q_NROW > Q_TAB || Q_TAB + 12 * Q_NTAB > PSRAM_BASE + PSRAM_SIZE
 	.error	"fq.s: the parity SRAM areas overlap"
 	.endif
 @ floats
-	.equ	F_2PI12,	0x2CDD11E7	@ 2 pi 1e-12
-	.equ	F_W1K,		0x31D7E37C	@ 2 pi 1000 1e-12
 	.equ	F_SLOPE,	0x324E288F	@ 1.2e-8
 	.equ	F_FLOOR2,	0x307763DF	@ (30e-6)^2
-	.equ	F_1EM6,		0x358637BD
 	.equ	F_3K,		0x453B8000	@ 3000
+	.equ	F_1K,		0x447A0000	@ 1000
 	.equ	F_PI2,		0x3FC90FDB
 	.equ	F_SE2,		0x38D1B717	@ (1 %)^2
+	.equ	F_FREE,		0x3C23D70A	@ 0.01
 	.equ	F_LVL02,	0x3E4CCCCD	@ 0.2 V
 
 	.section .rodata.own.fq,"a",%progbits
@@ -236,10 +240,6 @@ fq_node:
 .Lqn_fit:
 	vmov	s0, r0
 	vcvt.f32.u32	s0, s0		@ f
-	ldr	r1, =F_2PI12
-	vmov	s1, r1
-	vmul.f32	s2, s0, s1
-	vstr	s2, [r4, #QS_WF]
 	ldr	r1, =F_SLOPE
 	vmov	s1, r1
 	vmul.f32	s2, s0, s1
@@ -271,7 +271,7 @@ fq_node:
 .Lqn_write:
 	ldr	r1, =Q_OAGG		@ the offset rows cleared, no part yet
 	movs	r0, #0
-	mov	r2, #(128 + 48) * 12
+	mov	r2, #(128 + 72) * 12
 5:	subs	r2, r2, #4
 	str	r0, [r1, r2]
 	bne	5b
@@ -309,7 +309,31 @@ fq_find:
 	.section .text.own.fq,"ax",%progbits
 
 @ ----------------------------------------------------------------------------
-@ fq_rec - r0 = record (fit_chunk): a point of a part in FT_U at 1 kHz goes into the part's table
+@ fq_head - r0 = record -> r4 = FQ, r5 = record, r6 = its w0 (cell, part, fi, ladder | phase << 4), r7 = part; eq when
+@   it is an end / factory record or its part is not in FT_U. Changes r0, r1.
+@ ----------------------------------------------------------------------------
+	.p2align 2
+	.thumb_func
+	.type	fq_head, %function
+fq_head:
+	mov	r5, r0
+	ldr	r4, =FQ
+	ldr	r6, [r5]
+	ubfx	r7, r6, #8, #8
+	movs	r1, #0
+	lsrs	r0, r6, #24
+	cmp	r0, #0xF0
+	bhs	1f
+	cmp	r7, #16
+	bhs	1f
+	ldr	r1, =FIT_RAM
+	ldr	r1, [r1, #FT_U]
+	lsrs	r1, r1, r7
+1:	ands	r1, r1, #1
+	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ fq_rec - r0 = record (fit_chunk): a point of a part in FT_U at 1 kHz goes into the part's value
 @   (and gives R), one at the node's fi adds y to its (part, cell) row. Keeps r4..r11.
 @ ----------------------------------------------------------------------------
 	.p2align 2
@@ -318,26 +342,16 @@ fq_find:
 fq_rec:
 	push	{r4, r5, r6, r7, r8, lr}
 	vpush	{s16, s17}
-	mov	r5, r0
-	ldr	r4, =FQ
-	ldr	r6, [r5]		@ w0: cell, part, fi, ladder | phase << 4
-	lsrs	r0, r6, #24
-	cmp	r0, #0xF0
-	bhs	.Lqr_out		@ end / factory record
-	ubfx	r7, r6, #8, #8		@ r7 = part
-	cmp	r7, #16
-	bhs	.Lqr_out
-	ldr	r1, =FIT_RAM
-	ldr	r1, [r1, #FT_U]
-	lsrs	r1, r1, r7
-	tst	r1, #1
+	bl	fq_head
 	beq	.Lqr_out
 	ldr	r0, [r4, #QS_PART]
 	cmp	r0, r7
 	beq	1f
-	str	r7, [r4, #QS_PART]	@ a new part: its 1 kHz table starts empty
+	str	r7, [r4, #QS_PART]	@ a new part: its 1 kHz value starts empty
 	movs	r0, #0
-	str	r0, [r4, #QS_NT]
+	str	r0, [r4, #QS_PR]
+	str	r0, [r4, #QS_PI]
+	str	r0, [r4, #QS_PW]
 1:	ubfx	r8, r6, #16, #8		@ r8 = fi
 	cmp	r8, #2
 	beq	2f
@@ -350,9 +364,11 @@ fq_rec:
 	vmrs	APSR_nzcv, fpscr
 	ble	.Lqr_out		@ re <= 0 or not ordered
 	vabs.f32	s2, s1
-	vcmp.f32	s2, s0
+	vmov.f32	s3, #4.0
+	vmul.f32	s3, s3, s0
+	vcmp.f32	s2, s3
 	vmrs	APSR_nzcv, fpscr
-	bgt	.Lqr_out		@ beyond 45 deg
+	bgt	.Lqr_out		@ |im| > 4 re (2.2M with 3 pF at 70 kHz: 2.9)
 	mov	r0, r5
 	bl	fit_ymag
 	vmov.f32	s16, s0		@ ln |Z|
@@ -369,27 +385,29 @@ fq_rec:
 	bl	fq_lnl
 	vadd.f32	s16, s16, s0
 	vadd.f32	s17, s17, s1
-	uxtb	r0, r6
-	ubfx	r1, r6, #24, #4
-	orr	r6, r0, r1, lsl #8	@ r6 = cell | ladder << 8
-	mov	r0, r6
-	ldr	r1, =Q_TAB
-	ldr	r2, [r4, #QS_NT]
-	movs	r3, #12
-	bl	fq_find
+	and	r0, r6, #7		@ + ln F: the cell's 1 kHz gain
+	ubfx	r1, r6, #3, #5
+	bl	ocal_g1k
+	beq	.Lqr_out		@ not known: no reading takes the term
+	vmov.f32	s0, s10
+	vmov.f32	s1, s11
+	bl	fq_cln
+	vadd.f32	s16, s16, s0
+	vadd.f32	s17, s17, s1
 	cmp	r8, #2
 	bne	.Lqr_node
-	cbnz	r0, 3f			@ 1 kHz: replace or append
-	ldr	r2, [r4, #QS_NT]
-	cmp	r2, #Q_NTAB
-	bhs	4f
-	adds	r2, r2, #1
-	str	r2, [r4, #QS_NT]
-	mov	r0, r1
-	strh	r6, [r0]
-3:	vstr	s16, [r0, #4]
-	vstr	s17, [r0, #8]
-4:	add	r1, r4, #QS_R		@ R = |Z| of the part's first 1 kHz point
+	mov	r0, r5
+	bl	fit_wt
+	vldr	s1, [r4, #QS_PW]
+	vadd.f32	s1, s1, s0
+	vstr	s1, [r4, #QS_PW]
+	vldr	s1, [r4, #QS_PR]
+	vmla.f32	s1, s16, s0
+	vstr	s1, [r4, #QS_PR]
+	vldr	s1, [r4, #QS_PI]
+	vmla.f32	s1, s17, s0
+	vstr	s1, [r4, #QS_PI]
+	add	r1, r4, #QS_R		@ R = |Z| of the part's first 1 kHz point
 	add	r1, r1, r7, lsl #2
 	vldr	s0, [r1]
 	vcmp.f32	s0, #0
@@ -403,12 +421,18 @@ fq_rec:
 	vstr	s0, [r1]
 	b	.Lqr_out
 .Lqr_node:
-	cmp	r0, #0
-	beq	.Lqr_out		@ no 1 kHz partner
-	vldr	s0, [r0, #4]
+	vldr	s2, [r4, #QS_PW]
+	vcmp.f32	s2, #0
+	vmrs	APSR_nzcv, fpscr
+	beq	.Lqr_out		@ no 1 kHz value
+	vldr	s0, [r4, #QS_PR]
+	vdiv.f32	s0, s0, s2	@ s0 = ln |Z| at 1 kHz
+	vldr	s1, [r4, #QS_PI]
+	vdiv.f32	s1, s1, s2	@ s1 = its phase
+	add	r1, r4, r7, lsl #2
+	vstr	s1, [r1, #QS_PH]	@ fq_cols
 	vsub.f32	s16, s16, s0
-	vldr	s0, [r0, #8]
-	vsub.f32	s17, s17, s0	@ y = ln z_f - ln z_1k
+	vsub.f32	s17, s17, s1	@ y
 	uxtb	r0, r6
 	orr	r6, r0, r7, lsl #8	@ r6 = part << 8 | cell
 	mov	r0, r6
@@ -429,10 +453,9 @@ fq_rec:
 	str	r2, [r0, #4]
 	str	r2, [r0, #8]
 5:	mov	r3, r0
-	mov	r0, r5			@ w = 1 / (1 + 2 noise^2 / sigma^2): both points of the pair
+	mov	r0, r5			@ w = 1 / (1 + noise^2 / sigma^2)
 	bl	fit_nz
 	vldr	s1, [r4, #QS_SIG2]
-	vadd.f32	s0, s0, s0
 	vdiv.f32	s0, s0, s1
 	vmov.f32	s1, #1.0
 	vadd.f32	s0, s0, s1
@@ -462,7 +485,7 @@ fq_rec:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ fq_cols - after the scan: c5 / cell / own-C sets, the reference c5, the column maps, dq per
+@ fq_cols - after the scan: c5 / cell / K sets, the reference c5, the column maps, dq per
 @   part; no row: the node keeps no terms (next node). Keeps r4..r11.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -508,7 +531,7 @@ fq_cols:
 	vmov	s1, r2
 	vcmp.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
-	blt	2f			@ below 3 kOhm: no own C
+	blt	2f			@ below 3 kOhm: K = 0
 	movs	r2, #1
 	lsls	r2, r2, r1
 	ldr	r3, [r4, #QS_CM]
@@ -532,7 +555,7 @@ fq_cols:
 	str	r0, [r4, #QS_REF]
 	add	r1, r4, #QS_COLV	@ every map 0xFF (56 bytes)
 	mvn	r2, #0
-	movs	r3, #QS_END - QS_COLV
+	movs	r3, #QS_PW - QS_COLV
 4:	subs	r3, r3, #4
 	str	r2, [r1, r3]
 	bne	4b
@@ -561,8 +584,11 @@ fq_cols:
 8:	adds	r3, r3, #1
 	cmp	r3, #32
 	blo	7b
-	str	r5, [r4, #QS_NB]	@ magnitude: + g; phase: + c_p
 	ldr	r6, [r4, #QS_CM]
+	ldr	r0, [r4, #QS_NODE]
+	cmp	r0, #3			@ below 1 kHz a resistor has nothing of its own: K = 0
+	it	lo
+	movlo	r6, #0
 	movs	r3, #0
 9:	lsr	r2, r6, r3
 	tst	r2, #1
@@ -573,7 +599,7 @@ fq_cols:
 	strb	r5, [r2, #QS_COLC]
 	adds	r5, r5, #1
 	b	11f
-10:	movs	r2, #1			@ no room: no own C
+10:	movs	r2, #1			@ no room: no K
 	lsls	r2, r2, r3
 	bic	r6, r6, r2
 11:	adds	r3, r3, #1
@@ -599,7 +625,26 @@ fq_cols:
 	bl	fq_lnq
 	vsub.f32	s17, s17, s0
 	vsub.f32	s18, s18, s1
-	add	r7, r4, r6, lsl #3
+	ldr	r0, [r4, #QS_NODE]
+	cmp	r0, #3
+	bhs	14f
+	ldr	r1, =F_3K		@ below 1 kHz a part has no K; from 3 kOhm up its own phase at 1 kHz, the clips'
+	vmov	s0, r1			@   taken out, is its C: it goes as f, so dq has it x (f / 1 kHz - 1)
+	vcmp.f32	s16, s0
+	vmrs	APSR_nzcv, fpscr
+	blt	14f
+	vldr	s0, [r7, #QS_PH]
+	vsub.f32	s0, s0, s1
+	ldr	r1, =fq_hz
+	ldr	r0, [r1, r0, lsl #2]
+	vmov	s1, r0
+	vcvt.f32.u32	s1, s1
+	ldr	r1, =F_1K
+	vmov	s2, r1
+	vsub.f32	s1, s1, s2
+	vdiv.f32	s1, s1, s2
+	vmla.f32	s18, s0, s1
+14:	add	r7, r4, r6, lsl #3
 	vstr	s17, [r7, #QS_DQ]
 	vstr	s18, [r7, #QS_DQ + 4]
 13:	adds	r6, r6, #1
@@ -710,7 +755,7 @@ fq_cln:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ fq_solve - one Gauss-Newton solve (QS_IT: system bit 0) over the rows with the unknowns of now:
+@ fq_solve - one solve (QS_IT: system bit 0) over the rows with the unknowns of now:
 @   residual, Huber weight, row into R / z, solve, unknowns += the step; after the last round's
 @   magnitude solve the masks, after its phase solve the masks again (common bits) and the node.
 @   Keeps r4..r11, s16..s31.
@@ -724,12 +769,8 @@ fq_solve:
 	ldr	r5, =FIT_RAM
 	ldr	r0, [r4, #QS_IT]
 	and	r11, r0, #1		@ r11 = 0 magnitude, 1 phase
-	ldr	r6, [r4, #QS_NB]
-	adds	r6, r6, #1		@ + g
-	cmp	r11, #0
-	beq	1f
 	ldr	r6, [r4, #QS_NIM]
-1:	str	r6, [r5, #FT_N]
+	str	r6, [r5, #FT_N]
 	adds	r1, r6, #1		@ R and z cleared
 	mul	r1, r1, r6
 	lsrs	r1, r1, #1
@@ -770,48 +811,16 @@ fq_solve:
 	vsub.f32	s1, s1, s3
 	vsub.f32	s17, s17, s0
 	vsub.f32	s18, s18, s1	@ - (V - I)
-	add	r0, r4, r10, lsl #2
-	vldr	s19, [r0, #QS_R]	@ s19 = R
-	movs	r1, #0
-	vmov	s20, r1			@ s20 = c (pF), 0 without a column
 	ldr	r2, [r4, #QS_CM]
 	lsrs	r2, r2, r10
 	tst	r2, #1
 	beq	3f
-	vldr	s20, [r0, #QS_C]
-3:	ldr	r1, =F_1EM6
-	vmov	s21, r1
-	vmul.f32	s21, s21, s19	@ s21 = R 1e-6
-	vldr	s0, [r4, #QS_G]
-	vmul.f32	s0, s0, s21	@ a = R g 1e-6
-	vldr	s22, [r4, #QS_WF]
-	vmul.f32	s22, s22, s19	@ s22 = R wf
-	vmul.f32	s1, s22, s20	@ b = R wf c
-	vmov.f32	s2, #1.0
-	vadd.f32	s0, s0, s2	@ 1 + a, at least 0.5
-	vmov.f32	s3, #0.5
-	vcmp.f32	s0, s3
-	vmrs	APSR_nzcv, fpscr
-	it	lt
-	vmovlt.f32	s0, s3
-	vmul.f32	s2, s0, s0
-	vmla.f32	s2, s1, s1
-	vdiv.f32	s23, s0, s2	@ s23 = Re 1 / (1 + z_f)
-	bl	fq_cln
-	vadd.f32	s17, s17, s0
-	vadd.f32	s18, s18, s1	@ + ln(1 + z_f)
-	ldr	r1, =F_W1K
-	vmov	s24, r1
-	vmul.f32	s24, s24, s19	@ s24 = R w1k
-	vmul.f32	s1, s24, s20	@ b1 = R w1k c
-	vmov.f32	s0, #1.0
-	vmul.f32	s2, s1, s1
-	vadd.f32	s2, s2, s0
-	vdiv.f32	s25, s0, s2	@ s25 = Re 1 / (1 + z_1k)
-	bl	fq_cln
+	add	r0, r4, r10, lsl #2
+	vldr	s0, [r0, #QS_KR]
 	vsub.f32	s17, s17, s0
-	vsub.f32	s18, s18, s1	@ residual r = s17 + j s18
-	vmov.f32	s26, s16	@ w = count
+	vldr	s0, [r0, #QS_KI]
+	vsub.f32	s18, s18, s0	@ - K: residual r = s17 + j s18
+3:	vmov.f32	s26, s16	@ w = count
 	ldr	r0, [r4, #QS_IT]
 	cmp	r0, #2
 	blo	4f			@ round 0: no Huber
@@ -848,27 +857,17 @@ fq_solve:
 	add	r0, r1, r0, lsl #2
 	vneg.f32	s0, s26
 	vstr	s0, [r0]		@ I: -1
-	cmp	r11, #0
-	bne	6f
-	vmul.f32	s0, s21, s23	@ g: -R 1e-6 Re 1 / (1 + z_f)
-	vneg.f32	s0, s0
-	vmul.f32	s0, s0, s26
-	ldr	r0, [r4, #QS_NB]
-	add	r0, r1, r0, lsl #2
-	vstr	s0, [r0]
-	vmul.f32	s0, s17, s26
-	b	8f
-6:	add	r0, r4, r10
+	add	r0, r4, r10
 	ldrb	r0, [r0, #QS_COLC]
 	cmp	r0, #0xFF
-	beq	7f
-	vmul.f32	s0, s24, s25	@ c: R w1k / den_1k - R wf Re 1 / (1 + z_f)
-	vmls.f32	s0, s22, s23
-	vmul.f32	s0, s0, s26
-	add	r0, r1, r0, lsl #2
-	vstr	s0, [r0]
-7:	vmul.f32	s0, s18, s26
-8:	bl	fit_givens
+	itt	ne
+	addne	r0, r1, r0, lsl #2
+	vstrne	s26, [r0]		@ K: +1
+	cmp	r11, #0
+	ite	eq
+	vmuleq.f32	s0, s17, s26
+	vmulne.f32	s0, s18, s26
+	bl	fit_givens
 	adds	r7, r7, #12
 	subs	r8, r8, #1
 	bne	.Lqv_row
@@ -887,21 +886,14 @@ fq_solve:
 	beq	10f
 	add	r2, r4, #QS_II
 10:	bl	fq_add
-	cmp	r11, #0
-	bne	11f
-	ldr	r0, [r4, #QS_NB]	@ g
-	add	r0, r5, r0, lsl #2
-	add	r0, r0, #FT_B
-	vldr	s0, [r0]
-	vldr	s1, [r4, #QS_G]
-	vadd.f32	s1, s1, s0
-	vstr	s1, [r4, #QS_G]
-	b	12f
-11:	add	r0, r4, #QS_COLC
+	add	r0, r4, #QS_COLC
 	movs	r1, #16
-	add	r2, r4, #QS_C
+	cmp	r11, #0
+	ite	eq
+	addeq	r2, r4, #QS_KR
+	addne	r2, r4, #QS_KI
 	bl	fq_add
-12:	ldr	r0, [r4, #QS_IT]
+	ldr	r0, [r4, #QS_IT]
 	cmp	r0, #2 * Q_ROUNDS - 2
 	blo	13f
 	mov	r0, r11
@@ -1027,7 +1019,7 @@ fq_mask:
 	pop	{r3, r4, r5, r6, r7, r8, r9, r10, r11, pc}
 
 @ fq_fwd - FT_X = e -> s0 = |u|^2, R^T u = e over the identified columns (FT_OK, R_ii != 0; the
-@   others u = 0), row by row of the packed R (e is used up). Changes r0..r3, r12, s0..s4.
+@   others u = 0; e not in the row space, so not known from the rows: infinity), row by row of the packed R (e is used up). Changes r0..r3, r12, s0..s4.
 	.thumb_func
 	.type	fq_fwd, %function
 fq_fwd:
@@ -1042,14 +1034,14 @@ fq_fwd:
 .Lfw_i:
 	cmp	r1, r5
 	bhs	.Lfw_out
+	add	r3, r6, r1, lsl #2
+	vldr	s2, [r3]
 	ldrb	r0, [r7, r1]
-	cbz	r0, 2f
+	cbz	r0, 3f
 	vldr	s1, [r2]
 	vcmp.f32	s1, #0
 	vmrs	APSR_nzcv, fpscr
-	beq	2f
-	add	r3, r6, r1, lsl #2
-	vldr	s2, [r3]
+	beq	3f
 	vdiv.f32	s2, s2, s1	@ u_i
 	vmla.f32	s0, s2, s2
 	sub	r0, r5, r1
@@ -1068,8 +1060,18 @@ fq_fwd:
 	add	r2, r2, r0, lsl #2
 	adds	r1, r1, #1
 	b	.Lfw_i
+3:	vabs.f32	s2, s2		@ a free column: e must not depend on it
+	ldr	r0, =F_FREE
+	vmov	s3, r0
+	vcmp.f32	s2, s3
+	vmrs	APSR_nzcv, fpscr
+	blt	2b
+	ldr	r0, =0x7F800000		@ it does: known only together with others (2.2M alone at 100 kHz)
+	vmov	s0, r0
 .Lfw_out:
 	pop	{r4, r5, r6, r7, pc}
+
+	.ltorg
 
 	.section .text.own.fqS,"ax",%progbits	@ hole-sized piece (link_units.ld)
 	.p2align 2
@@ -1145,13 +1147,13 @@ fq_pair:
 
 @ ----------------------------------------------------------------------------
 @ The offset fit (B5 part B): the B4 offset pass gives per part, at 100 Hz / 1k / 10k / 100k, the
-@ auto cells at 0.2 and 0.1 V with the offset on (fi 11..14), off, on again. An on point opens a
+@ auto cells at 0.2, 0.1 and 0.35 V with the offset on (fi 11..14), off, on again. An on point opens a
 @ pair (frequency, cell, drive); an off point of that key after it is its partner (the sweep's
 @ earlier off points find no pair). Per pair y = mean ln z_on - ln z_off (failed: |y| > 0.05),
 @ summed into the row (c5, c8, frequency): the model O = Vo[c5] + Io[c8], each a + b f / 100 kHz,
 @ is linear: one solve per part (re, im), fixed columns Vo a [8], Vo b [8], Io a [4], Io b [4], the
-@ c5 with most pairs pinned 0. c8 3 is not in the sum but a table over c6 for c5 2 and 3 (fq_ofill,
-@ own.inc "OFS2"; 1.02.78). A pair whose two on points differ by > 0.1 % is left out.
+@ c5 with most pairs pinned 0. c8 3 is not in the sum but a table over c6 for c5 2, 3 and 1 (fq_ofill,
+@ own.inc "OFS3"; 1.02.80). A pair whose two on points differ by > 0.1 % is left out.
 @ Weak rows (1.02.78), because the parts below 100k clip at 100 kHz with the offset (b would be the noise
 @ of the low frequencies x 10..100): slopes 0, firmly for ln |Z| (measured over USB 2026-12-20: flat to
 @ 100 kHz; the phase grows with f), and Io of c8 0 = c8 1 = c8 2 (c8 0 shares no c5 with the others:
@@ -1167,19 +1169,7 @@ fq_pair:
 fq_orec:
 	push	{r4, r5, r6, r7, r8, lr}
 	vpush	{s16, s17}
-	mov	r5, r0
-	ldr	r4, =FQ
-	ldr	r6, [r5]
-	lsrs	r0, r6, #24
-	cmp	r0, #0xF0
-	bhs	.Lqo_out
-	ubfx	r7, r6, #8, #8		@ r7 = part
-	cmp	r7, #16
-	bhs	.Lqo_out
-	ldr	r1, =FIT_RAM
-	ldr	r1, [r1, #FT_U]
-	lsrs	r1, r1, r7
-	tst	r1, #1
+	bl	fq_head
 	beq	.Lqo_out
 	ldr	r0, [r4, #QS_PART]
 	cmp	r0, r7
@@ -1331,10 +1321,14 @@ fq_oflush:
 	cmp	r2, #3
 	bne	1f
 	and	r1, r0, #7		@ c8 3: the table's row, 100 Hz with 1 kHz
-	subs	r1, r1, #2
+	sub	r12, r1, #1
+	cmp	r12, #2
+	bhi	.Lof_skip		@ c5 1..3 only
 	cmp	r1, #1
-	bhi	.Lof_skip		@ c5 2 and 3 only
-	add	r1, r1, r1, lsl #1	@ 3 (c5 - 2)
+	it	eq
+	moveq	r1, #4			@ c5 1: the third row
+	subs	r1, r1, #2
+	add	r1, r1, r1, lsl #1	@ 3 x row
 	cmp	r3, #0
 	it	ne
 	subne	r3, r3, #1
@@ -1414,7 +1408,7 @@ fq_ocols:
 	pop	{r4, pc}
 
 @ fq_osolve - one part (QS_IT 0 re, 1 im) of the offset fit: rows, solve, the trailer's values
-@   and bits; after the im part the check, "OFS1", then the write. Keeps r4..r11, s16..s31.
+@   and bits; after the im part the check, "OFS3", then the write. Keeps r4..r11, s16..s31.
 	.thumb_func
 	.type	fq_osolve, %function
 fq_osolve:
@@ -1558,7 +1552,7 @@ fq_osolve:
 	bl	fq_ofill
 	orr	r10, r10, r0
 	str	r10, [r6, #OF_MASK]
-	ldr	r0, =OF_MAGIC + OF_MAGICD
+	ldr	r0, =OF_MAGIC + 2 * OF_MAGICD
 	str	r0, [r6]
 	movs	r0, #3
 	str	r0, [r4, #QS_SUB]
@@ -1596,7 +1590,7 @@ fq_ofk:						@ f / 100 kHz of the offset frequencies
 	.section .text.own.fq,"ax",%progbits
 
 @ fq_ofill - r0 = the c8 3 table of the trailer: from Q_OT3, per c5 and frequency over c6 the measured
-@   values, linear between them, the nearest one outside -> r0 = its mask bits (12, 13; a row needs a
+@   values, linear between them, the nearest one outside -> r0 = its mask bits (12..14; a row needs a
 @   value at each frequency). Changes r1..r3, r12, s0..s5.
 	.p2align 2
 	.thumb_func
@@ -1605,8 +1599,8 @@ fq_ofill:
 	push	{r4, r5, r6, r7, r8, r9, r10, lr}
 	mov	r4, r0			@ r4 = out
 	ldr	r5, =Q_OT3		@ r5 = 8 rows
-	movs	r6, #0			@ r6 = 3 (c5 - 2) + frequency
-	mov	r7, #3 << 12		@ r7 = bits
+	movs	r6, #0			@ r6 = 3 x row + frequency
+	mov	r7, #7 << 12		@ r7 = bits
 .Lfl_set:
 	mvn	r8, #0			@ r8 = the last measured c6
 	movs	r9, #0			@ r9 = c6
@@ -1663,14 +1657,15 @@ fq_ofill:
 	b	.Lfl_next
 .Lfl_none:
 	adds	r4, r4, #32
-	cmp	r6, #3
-	ite	lo
-	biclo	r7, r7, #1 << 12
-	bichs	r7, r7, #2 << 12
+	movs	r0, #3
+	udiv	r0, r6, r0		@ the row
+	mov	r1, #1 << 12
+	lsls	r1, r1, r0
+	bics	r7, r7, r1
 .Lfl_next:
 	adds	r5, r5, #96
 	adds	r6, r6, #1
-	cmp	r6, #6
+	cmp	r6, #9
 	blo	.Lfl_set
 	mov	r0, r7
 	pop	{r4, r5, r6, r7, r8, r9, r10, pc}

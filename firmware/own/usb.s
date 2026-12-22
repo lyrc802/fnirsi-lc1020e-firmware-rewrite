@@ -66,7 +66,6 @@
 @     counting the exception frame.
 @   usb_irq42_handler - vector word 58 (IRQ 42). No stack.
 @   usb_rx_get() -> r0 = next received byte 0..255, or -1 when the RX ring is empty. No stack.
-@   usb_rx_count() -> r0 = bytes in the RX ring. No stack.
 @   usb_tx_put(r0 = source, r1 = length) -> r0 = bytes taken (min(length, usb_tx_free)), in
 @     order, never part of a byte. Stack 16 bytes.
 @   usb_tx_free() -> r0 = bytes the TX ring can take now (0..8191). No stack.
@@ -1363,18 +1362,6 @@ usb_rx_get:
 	bx	lr
 .Lrg_none:
 	mvn	r0, #0				@ -1: empty
-	bx	lr
-
-@ usb_rx_count() -> r0 = bytes in the RX ring.
-	.global	usb_rx_count
-	.thumb_func
-	.type	usb_rx_count, %function
-usb_rx_count:
-	ldr	r3, =OWN_USB
-	ldr	r0, [r3, #UO_RX_HEAD]
-	ldr	r1, [r3, #UO_RX_TAIL]
-	subs	r0, r0, r1
-	ubfx	r0, r0, #0, #RX_BITS
 	bx	lr
 
 @ usb_tx_put(r0 = source, r1 = length) -> r0 = bytes taken. Copies them behind the TX ring

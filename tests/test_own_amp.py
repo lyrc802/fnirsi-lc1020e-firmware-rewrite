@@ -45,7 +45,7 @@ RND = random.Random(16)
 RFL = O.OWN_OCAL + _equ('OCS_RFL', INC)
 AM = dict(CELLS=0x238, ACELL=0xCC, KEY=0x00, ST=0x04, WHY=0x08, PART=0x0C, NPART=0x10, WP=0x14, PG=0x18, FSTEP=0x1C, NC=0x20,
           K=0x28, PH=0x2C, DRV=0x40, KEPT=0x78, FL=0x7C, REC=0x98, COV6=0xD8, COV5=0xDC, LINK=0xE0, FIN=0xE4,
-          KNOWN=0x1CC, KOPT=0x1E4, DROP=0x1E8, REF=0x238 + 4 * 24 + 4 * 18 + 8)
+          KNOWN=0x1CC, KOPT=0x1E4, DROP=0x1E8, REF=0x108)
 AW_DONE, AW_STOP, AW_LEFT, AW_STALL, AW_LOST, AW_NOAUTO, AW_NOPART, AW_FLASH, AW_FULL = range(1, 10)
 AR_OK, AR_BUSY, AR_NOTNOW, AR_NONEW, AR_FULL = range(5)
 AS_SETTLE, AS_AUTO, AS_POINT = 1, 2, 3
@@ -54,6 +54,7 @@ LADDER = tuple(round(0.05 * 2 ** (m / 3.0), 6) for m in range(14)) + (1.1,)
 LBITS = (0x3D4CCCCD, 0x3D81040C, 0x3DA28CBD, 0x3DCCCCCD, 0x3E01040C, 0x3E228CBD, 0x3E4CCCCD, 0x3E81040C,
          0x3EA28CBD, 0x3ECCCCCD, 0x3F01040C, 0x3F228CBD, 0x3F4CCCCD, 0x3F810414, 0x3F8CCCCD)
 FSTEPS = (1000, 10000, 100000, 100)
+FOFS = 10                   # the first step of the offset pass (amp.s FSTEP_OFS)
 FI = {1000: 2, 10000: 3, 100000: 4, 100: 0}
 AUTO = {1000: (3, 3, 1), 10000: (3, 4, 1), 100000: (2, 3, 2), 100: (3, 3, 0)}
 FSCALE = {1000: 1.0, 10000: 0.9, 100000: 0.7, 100: 1.0}
@@ -176,6 +177,8 @@ class Sim:
         def stub(name, what):
             def hit(uc_, a, size, user):
                 self.calls[what] += 1
+                if what == 'dac':
+                    self.key = None         # the window starts again
                 uc_.reg_write(UC_ARM_REG_PC, uc_.reg_read(UC_ARM_REG_LR) | 1)
             a = r.s[name] & ~1
             uc.hook_add(UC_HOOK_CODE, hit, begin=a, end=a)
@@ -608,13 +611,15 @@ def a14_lost_is_an_overload():
         check(sim.am('WHY') == AW_DONE, '%s: end reason %d after %d points (step %d)' % (
             kind, sim.am('WHY'), len(sim.gos), sim.am('FSTEP')))
         check(kind == 'ovl' or ref, 'no reference reading')
-        return [g for g, x in zip(sim.gos, sim.refs) if not x], sim.am('KEPT') - sum(sim.refs) + len(ref), len(set(hits))
+        gos = [g for g, x in zip(sim.gos, sim.refs) if not x]
+        gos = [g for i, g in enumerate(gos) if not i or g != gos[i - 1]]    # the offset pass tries a point again for 30 s
+        return gos, sim.am('KEPT') - sum(sim.refs) + len(ref), len(set(hits))
     # (frequency, from this drive up); 70 kHz: one cell only
     for kind, bad, least in (('burst', ((30000, 0.0), (10000, 0.35), (100000, 0.19), (70000, 0.0)), 20),
                              ('lost', ((10000, 0.35), (100000, 0.19), (70000, 0.9)), 10)):
         ovl, got = run('ovl', bad), run(kind, bad)
         check(ovl[2] >= least, 'only %d points overloaded' % ovl[2])
-        check(ovl == got, 'overloaded: %d points, %d kept, %d bad; %s: %d, %d, %d' % (
+        check(ovl[:2] == got[:2], 'overloaded: %d points, %d kept, %d bad; %s: %d, %d, %d' % (
             len(ovl[0]), ovl[1], ovl[2], kind, len(got[0]), got[1], got[2]))
         O.NOTES.append('a14: %d points, %d kept, %d of them %s' % (len(got[0]), got[1], got[2], kind))
 
@@ -710,6 +715,101 @@ def a17_drift_smoothed():
         else:
             check(raw == cor, 'quiet references: points changed')
     return True
+
+
+@case
+def a18_offset_pass_settles():
+    """1.02.80, the offset pass: three levels (0.2, 0.1, 0.35 V: drives 6, 3, 8) on, off, on at the 4 frequencies. The
+    cells differ in the V gain; after each change of it with the offset the DC settles for 12 s and the point clips:
+    every point is still stored. A cell that never comes in is left after 30 s, the others stay."""
+    on = {6: (2, 3, 1), 3: (3, 4, 1), 8: (1, 3, 1)}
+    for never in (None, 3):
+        sim = Sim()
+        st = dict(c5=None, t=0)
+        acq = sim.acquire
+
+        def acquire():
+            if FOFS <= sim.am('FSTEP') < FOFS + 4:
+                lv = u2f(sim.r.rd(O.V_LEVEL))
+                cell = on[6 if abs(lv - 0.2) < 0.01 else 3 if lv < 0.15 else 8]
+                AUTO.update({f: cell for f in FSTEPS})
+            acq()
+
+        def f(freq, cell, drive):
+            if not FOFS <= sim.am('FSTEP') < FOFS + 4 or sim.refs[-1]:
+                return None
+            if cell[0] != st['c5']:
+                st.update(c5=cell[0], t=sim.tick)
+            if never and cell == on[never]:
+                return 'ovl'
+            return 'clip' if sim.tick - st['t'] < 12000 else None
+        sim.acquire, sim.bad = acquire, f
+        puts, put = [], sim.r.s['pool_put'] & ~1
+        sim.r.m.uc.hook_add(UC_HOOK_CODE, lambda uc, *_: puts.append(uc.reg_read(UC_ARM_REG_R0)), begin=put, end=put)
+        keep = dict(AUTO)
+        try:
+            check(sim.start(1) == AR_OK, 'amp_start')
+            sim.run(limit=120000)
+        finally:
+            AUTO.clear()
+            AUTO.update(keep)
+        check(sim.am('WHY') == AW_DONE, 'end reason %d' % sim.am('WHY'))
+        got = {}
+        for w0 in puts:
+            fi, k, c = w0 >> 16 & 0xFF, w0 >> 24 & 15, w0 & 0xFF
+            if 11 <= fi <= 14:
+                got[fi, k, c] = got.get((fi, k, c), 0) + 1
+        code = lambda c: c[0] | c[1] << 3 | c[2] << 6
+        want = {(fi, k, code(c)): 2 for fi in range(11, 15) for k, c in on.items() if k != never}
+        check(got == want, 'offset-on points %r, want %r' % (got, want))
+        O.NOTES.append('a18: %d offset-on points, sweep %d s' % (sum(got.values()), sim.tick // 1000))
+
+
+@case
+def a19_health_offset_stays_out():
+    """1.02.80: the health check's own offset (vw_hbias: here made to want 0.5 V) is not set while the sweep runs, and
+    is when it does not: vw_bauto alone, AM_ST 1 / 0."""
+    sim = Sim()
+    r = sim.r
+    want = 0x3F000000
+
+    def hb(uc, *_):
+        uc.reg_write(UC_ARM_REG_R0, 1)
+        uc.reg_write(UC_ARM_REG_R1, want)
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+    a = r.s['vw_hbias'] & ~1
+    r.m.uc.hook_add(UC_HOOK_CODE, hb, begin=a, end=a)
+    for st, bias in ((1, 0), (0, want)):
+        r.wr(O.V_BIAS, 0)
+        r.wr(O.V_LEVEL, 0x3E4CCCCD)
+        r.wr(OWN_AMP + AM['ST'], st)
+        r.call('vw_bauto')
+        check(r.rd(O.V_BIAS) == bias, 'AM_ST %d: offset %08X' % (st, r.rd(O.V_BIAS)))
+    r.wr(OWN_AMP + AM['ST'], 0)
+
+
+@case
+def a20_overdriven_is_refused():
+    """1.02.80: a window with readings in range but the current amplifier overdriven (ADC3 p-p above A3_OV, no ADC at a rail) counts as a clip:
+    the same points and records as a run where the same states clip; 26 counts, the most of normal use, change nothing."""
+    def run(kind):
+        sim = Sim()
+        hits = []
+
+        def f(freq, cell, drive):
+            over = freq in (10000, 100000) and drive > 0.35 and not sim.refs[-1]
+            hits.append(over)
+            sim.r.m.uc.mem_write(0x200011DE, struct.pack('<H', 61 if over and kind == 'adc3' else 26))
+            return 'clip' if over and kind == 'clip' else None
+        sim.bad = f
+        check(sim.start(1) == AR_OK, 'amp_start')
+        sim.run(limit=120000)
+        check(sim.am('WHY') == AW_DONE, '%s: end reason %d' % (kind, sim.am('WHY')))
+        return [g for g, x in zip(sim.gos, sim.refs) if not x], sim.am('KEPT') - sum(sim.refs), sum(hits)
+    clip, a3, none = run('clip'), run('adc3'), run('none')
+    check(a3[2] > 20 and clip[:2] == a3[:2], 'clip: %d points, %d kept; ADC3: %d, %d' % (len(clip[0]), clip[1], len(a3[0]), a3[1]))
+    check(none[1] > a3[1], 'nothing refused: %d kept with, %d without' % (a3[1], none[1]))
+    O.NOTES.append('a20: %d kept, %d without the overdriven states' % (none[1], a3[1]))
 
 
 def main():

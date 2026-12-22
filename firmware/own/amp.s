@@ -15,23 +15,25 @@
 @   differs from the one 20 s before by < 30 ppm, or (1.02.76) by less than the blocks' own scatter
 @   and 300 ppm; from F_ZHI (50 k) up at 1 V, from the first block on; after 5 min it starts anyway with flag bit 0
 @   ("not settled", owner 2026-12-15), or ends with AW_NOPART when no block was ever filled.
-@ - steps (amp_freqs / amp_fis): 0..2 = 1 kHz, 10 kHz, 100 kHz (ladder sweep per cell), 3 = 100 Hz
-@   (one 0.2 V point per cell), 4..9 = 20 Hz, 50 Hz, 20 kHz, 30 kHz, 50 kHz, 70 kHz (one point per
-@   entry), 10..13 = the offset pass at 100 Hz, 1 kHz, 10 kHz, 100 kHz (B4, below), 14 = the 1 kHz
+@ - steps (amp_freqs / amp_fis): 0..2 = 1 kHz, 10 kHz, 100 kHz (ladder sweep per cell), 3..9 =
+@   100 Hz, 20 Hz, 50 Hz, 20 kHz, 30 kHz, 50 kHz, 70 kHz (one point per entry; 100 Hz like the others since
+@   1.02.80: at 0.2 V only, the V code 7 and c8 0 c6 0 cells got none), 10..13 = the offset pass at 100 Hz, 1 kHz, 10 kHz, 100 kHz (B4, below), 14 = the 1 kHz
 @   recheck. Per step: lock released, the frequency set; the auto cell =
-@   the first 3 usable windows on one cell after the change, found at 0.2, 0.1, 0.6, 1.0 and 1.1 V
-@   in turn (V_LEVEL, T_AUTO each; only 0.2 V in steps 0..3 is required), then 0.2 V again.
-@   Cells of steps 0..3 as amp_sweep.py cells_around the 0.2 V auto cell: auto, c5 -1 / +1, c6 -1
-@   / +1, c8 -1 with c6 +0..+3, c8 +1 with c6 -0..-3, and for an auto c5 of 2 also c5 0 with c6
+@   the first 3 usable windows on one cell after the change, found at 0.2, 0.1, 0.6, 1.0, 1.1 and
+@   0.05 V (the highest gains, 1.02.80) in turn (V_LEVEL, T_AUTO each; only 0.2 V in steps 0..3 is required), then 0.2 V again.
+@   Cells of steps 0..3 as amp_sweep.py cells_around the 0.2 V auto cell (0..2): auto, c5 -1 / +1, c6 -1
+@   / +1, c8 -1 with c6 +0..+3 (+4 from c8 1 / 2: the offset's headroom rule of meas.s uses it), c8 +1 with c6 -0..-3, and for an auto c5 of 2 also c5 0 with c6
 @   -1 (fix A 2026-12-20: the V gain autorange takes at 0.6 V, never locked before) (codes in
-@   range only), then the other levels' auto cells (at most 18). Step 0 keeps each cell's
-@   usable drives (AM_L1: k = top - 1, low). Steps 4..9: each level's auto cell at that level's
+@   range only), then the other levels' auto cells (at most NL1_MAX). Step 0 keeps each cell's
+@   usable drives (AM_L1: k = top - 1, low). Steps 3..9: each level's auto cell at that level's
 @   ladder drive, then every AM_L1 cell at its k (the same cell and drive as at 1 kHz). One-point
 @   entries: overload / clip -> one drive lower while >= low.
 @ - offset pass (B4, lyrc802 2026-12-21; design 3e): offset 0.5 V on (V_BIAS), the DC wait, the auto
-@   cells at 0.2 and 0.1 V WITH the offset (what a user gets), each at its ladder drive (6 / 3, no
-@   drive step: on / off pairs at one drive); three passes over them: offset on, off, on, each after
-@   its DC wait. A failed point (overload, clip, lost) is skipped. Offset-on points are stored with fi
+@   cells at 0.2, 0.1 and 0.35 V (below 30 ohm 0.05 V) WITH the offset (what a user gets; amp_levelo), each at its ladder drive
+@   (6 / 3 / 8, no drive step: on / off pairs at one drive); three passes over them: offset on, off, on,
+@   each after its DC wait. A failed point (overload, clip, lost) is taken again in the same locked cell for
+@   up to T_OFS (a change of the V gain moves the DC, which settles in 10..20 s and clips until then:
+@   1.02.80), then skipped. No cell found at a level: the one of the offset step before. Offset-on points are stored with fi
 @   11..14 (100 Hz, 1 kHz, 10 kHz, 100 kHz; today's readers ignore them), the offset-off ones as
 @   ordinary points. The DC wait (AS_DC, amp_dcw): after any change of V_BIAS (also the recheck's
 @   step back to 0) until meas.s has seen the change (MO_BIAS) and its S4.4 wait ended (MF_BIASP 0:
@@ -66,7 +68,8 @@
 @   overload, one drive lower or the next entry; LOST_MAX in a row end the sweep AW_LOST. v1.02.75), overload flags 0 + 1 with N 0 for 1.5 s (overload) or T_BURST without a
 @   window taken but an overload noted (OCS_RFL bit 1: hum on top of the signal clips in bursts, each
 @   burst starts meas.s's settle time again and no window closes; 2.2 M at 30 kHz; v1.02.75), clip: ADC max >= 4094 or min
-@   <= 1, flags bit 0 / 2 (not on the first window taken: they cover the time before it), or
+@   <= 1, flags bit 0 / 2 (not on the first window taken: they cover the time before it), ADC3 p-p
+@   above A3_OV (the current amplifier overdriven, as by the DC offset: no ADC clips; 1.02.80), or
 @   A_V / A_I > 2047.5 counts. Kept (written) when ok and both A_V and A_I within 200..2047.5.
 @ - after the last step the factory-readings record (step 6), the end record, settings back, the coverage masks (amp_cover).
 @ - Stop: any key and a USB lock release (ocal_unlock sets AM_KEY), screen not 1, a
@@ -108,6 +111,8 @@
 	.include "own/own.inc"
 	.include "own/ctl.inc"
 
+	.equ	NDELTA,		14		@ amp_d5 / d6 / d8 entries
+	.equ	NLVL,		6		@ auto search levels (amp_levels)
 @ ---- OWN_AMP offsets (AM_KEY 0x00, AM_ST 0x04 in own.inc) ----
 						@ 0x08 AM_WHY (own.inc): why the last run ended (AW_*)
 	.equ	AM_PART,	0x0C		@ part number of the resistor in progress
@@ -161,7 +166,14 @@
 	.equ	AM_COV5,	0xDC		@ bit c5: V codes with >= 3 points
 	.equ	AM_LINK,	0xE0		@ bit i: ranges i and i + 1 linked by one resistor (>= 3 each)
 	.equ	AM_FIN,		0xE4		@ bit p: part p has its end record (amp_cover)
-						@ 0xE8..0x11F unused
+	.equ	AM_ACL,		0xE8		@ auto cell per level (NLVL words; -1 none)
+	.equ	AM_OP,		0x100		@ offset pass: 0 on, 1 off, 2 on
+	.equ	AM_DCN,		0x104		@ after the DC wait: DCN_FREQ the step's start, DCN_CELLS the list
+	.equ	AM_REF,		0x108		@ 1: the point in progress is a reference reading (ampui.s too)
+	.equ	AM_SCL,		0x10C		@ |Z0| / |Z| of the last one (f32): the points' factor
+	.equ	AM_TREF,	0x110		@ its tick
+	.equ	AM_NLOST,	0x114		@ lost points in a row (outside the offset pass)
+	.equ	AM_TOF,		0x118		@ tick of the entry's first try (offset pass)
 	.equ	AM_CNTP,	0x120		@ amp_cover counts: per part (32) and c8 (4), bytes
 	.equ	AM_CNT6,	0x1A0		@   per c8 x 8 + c6 (32 bytes)
 	.equ	AM_CNT5,	0x1C0		@   per c5 (8 bytes)
@@ -175,8 +187,8 @@
 						@   bits 0..2 tolerance code (end record flags bits 4..6),
 						@   bit 4 a link part (end record flags bit 2)
 	.equ	AM_COVEND,	0x1E8		@ amp_cover clears AM_CNTP..here
-	.equ	AM_LI,		0x1E8		@ auto search: level index 0..4 (amp_levels)
-	.equ	AM_ACL,		0x1EC		@ auto cell per level (5 words; -1 none)
+	.equ	AM_LI,		0x1E8		@ auto search: level index 0..5 (amp_levels)
+						@ 0x1EC..0x1FF unused
 	.equ	AM_PZR,		0x200		@ recheck reference: step 0's first probe, Z re, im (f32; re 0 none)
 	.equ	AM_PZI,		0x204
 	.equ	AM_RETRY,	0x208		@ reference readings in a row that were off
@@ -191,18 +203,12 @@
 	.equ	AM_S2,		0x22C		@   sum n |d|^2 (f32)
 	.equ	AM_J,		0x230		@   blocks
 	.equ	AM_NL1,		0x234		@ entries in AM_L1
-	.equ	NCELL_MAX,	24		@ AM_CELLS: steps 4..9 = 5 level points + AM_L1
-	.equ	NL1_MAX,	18		@ the auto cell, its 13 neighbours, 4 other level cells
+	.equ	NCELL_MAX,	NLVL + NL1_MAX	@ AM_CELLS: steps 3..9 = the level points + AM_L1
+	.equ	NL1_MAX,	NDELTA + NLVL	@ the auto cell, its neighbours, the other level cells
 	.equ	AM_CELLS,	0x238		@ NCELL_MAX entries: cell c5 | c6 << 8 | c8 << 16 | k << 24 | low << 28
 	.equ	AM_L1,		AM_CELLS + 4 * NCELL_MAX	@ the 1 kHz list (step 0), NL1_MAX entries, same form
-	.equ	AM_OP,		AM_L1 + 4 * NL1_MAX	@ offset pass: 0 on, 1 off, 2 on
-	.equ	AM_DCN,		AM_OP + 4	@ after the DC wait: DCN_FREQ the step's start, DCN_CELLS the list
-	.equ	AM_REF,		AM_DCN + 4	@ 1: the point in progress is a reference reading (ampui.s too)
-	.equ	AM_SCL,		AM_REF + 4	@ |Z0| / |Z| of the last one (f32): the points' factor
-	.equ	AM_TREF,	AM_SCL + 4	@ its tick
-	.equ	AM_NLOST,	AM_TREF + 4	@ lost points in a row (outside the offset pass)
-	.equ	AM_END,		AM_NLOST + 4
-	.if	(AM_OP != 0x2E0) || (AM_DCN != 0x2E4) || (AM_REF != 0x2E8)
+	.equ	AM_END,		AM_L1 + 4 * NL1_MAX
+	.if	(AM_OP != 0x100) || (AM_DCN != 0x104) || (AM_REF != 0x108) || (AM_ACL + 4 * NLVL > AM_OP)
 	.error	"amp.s: ampui.s has other offsets of AM_OP / AM_DCN / AM_REF"
 	.endif
 	.if	AM_END > AMP_SIZE
@@ -243,9 +249,9 @@
 	.equ	KO_LINK,	16		@ AM_KOPT: a link part (end record flags bit 2)
 	.equ	FL_LINK,	4		@ end record flags: a link part
 	.equ	FL_W7,		0x80		@ end record flags: written by 1.02.68 or later (7-part wizard)
-	.equ	NDELTA,		13		@ amp_d5 / d6 / d8 entries
 	.equ	E_C50,		NDELTA - 1	@ the last entry: kept only when it lands on c5 0
-	.equ	NLVL,		5		@ auto search levels (amp_levels)
+	.equ	E_C4U,		8		@ the entry c8 -1 c6 +4: not from c8 3
+	.equ	NLVLO,		3		@ in the offset pass (amp_levelo)
 	.equ	NLAD,		15		@ ladder drives
 	.equ	K_PROBE,	6		@ 0.2 V
 	.equ	K_NONE,		15		@ AM_L1: no ok point going up
@@ -257,11 +263,13 @@
 	.equ	FI_ON,		11		@ fi of the first offset-on step's points
 	.equ	F_BIAS05,	0x3F000000	@ 0.5 V offset (ctl.s tab_bias entry 1)
 	.equ	T_DC,		35000		@ longest DC wait (meas.s's own bound is 30 s)
+	.equ	T_OFS,		30000		@ offset pass: a failed point is tried again this long
 	.equ	FI_REF,		15		@ fi of a stored reference reading
 	.equ	T_REF,		90000		@ ms between reference readings
 	.equ	LOST_MAX,	5		@ lost points in a row that end the sweep (AW_LOST)
 	.equ	LV_1V,		3		@ amp_levels / AM_ACL: 1.0 V
 	.equ	K_1V,		13		@ amp_ladder: 1.008 V
+	.equ	F_ZLO,		0x41F00000	@ 30 Ohm
 	.equ	F_ZHI,		0x47435000	@ 50e3 Ohm: settle check and references at 1 V from here up
 	.equ	F_300PPM,	0x399D4952
 	.equ	REF_TRY,	3
@@ -946,7 +954,7 @@ amp_cell_due:
 	b	amp_cell_start
 
 @ ----------------------------------------------------------------------------
-@ amp_level - r0 = level index (amp_levels): V_LEVEL set, fn_08009f10, the snapshot; the auto search
+@ amp_level - r0 = level index (amp_levels, from the offset pass on amp_levelo): V_LEVEL set, fn_08009f10, the snapshot; the auto search
 @   from now (window number, count, cell, tick). Keep r4..r11.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -954,8 +962,15 @@ amp_cell_due:
 amp_level:
 	push	{r4, lr}
 	ldr	r4, =OWN_AMP
+	ldr	r2, [r4, #AM_FSTEP]
 	ldr	r1, =amp_levels
-	ldr	r0, [r1, r0, lsl #2]
+	cmp	r2, #FSTEP_OFS
+	blo	1f
+	ldr	r1, =amp_levelo
+	bl	amp_rlow
+	it	lt
+	addlt	r1, r1, #4 * NLVLO
+1:	ldr	r0, [r1, r0, lsl #2]
 	ldr	r1, =V_LEVEL
 	str	r0, [r1]
 	bl	fn_08009f10		@ the measurement restart
@@ -963,6 +978,15 @@ amp_level:
 	bl	vw_msnap		@ our change is no change by hand
 	bl	amp_arm
 	pop	{r4, pc}
+
+@ amp_rlow - lt when the part is below F_ZLO: the second row of the offset pass's levels and drives. r4 = OWN_AMP. Changes r2, r3.
+	.thumb_func
+	.type	amp_rlow, %function
+amp_rlow:
+	ldr	r2, [r4, #AM_FV]	@ |Z| at 0.2 V, 1 kHz (step 0)
+	ldr	r3, =F_ZLO
+	cmp	r2, r3
+	bx	lr
 
 @ amp_arm - the auto search from now: window number, count, cell, tick. Keep r4..r11.
 	.thumb_func
@@ -1017,7 +1041,7 @@ amp_dc:
 	str	r0, [r1]
 	bl	amp_unlock
 	movs	r0, #0
-	bl	amp_level		@ 0.2 V (the offset allows no more), the restart, the snapshot, T0
+	bl	amp_level		@ 0.2 V, the restart, the snapshot, T0
 	movs	r0, #AS_DC
 	str	r0, [r4, #AM_ST]
 	pop	{r4, pc}
@@ -1135,10 +1159,11 @@ amp_auto:
 	adds	r0, r0, #1
 	ldr	r1, [r4, #AM_FSTEP]
 	cmp	r1, #FSTEP_OFS
-	ite	hs
-	movhs	r2, #2			@ the offset pass: 0.2 and 0.1 V only
-	movlo	r2, #NLVL
-	cmp	r0, r2
+	it	hs
+	movhs	r2, #NLVLO
+	bhs	1f
+	movs	r2, #NLVL
+1:	cmp	r0, r2
 	bhs	.Lau_list
 	str	r0, [r4, #AM_LI]
 	bl	amp_level		@ the next level, the search again
@@ -1177,7 +1202,13 @@ amp_auto:
 	cmp	r0, #FSTEP_NODE
 	blo	.Lau_fail		@ 0.2 V in steps 0..3: the cell list needs it
 2:	mvn	r0, #0
-	str	r0, [r4, #AM_ACELL]
+	ldr	r1, [r4, #AM_FSTEP]	@ the offset pass from its second frequency on: the cell of the
+	cmp	r1, #FSTEP_OFS		@   step before (AM_ACL still has it)
+	bls	3f
+	ldr	r2, [r4, #AM_LI]
+	add	r1, r4, #AM_ACL
+	ldr	r0, [r1, r2, lsl #2]
+3:	str	r0, [r4, #AM_ACELL]
 	b	.Lau_lvl
 .Lau_fail:
 	movs	r0, #AW_NOAUTO
@@ -1186,9 +1217,9 @@ amp_auto:
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ amp_cells - AM_CELLS / AM_NC for AM_FSTEP (entries cell | k << 24 | low << 28). Steps 0..3:
+@ amp_cells - AM_CELLS / AM_NC for AM_FSTEP (entries cell | k << 24 | low << 28). Steps 0..2:
 @   cells_around of the 0.2 V auto cell AM_ACL[0] (amp_sweep.py: amp_d5 / d6 / d8), then the other
-@   levels' auto cells not in the list yet; k = low = the probe (used at 100 Hz). Steps 4..9: the
+@   levels' auto cells not in the list yet; k = low = the probe. Steps 3..9: the
 @   level points (each found level's auto cell, k = amp_lvk, low = k - 1), then the AM_L1 entries
 @   with a k. Keep r4..r11.
 @ ----------------------------------------------------------------------------
@@ -1201,7 +1232,7 @@ amp_cells:
 	ldr	r0, [r4, #AM_FSTEP]
 	cmp	r0, #FSTEP_OFS
 	bhs	.Lce_ofs
-	cmp	r0, #FSTEP_NODE
+	cmp	r0, #FSTEP_100
 	bhs	.Lce_node
 	ldr	r0, [r4, #AM_ACL]	@ the 0.2 V auto cell (always found in steps 0..3)
 	uxtb	r5, r0			@ r5 = c5
@@ -1228,7 +1259,11 @@ amp_cells:
 	cmp	r3, #E_C50
 	bne	1f
 	cbnz	r0, .Lce_skip		@ c5 0 only (an auto c5 of 2)
-1:	orr	r0, r0, r1, lsl #8
+1:	cmp	r3, #E_C4U
+	bne	8f
+	cmp	r7, #3
+	beq	.Lce_skip		@ c8 2 is never taken with that much gain
+8:	orr	r0, r0, r1, lsl #8
 	orr	r0, r0, r2, lsl #16
 	bl	amp_cadd
 .Lce_skip:
@@ -1246,22 +1281,28 @@ amp_cells:
 	blo	2b
 	b	.Lce_out
 .Lce_ofs:
+	ldr	r7, =amp_lvko
+	bl	amp_rlow
+	it	lt
+	addlt	r7, r7, #NLVLO
 	movs	r2, #0			@ low = k: on / off pairs at one drive
-	movs	r12, #2			@ the 0.2 and 0.1 V cells
+	movs	r12, #NLVLO
 	b	.Lce_lv
 .Lce_node:
 	movs	r2, #1			@ low = k - 1
 	movs	r12, #NLVL
+	ldr	r7, =amp_lvk
 .Lce_lv:
 	movs	r3, #0			@ the level points
 4:	add	r0, r4, #AM_ACL
 	ldr	r0, [r0, r3, lsl #2]
 	adds	r1, r0, #1
 	beq	5f
-	ldr	r1, =amp_lvk
-	ldrb	r1, [r1, r3]
+	ldrb	r1, [r7, r3]
 	orr	r0, r0, r1, lsl #24
 	subs	r1, r1, r2
+	it	mi
+	movmi	r1, #0			@ the ladder's first drive
 	orr	r0, r0, r1, lsl #28
 	add	r1, r4, #AM_CELLS
 	str	r0, [r1, r8, lsl #2]
@@ -1320,7 +1361,11 @@ amp_cadd:
 	.thumb_func
 	.type	amp_cell_start, %function
 amp_cell_start:
+	push	{r3, lr}
+	bl	now
+	pop	{r3, lr}
 	ldr	r1, =OWN_AMP
+	str	r0, [r1, #AM_TOF]
 	movs	r0, #0
 	str	r0, [r1, #AM_PH]
 	str	r0, [r1, #AM_PRB]
@@ -1518,14 +1563,16 @@ amp_point:
 	ldrh	r0, [r5, #RW_MIN2]
 	cmp	r0, #1
 	bls	.Lpt_clip
-	vldr	s0, [r4, #AM_RAV]
-	vldr	s1, [r4, #AM_RAI]
-	vldr	s2, .Lpt_fs
-	vcmp.f32	s0, s2
-	vmrs	APSR_nzcv, fpscr
+	ldr	r0, =V_PP3
+	ldrh	r0, [r0]
+	cmp	r0, #A3_OV
+	bhi	.Lpt_clip		@ the current amplifier overdriven, seen at its input only (meas.s rule 7)
+	ldr	r1, .Lpt_fs		@ (f32 >= 0 compare as integers)
+	ldr	r0, [r4, #AM_RAV]
+	cmp	r0, r1
 	bgt	.Lpt_clip		@ past full scale with the ADC not at its rails (100 kHz)
-	vcmp.f32	s1, s2
-	vmrs	APSR_nzcv, fpscr
+	ldr	r0, [r4, #AM_RAI]
+	cmp	r0, r1
 	bgt	.Lpt_clip
 	movw	r0, #N_NEED
 	cmp	r6, r0
@@ -1780,6 +1827,18 @@ amp_next:
 .Lnx_single:
 	cmp	r6, #P_OK
 	beq	.Lnx_cell
+	ldr	r0, [r4, #AM_FSTEP]
+	cmp	r0, #FSTEP_OFS
+	blo	1f
+	ldr	r0, [r4, #AM_TOF]	@ the offset pass: again while the DC settles in this cell
+	bl	since
+	movw	r1, #T_OFS
+	cmp	r0, r1
+	bhs	1f
+	movs	r0, #0
+	str	r0, [r4, #AM_DRV]	@ the same cell and drive: amp_go restarts the window by this
+	b	.Lnx_go
+1:
 	ldr	r0, [r4, #AM_K]		@ overload / clip: one drive down while >= low
 	subs	r0, r0, #1
 	ldr	r1, [r4, #AM_LOW]
@@ -2302,17 +2361,25 @@ amp_freqs:
 amp_fis:					@ halfwords: no word of the table looks like a flash address
 	.hword	2, 3, 4, 0, 5, 6, 7, 8, 9, 10, 0, 2, 3, 4, 2
 	.p2align 2
-@ the auto search levels: 0.2, 0.1, 0.6, 1.0, 1.1 V (f32), level 0 first (the cell list's centre)
+@ the auto search levels: 0.2, 0.1, 0.6, 1.0, 1.1, 0.05 V (f32), level 0 first (the cell list's centre)
 amp_levels:
-	.word	0x3E4CCCCD, 0x3DCCCCCD, 0x3F19999A, 0x3F800000, 0x3F8CCCCD
-@ their ladder drives for the level points at the nodes: 0.2, 0.1, 0.635, 1.008, 1.1 V
+	.word	0x3E4CCCCD, 0x3DCCCCCD, 0x3F19999A, 0x3F800000, 0x3F8CCCCD, 0x3D4CCCCD
+@ their ladder drives for the level points at the nodes: 0.2, 0.1, 0.635, 1.008, 1.1, 0.05 V
 amp_lvk:
-	.byte	6, 3, 11, 13, 14
-@ cells_around after the auto cell, entry by entry: c5 -1 / +1, c6 -1 / +1, c8 -1 with c6 +0..+3,
+	.byte	6, 3, 11, 13, 14, 0
+@ the offset pass: 0.2, 0.1, 0.35 V (the highest level with the offset), drives 0.2, 0.1, 0.315 V; second row, below F_ZLO:
+@ 0.05 V in place of 0.35 V (V code 7: on a meter with more gain nothing else takes it)
+amp_lvko:
+	.byte	6, 3, 8,   6, 3, 0
+	.p2align 2
+amp_levelo:
+	.word	0x3E4CCCCD, 0x3DCCCCCD, 0x3EB33333
+	.word	0x3E4CCCCD, 0x3DCCCCCD, 0x3D4CCCCD
+@ cells_around after the auto cell, entry by entry: c5 -1 / +1, c6 -1 / +1, c8 -1 with c6 +0..+4,
 @ c8 +1 with c6 -0..-3, then c5 -2 with c6 -1 (E_C50: only onto c5 0) (signed bytes: d5, d6, d8)
 amp_d5:
-	.byte	-1, 1, 0, 0,   0, 0, 0, 0,   0, 0, 0, 0,   -2
+	.byte	-1, 1, 0, 0,   0, 0, 0, 0, 0,   0, 0, 0, 0,   -2
 amp_d6:
-	.byte	0, 0, -1, 1,   0, 1, 2, 3,   0, -1, -2, -3,   -1
+	.byte	0, 0, -1, 1,   0, 1, 2, 3, 4,   0, -1, -2, -3,   -1
 amp_d8:
-	.byte	0, 0, 0, 0,   -1, -1, -1, -1,   1, 1, 1, 1,   0
+	.byte	0, 0, 0, 0,   -1, -1, -1, -1, -1,   1, 1, 1, 1,   0

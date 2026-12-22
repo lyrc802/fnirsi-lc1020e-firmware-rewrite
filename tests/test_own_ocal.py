@@ -3131,7 +3131,7 @@ def o69_custom_frequency_blend():
     """Idea 2 step 3 (lyrc802 2026): a frequency outside the list gets the cell factor of the two
     calibrated entries A / B of own_fcal (the ones meas_publish blends), F = F_A + w (F_B - F_A) (product
     rounded, then the sum: vmla), OCS_MZN / OCS_MNU the same, flags bit 0, bit 4 of both, bits 5 / 6 of
-    either; w = 0 (50 Hz, 150 / 200 kHz, the six) the entry alone, bit for bit; OCS_MFI 0xFF. id 6 for
+    either; w = 0 (50 Hz, the six) the entry alone, bit for bit; OCS_MFI 0xFF. id 6 for
     every fi but 10 kHz; then the cell (3, 4, 1) taken out of 10 kHz's GAIN: 5 kHz (B = 10 kHz) and
     33,333 Hz (A = 10 kHz) give r0 0, flags 2, OCS_MZN = OCS_MNU = 1."""
     codes, av, ai = (3, 4, 1), fr(812.5), fr(431.25)
@@ -3141,7 +3141,7 @@ def o69_custom_frequency_blend():
     for masks in (None, {3: (0xFFFFFFFF & ~(1 << cell_bit(1, 4)), 0xFFFFFFFF, 0xFF, 0xFF)}):
         rig = DRig(record(meta() + gain_fis(range(6), masks) + offs(blocks), 1))
         rig.load()
-        for f in (50, 110, 333, 5000, 33333, 70000, 150000, 200000, 1000):
+        for f in (50, 110, 333, 5000, 33333, 70000, 1000):
             rig.call('own_fcal', f)
             uc = rig.m.uc
             A, B = uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1)

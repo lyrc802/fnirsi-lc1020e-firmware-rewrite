@@ -3,19 +3,19 @@
 own_open_lim / own_freq_step and view.s vw_fed* / vw_ftext / own_freq_label.
 
 Checks, calling the functions of the built image in a stopped own_rig (test_own_measure):
-  - fp_calc (a Python copy of its rule) finds a plan for every whole frequency 20 .. 200000 Hz: k a power
+  - fp_calc (a Python copy of its rule) finds a plan for every whole frequency 20 .. 100000 Hz: k a power
     of two, P a multiple of 64 / k, n in 12 .. 180 dividing P, no DAC step image of order 1..4 on the bin, d = P / n in 20 .. 65536, sampling at
     most 800 kS/s, TIM1 count k P / 64 at most 65535, and the frequency made within 1.2 % up to
     100 kHz, 5 % above (measured: 0.2 % up to 10 kHz, 0.85 % up to 100 kHz, 1.7 % above: the DAC's
     3.6 MS/s and n >= 16 leave few P up there); the firmware's own_fplan gives the same n, k, P on a sample;
   - the six FREQ-key frequencies get the vendor's n and k and P = 72 MHz / f from the same rule (1.02.48);
   - own_fcal: the six their own entry (60 -> 100), w 0; a custom frequency the two nearest entries
-    and the log weight; below 100 Hz / above 100 kHz one entry;
+    and the log weight; below 100 Hz one entry;
   - own_open_lim: the vendor's three values, ~1 / f in between;
   - own_freq_step (through fn_0800d940 mode 0): from a custom frequency up / down to the cycle;
   - vw_ftext: full and short texts; the short ones fit the FREQ field (as wide as "100KHz" + 2 digits);
   - the editor: long FREQ opens it, the keys change the digits, OK sets the word, long OK or another key cancels;
-  - measured in the model at 20, 1325, 33333 and 200000 Hz: TIM1 / TIM8 (the table timer since the 18f port, PSC 1) / table
+  - measured in the model at 20, 1325, 33333 and 70000 Hz: TIM1 / TIM8 (the table timer since the 18f port, PSC 1) / table
     length as planned,
     the generator at 72 MHz / P, every published |Z| / theta (after the first two) within 0.5 % /
     0.3 degree of the model part at that frequency.
@@ -50,9 +50,9 @@ def u2f(u):
 
 # ------------------------------------------------------------------ the rule, in Python
 def plan(f):
-    f = min(max(f, 20), 200000)
+    f = min(max(f, 20), 100000)
     p0 = (72000000 + f // 2) // f
-    kk = max(-(-f // 6250), min(-(-f // 4500), 16))
+    kk = min(-(-f // 4500), 16)
     k = 1
     while k < kk:
         k *= 2
@@ -88,8 +88,8 @@ def plan(f):
     return None
 
 
-worst = {}
-for f in range(20, 200001):
+worst = 0
+for f in range(20, 100001):
     r = plan(f)
     if r is None:
         check(False, 'plan(%d): none' % f)
@@ -97,18 +97,16 @@ for f in range(20, 200001):
     n, k, p = r
     d = p // n
     ok = (p % n == 0 and 12 <= n <= 180 and 20 <= d <= 65536 and (k * p) % 64 == 0 and k * p // 64 <= 65535
-          and 128 * 72e6 / p / k <= 800000 * 1.0001 and k in (1, 2, 4, 8, 16, 32))
+          and 128 * 72e6 / p / k <= 800000 * 1.0001 and k in (1, 2, 4, 8, 16))
     s_ = 128 // k
     if any((j * n) % s_ in (0, 2, s_ - 2) for j in range(1, 5) if not (s_ <= 8 and j % 2 == 0)):
         ok = False
     if not ok:
         check(False, 'plan(%d) = %r breaks a limit or an image lands on the bin' % (f, r))
     e = abs(72e6 / p / f - 1)
-    band = 'hi' if f > 100000 else 'lo'
-    worst[band] = max(worst.get(band, 0), e)
-check(worst['lo'] <= 0.012 and worst['hi'] <= 0.05, 'frequency made: worst %r' % worst)
-print('frequency made, worst relative error: up to 100 kHz %.3f %%, above %.3f %%'
-      % (100 * worst['lo'], 100 * worst['hi']))
+    worst = max(worst, e)
+check(worst <= 0.012, 'frequency made: worst %r' % worst)
+print('frequency made, worst relative error: %.3f %%' % (100 * worst))
 
 # ------------------------------------------------------------------ the firmware
 rig = M.own_rig(DutSource('C', 1e-7))
@@ -144,10 +142,10 @@ for f, nk in ((60, (150, 1)), (100, (180, 1)), (120, (150, 1)), (1000, (180, 1))
     n, k, p, _ = call('own_fplan', f)
     check((n, k, p) == nk + (72000000 // f,), 'own_fplan(%d) = %r' % (f, (n, k, p)))
     check(plan(f) == nk + (72000000 // f,), 'rule(%d) = %r gives the old plan' % (f, plan(f)))
-for f, want in ((10100, (178, 4, 7120)), (200000, (15, 32, 360)), (150000, (15, 32, 480))):
+for f, want in ((10100, (178, 4, 7120)), (200000, (36, 16, 720)), (99999, (36, 16, 720))):
     check(call('own_fplan', f)[:3] == want, 'own_fplan(%d) = %r, want %r' % (f, call('own_fplan', f)[:3], want))
 for f in [20, 21, 99, 101, 1325, 4499, 4501, 6250, 9999, 10001, 33333, 50000, 99999, 100001, 150000, 199999,
-          200000, 5, 0, 300000] + list(range(23, 200000, 7919)):
+          200000, 5, 0, 300000] + list(range(23, 100000, 3911)):
     n, k, p, _ = call('own_fplan', f)
     check((n, k, p) == plan(f if f else 20), 'own_fplan(%d) = %r, rule %r' % (f, (n, k, p), plan(f)))
     if f:
@@ -155,7 +153,7 @@ for f in [20, 21, 99, 101, 1325, 4499, 4501, 6250, 9999, 10001, 33333, 50000, 99
         check((n2, k2, p2) == (n, k, p), 'own_fplan(%d) again (cache) = %r' % (f, (n2, k2, p2)))
 
 for f, a, b in ((60, 100, 100), (100, 100, 100), (120, 120, 120), (1000, 1000, 1000), (10000, 10000, 10000),
-                (100000, 100000, 100000), (50, 100, 100), (20, 100, 100), (150000, 100000, 100000),
+                (100000, 100000, 100000), (50, 100, 100), (20, 100, 100), (99999, 100000, 100000),
                 (110, 100, 120), (1325, 1000, 10000), (500, 120, 1000), (33333, 10000, 100000)):
     ra, rb, _, s0 = call('own_fcal', f)
     w = u2f(s0)
@@ -168,14 +166,14 @@ for f, a, b in ((60, 100, 100), (100, 100, 100), (120, 120, 120), (1000, 1000, 1
           % (f, ra, rb, w, a, b, want))
 
 for f, want in ((60, 110000000), (100, 110000000), (120, 110000000), (1000, 110000000), (10000, 11000000),
-                (100000, 1100000), (20, 110000000), (2000, 55000000), (200000, 550000)):
+                (100000, 1100000), (20, 110000000), (2000, 55000000), (50000, 2200000)):
     ctx = uc.context_save()
     r0 = rig.m.call(rig.s['own_open_lim'], 0, f)
     uc.context_restore(ctx)
     rig.m.st['end'] = None
     check(r0 == want, 'own_open_lim(%d) = %d, expected %d' % (f, r0, want))
 saved = rdw(V_FREQ)
-for f0, step, want in ((1325, 1, 10000), (1325, -1, 1000), (200000, 1, 60), (20, -1, 100000), (50, 1, 60),
+for f0, step, want in ((1325, 1, 10000), (1325, -1, 1000), (70000, 1, 100000), (20, -1, 100000), (50, 1, 60),
                        (110, -1, 100), (1000, 1, 10000), (60, -1, 100000)):
     wr(V_MODE, 0)
     wr(V_FREQ, f0)
@@ -202,8 +200,8 @@ def width(t):
 
 BUF = 0x20014400
 for f, full, short in ((1325, '1325.09 Hz', '1325Hz'), (20, '20.00 Hz', '20.0Hz'), (512, '512.06 Hz', '512.1Hz'),
-                       (200000, '200.000 kHz', '200.0KHz'), (33333, '33.333 kHz', '33.3KHz'),
-                       (999, None, None), (9999, None, None), (150001, None, None)):
+                       (100000, '100.000 kHz', '100.0KHz'), (33333, '33.333 kHz', '33.3KHz'),
+                       (999, None, None), (9999, None, None), (70001, None, None)):
     out = []
     for mode in (1, 0):
         wr(BUF, 0)
@@ -270,12 +268,12 @@ for _ in range(3):
     key(1, 0x0010)                         # left to the first digit
 key(1, 0x0002)
 key(1, 0x0002)
-key(1, 0x0002)                             # 301309: clamped to 200000
+key(1, 0x0002)                             # 301309: clamped to 100000
 key(1, 0x0008)
-check(rdw(V_FREQ) == 200000, 'clamped to 200 kHz (%d)' % rdw(V_FREQ))
+check(rdw(V_FREQ) == 100000, 'clamped to 100 kHz (%d)' % rdw(V_FREQ))
 # the custom frequency joins the FREQ cycle (one, the last set)
 OWN_FUNC, MF_CUST = 0x20018000 + 0x5DE0, 0xD8
-for cust, f0, step, want in ((200000, 100000, 1, 200000), (200000, 200000, 1, 60), (200000, 60, -1, 200000),
+for cust, f0, step, want in ((70000, 10000, 1, 70000), (70000, 70000, 1, 100000), (70000, 100000, -1, 70000),
                              (1300, 1000, 1, 1300), (1300, 1300, 1, 10000), (1300, 10000, -1, 1300),
                              (1300, 1300, -1, 1000), (13000, 10000, 1, 13000), (13000, 1000, 1, 10000)):
     wr(OWN_FUNC + MF_CUST, cust)
@@ -404,7 +402,7 @@ wr(0x2000113C, 0)                          # bias float 0
 iw = rig.m.tm['iw']
 t_dog = (iw['rl'] + 1) * iw['div'] / rig.m.timing['lsi']    # the watchdog period
 t_max = 0.0
-for f in (1000, 120, 100, 60, 10000, 100000, 33333, 200000, 25000, 50000):
+for f in (1000, 120, 100, 60, 10000, 100000, 33333, 70000, 25000, 50000):
     n, k, p = plan(f) if f not in (1000, 120, 60, 10000, 100000) else \
         {1000: (180, 1, 72000), 120: (150, 1, 600000), 60: (150, 1, 1200000), 10000: (180, 4, 7200),
          100000: (36, 16, 720)}[f]                                   # 60 / 120 Hz: own_dac_setup's mains plan
@@ -440,7 +438,7 @@ print('own_dac_setup: longest %.1f ms (emulated), watchdog period %.0f ms' % (1e
 # ------------------------------------------------------------------ measured in the model
 TIM1, TIM8 = 0x40012C00, 0x40013400
 for f, src in ((20, DutSource('C', 1e-5, esr=2.0)), (1325, DutSource('C', 1e-6, esr=0.5)),
-               (33333, DutSource('L', 1e-3, esr=1.0)), (200000, DutSource('C', 1e-8))):
+               (33333, DutSource('L', 1e-3, esr=1.0)), (70000, DutSource('C', 1e-8))):
     r = M.own_rig(src)
     r.run(0.3)
     ruc = r.m.uc

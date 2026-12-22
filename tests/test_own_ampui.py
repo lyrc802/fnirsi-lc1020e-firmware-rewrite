@@ -37,6 +37,7 @@ KEY_UP, KEY_RIGHT, KEY_OK, KEY_LEFT, KEY_DOWN = 0x02, 0x04, 0x08, 0x10, 0x20
 OWN_AMP = OWN_OCAL + 0x380
 OWN_AUI = OWN_OCAL + 0x380 + 0x300
 OWN_CAL, CAO_QUICK = _equ('OWN_RAM', INC) + _equ('O_CAL', INC), _equ('CAO_QUICK', INC)
+OWN_FUNC = 0x20018000 + 0x5DE0
 AM_ST, AM_WHY, AM_REC, AM_KNOWN, AM_KOPT = 0x04, 0x08, 0x98, 0x1CC, 0x1E4
 AU_MODE, AU_SEL, AU_NEW, AU_DONE, AU_IDX, AU_TAB, AU_KDONE = 0x00, 0x10, 0x18, 0x24, 0x6C, 0xC0, 0xC3
 (M_MENU, M_LIST, M_KCHK, M_KCHKS, M_KALL, M_KALLN, M_KRUN, M_KASK, M_KFAIL, M_RESUME, M_ASKN, M_PASK, M_PVAL,
@@ -197,7 +198,9 @@ def u02_kelvin_short_stop():
     open_screen(rig, tx)
     freq0 = rig.rd(V_FREQ)
     go(rig, M_KCHK, KEY_OK)
-    want(tx.take(), 'Calibrate Kelvin clips', 'Both clips on one bare wire', 'to do')
+    seen = tx.take()
+    want(seen, 'Calibrate Kelvin clips', 'Both clips on one bare wire')
+    check(not any(s in ('to do', 'done') for s in seen), 'a mark before anything is done: %r' % (seen,))
     go(rig, M_KRUN, KEY_OK)
     rig.run(1.5)
     check(rig.rd(V_CAL_RUN) == 1 and rig.rd(V_CAL_TYPE) == 0 and rig.rd(OWN_CAL + CAO_QUICK) == 0,
@@ -326,6 +329,64 @@ def u05_whole_meter_start_pause():
     check(rig.rd(V_FREQ) == freq0 and rig.rd(OWN_AMP + AM_REC) == 0, 'settings not back: %d Hz' % rig.rd(V_FREQ))
     tap(rig, KEY_OK, 1200)
     left(rig)
+
+
+def signal(rig, what):
+    """1.02.80 (owner 2026-12-22): a step is done: 3 beeps with the light green, red, green; then it stays green."""
+    leds, beeps, last = [], 0, 0
+    for _ in range(110):
+        led, b = rig.rd(OWN_FUNC + 0x70), rig.rd(OWN_FUNC + 0x7C)
+        if led and (not leds or leds[-1] != led):
+            leds.append(led)
+        beeps += b == 1 and last != 1
+        last = b
+        rig.run(0.02)
+    check((leds, beeps, led, b) == ([1, 2, 1], 3, 1, 0), '%s: lights %r, %d beeps, then light %d' % (what, leds, beeps, led))
+
+
+@case
+def u10_done_signal():
+    rig = new_rig(1000.0)
+    tx = Texts(rig)
+    led = lambda: rig.rd(OWN_FUNC + 0x70)
+    open_screen(rig, tx)
+    go(rig, M_KCHK, KEY_OK)
+    go(rig, M_KRUN, KEY_OK)
+    rig.wr(OWN_CAL + 0x00, 0)                     # the sweep over, finished
+    rig.wr(V_CAL_RUN, 0)
+    rig.wr(V_CAL_STATUS, 2)
+    signal(rig, 'short')
+    go(rig, M_KRUN, KEY_OK)                       # the open starts: light off
+    check(led() == 0, 'open running: light %d' % led())
+    rig.wr(OWN_CAL + 0x00, 0)
+    rig.wr(V_CAL_RUN, 0)
+    rig.wr(V_CAL_STATUS, 2)
+    signal(rig, 'open')
+    tap(rig, KEY_OK, 1200)
+    rig.run(0.3)
+    check(mode(rig) == M_MENU and led() == 0, 'left: mode %d light %d' % (mode(rig), led()))
+    tap(rig, KEY_RIGHT)
+    tap(rig, KEY_RIGHT)
+    go(rig, M_LIST, KEY_OK)
+    go(rig, M_KCHKS, KEY_OK)
+    go(rig, M_PASK, KEY_RIGHT, KEY_OK)
+
+    def clip():
+        go(rig, M_CLIP, KEY_OK)
+        rig.wr(OWN_AUI + 0x70, f2u(42.3))         # (47 Ω, as u05)
+        rig.wr(OWN_AUI + 0x74, f2u(51.7))
+        rig.meas.source.value = 47.0
+        wait_mode(rig, M_RUN, 8.0)
+        rig.run(0.1)
+        check(led() == 0, 'measuring: light %d' % led())
+    clip()
+    rig.wr(OWN_AMP + AM_WHY, 1)             # the resistor over, kept
+    rig.wr(OWN_AMP + AM_ST, 0)
+    wait_mode(rig, M_DONE, 2.0)
+    signal(rig, 'resistor')
+    go(rig, M_PASK, KEY_OK)
+    check(led() == 1, 'the next resistor asked for: light %d' % led())
+    clip()
 
 
 @case

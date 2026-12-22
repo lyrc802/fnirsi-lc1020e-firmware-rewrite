@@ -1462,8 +1462,12 @@ cal_finish:
 	ldr	r0, =V_CAL_STATUS
 	movs	r1, #2
 	str	r1, [r0]
+	ldr	r0, =OWN_AUI		@ (the calibration screens signal it themselves)
+	ldr	r0, [r0]
+	cbnz	r0, 1f
 	movs	r0, #CA_BEEP
 	bl	fn_08008120		@ one beep, as fn_0800bcd8
+1:
 	ldr	r0, =V_CAL_RUN
 	movs	r1, #0
 	str	r1, [r0]

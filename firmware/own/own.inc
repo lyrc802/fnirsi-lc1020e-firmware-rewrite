@@ -35,6 +35,11 @@
 @ Settings inside the block
         .equ    V_LANG_SET,     0x20001140      @ 1 once the first-start language was chosen
         .equ    V_FREQ,         0x20001144      @ frequency, Hz: 100 / 120 / 1000 / 10000 / 100000
+        .equ    V_PP3,          0x200011DE      @ ADC3 p-p (u16), the current amplifier's input node:
+        .equ    A3_OV,          60              @   26 at most in normal use, 90 .. 900 overdriven;
+        .equ    A3_FHI,         50000 / 256     @   from 50 kHz up 12 at most, from 35 (0.05 V)
+        .equ    A3_OVH,         24
+        .equ    F_MAX_HZ,       100000          @ the highest frequency of the meter (owner 2026-12-22): list, custom, calibration
         .equ    V_LEVEL,        0x20001138      @ level, float volts: 0.1 / 0.3 / 0.6
         .equ    V_BIAS,         0x2000113C      @ bias, float volts: 0.0 / 0.5
         .equ    V_FUNC,         0x20001148      @ Func: 0 AUTO, 1 R, 2 C, 3 L, 4 Z
@@ -499,14 +504,16 @@
 @ "OFS2" (1.02.78): c8 3 has a table instead (its large parts do not follow the sum): after the mask
 @ 2 rows (c5 2, 3) x 3 frequencies (1 kHz and below, 10 kHz, 100 kHz) x 8 c6 of O (re, im) i16 in
 @ OF_T3U; mask bits 12, 13 = the row is known. Another c5: the nearer row + Vo[c5] - Vo[row's c5].
-        .equ    OF_MAGIC,       0x3153464F      @ "OFS1"; "OFS2" = + OF_MAGICD
+@ "OFS3" (1.02.80) = "OFS2" with a third row, c5 1 (0.35 V with the offset), mask bit 14.
+        .equ    OF_MAGIC,       0x3153464F      @ "OFS1"; "OFS2" = + OF_MAGICD, "OFS3" = + 2 OF_MAGICD
         .equ    OF_MAGICD,      0x01000000
         .equ    OF_VO,          4
         .equ    OF_IO,          132
         .equ    OF_MASK,        196
         .equ    OF_T3,          200
         .equ    OF_SIZE1,       200             @ "OFS1"
-        .equ    OF_SIZE,        392             @ "OFS2"
+        .equ    OF_SIZE2,       392             @ "OFS2"
+        .equ    OF_SIZE,        488             @ "OFS3"
         .if     FH_SIZE + 10 * FN_SIZE + OF_SIZE > FCAL_END - FCAL_BASE
         .error  "own.inc: 10 nodes and the offset trailer do not fit the terms page"
         .endif
@@ -817,6 +824,7 @@
         .equ    O_AUI,          O_AMP + AMP_SIZE
         .equ    AUI_SIZE,       0xC8
         .equ    OWN_AUI,        OWN_RAM + O_AUI
+        .equ    AUI_SIG,        0xC4            @ word, last: 1 a calibration step is done: cmp.s shows the light
         .if     O_AUI + AUI_SIZE > O_OCAL + OCAL_SIZE
         .error  "own.inc: O_AUI does not fit the unused end of O_OCAL"
         .endif
@@ -1062,7 +1070,10 @@
                                                 @   0x0800B01C), 0 none; the x 1.25 step waits A3_LOCK after it
         .equ    MF_CUSTL,       0xEC            @ view.s / meas.s: the custom level set last (f32, 0 none):
                                                 @ in the LEVEL cycle until power-off
-        .equ    MF_END,         0xF0
+        .equ    MF_C8R,         0xF0            @ meas.s: ranges (c8) taken off the top while the DC offset is
+                                                @   on: 3 = only the lowest, until Z is known, then those its
+                                                @   current would overdrive (meas_c8lim); 0 none
+        .equ    MF_END,         0xF4
         .if     MF_END > FUNC_SIZE
         .error  "own.inc: the OWN_FUNC words do not fit O_FUNC"
         .endif
