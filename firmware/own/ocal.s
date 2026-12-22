@@ -1909,6 +1909,7 @@ ocal_gain:
 	ldr	r3, [r4, #OCS_RAW + RW_C5]
 	uxtb	r0, r3			@ c5
 	ubfx	r1, r3, #16, #8		@ c8
+	ubfx	r2, r3, #8, #8		@ c6
 	bl	fcal_ofs
 	cbz	r0, 1f
 	vneg.f32	s0, s0

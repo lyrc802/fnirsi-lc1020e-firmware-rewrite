@@ -202,7 +202,7 @@
 	.equ	AW_FITCOV,	16
 	.equ	FT_PASS,	0x04
 	.equ	FT_GK,		0x38
-	.equ	FT_RES,		0x3C		@ AW_FITCOV: the part
+	.equ	FT_RES,		0x3C		@ AW_FITCOV: the part (byte 0), bit 8: it fits badly (fit.s FR_POOR)
 	.equ	NPASS,		8
 	.equ	REC_END_TAG,	0xF0
 	.equ	FL_W7,		0x80
@@ -1217,7 +1217,7 @@ au_end:
 	movne	r0, #M_ENDF
 	bne	au_mode
 	ldr	r2, =FIT_RAM
-	ldr	r2, [r2, #FT_RES]	@ the part (7, 8: an extra one of 1.02.68..70)
+	ldrb	r2, [r2, #FT_RES]	@ the part (7, 8: an extra one of 1.02.68..70)
 	cmp	r2, #NREQ
 	it	hs
 	movhs	r2, #0
@@ -2317,7 +2317,12 @@ x_end:
 	ldr	r2, [r4, #AU_PSEL]
 	ldr	r3, =req_names
 	ldr	r2, [r3, r2, lsl #2]
-	ldr	r1, =f_cov
+	ldr	r1, =FIT_RAM
+	ldr	r1, [r1, #FT_RES]
+	lsrs	r1, r1, #8		@ FR_POOR
+	ite	eq
+	ldreq	r1, =f_cov
+	ldrne	r1, =f_poor
 	bl	fn_080228d0
 	mov	r0, r5
 	ldr	r1, =ln_cov
@@ -3091,6 +3096,7 @@ s_esave:	.asciz	"Save puts it in use."
 s_eexit:	.asciz	"Exit keeps the old one. The 7 stay"
 s_eexit2:	.asciz	"stored, so you can save later."
 f_cov:		.asciz	"%s: one range has no correction."
+f_poor:		.asciz	"%s does not fit well."
 s_cov2:		.asciz	"Redo it if you can. Save works too."
 s_7stay:	.asciz	"The 7 resistors stay saved."
 s_saved:	.asciz	"Saved"

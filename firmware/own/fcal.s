@@ -306,20 +306,24 @@ h_fcal_write:
 	pop	{r4, r5, r6, r7, r8, pc}
 
 @ ----------------------------------------------------------------------------
-@ fcal_ofs - r0 = c5, r1 = c8 -> r0 = 1 and s0 / s1 = O = Vo[c5] + Io[c8] at V_FREQ (each a + b f /
-@   100 kHz) when the record has the offset trailer (own.inc OF_*, written by fq.s) with both mask
-@   bits; else r0 = 0. ocal_gain applies exp(-O) while the offset is on. Changes r1..r3, r12,
-@   s0..s3.
+@ fcal_ofs - r0 = c5, r1 = c8, r2 = c6 -> r0 = 1 and s0 / s1 = O of the cell at V_FREQ when the record
+@   has the offset trailer (own.inc OF_*, written by fq.s) and it knows the cell; else r0 = 0.
+@   ocal_gain applies exp(-O) while the offset is on. Changes r1..r3, r12, s0..s3, s8..s13.
 @ ----------------------------------------------------------------------------
 	.global	fcal_ofs
 	.thumb_func
 	.type	fcal_ofs, %function
 fcal_ofs:
-	push	{r4, lr}
+	push	{r4, r5, r6, r7, lr}
 	cmp	r0, #8
 	bhs	.Lfo_no
 	cmp	r1, #4
 	bhs	.Lfo_no
+	cmp	r2, #8
+	bhs	.Lfo_no
+	mov	r5, r0			@ r5 = c5
+	mov	r6, r1			@ r6 = c8
+	mov	r7, r2			@ r7 = c6
 	ldr	r4, =FCAL_BASE
 	ldr	r2, [r4]
 	ldr	r3, =FCAL_MAGIC
@@ -330,53 +334,135 @@ fcal_ofs:
 	bhi	.Lfo_no
 	movw	r3, #FN_SIZE
 	mul	r2, r2, r3
-	add	r3, r2, #OF_SIZE
-	ldr	r12, [r4, #FH_LEN]
-	cmp	r3, r12
+	ldr	r3, [r4, #FH_LEN]
+	subs	r3, r3, r2
+	cmp	r3, #OF_SIZE
+	it	ne
+	cmpne	r3, #OF_SIZE1
 	bne	.Lfo_no			@ no trailer
 	add	r4, r4, #FH_SIZE
 	add	r4, r4, r2		@ r4 = the trailer
 	ldr	r2, [r4]
 	ldr	r3, =OF_MAGIC
-	cmp	r2, r3
+	subs	r2, r2, r3		@ r2 = 0 "OFS1", OF_MAGICD "OFS2"
+	bics	r3, r2, #OF_MAGICD
 	bne	.Lfo_no
-	ldr	r2, [r4, #OF_MASK]
-	lsr	r3, r2, r0
-	tst	r3, #1
-	beq	.Lfo_no
-	add	r3, r1, #8
-	lsr	r3, r2, r3
-	tst	r3, #1
-	beq	.Lfo_no
-	ldr	r2, =V_FREQ
-	vldr	s2, [r2]
+	ldr	r1, =V_FREQ
+	vldr	s2, [r1]
 	vcvt.f32.u32	s2, s2
-	ldr	r2, =0x3727C5AC		@ 1e-5
-	vmov	s3, r2
+	ldr	r1, =0x3727C5AC		@ 1e-5
+	vmov	s3, r1
 	vmul.f32	s2, s2, s3	@ s2 = f / 100 kHz
-	add	r2, r4, r0, lsl #4
-	adds	r2, r2, #OF_VO
-	vldr	s0, [r2]
-	vldr	s1, [r2, #4]
-	vldr	s3, [r2, #8]
-	vmla.f32	s0, s3, s2
-	vldr	s3, [r2, #12]
-	vmla.f32	s1, s3, s2
-	add	r2, r4, r1, lsl #4
-	adds	r2, r2, #OF_IO
-	vldr	s3, [r2]
-	vadd.f32	s0, s0, s3
-	vldr	s3, [r2, #4]
-	vadd.f32	s1, s1, s3
-	vldr	s3, [r2, #8]
-	vmla.f32	s0, s3, s2
-	vldr	s3, [r2, #12]
-	vmla.f32	s1, s3, s2
+	ldr	r3, [r4, #OF_MASK]
+	cbz	r2, 1f
+	cmp	r6, #3
+	beq	.Lfo_t3
+1:	mov	r0, r5
+	bl	fo_term			@ Vo[c5]
+	vmov.f32	s8, s0
+	vmov.f32	s9, s1
+	add	r0, r6, #8
+	bl	fo_term			@ Io[c8]
+.Lfo_add:
+	vadd.f32	s0, s0, s8
+	vadd.f32	s1, s1, s9
+.Lfo_yes:
 	movs	r0, #1
-	pop	{r4, pc}
+	pop	{r4, r5, r6, r7, pc}
+.Lfo_t3:
+	lsrs	r3, r3, #12		@ the known rows
+	ands	r3, r3, #3
+	beq	.Lfo_no
+	movs	r6, #2			@ r6 = the row's c5: 2 up to c5 2, else 3; the known one
+	cmp	r3, #1
+	beq	2f
+	cmp	r5, #2
+	bhi	3f
+	cmp	r3, #3
+	beq	2f
+3:	movs	r6, #3
+2:	add	r1, r4, #OF_T3
+	add	r1, r1, r7, lsl #2
+	cmp	r6, #3
+	it	eq
+	addeq	r1, r1, #96
+	vldr	s3, .Lfo_01		@ between which two frequencies, t = 0..1 (linear in f)
+	vldr	s0, .Lfo_001
+	vldr	s1, .Lfo_009
+	vcmp.f32	s2, s3
+	vmrs	APSR_nzcv, fpscr
+	ble	4f
+	vmov.f32	s0, s3
+	vldr	s1, .Lfo_09
+	adds	r1, r1, #32
+4:	vsub.f32	s0, s2, s0
+	vdiv.f32	s10, s0, s1
+	vmov.f32	s3, #1.0
+	vcmp.f32	s10, s3
+	vmrs	APSR_nzcv, fpscr
+	it	gt
+	vmovgt.f32	s10, s3
+	vcmp.f32	s10, #0
+	vmrs	APSR_nzcv, fpscr
+	bge	5f
+	vsub.f32	s10, s10, s10
+5:	ldrsh	r2, [r1]
+	vmov	s8, r2
+	ldrsh	r2, [r1, #2]
+	vmov	s9, r2
+	ldrsh	r2, [r1, #32]
+	vmov	s0, r2
+	ldrsh	r2, [r1, #34]
+	vmov	s1, r2
+	vcvt.f32.s32	s8, s8
+	vcvt.f32.s32	s9, s9
+	vcvt.f32.s32	s0, s0
+	vcvt.f32.s32	s1, s1
+	vsub.f32	s0, s0, s8
+	vsub.f32	s1, s1, s9
+	vmla.f32	s8, s0, s10
+	vmla.f32	s9, s1, s10
+	vldr	s3, .Lfo_u
+	vmul.f32	s8, s8, s3
+	vmul.f32	s9, s9, s3
+	vmov.f32	s0, s8
+	vmov.f32	s1, s9
+	cmp	r5, r6
+	beq	.Lfo_yes
+	mov	r0, r6
+	bl	fo_term
+	vsub.f32	s8, s8, s0	@ - Vo[the row's c5]
+	vsub.f32	s9, s9, s1
+	mov	r0, r5
+	bl	fo_term
+	b	.Lfo_add
 .Lfo_no:
 	movs	r0, #0
-	pop	{r4, pc}
+	pop	{r4, r5, r6, r7, pc}
+
+@ fo_term - r0 = 0..7 Vo[c5], 8..11 Io[c8]; r4 = the trailer, s2 = f / 100 kHz -> s0 / s1 = a + b f;
+@   without its mask bit: fcal_ofs ends with r0 = 0. Changes r0, r1, s3.
+	.thumb_func
+	.type	fo_term, %function
+fo_term:
+	ldr	r1, [r4, #OF_MASK]
+	lsrs	r1, r1, r0
+	tst	r1, #1
+	beq	.Lfo_no
+	add	r1, r4, r0, lsl #4
+	vldr	s0, [r1, #OF_VO]
+	vldr	s3, [r1, #OF_VO + 8]
+	vmla.f32	s0, s3, s2
+	vldr	s1, [r1, #OF_VO + 4]
+	vldr	s3, [r1, #OF_VO + 12]
+	vmla.f32	s1, s3, s2
+	bx	lr
+	.p2align 2
+.Lfo_001:	.float	0.01
+.Lfo_009:	.float	0.09
+.Lfo_01:	.float	0.1
+.Lfo_09:	.float	0.9
+.Lfo_u:		.float	2e-6			@ the table's unit
 
 	.ltorg
 
@@ -389,8 +475,7 @@ fc_seal:
 	sub	sp, sp, #16		@ length, CRC, N, magic
 	str	r0, [sp, #0]
 	str	r1, [sp, #4]
-	movw	r2, #FN_SIZE
-	udiv	r0, r0, r2
+	bl	fc_nodes
 	str	r0, [sp, #8]
 	ldr	r0, =FCAL_MAGIC
 	str	r0, [sp, #12]
@@ -512,7 +597,24 @@ fc_prog:
 	mov	r0, r4
 	pop	{r4, r5, r6, pc}
 
-@ fc_check - r0 = body length (N x FN_SIZE, programmed) -> r0 = 0 when every node passes, else
+@ fc_nodes - r0 = body length -> r0 = N, the nodes in it without the trailer ("OFS2" is longer than
+@   a node: known by what is left over). Changes r1, r2.
+	.if	OF_SIZE <= FN_SIZE || OF_SIZE >= 2 * FN_SIZE || OF_SIZE - FN_SIZE == OF_SIZE1
+	.error	"fcal.s: fc_nodes cannot tell the trailers apart"
+	.endif
+	.thumb_func
+	.type	fc_nodes, %function
+fc_nodes:
+	movw	r1, #FN_SIZE
+	udiv	r2, r0, r1
+	mls	r1, r2, r1, r0
+	cmp	r1, #OF_SIZE - FN_SIZE
+	it	eq
+	subeq	r2, r2, #1
+	mov	r0, r2
+	bx	lr
+
+@ fc_check - r0 = body length (N x FN_SIZE, + a trailer; programmed) -> r0 = 0 when every node passes, else
 @   1 + the first bad node: f above the previous node's (the first at least 20 Hz), at most
 @   200 kHz; every V / I word finite with magnitude below 4. Masks: any value.
 @   Changes r1..r3, r12.
@@ -520,8 +622,8 @@ fc_prog:
 	.type	fc_check, %function
 fc_check:
 	push	{r4, r5, r6, lr}
-	movw	r1, #FN_SIZE
-	udiv	r5, r0, r1		@ r5 = N
+	bl	fc_nodes
+	mov	r5, r0			@ r5 = N
 	ldr	r4, =FCAL_BASE + FH_SIZE
 	movs	r6, #0			@ r6 = node index
 	movs	r12, #FC_FMIN - 1	@ r12 = the previous f

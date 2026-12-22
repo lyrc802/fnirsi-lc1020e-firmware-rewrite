@@ -122,62 +122,81 @@ def main():
 OFI = ((11, 0, 100), (12, 2, 1000), (13, 3, 10000), (14, 4, 100000))   # on fi, off fi, Hz
 
 
+# the auto cells at 0.2 / 0.1 V of 1.02.77's first run: c8 0 shares no c5 with the rest, c8 3 is the table
+OCELLS = [((6, 2, 0), (7, 3, 0)), ((4, 3, 0), (5, 3, 0)), ((2, 2, 1), (3, 3, 1)), ((2, 2, 2), (3, 2, 2)),
+          ((2, 2, 3), (3, 3, 3)), ((2, 4, 3), (3, 5, 3)), ((2, 6, 3), (3, 6, 3))]
+
+
 def offset_points(rig, rnd, z1k):
-    """The B4 offset pass per part: auto cells (one per part and level) on, off, on at the 4 frequencies;
-    O = Vo[c5] + Io[c8], each a + b f / 100 kHz. Also an earlier off point (the sweep's: no pair) and
-    one failed on point (+20 %: gated)."""
-    Vo = [(complex(rnd.uniform(-3e-3, 3e-3), rnd.uniform(-1e-3, 1e-3)),
-           complex(rnd.uniform(-2e-3, 2e-3), rnd.uniform(-2e-3, 2e-3))) for _ in range(8)]
-    Io = [(complex(rnd.uniform(-3e-3, 3e-3), rnd.uniform(-1e-3, 1e-3)),
-           complex(rnd.uniform(-2e-3, 2e-3), rnd.uniform(-2e-3, 2e-3))) for _ in range(4)]
-    put = lambda w0, z: (rig.wr(REC, struct.pack('<4I', w0, 0, f2u(z.real), f2u(z.imag))), rig.call('fq_orec', REC))
+    """The B4 offset pass per part: its auto cells at 0.2 and 0.1 V on, off, on at the 4 frequencies (100 kHz: c8 3
+    only, the others clip there). Truth O = Vo[c5] + Io[c8], a + b f / 100 kHz with b a phase only; c8 3 any value per
+    (c5, c6) at 1 kHz and below / 10 kHz / 100 kHz. Also an earlier off point (the sweep's: no pair), one failed on point
+    (+20 %: no pair) and one pair whose on points differ by 0.5 % (hum: no pair)."""
+    Vo = [(complex(rnd.uniform(-3e-3, 3e-3), rnd.uniform(-1e-3, 1e-3)), 1j * rnd.uniform(-2e-3, 2e-3)) for _ in range(8)]
+    Io = [(complex(rnd.uniform(-3e-3, 3e-3), rnd.uniform(-1e-3, 1e-3)), 1j * rnd.uniform(-2e-3, 2e-3)) for _ in range(3)]
+    T3 = {(c5, c6): [complex(rnd.uniform(-8e-3, 8e-3), rnd.uniform(-4e-3, 4e-3)) for _ in range(3)]
+          for cells in OCELLS for c5, c6, c8 in cells if c8 == 3}
+    put = lambda w0, z: (rig.wr(REC, struct.pack('<4I', w0, 16000 << 16 | 16000, f2u(z.real), f2u(z.imag))), rig.call('fq_orec', REC))
     for p in range(len(PARTS)):
-        for (c5, c6, c8) in CELLS[p]:
-            for lad in (3, 6):
-                for fon, foff, f in OFI:
-                    cb = c5 | (8 * c8 + c6) << 3
-                    put(cb | p << 8 | foff << 16 | lad << 24, z1k[p] * 1.5)        # earlier: no pair
-        for (c5, c6, c8) in CELLS[p]:
-            cb = c5 | (8 * c8 + c6) << 3
-            for lad in (3, 6):
-                for fon, foff, f in OFI:
-                    k = f / 1e5
-                    o = Vo[c5][0] + Vo[c5][1] * k + Io[c8][0] + Io[c8][1] * k
-                    zoff = z1k[p] * cmath.exp(1j * 1e-3 * lad) * (1 + 1e-4 * fon)
-                    put(cb | p << 8 | fon << 16 | lad << 24, zoff * cmath.exp(o))
-                    put(cb | p << 8 | foff << 16 | lad << 24, zoff)
-                    put(cb | p << 8 | fon << 16 | lad << 24, zoff * cmath.exp(o) * (1.2 if (p, lad, fon) == (2, 3, 13) else 1))
-    return Vo, Io
+        pts = [(c, lad, on) for c, lad in zip(OCELLS[p], (6, 3)) for on in OFI if on[2] < 1e5 or c[2] == 3]
+        cb = lambda c: c[0] | (8 * c[2] + c[1]) << 3 | p << 8
+        for c, lad, (fon, foff, f) in pts:
+            put(cb(c) | foff << 16 | lad << 24, z1k[p] * 1.5)        # earlier: no pair
+        for c, lad, (fon, foff, f) in pts:
+            o = T3[c[:2]][max(fon - 12, 0)] if c[2] == 3 else Vo[c[0]][0] + Io[c[2]][0] + (Vo[c[0]][1] + Io[c[2]][1]) * f / 1e5
+            zoff = z1k[p] * cmath.exp(1j * 1e-3 * lad) * (1 + 1e-4 * fon)
+            if (p, fon) == (6, 14):
+                zoff *= cmath.exp(-0.85j)                            # |im| above re: still a pair
+            bad = {(2, 3, 13): 1.2, (6, 3, 11): 1.005}.get((p, lad, fon), 1)
+            put(cb(c) | fon << 16 | lad << 24, zoff * cmath.exp(o))
+            put(cb(c) | foff << 16 | lad << 24, zoff)
+            put(cb(c) | fon << 16 | lad << 24, zoff * cmath.exp(o) * bad)
+    return Vo, Io, T3
 
 
 def q03_offset(rig, otruth):
     """The trailer and fcal_ofs against the offset truth (the gauge: only Vo[c5] + Io[c8] counts)."""
     from unicorn import arm_const as A
     m = rig.m
-    Vo, Io = otruth
+    Vo, Io, T3 = otruth
     hdr = struct.unpack('<4I', m.get(FCAL, 16))
-    check(hdr[1] == 10 * FN + 200, 'q03: body length %d' % hdr[1])
-    t = m.get(FCAL + 16 + 10 * FN, 200)
-    check(struct.unpack_from('<I', t)[0] == 0x3153464F, 'q03: no OFS1')
+    check(hdr[1] == 10 * FN + 392 and hdr[3] == 10, 'q03: body length %d, N %d' % (hdr[1], hdr[3]))
+    t = m.get(FCAL + 16 + 10 * FN, 392)
+    check(t[:4] == b'OFS2', 'q03: no OFS2')
     mask = struct.unpack_from('<I', t, 196)[0]
     print('  offset mask 0x%x, ref c5 %d' % (mask, rig.rd(FQ + REF)))
-    worst, n = 0.0, 0
+    check(mask == 0x37FC, 'q03: mask 0x%x' % mask)
     vfreq = _equ('V_FREQ', INC)
-    for p in range(len(PARTS)):
-        for (c5, c6, c8) in CELLS[p]:
-            check(mask >> c5 & 1 and mask >> (8 + c8) & 1, 'q03: c5 %d / c8 %d without bits' % (c5, c8))
-            for f in (100, 1000, 10000, 100000, 33000):
-                k = f / 1e5
-                o = Vo[c5][0] + Vo[c5][1] * k + Io[c8][0] + Io[c8][1] * k
-                rig.wr(vfreq, f)
-                check(rig.call('fcal_ofs', c5, c8) == 1, 'q03: fcal_ofs refused c5 %d c8 %d' % (c5, c8))
-                s0 = u2f(m.uc.reg_read(A.UC_ARM_REG_S0))
-                s1 = u2f(m.uc.reg_read(A.UC_ARM_REG_S1))
-                worst = max(worst, abs(complex(s0, s1) - o))
-                n += 1
-    check(rig.call('fcal_ofs', 7, 3) == 0, 'q03: fcal_ofs gave a cell with no pairs')
-    print('  offset checks %d, worst |O - O_true| %.2e' % (n, worst))
-    check(worst < 5e-6, 'q03: offset terms differ by %.2e' % worst)
+
+    def ofs(c5, c6, c8, f):
+        rig.wr(vfreq, int(f))
+        r = rig.call('fcal_ofs', c5, c8, c6)
+        return r and complex(*[u2f(m.uc.reg_read(getattr(A, 'UC_ARM_REG_S%d' % k))) for k in (0, 1)])
+
+    def t3(c5, c6, f):
+        a, b = (10000, 100000) if f > 10000 else (1000, 10000)
+        i = {1000: 0, 10000: 1}[a]
+        w = min(max((f - a) / (b - a), 0), 1)
+        return T3[c5, c6][i] * (1 - w) + T3[c5, c6][i + 1] * w
+    worst = {0: 0.0, 3: 0.0}
+    for cells in OCELLS:
+        for c5, c6, c8 in cells:
+            for f in (100, 1000, 4000, 10000, 55000, 100000, 200000):
+                if c8 < 3 and f > 10000:
+                    continue
+                o = t3(c5, c6, f) if c8 == 3 else Vo[c5][0] + Io[c8][0] + (Vo[c5][1] + Io[c8][1]) * f / 1e5
+                got = ofs(c5, c6, c8, f)
+                check(got != 0, 'q03: fcal_ofs refused c5 %d c6 %d c8 %d' % (c5, c6, c8))
+                k = 3 * (c8 == 3)
+                worst[k] = max(worst[k], abs(got - o))
+    print('  worst |O - O_true| c8 0..2 %.2e, c8 3 %.2e' % (worst[0], worst[3]))
+    check(worst[0] < 4e-5 and worst[3] < 4e-6, 'q03: offset terms differ')
+    near = lambda got, want: check(abs(got - want) < 4e-6, 'q03: %r, expected %r' % (got, want))
+    near(ofs(2, 3, 3, 1000), (T3[2, 2][0] + T3[2, 4][0]) / 2)       # between two measured c6
+    near(ofs(2, 0, 3, 1000), T3[2, 2][0])                           # outside: the nearest
+    near(ofs(3, 7, 3, 1000), T3[3, 6][0])
+    near(ofs(6, 6, 3, 1000), T3[3, 6][0] + ofs(6, 2, 0, 1000) - ofs(3, 2, 0, 1000))     # another c5: the row of c5 3
+    check(ofs(0, 4, 3, 1000) == 0 and ofs(1, 2, 1, 1000) == 0, 'q03: fcal_ofs gave a cell with no pairs')
     print('q03: PASS')
 
 

@@ -48,12 +48,9 @@
 @ amp_fit_start), R + z in the parity SRAM PSRAM_BASE (16 KB: up to NMAX = 88 unknowns; it
 @ overwrites OCAL_STG, which is free while ocal_busy refuses OCAL_WRITE), the body in OCAL_STG.
 @ Flash: only read here (the sweep area); the write is ocal_commit's.
-@ Factory-point check (idea 2 step 6, report only; owner's plan 2026-12-15): after the gauge, every
-@ reading the meter showed through the factory table (end record word 2 at 1 kHz, the F1 record at
-@ 10 kHz / 100 kHz / 100 Hz; not those taken with a GAIN applied) against the part's fitted value:
-@ |ln (reading / e^P)| above ln 1.003 (ln 1.01 at 100 kHz) lists the decade point b_k the reading
-@ leans on most (k from e^P: b_k when e^P < 5.5 b_k, else b_k+1) with the error in ppm; one entry
-@ per (frequency, point), the largest error kept, parts counted. FT_FCK, for step 7's screen.
+@ Leftover check (1.02.78, FG_COVER): per resistor the weighted mean of |y - model| over its 1 kHz
+@ magnitude points; the worst one above F_POOR (0.1 %; a good run has 0.01 %, 2.2M 0.03 %) is named
+@ at the end like a missing term (AW_FITCOV).
 
 	.syntax unified
 	.arch armv7e-m
@@ -99,12 +96,9 @@
 	.equ	FT_OK,		0x600		@ identified (NMAX bytes)
 	.equ	FT_SETS,	0x660		@ 8 coefficient sets, index 2 slot + comp
 	.equ	FT_RNGS,	0xFA0		@ per slot (100 Hz, 1k, 10k, 100k) the 1 kHz.. ranges (64 B)
-	.equ	FT_FCK,		0x10A0		@ step 6 factory-point list (fit_fcheck): n, readings checked,
-						@   readings skipped (a GAIN applied), 0; FCK_N entries of 8 B:
-						@   fi, point k (b_k = 0.01 x 10^(k-1) Ohm), part, parts, ppm (s32)
-	.equ	FCK_N,		16
-	.equ	FT_FCKE,	FT_FCK + 4 + 8 * FCK_N
-	.equ	FT_KC,		FT_FCKE		@ end record flags bits 4..6 per part: tolerance code (32 bytes)
+	.equ	FT_CK,		0x10A0		@ leftover check, parts 0..7: sum w |r|, sum w
+	.equ	NCK,		8
+	.equ	FT_KC,		FT_CK + 8 * NCK		@ end record flags bits 4..6 per part: tolerance code (32 bytes)
 	.equ	FT_LK,		FT_KC + 32	@ bit part: a link part (end record flags bit 2, 1.02.57)
 	.equ	FT_END,		FT_LK + 4
 	.if	FT_END > FIT_SIZE
@@ -135,7 +129,6 @@
 	.equ	PM_FREE,	1 << 4
 	.equ	PM_CURV,	1 << 5
 	.equ	REC_END_TAG,	0xF0
-	.equ	REC_FAC_TAG,	0xF1		@ amp.s: factory readings at 10 kHz / 100 kHz / 100 Hz
 	.equ	AR_OK,		0		@ answers of amp_fit_start (amp.s AR_*)
 	.equ	AR_BUSY,	1
 	.equ	AR_NOTNOW,	2
@@ -148,7 +141,10 @@
 	.equ	AW_FITBAD,	13		@ ocal_validate refused the body (FT_RES = section | index << 16)
 	.equ	AW_FITWR,	14		@ ocal_commit failed (FT_RES = status | result << 8)
 	.equ	AW_FITRDY,	15		@ the fit is done, not saved (Save: amp_save_start)
-	.equ	AW_FITCOV,	16		@ as AW_FITRDY, but a cell lacks its 1 kHz term (FT_RES = part)
+	.equ	AW_FITCOV,	16		@ as AW_FITRDY, but a cell lacks its 1 kHz term (FT_RES = part), or
+						@   the part fits badly (FT_RES = part | FR_POOR)
+	.equ	FR_POOR,	0x100
+	.equ	F_POOR,		0x3A83126F	@ 0.001
 	.equ	OCS_XON,	0x5C		@ ocal.s: 1 while an OCAL_WRITE transfer is open
 	.equ	OCS_XTOT,	0x54		@ ocal.s: body length of the staged record
 	.equ	OCS_PRES,	0x1C		@ ocal.s: sections present / rejected, section pointers
@@ -170,11 +166,6 @@
 	.equ	F_KHI,		0x4A13B480	@ 2.42e6: the 2.2M slot's high end
 	.equ	F_1E6,		0x49742400
 	.equ	F_ONE,		0x3F800000
-	.equ	F_T03,		0x3B44504D	@ ln 1.003 (step 6 limit, 100 Hz .. 10 kHz)
-	.equ	F_T1,		0x3C2306B6	@ ln 1.01 (100 kHz)
-	.equ	F_R6,		0x3E2AAAAB	@ 1 / 6
-	.equ	F_RLN10,	0x3EDE5BD9	@ 1 / ln 10
-	.equ	F_L55,		0x3F3D8869	@ log10 5.5 (the decade point nearer in linear interpolation)
 	.equ	F_W150,		0x4C298AC7	@ 1 / (150e-6)^2
 	.equ	F_004,		0x3D23D70A	@ 0.04
 	.equ	FI_HIGH,	(1 << 3) | (1 << 4) | (0xF << 7) | (1 << 13) | (1 << 14)	@ fi at 10 kHz and above
@@ -356,7 +347,6 @@ fit_step:
 	tst	r0, #PM_FREE
 	beq	5f
 	bl	fit_gauge
-	bl	fit_fcheck		@ step 6: P is final now
 5:	bl	fit_next_pass
 	b	.Lfp_out
 .Lfp_save:
@@ -389,20 +379,24 @@ fit_step:
 	.ltorg
 
 @ fit_r_cover - r0 = record: a 1 kHz point (re > 0, |im| <= re / 2) whose cell lacks its zeta or
-@   nu bit in the 1 kHz magnitude or phase set -> FT_RES = the lowest such part (0xFF none).
-@   Keeps r4..r11.
+@   nu bit in the 1 kHz magnitude or phase set -> FT_RES = the lowest such part (0xFF none); else its
+@   leftover y - P - nu - zeta - curves (as fit_r_row builds it) into FT_CK. Keeps r4..r11.
+	.p2align 2
 	.thumb_func
 	.type	fit_r_cover, %function
 fit_r_cover:
-	ldr	r1, [r0]
-	lsrs	r2, r1, #24
+	push	{r4, r5, r6, r7, r8, lr}
+	vpush	{s16, s17, s18, s19}
+	mov	r5, r0
+	ldr	r6, [r5]		@ r6 = w0
+	lsrs	r2, r6, #24
 	cmp	r2, #REC_END_TAG
 	bhs	.Lcv_out		@ an end / factory record
-	ubfx	r2, r1, #16, #8
+	ubfx	r2, r6, #16, #8
 	cmp	r2, #2
 	bne	.Lcv_out		@ not 1 kHz
-	vldr	s0, [r0, #8]		@ re
-	vldr	s1, [r0, #12]		@ im
+	vldr	s0, [r5, #8]		@ re
+	vldr	s1, [r5, #12]		@ im
 	vcmp.f32	s0, #0
 	vmrs	APSR_nzcv, fpscr
 	ble	.Lcv_out		@ re <= 0 or NaN
@@ -412,33 +406,77 @@ fit_r_cover:
 	vcmp.f32	s1, s2
 	vmrs	APSR_nzcv, fpscr
 	bgt	.Lcv_out
-	ldr	r3, =FIT_RAM + FT_SETS + 2 * CS_SIZE	@ 1 kHz magnitude set (slot 1, comp 0)
-	ldr	r2, [r3, #CS_ZOK]
-	ldr	r12, [r3, #CS_SIZE + CS_ZOK]		@ and its phase set
+	ldr	r4, =FIT_RAM
+	add	r7, r4, #FT_SETS + 2 * CS_SIZE	@ r7 = 1 kHz magnitude set (slot 1, comp 0)
+	ubfx	r8, r6, #8, #8		@ r8 = the part
+	ldr	r2, [r7, #CS_ZOK]
+	ldr	r12, [r7, #CS_SIZE + CS_ZOK]		@ and its phase set
 	ands	r2, r2, r12
-	ubfx	r12, r1, #3, #5		@ 8 c8 + c6
-	lsrs	r2, r2, r12
+	ubfx	r1, r6, #3, #5		@ 8 c8 + c6
+	lsrs	r2, r2, r1
 	tst	r2, #1
 	beq	.Lcv_miss
-	ldrb	r2, [r3, #CS_NUOK]
-	ldrb	r12, [r3, #CS_SIZE + CS_NUOK]
+	ldrb	r2, [r7, #CS_NUOK]
+	ldrb	r12, [r7, #CS_SIZE + CS_NUOK]
 	ands	r2, r2, r12
-	and	r12, r1, #7		@ c5
-	lsrs	r2, r2, r12
+	and	r3, r6, #7		@ c5
+	lsrs	r2, r2, r3
 	tst	r2, #1
-	bne	.Lcv_out
+	beq	.Lcv_miss
+	cmp	r8, #NCK
+	bhs	.Lcv_out
+	add	r1, r7, r1, lsl #2
+	vldr	s18, [r1, #CS_Z]
+	add	r1, r7, r3, lsl #2
+	vldr	s0, [r1, #CS_NU]
+	vadd.f32	s18, s18, s0
+	add	r1, r4, r8, lsl #2
+	vldr	s0, [r1, #FT_P]
+	vadd.f32	s18, s18, s0	@ s18 = the model: P + nu + zeta + c_V - c_I
+	bl	fit_amps
+	and	r1, r6, #7
+	add	r1, r7, r1, lsl #3
+	vldr	s0, [r1, #CS_CV]
+	vldr	s1, [r1, #CS_CV + 4]
+	vmov.f32	s2, s16
+	bl	fit_curve
+	vadd.f32	s18, s18, s0
+	ubfx	r1, r6, #3, #3
+	add	r1, r7, r1, lsl #3
+	vldr	s0, [r1, #CS_CI]
+	vldr	s1, [r1, #CS_CI + 4]
+	vmov.f32	s2, s17
+	bl	fit_curve
+	vsub.f32	s18, s18, s0
+	mov	r0, r5
+	bl	fit_ymag
+	mov	r0, r5
+	movs	r1, #0
+	bl	fit_fix			@ the clips out of y
+	vsub.f32	s18, s0, s18
+	vabs.f32	s18, s18
+	mov	r0, r5
+	bl	fit_wt
+	add	r1, r4, #FT_CK
+	add	r1, r1, r8, lsl #3
+	vldr	s1, [r1]
+	vmla.f32	s1, s18, s0
+	vstr	s1, [r1]
+	vldr	s1, [r1, #4]
+	vadd.f32	s1, s1, s0
+	vstr	s1, [r1, #4]
+	b	.Lcv_out
 .Lcv_miss:
-	ubfx	r1, r1, #8, #8		@ the part
-	ldr	r3, =FIT_RAM
-	ldr	r2, [r3, #FT_RES]
-	cmp	r1, r2
+	ldr	r2, [r4, #FT_RES]
+	cmp	r8, r2
 	it	lo
-	strlo	r1, [r3, #FT_RES]
+	strlo	r8, [r4, #FT_RES]
 .Lcv_out:
-	bx	lr
+	vpop	{s16, s17, s18, s19}
+	pop	{r4, r5, r6, r7, r8, pc}
 
 @ fit_cover_done - the fit is ready: FG_SAVE waits for amp_save_start; AW_FITRDY, or AW_FITCOV
-@   with FT_RES = the part. Changes r0, r1.
+@   with FT_RES = the part (| FR_POOR). Changes r0..r3, s0..s2.
 	.thumb_func
 	.type	fit_cover_done, %function
 fit_cover_done:
@@ -447,7 +485,26 @@ fit_cover_done:
 	str	r0, [r1, #FT_STG]
 	ldr	r0, [r1, #FT_RES]
 	cmp	r0, #0xFF
-	ite	eq
+	bne	3f
+	ldr	r2, =F_POOR
+	vmov	s2, r2			@ the worst so far, above the limit
+	add	r2, r1, #FT_CK
+	movs	r3, #0
+1:	vldr	s0, [r2]
+	vldr	s1, [r2, #4]
+	adds	r2, r2, #8
+	vdiv.f32	s0, s0, s1	@ no points: NaN
+	vcmp.f32	s0, s2
+	vmrs	APSR_nzcv, fpscr
+	ble	2f			@ (NaN too)
+	vmov.f32	s2, s0
+	orr	r0, r3, #FR_POOR
+	str	r0, [r1, #FT_RES]
+2:	adds	r3, r3, #1
+	cmp	r3, #NCK
+	blo	1b
+	cmp	r0, #0xFF
+3:	ite	eq
 	moveq	r0, #AW_FITRDY
 	movne	r0, #AW_FITCOV
 	b	fit_end
@@ -970,20 +1027,7 @@ fit_r_row:
 	add	r0, r0, r4
 	ldrb	r0, [r0, #FT_COLZ]
 	str	r3, [r8, r0, lsl #2]
-	ldr	r0, =F_C16K
-	vmov	s2, r0
-	ldr	r0, =F_A0
-	vmov	s3, r0
-	ldrh	r0, [r5, #4]
-	vmov	s16, r0
-	vcvt.f32.u32	s16, s16
-	vmul.f32	s16, s16, s2
-	vsub.f32	s16, s16, s3	@ s16 = a_V
-	ldrh	r0, [r5, #6]
-	vmov	s17, r0
-	vcvt.f32.u32	s17, s17
-	vmul.f32	s17, s17, s2
-	vsub.f32	s17, s17, s3	@ s17 = a_I
+	bl	fit_amps		@ s16 = a_V, s17 = a_I
 	tst	r6, #PM_CURV
 	beq	3f
 	and	r0, r7, #7
@@ -1209,6 +1253,26 @@ fit_wt:
 	bx	lr
 
 	.ltorg
+
+@ fit_amps - r5 = record -> s16 = a_V, s17 = a_I (a = A / 1000 - 1.141). Changes r0, s2, s3.
+	.thumb_func
+	.type	fit_amps, %function
+fit_amps:
+	ldr	r0, =F_C16K
+	vmov	s2, r0
+	ldr	r0, =F_A0
+	vmov	s3, r0
+	ldrh	r0, [r5, #4]
+	vmov	s16, r0
+	vcvt.f32.u32	s16, s16
+	vmul.f32	s16, s16, s2
+	vsub.f32	s16, s16, s3
+	ldrh	r0, [r5, #6]
+	vmov	s17, r0
+	vcvt.f32.u32	s17, s17
+	vmul.f32	s17, s17, s2
+	vsub.f32	s17, s17, s3
+	bx	lr
 
 @ fit_curve - s0 = c1, s1 = c2, s2 = a -> s0 = (c1 + c2 a) a. Changes s1.
 	.thumb_func
@@ -2173,7 +2237,7 @@ fit_offs_fi:
 	blo	.Lof_e
 	orrs	r0, r10, r11
 	it	ne
-	movne	r0, #1			@ valid bit 0
+	movne	r0, #3			@ valid bit 0; bit 1: with the 0.5 V offset too
 	orr	r0, r0, r10, lsl #8
 	orr	r0, r0, r11, lsl #16
 	str	r0, [r5]
@@ -2198,191 +2262,3 @@ fit_clamp:
 
 	.ltorg
 
-@ ----------------------------------------------------------------------------
-@ fit_fcheck - step 6 (see the header): FT_FCK from the end and F1 records of the parts in FT_PM,
-@   with P after the gauge. Keeps r4..r11.
-@ ----------------------------------------------------------------------------
-	.thumb_func
-	.type	fit_fcheck, %function
-fit_fcheck:
-	push	{r4, r5, r6, r7, r8, r9, r10, lr}
-	ldr	r4, =FIT_RAM
-	add	r1, r4, #FT_FCK
-	movs	r0, #0
-	movs	r2, #(FT_FCKE - FT_FCK) / 4
-1:	str	r0, [r1], #4
-	subs	r2, r2, #1
-	bne	1b
-	ldr	r7, [r4, #FT_PM]
-	bl	pool_first
-	mov	r6, r0			@ r6 = cursor
-.Lfc_rec:
-	cmp	r6, #0
-	beq	.Lfc_out
-	mov	r0, r6
-	bl	pool_read
-	mov	r5, r0			@ r5 = the record (RC_BUF)
-	mov	r6, r1
-	ldr	r8, [r5]
-	ubfx	r9, r8, #8, #8		@ part
-	cmp	r9, #32
-	bhs	.Lfc_next
-	lsr	r0, r7, r9
-	tst	r0, #1
-	beq	.Lfc_next
-	lsrs	r3, r8, #24
-	cmp	r3, #REC_END_TAG
-	bne	.Lfc_f1
-	ldr	r0, [r5, #8]		@ 1 kHz: the reading at the settle end
-	movs	r1, #2
-	mov	r2, r9
-	ubfx	r3, r8, #17, #1		@ flag bit 1: a GAIN was applied
-	bl	fit_fone
-	b	.Lfc_next
-.Lfc_f1:
-	cmp	r3, #REC_FAC_TAG
-	bne	.Lfc_next
-	movs	r10, #0			@ j: 10 kHz, 100 kHz, 100 Hz
-2:	add	r0, r5, r10, lsl #2
-	ldr	r0, [r0, #4]
-	ldr	r1, =fit_ffis
-	ldrb	r1, [r1, r10]
-	mov	r2, r9
-	lsr	r3, r8, r10
-	and	r3, r3, #1
-	bl	fit_fone
-	adds	r10, r10, #1
-	cmp	r10, #3
-	blo	2b
-.Lfc_next:
-	b	.Lfc_rec
-.Lfc_out:
-	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
-
-@ fit_fone - r0 = reading (f32 bits), r1 = fi, r2 = part, r3 = 1: a GAIN was applied (counted as
-@   skipped). A finite reading > 0 is counted and, off by more than the limit, entered in FT_FCK.
-@   Keeps r4..r11.
-	.thumb_func
-	.type	fit_fone, %function
-fit_fone:
-	push	{r4, r5, r6, r7, r8, lr}
-	ldr	r4, =FIT_RAM
-	cbz	r3, 1f
-	add	r12, r4, #FT_FCK
-	ldrb	r3, [r12, #2]
-	adds	r3, r3, #1
-	strb	r3, [r12, #2]
-	b	.Lfo_out
-1:	and	r3, r0, #0x7F800000
-	cmp	r3, #0x7F800000
-	beq	.Lfo_out		@ not finite
-	vmov	s0, r0
-	vcmp.f32	s0, #0
-	vmrs	APSR_nzcv, fpscr
-	ble	.Lfo_out		@ none (0)
-	mov	r5, r1			@ r5 = fi
-	mov	r6, r2			@ r6 = part
-	add	r12, r4, #FT_FCK
-	ldrb	r3, [r12, #1]
-	adds	r3, r3, #1
-	strb	r3, [r12, #1]
-	bl	fit_ln
-	add	r0, r4, r6, lsl #2
-	vldr	s8, [r0, #FT_P]
-	vsub.f32	s0, s0, s8	@ d = ln reading - P
-	vabs.f32	s1, s0
-	ldr	r0, =F_T03
-	cmp	r5, #4
-	bne	2f
-	ldr	r0, =F_T1
-2:	vmov	s2, r0
-	vcmp.f32	s1, s2
-	vmrs	APSR_nzcv, fpscr
-	ble	.Lfo_out		@ within the limit (unordered too)
-	ldr	r0, =F_R6		@ e = d (1 + d (1/2 + d / 6)), in ppm
-	vmov	s1, r0
-	vmul.f32	s1, s0, s1
-	vmov.f32	s2, #0.5
-	vadd.f32	s1, s1, s2
-	vmul.f32	s1, s0, s1
-	vmov.f32	s2, #1.0
-	vadd.f32	s1, s1, s2
-	vmul.f32	s1, s0, s1
-	ldr	r0, =F_1E6
-	vmov	s2, r0
-	vmul.f32	s1, s1, s2
-	vcvtr.s32.f32	s1, s1
-	vmov	r7, s1			@ r7 = ppm
-	ldr	r0, =F_LN100		@ x = (P + ln 100) / ln 10 = log10 (e^P / 0.01)
-	vmov	s2, r0
-	vadd.f32	s2, s8, s2
-	ldr	r0, =F_RLN10
-	vmov	s3, r0
-	vmul.f32	s2, s2, s3
-	movs	r8, #1			@ r8 = k
-	vcmp.f32	s2, #0
-	vmrs	APSR_nzcv, fpscr
-	ble	.Lfo_merge		@ below b1 (or unordered): k 1
-	vcvt.s32.f32	s3, s2		@ k0 (toward zero)
-	vmov	r0, s3
-	vcvt.f32.s32	s3, s3
-	vsub.f32	s3, s2, s3	@ fraction
-	add	r8, r0, #1
-	ldr	r0, =F_L55
-	vmov	s4, r0
-	vcmp.f32	s3, s4
-	vmrs	APSR_nzcv, fpscr
-	it	ge
-	addge	r8, r8, #1
-	cmp	r8, #10
-	it	hi
-	movhi	r8, #10
-.Lfo_merge:
-	add	r1, r4, #FT_FCK
-	ldrb	r2, [r1]		@ n
-	adds	r3, r1, #4
-	add	r12, r3, r2, lsl #3	@ end of the entries
-3:	cmp	r3, r12
-	bhs	.Lfo_new
-	ldrb	r0, [r3]
-	cmp	r0, r5
-	bne	4f
-	ldrb	r0, [r3, #1]
-	cmp	r0, r8
-	beq	.Lfo_same
-4:	adds	r3, r3, #8
-	b	3b
-.Lfo_new:
-	cmp	r2, #FCK_N
-	bhs	.Lfo_out		@ list full
-	adds	r2, r2, #1
-	strb	r2, [r1]
-	strb	r5, [r3]
-	strb	r8, [r3, #1]
-	movs	r0, #0
-	strb	r0, [r3, #3]
-	b	.Lfo_put
-.Lfo_same:
-	ldr	r0, [r3, #4]
-	cmp	r0, #0
-	it	lt
-	rsblt	r0, r0, #0
-	movs	r1, r7
-	it	mi
-	rsbmi	r1, r1, #0
-	cmp	r1, r0
-	bls	.Lfo_cnt		@ not larger: the old one stays
-.Lfo_put:
-	strb	r6, [r3, #2]
-	str	r7, [r3, #4]
-.Lfo_cnt:
-	ldrb	r0, [r3, #3]
-	adds	r0, r0, #1
-	strb	r0, [r3, #3]
-.Lfo_out:
-	pop	{r4, r5, r6, r7, r8, pc}
-
-	.ltorg
-fit_ffis:
-	.byte	3, 4, 0, 0
-	.p2align 1

@@ -92,12 +92,18 @@
 	.equ	Q_RECLEN,	Q_BODYLEN + OF_SIZE
 	.equ	Q_OMAX,		150		@ offset pairs per part (20 B each, at Q_ROWS)
 	.equ	Q_OAGG,		Q_TAB		@ 128 offset rows (c5, c8, frequency): sum w, sum w re, sum w im (w 1..255)
+	.equ	Q_OT3,		Q_OAGG + 128 * 12	@ c8 3: 48 rows (c5 2 / 3, 3 frequencies, c6) of the same kind
 	.equ	F_OGATE,	0x3D4CCCCD	@ 0.05: |ln on / off| beyond it is a failed point
+	.equ	F_OSRE,		0x40400000	@ 3: weight of "slope 0", ln |Z| (a pair at f has up to 16 f / 100 kHz)
+	.equ	F_OSIM,		0x3CF5C28F	@ 0.03: the same, phase
+	.equ	F_OTIE,		0x3E99999A	@ 0.3: weight of "c8 0 as c8 1 as c8 2"
+	.equ	F_OREP,		0x3A83126F	@ 0.001: the two on points differ by more: hum, no pair
 	.equ	F_OLIM,		0x3F000000	@ 0.5: an offset term at or beyond it: no trailer bits
 	.if	(Q_NMAX * (Q_NMAX + 3) / 2) * 4 > Q_BODY - PSRAM_BASE
 	.error	"fq.s: R and z run into the body"
 	.endif
-	.if	Q_BODY + Q_RECLEN > Q_ROWS || Q_OMAX * 20 > 12 * Q_NROW || 128 * 12 > 12 * Q_NTAB || Q_ROWS + 12 * Q_NROW > Q_TAB || Q_TAB + 12 * Q_NTAB > PSRAM_BASE + PSRAM_SIZE
+@ (the trailer may run into Q_ROWS: it is written after the last scan)
+	.if	Q_BODY + Q_BODYLEN > Q_ROWS || Q_BODY + Q_RECLEN > Q_TAB || Q_OMAX * 20 > 12 * Q_NROW || (128 + 48) * 12 > 12 * Q_NTAB || Q_ROWS + 12 * Q_NROW > Q_TAB || Q_TAB + 12 * Q_NTAB > PSRAM_BASE + PSRAM_SIZE
 	.error	"fq.s: the parity SRAM areas overlap"
 	.endif
 @ floats
@@ -265,7 +271,7 @@ fq_node:
 .Lqn_write:
 	ldr	r1, =Q_OAGG		@ the offset rows cleared, no part yet
 	movs	r0, #0
-	mov	r2, #128 * 12
+	mov	r2, #(128 + 48) * 12
 5:	subs	r2, r2, #4
 	str	r0, [r1, r2]
 	bne	5b
@@ -1144,8 +1150,13 @@ fq_pair:
 @ earlier off points find no pair). Per pair y = mean ln z_on - ln z_off (failed: |y| > 0.05),
 @ summed into the row (c5, c8, frequency): the model O = Vo[c5] + Io[c8], each a + b f / 100 kHz,
 @ is linear: one solve per part (re, im), fixed columns Vo a [8], Vo b [8], Io a [4], Io b [4], the
-@ c5 with most pairs pinned 0. Trailer bits: identified a columns in both parts (the reference
-@ c5: it has pairs); a term of 0.5 or more: no bits.
+@ c5 with most pairs pinned 0. c8 3 is not in the sum but a table over c6 for c5 2 and 3 (fq_ofill,
+@ own.inc "OFS2"; 1.02.78). A pair whose two on points differ by > 0.1 % is left out.
+@ Weak rows (1.02.78), because the parts below 100k clip at 100 kHz with the offset (b would be the noise
+@ of the low frequencies x 10..100): slopes 0, firmly for ln |Z| (measured over USB 2026-12-20: flat to
+@ 100 kHz; the phase grows with f), and Io of c8 0 = c8 1 = c8 2 (c8 0 shares no c5 with the others:
+@ only its sums with its own c5 are measured). Trailer bits: identified a columns in both parts
+@ (the reference c5: it has pairs); a term of 0.5 or more: no bits.
 @ ----------------------------------------------------------------------------
 
 @ fq_orec - r0 = record (fit_chunk): offset-on points open / add to their pair, off points close
@@ -1198,9 +1209,10 @@ fq_orec:
 	vmrs	APSR_nzcv, fpscr
 	ble	.Lqo_out
 	vabs.f32	s2, s1
+	vadd.f32	s0, s0, s0
 	vcmp.f32	s2, s0
 	vmrs	APSR_nzcv, fpscr
-	bgt	.Lqo_out
+	bgt	.Lqo_out		@ |im| > 2 re (2.2M at 100 kHz: 1.1)
 	mov	r0, r5
 	bl	fit_ymag
 	vmov.f32	s16, s0
@@ -1229,7 +1241,21 @@ fq_orec:
 3:	ldrb	r2, [r0, #2]
 	cmp	r2, #255
 	beq	.Lqo_out
-	adds	r2, r2, #1
+	cbz	r2, 4f
+	vmov	s1, r2			@ against the on points before it
+	vcvt.f32.u32	s1, s1
+	vldr	s0, [r0, #4]
+	vdiv.f32	s0, s0, s1
+	vsub.f32	s0, s16, s0
+	vabs.f32	s0, s0
+	ldr	r3, =F_OREP
+	vmov	s1, r3
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	ble	4f
+	movs	r3, #0
+	strb	r3, [r0, #3]		@ no pair
+4:	adds	r2, r2, #1
 	strb	r2, [r0, #2]
 	vldr	s0, [r0, #4]
 	vadd.f32	s0, s0, s16
@@ -1300,9 +1326,23 @@ fq_oflush:
 	and	r1, r0, #7		@ c5
 	ubfx	r2, r0, #6, #2		@ c8
 	orr	r1, r1, r2, lsl #3
-	lsrs	r0, r0, #12		@ k
-	orr	r1, r1, r0, lsl #5	@ the row k << 5 | c8 << 3 | c5
-	add	r1, r1, r1, lsl #1
+	lsrs	r3, r0, #12		@ k
+	orr	r1, r1, r3, lsl #5	@ the row k << 5 | c8 << 3 | c5
+	cmp	r2, #3
+	bne	1f
+	and	r1, r0, #7		@ c8 3: the table's row, 100 Hz with 1 kHz
+	subs	r1, r1, #2
+	cmp	r1, #1
+	bhi	.Lof_skip		@ c5 2 and 3 only
+	add	r1, r1, r1, lsl #1	@ 3 (c5 - 2)
+	cmp	r3, #0
+	it	ne
+	subne	r3, r3, #1
+	add	r1, r1, r3
+	ubfx	r0, r0, #3, #3
+	orr	r1, r0, r1, lsl #3
+	adds	r1, r1, #128		@ Q_OT3
+1:	add	r1, r1, r1, lsl #1
 	ldr	r0, =Q_OAGG
 	add	r1, r0, r1, lsl #2
 	ldrb	r2, [r6, #3]		@ its weight
@@ -1406,12 +1446,7 @@ fq_osolve:
 	vldr	s17, [r1, #4]
 	vdiv.f32	s17, s17, s16	@ mean y (re or im)
 	vsqrt.f32	s16, s16	@ sqrt w
-	add	r1, r5, #FT_X
-	movs	r2, #0
-	movs	r3, #24
-2:	subs	r3, r3, #1
-	str	r2, [r1, r3, lsl #2]
-	bne	2b
+	bl	fq_ox
 	lsrs	r0, r8, #5
 	ldr	r2, =fq_ofk
 	add	r2, r2, r0, lsl #2
@@ -1434,6 +1469,34 @@ fq_osolve:
 	adds	r8, r8, #1
 	cmp	r8, #128
 	blo	.Los_row
+	movs	r8, #8			@ the weak rows: the slopes (Vo b 8..15, Io b 20..23) 0
+2:	bl	fq_ox
+	ldr	r0, =F_OSRE
+	cmp	r11, #0
+	it	ne
+	ldrne	r0, =F_OSIM
+	str	r0, [r1, r8, lsl #2]
+	bl	fq_ogv
+	adds	r8, r8, #1
+	cmp	r8, #16
+	it	eq
+	moveq	r8, #20
+	cmp	r8, #24
+	blo	2b
+	movs	r8, #16			@ and c8 0 = 1 = 2: Io a 16..18, b 20..22
+8:	bl	fq_ox
+	ldr	r0, =F_OTIE
+	add	r2, r1, r8, lsl #2
+	str	r0, [r2]
+	eor	r0, r0, #0x80000000
+	str	r0, [r2, #4]
+	bl	fq_ogv
+	adds	r8, r8, #1
+	cmp	r8, #18
+	it	eq
+	moveq	r8, #20
+	cmp	r8, #22
+	blo	8b
 	bl	fit_solve
 	ldr	r6, =Q_BODY + Q_BODYLEN	@ r6 = the trailer
 	add	r7, r5, #FT_B
@@ -1491,14 +1554,37 @@ fq_osolve:
 	movhs	r10, #0
 	subs	r2, r2, #1
 	bne	7b
+	add	r0, r6, #OF_T3
+	bl	fq_ofill
+	orr	r10, r10, r0
 	str	r10, [r6, #OF_MASK]
-	ldr	r0, =OF_MAGIC
+	ldr	r0, =OF_MAGIC + OF_MAGICD
 	str	r0, [r6]
 	movs	r0, #3
 	str	r0, [r4, #QS_SUB]
 .Los_out:
 	vpop	{s16, s17}
 	pop	{r3, r4, r5, r6, r7, r8, r9, r10, r11, pc}
+
+@ fq_ox - r5 = FIT_RAM -> r1 = FT_X, its 24 columns 0. Changes r2, r3.
+	.thumb_func
+	.type	fq_ox, %function
+fq_ox:
+	add	r1, r5, #FT_X
+	movs	r2, #0
+	movs	r3, #24
+1:	subs	r3, r3, #1
+	str	r2, [r1, r3, lsl #2]
+	bne	1b
+	bx	lr
+
+@ fq_ogv - the row in FT_X with y = 0 into the solve (fit_givens).
+	.thumb_func
+	.type	fq_ogv, %function
+fq_ogv:
+	movs	r0, #0
+	vmov	s0, r0
+	b	fit_givens
 
 	.ltorg
 
@@ -1508,6 +1594,106 @@ fq_ofk:						@ f / 100 kHz of the offset frequencies
 	.float	0.001, 0.01, 0.1, 1.0
 
 	.section .text.own.fq,"ax",%progbits
+
+@ fq_ofill - r0 = the c8 3 table of the trailer: from Q_OT3, per c5 and frequency over c6 the measured
+@   values, linear between them, the nearest one outside -> r0 = its mask bits (12, 13; a row needs a
+@   value at each frequency). Changes r1..r3, r12, s0..s5.
+	.p2align 2
+	.thumb_func
+	.type	fq_ofill, %function
+fq_ofill:
+	push	{r4, r5, r6, r7, r8, r9, r10, lr}
+	mov	r4, r0			@ r4 = out
+	ldr	r5, =Q_OT3		@ r5 = 8 rows
+	movs	r6, #0			@ r6 = 3 (c5 - 2) + frequency
+	mov	r7, #3 << 12		@ r7 = bits
+.Lfl_set:
+	mvn	r8, #0			@ r8 = the last measured c6
+	movs	r9, #0			@ r9 = c6
+.Lfl_c6:
+	mov	r0, r9
+	bl	fq_oval
+	beq	1f
+	mov	r8, r9
+	b	.Lfl_put
+1:	add	r10, r9, #1		@ r10 = the next measured one
+2:	cmp	r10, #8
+	bhs	3f
+	mov	r0, r10
+	bl	fq_oval
+	bne	4f
+	add	r10, r10, #1
+	b	2b
+3:	mov	r0, r8
+	cmp	r8, #0
+	blt	.Lfl_none
+	bl	fq_oval			@ none above: the last
+	b	.Lfl_put
+4:	cmp	r8, #0
+	blt	.Lfl_put		@ none below: the next
+	vmov.f32	s4, s0
+	vmov.f32	s5, s1
+	mov	r0, r8
+	bl	fq_oval
+	sub	r0, r9, r8
+	vmov	s2, r0
+	sub	r0, r10, r8
+	vmov	s3, r0
+	vcvt.f32.s32	s2, s2
+	vcvt.f32.s32	s3, s3
+	vdiv.f32	s2, s2, s3
+	vsub.f32	s4, s4, s0
+	vsub.f32	s5, s5, s1
+	vmla.f32	s0, s4, s2
+	vmla.f32	s1, s5, s2
+.Lfl_put:
+	ldr	r0, =0x48F42400		@ 5e5: units of 2e-6 (fcal.s)
+	vmov	s2, r0
+	vmul.f32	s0, s0, s2
+	vmul.f32	s1, s1, s2
+	vcvtr.s32.f32	s0, s0
+	vcvtr.s32.f32	s1, s1
+	vmov	r0, s0
+	strh	r0, [r4], #2
+	vmov	r0, s1
+	strh	r0, [r4], #2
+	add	r9, r9, #1
+	cmp	r9, #8
+	blo	.Lfl_c6
+	b	.Lfl_next
+.Lfl_none:
+	adds	r4, r4, #32
+	cmp	r6, #3
+	ite	lo
+	biclo	r7, r7, #1 << 12
+	bichs	r7, r7, #2 << 12
+.Lfl_next:
+	adds	r5, r5, #96
+	adds	r6, r6, #1
+	cmp	r6, #6
+	blo	.Lfl_set
+	mov	r0, r7
+	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
+
+@ fq_oval - r0 = c6 of the 8 rows at r5 -> s0 / s1 = its mean, Z clear; Z set: not measured.
+@   Changes r0, r1, s2.
+	.thumb_func
+	.type	fq_oval, %function
+fq_oval:
+	add	r1, r0, r0, lsl #1
+	add	r1, r5, r1, lsl #2
+	ldr	r0, [r1]
+	cmp	r0, #0
+	beq	1f
+	vmov	s2, r0
+	vcvt.f32.u32	s2, s2
+	vldr	s0, [r1, #4]
+	vdiv.f32	s0, s0, s2
+	vldr	s1, [r1, #8]
+	vdiv.f32	s1, s1, s2
+1:	bx	lr
+
+	.ltorg
 
 @ fq_lnl - r0 = frequency (Hz), r1 = record -> s0 / s1 = ln L of the point (ocal.s ocal_lvlf at its
 @   cell and amplitudes A_V / A_I = the record's halfwords / 16): ln z + ln L is the reading with

@@ -496,11 +496,17 @@
 @ Offset trailer (lyrc802, B5 / fq.s, 1.02.65): body length N x FN_SIZE + OF_SIZE; after the nodes
 @ "OFS1", Vo[c5] 8 x (a re, a im, b re, b im) f32, Io[c8] 4 x the same, mask u32 (bits 0..7 c5,
 @ 8..11 c8). With the offset on: F *= exp(-O), O = Vo[c5] + Io[c8], each a + b f / 100 kHz.
-        .equ    OF_MAGIC,       0x3153464F      @ "OFS1"
+@ "OFS2" (1.02.78): c8 3 has a table instead (its large parts do not follow the sum): after the mask
+@ 2 rows (c5 2, 3) x 3 frequencies (1 kHz and below, 10 kHz, 100 kHz) x 8 c6 of O (re, im) i16 in
+@ OF_T3U; mask bits 12, 13 = the row is known. Another c5: the nearer row + Vo[c5] - Vo[row's c5].
+        .equ    OF_MAGIC,       0x3153464F      @ "OFS1"; "OFS2" = + OF_MAGICD
+        .equ    OF_MAGICD,      0x01000000
         .equ    OF_VO,          4
         .equ    OF_IO,          132
         .equ    OF_MASK,        196
-        .equ    OF_SIZE,        200
+        .equ    OF_T3,          200
+        .equ    OF_SIZE1,       200             @ "OFS1"
+        .equ    OF_SIZE,        392             @ "OFS2"
         .if     FH_SIZE + 10 * FN_SIZE + OF_SIZE > FCAL_END - FCAL_BASE
         .error  "own.inc: 10 nodes and the offset trailer do not fit the terms page"
         .endif

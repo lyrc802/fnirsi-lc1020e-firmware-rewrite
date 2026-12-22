@@ -32,8 +32,8 @@ V_CAL_COPY, V_PROBES = _equ('V_CAL_COPY', INC), _equ('V_PROBES', INC)
 OWN_AMP = O.OWN_OCAL + 0x380
 STG = _equ('OCAL_STG', INC)
 AM_KEY, AM_ST, AM_WHY = 0x00, 0x04, 0x08
-FT = dict(PASS=0x04, G=0x34, GK=0x38, RES=0x3C, LEN=0x44, P=0x140, FCK=0x10A0)
-FCK_LEN = 4 + 8 * 16
+FT = dict(PASS=0x04, G=0x34, GK=0x38, RES=0x3C, LEN=0x44, P=0x140, CK=0x10A0)
+FR_POOR = 0x100
 AW_STOP, AW_FITOK, AW_FITNONE, AW_FITRDY = 2, 10, 11, 15
 SPARE = _equ('SPARE_BASE', INC)
 PAGES = frozenset(range(AMP_BASE, AMP_END, 0x800)) | frozenset(range(SPARE, 0x08062000, 0x800))
@@ -160,7 +160,6 @@ def full(recs, what, table=None):
     n = rig.run()
     why = rig.r.rd(OWN_AMP + AM_WHY)
     check(why in (AW_FITRDY, AW_FITRDY + 1), '%s: the fit ended %d' % (what, why))
-    fck = rig.r.rd(FIT_RAM + FT['FCK'], FCK_LEN)
     check(M.u2f(rig.ft('G')) == model['g'] and rig.ft('GK') == model['gk'], '%s: gauge differs' % what)
     rig.run(save=True)
     why = rig.r.rd(OWN_AMP + AM_WHY)
@@ -172,7 +171,6 @@ def full(recs, what, table=None):
         diff = [i for i in range(ln) if body[i] != mb[i]]
         raise AssertionError('%s: %d body bytes differ from the model, first at 0x%x (fw %s model %s)'
                              % (what, len(diff), diff[0], body[diff[0]:diff[0] + 8].hex(), mb[diff[0]:diff[0] + 8].hex()))
-    check(fck == model['fck'], '%s: factory list differs:\n fw    %s\n model %s' % (what, fck.hex(), model['fck'].hex()))
     check(rig.r.ocs('GFREQ') & 0x3F == 0x3F, '%s: GAIN not in use after the commit (GFREQ 0x%x)' % (what, rig.r.ocs('GFREQ')))
     print('  %s: %d passes, gauge kind %d g %.6f, body %d bytes, %.1f s' % (what, n, model['gk'], model['g'], ln, time.time() - t))
     return rig, model
@@ -193,24 +191,26 @@ def f03_nominal():
     full(sweep_records(fac=lambda first: 0.0), 'G1 nominal')
 
 
-def fck_entries(b):
-    return [struct.unpack('<4Bi', b[4 + 8 * i:12 + 8 * i]) for i in range(b[0])]
+def leftover(rig):
+    ck = struct.unpack('<16f', rig.r.rd(FIT_RAM + FT['CK'], 64))
+    return [ck[2 * i] / ck[2 * i + 1] if ck[2 * i + 1] else None for i in range(8)]
 
 
 @case
-def f06_factory_check():
-    """Step 6: readings planted at 10 kHz / 100 kHz / 100 Hz (part 1 +13.3 % at 100 kHz, part 2's
-    100 Hz with a GAIN applied); the list matches the model and holds the planted point."""
-    def fac3(pn, first):
-        return (4 if pn == 2 else 0, first * 1.0005, first * (1.133 if pn == 1 else 1.002), first * 0.9995)
-    rig, model = full(sweep_records(fac3=fac3), 'step 6 factory readings')
-    b = model['fck']
-    ent = fck_entries(b)
-    for e in ent:
-        print('    fi %d point %d (%g Ohm) part %d parts %d: %+.2f %%' % (e[0], e[1], 0.01 * 10 ** (e[1] - 1), e[2], e[3], e[4] / 1e4))
-    print('    checked %d, skipped %d' % (b[1], b[2]))
-    check(b[2] == 1, 'one reading skipped (GAIN applied), got %d' % b[2])
-    check(any(e[0] == 4 and e[2] == 1 and 120000 < e[4] < 145000 for e in ent), 'the +13.3 %% at 100 kHz is missing')
+def f06_poor_fit():
+    """The leftover check: every other 1 kHz point of part 1 moved by +-0.4 % -> AW_FITCOV with FT_RES = 1 | FR_POOR;
+    the same run as measured: no part is named for its fit."""
+    recs = sweep_records()
+    for bad in (False, True):
+        rig = Rig([(w[0], w[1], M.f2u(M.u2f(w[2]) * (1.004 if i & 1 else 0.996)), w[3])
+                   if bad and w[0] >> 24 < 0xF0 and w[0] >> 8 & 0xFFFF == 0x0201 else w for i, w in enumerate(recs)])
+        rig.run()
+        res, l = rig.ft('RES'), leftover(rig)
+        print('    detail 0x%x, leftover ppm %s' % (res, ['%.0f' % (1e6 * x) for x in l if x is not None]))
+        if bad:
+            check(rig.r.rd(OWN_AMP + AM_WHY) == AW_FITRDY + 1 and res == (1 | FR_POOR), 'part 1 is not named (0x%x)' % res)
+        else:
+            check(not res & FR_POOR, 'a good run is called a poor fit (0x%x)' % res)
 
 
 @case

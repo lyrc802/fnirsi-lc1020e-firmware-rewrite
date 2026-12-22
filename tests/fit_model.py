@@ -435,63 +435,13 @@ def fit(recs, sections=None, table=None, cs=None):
             for i in range(32):
                 if (s['zok'] >> i) & 1:
                     s['z'][i] = f32(s['z'][i] - gg)
-            out.update(P=P, g=gg, gk=gk, fck=fcheck(recs, P, pm))
+            out.update(P=P, g=gg, gk=gk)
     out['body'] = build(sets, ranges, sections or {})
     out['why'] = 'ok'
     return out
 
 
 KW = [f32(8.3333333), 1.0, 4.0, 25.0, 100.0]   # measured (u 0.02 %), 0.1, 0.05, 0.02, 0.01 %: 1 / u^2, u = tol / sqrt 3
-T03, T1 = f32(math.log(1.003)), f32(math.log(1.01))
-R6, RLN10, L55 = f32(1.0 / 6.0), f32(1.0 / math.log(10.0)), f32(math.log10(5.5))
-FCK_N = 16
-
-
-def fcheck(recs, P, pm):
-    """Step 6 (fit.s fit_fcheck): the factory-point list as the FT_FCK bytes (n, checked, skipped,
-    0, then FCK_N entries fi, k, part, parts, ppm s32)."""
-    ent, cnt = [], [0, 0]
-
-    def one(u, fi, part, gain):
-        if gain:
-            cnt[1] += 1
-            return
-        if not finite(u) or not u2f(u) > 0.0:
-            return
-        cnt[0] += 1
-        d = f32(lnf(u2f(u)) - P[part])
-        if not abs(d) > (T1 if fi == 4 else T03):
-            return
-        e = f32(d * R6); e = f32(e + 0.5); e = f32(d * e); e = f32(e + 1.0); e = f32(d * e)
-        ppm = int(round(f32(e * 1e6)))
-        x = f32(f32(P[part] + LN100) * RLN10)
-        k = 1
-        if x > 0.0:
-            k0 = int(x)
-            k = k0 + 1 + (1 if f32(x - float(k0)) >= L55 else 0)
-            k = min(k, 10)
-        for en in ent:
-            if en[0] == fi and en[1] == k:
-                if abs(ppm) > abs(en[4]):
-                    en[2], en[4] = part, ppm
-                en[3] += 1
-                return
-        if len(ent) < FCK_N:
-            ent.append([fi, k, part, 1, ppm])
-
-    for w in recs:
-        if w[0] == 0xFFFFFFFF:
-            break
-        part, tag = (w[0] >> 8) & 0xFF, w[0] >> 24
-        if part >= 32 or part not in pm:
-            continue
-        if tag == 0xF0:
-            one(w[2], 2, part, (w[0] >> 17) & 1)
-        elif tag == 0xF1:
-            for j, fi in enumerate((3, 4, 0)):
-                one(w[1 + j], fi, part, (w[0] >> j) & 1)
-    b = bytes([len(ent), cnt[0], cnt[1], 0]) + b''.join(struct.pack('<4Bi', *e) for e in ent)
-    return b + bytes(4 + 8 * FCK_N - len(b))
 
 
 def cexp(vr, vi):
@@ -579,7 +529,7 @@ def build(sets, ranges, sections):
                     vals.append(v)
                 nodes += struct.pack('<hh', *vals)
             ents.append(struct.pack('<HH', lo, hi) + nodes)
-        valid = 1 if (mv | mi) else 0
+        valid = 3 if (mv | mi) else 0      # bit 1: with the 0.5 V offset too (1.02.78)
         offs += struct.pack('<BBBB', valid, mv, mi, 0) + b''.join(ents)
     body = struct.pack('<HH', 0, 32) + META_NOTE.ljust(32, b'\0')[:0] + struct.pack('<I', 0) + META_NOTE.ljust(28, b'\0')
     body += struct.pack('<HH', 1, len(gain)) + gain
