@@ -364,7 +364,7 @@ def c09_level_and_offset_measure_again():
     return True
 
 
-OWN_LVL, V_RES_C = 0x20018000 + 0x4D34, 0x200050BC
+OWN_LVL, V_RES_C, V_RES_Z = 0x20018000 + 0x4D34, 0x200050BC, 0x200050C4
 LV6, LV35, LV11 = 0x3F19999A, 0x3EB33333, 0x3F8CCCCD
 VW_CH = OWN_PICK + 4
 
@@ -471,6 +471,31 @@ def c16_offset_holds_the_level():
             check(rd(rig, M.OWN_FUNC + 0x80) == 0 or f32(rd(rig, V_LEVEL)) < 0.21, 'Func %d: %#x before the offset settled' % (func, rd(rig, V_LEVEL)))
         check(got == ['0.35V', '0.1V', '0.2V'], 'Func %d, offset on: LEVEL %r' % (func, got))
     return True
+
+
+@case
+def c17_overload_in_the_locked_range():
+    """1.02.88: Func Z on AUTO, 4.7 kohm, 1 V: too much for the range the meter had locked at 0.2 V: it ranges again (a reading, not ----).
+    Then a capacitor swapped in quickly reads too (it overloaded the resistor's range for good: 0L)."""
+    DutSource.RS = 130.0
+    try:
+        src = Phases(DutSource('R', 4683.0))
+        rig = rig_for(4, 0, src)
+        rig.run(4.0)
+        for _ in range(2):
+            rig.press(KEY_LEVEL)
+            rig.run(1.5)
+        rig.run(1.0)
+        check(rd(rig, OWN_LVL) == 0x3F800000 and abs(f32(rd(rig, V_RES_Z)) / 4683.0 - 1) < 0.02, '1 V: |Z| %g' % f32(rd(rig, V_RES_Z)))
+        src.opn[:] = [rig.m.now(), 1e9]
+        rig.run(2.0)
+        src.part = DutSource('C', 1e-6)
+        src.opn[1] = rig.m.now()
+        rig.run(3.0)
+        z = f32(rd(rig, V_RES_Z)) * 2 * 3.14159265 * rd(rig, V_FREQ) * 1e-6
+        check(abs(z - 1) < 0.03, 'the capacitor: |Z| w C = %g' % z)
+    finally:
+        DutSource.RS = 0.0
 
 
 @case

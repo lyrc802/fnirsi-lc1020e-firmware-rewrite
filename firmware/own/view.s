@@ -1642,6 +1642,7 @@ vw_lfind:
 @   to 0.6 V. An open publish within LC_MS of our level change is no lift (vw_lcwait; a restart
 @   may publish open once; at 100 Hz the first came 2.1 s after).
 	.equ	LC_MS,		3000
+	.equ	OV_MS,		500
 @ vw_rauto - R / Z back to AUTO (vw_goauto): no offset, then as a lift (range AUTO, our lock and
 @   the level check anew, R 0.6 V and 1 kHz, Z its frequency). Changes r0..r3, r12.
 	.thumb_func
@@ -1678,7 +1679,7 @@ vw_rfind:
 	ldr	r0, [r0, #MF_PSEQ]
 	ldr	r1, [r4, #VW_RPSEQ]
 	cmp	r0, r1
-	beq	.Lrf_out		@ no new publish
+	beq	.Lrf_ovl		@ no new publish
 	str	r0, [r4, #VW_RPSEQ]
 	ldr	r0, =V_HOLD
 	ldr	r0, [r0]
@@ -1711,6 +1712,40 @@ vw_rfind:
 	bl	vw_rzfreq		@ (Z: its own frequency)
 	bl	vw_rset
 	b	.Lrf_reset
+@ An overload publishes once, then nothing: OV_MS of it in the range we locked = the range is wrong for this part or level.
+.Lrf_ovl:
+	ldr	r0, [r4, #VW_RLZ]
+	cbz	r0, .Lrf_ovn		@ not our lock
+	ldr	r0, =V_RANGE
+	ldr	r0, [r0]
+	ldr	r1, [r4, #VW_RLR]
+	cmp	r0, r1
+	bne	.Lrf_ovn		@ a range set by hand: kept
+	ldr	r0, =V_HOLD
+	ldr	r0, [r0]
+	cbnz	r0, .Lrf_ovn
+	ldr	r0, =OWN_MEAS + 0x34	@ MO_OVL: overload acquisitions in a row (at most 4)
+	ldr	r0, [r0]
+	cmp	r0, #3
+	blo	.Lrf_ovn
+	ldr	r0, =V_TICK
+	ldr	r0, [r0]
+	ldr	r1, [r4, #VW_LFT]	@ (vw_stable's tick, free while locked): since when, 0 not
+	cbnz	r1, 1f
+	orr	r0, r0, #1
+	str	r0, [r4, #VW_LFT]
+	b	.Lrf_out
+1:	subs	r0, r0, r1
+	cmp	r0, #OV_MS
+	blt	.Lrf_out
+	b	.Lrf_auto
+.Lrf_ovn:
+	ldr	r0, [r4, #VW_RLZ]
+	cmp	r0, #0
+	itt	ne			@ (not locked: vw_stable's own)
+	movne	r0, #0
+	strne	r0, [r4, #VW_LFT]
+	b	.Lrf_out
 .Lrf_part:
 	movs	r0, #1
 	str	r0, [r4, #VW_FOUND]	@ a part on the probes: lifting it returns to AUTO
