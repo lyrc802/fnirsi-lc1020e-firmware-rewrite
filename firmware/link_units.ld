@@ -18,6 +18,7 @@
     KEEP(*(.text.fn_08006202))
     /* hole 0x08006198..0x08006257 (192 B, dead code, discarded in link_own.ld): our sections */
     KEEP(*(.text.own.fmtR))
+    KEEP(*(.rodata.own.au2))
     . = 0x08006258 - 0x08006198;
     KEEP(*(.text.fn_08006258))
     KEEP(*(.text.fn_08006260))
@@ -51,6 +52,7 @@
     KEEP(*(.text.zero_bytes))
     KEEP(*(.text.fill_bytes_returning_destination))
     /* hole 0x08007112..0x08007123 (18 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.rodata.own.au7))
     . = 0x08007124 - 0x08006198;
     KEEP(*(.text.string_length))
     KEEP(*(.text.string_compare))
@@ -148,6 +150,7 @@
     KEEP(*(.rodata.own.redraw))
     KEEP(*(.rodata.own.dset))
     KEEP(*(.text.own.lvlF))
+    KEEP(*(.rodata.own.au8))
     . = 0x08008C5C - 0x08006198;
     KEEP(*(.text.fn_08008c5c))
     KEEP(*(.text.fn_08008c78))
@@ -164,6 +167,7 @@
     KEEP(*(.text.fn_08008dc0))
     KEEP(*(.text.fn_08008e04))
     /* hole 0x08008E04..0x08008E1B (24 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.rodata.own.au3))
     . = 0x08008E1C - 0x08006198;
     KEEP(*(.text.fn_08008e1c))
     KEEP(*(.text.fn_08008e40))
@@ -271,6 +275,7 @@
     /* hole 0x0800B634..0x0800B6DB (168 B, dead code, discarded in link_own.ld): our sections */
     KEEP(*(.text.own.fmtC))
     KEEP(*(.text.own.lvlC))
+    KEEP(*(.rodata.own.au4))
     . = 0x0800B6DC - 0x08006198;
     KEEP(*(.text.fn_0800b6dc))
     KEEP(*(.text.fn_0800b73c))
@@ -299,6 +304,7 @@
     KEEP(*(.text.fn_0800bfc8))
     /* hole 0x0800BECC..0x0800BFEF (292 B, dead code, discarded in link_own.ld): our sections */
     KEEP(*(.text.own.usbC2))
+    KEEP(*(.rodata.own.au9))
     . = 0x0800BFF0 - 0x08006198;
     KEEP(*(.text.fn_0800bff0))
     KEEP(*(.text.fn_0800c00c))
@@ -311,6 +317,7 @@
     /* hole 0x0800C00C..0x0800C26F (612 B, dead code, discarded in link_own.ld): our sections */
     KEEP(*(.text.own.usbF1))
     KEEP(*(.text.own.usbB))
+    KEEP(*(.rodata.own.au1))
     . = 0x0800C270 - 0x08006198;
     KEEP(*(.text.systick_handler))
     KEEP(*(.text.fn_0800c274))
@@ -335,6 +342,7 @@
     KEEP(*(.text.fn_0800ce54))
     /* hole 0x0800CE58..0x0800CF67 (272 B, body after the entry b.w, .ifndef OWN in the source): our sections */
     KEEP(*(.text.own.usbE))
+    KEEP(*(.rodata.own.auA))
     . = 0x0800CF68 - 0x08006198;
     KEEP(*(.text.fn_0800cf68))
     KEEP(*(.text.fn_0800d14c))
@@ -372,6 +380,7 @@
     KEEP(*(.text.fn_0800fb40))
     KEEP(*(.text.swap_bytes_16))
     /* hole 0x0800FB40..0x0800FB53 (20 B, dead code, discarded in link_own.ld): our sections */
+    KEEP(*(.rodata.own.au5))
     . = 0x0800FB54 - 0x08006198;
     KEEP(*(.text.fn_0800fb54))
     KEEP(*(.text.fn_0800fb7c))
@@ -382,6 +391,7 @@
     /* hole 0x0800FC1C..0x0800FD77 (348 B, dead code, discarded in link_own.ld): our sections */
     KEEP(*(.text.own.usbA))
     KEEP(*(.text.own.lvlA))
+    KEEP(*(.rodata.own.auB))
     . = 0x0800FD78 - 0x08006198;
     KEEP(*(.text.fn_0800fd78))
     KEEP(*(.text.fn_0800fd98))
@@ -399,6 +409,7 @@
     KEEP(*(.text.fn_0800ff70))
     /* hole 0x0800FEE4..0x0800FFD7 (244 B, dead code, discarded in link_own.ld): our sections */
     KEEP(*(.text.own.usbG))
+    KEEP(*(.rodata.own.au6))
     . = 0x0800FFD8 - 0x08006198;
     KEEP(*(.text.fn_0800ffd8))
     KEEP(*(.text.fn_0800ffe8))

@@ -1746,6 +1746,7 @@ cal_fsrc:
 cal_why:
 	.word	why_none, why_stall, why_time, why_open, why_check, why_spread, why_abort
 why_none:	.asciz	""
+	.global	why_stall, why_check, why_abort	@ also ampui.s
 why_stall:	.asciz	"No readings came in"
 why_time:	.asciz	"The reading was not steady"
 why_open:	.asciz	"The clips are not open"

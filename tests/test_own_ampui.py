@@ -402,10 +402,12 @@ def u06_resume_precision():
     go(rig, M_RESUME, KEY_OK)
     want(tx.take(), 'Welcome back', '3 of 7 resistors are saved.', 'Next: 10 kΩ', 'Resume', 'Start over', 'Exit')
     go(rig, M_ASKN, KEY_RIGHT, KEY_OK)
-    want(tx.take(), 'Start over?', 'The 3 finished resistors', 'will be deleted.', 'Go back')
-    go(rig, M_LIST, KEY_RIGHT, KEY_OK)
+    want(tx.take(), 'Start over?', 'The 3 stored measurements', 'will be erased.', 'saved calibration until you press', 'Go back')
+    go(rig, M_PASK, KEY_RIGHT, KEY_OK)            # straight to the first resistor
+    want(tx.take(), 'Resistor 1 of 7: 10 Ω')
     check(rig.m.uc.mem_read(AMP_BASE, 4) != b'\xff' * 4, 'erased before the start')
-    go(rig, M_MENU, KEY_RIGHT, KEY_OK)            # Exit: nothing lost
+    go(rig, M_PAUSED, KEY_UP, KEY_OK)             # Pause, Exit: nothing lost
+    go(rig, M_MENU, KEY_RIGHT, KEY_OK)
     go(rig, M_RESUME, KEY_OK)
     go(rig, M_PASK, KEY_OK)
     want(tx.take(), 'Resistor 4 of 7: 10 kΩ')
@@ -443,9 +445,13 @@ def u07_all_stored():
     rig.run(0.2)
     want(tx.take(), 'Not finished', 'The 7 resistors stay saved.', 'Try again', 'Redo')
     go(rig, M_REDO, KEY_RIGHT, KEY_OK)
-    want(tx.take(), 'Redo a resistor', '▲  10 Ω  ▼')
-    go(rig, M_ASKN, KEY_DOWN, KEY_OK)             # around: all seven = Start over
-    want(tx.take(), 'The 7 finished resistors')
+    want(tx.take(), 'Redo a resistor', '▲  10 Ω  ▼', 'The old one is kept until the')
+    tap(rig, KEY_DOWN)                            # around: all seven = Start over
+    got = tx.take()
+    want(got, '▲  All seven (start over)  ▼', 'Starts again from the first one.')
+    check(not any('kept until' in s for s in got), '"kept" with all seven')
+    go(rig, M_ASKN, KEY_OK)
+    want(tx.take(), 'Measure all 7 again?', 'The 7 stored measurements')
     tap(rig, KEY_OK)                              # Go back: the fit again
     wait_mode(rig, M_ENDF, 5.0)
     go(rig, M_REDO, KEY_RIGHT, KEY_OK)

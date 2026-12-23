@@ -534,8 +534,8 @@ au_press:
 	movs	r0, #1
 	str	r0, [r4, #AU_NEW]
 	bl	au_cnt0
-	movs	r0, #M_LIST
-	b	.Lpr_mode
+	movs	r0, #GO_AMP		@ straight to the first resistor
+	b	.Lpr_go
 .Lpr_next:
 	pop	{r4, lr}
 	b	au_next
@@ -2079,13 +2079,21 @@ x_askp:
 	.type	x_askn, %function
 x_askn:
 	push	{r4, r5, r6, lr}
-	movw	r2, #ORANGE
-	movs	r3, #88
-	bl	au_mid
 	mov	r5, r0
 	bl	au_nstored
 	mov	r6, r0
+	ldr	r1, =s_qall
+	cmp	r6, #NREQ
+	it	ne
+	ldrne	r1, =s_qover
 	mov	r0, r5
+	mov	r2, #CEN
+	movw	r3, #44 | BIG
+	bl	au_put
+	mov	r0, r5
+	movw	r2, #ORANGE
+	movs	r3, #78
+	bl	au_mid
 	ldr	r1, =f_gone
 2:	mov	r2, r6			@ "The %d ..." with the plural s
 	cmp	r6, #1
@@ -2396,6 +2404,15 @@ x_end:
 	.type	x_redo, %function
 x_redo:
 	push	{r4, r5, r6, lr}
+	mov	r4, r0
+	ldr	r5, =OWN_AUI
+	ldr	r5, [r5, #AU_RSEL]
+	ldr	r1, =ln_rkept
+	cmp	r5, #RS_ALL
+	it	eq
+	addeq	r1, r1, #ln_rall - ln_rkept
+	bl	au_lines
+	mov	r0, r4
 	ldr	r1, =st_csel
 	ldr	r2, =40 | 72 << 16
 	ldr	r3, =240 | 38 << 16
@@ -2404,10 +2421,8 @@ x_redo:
 	ldr	r2, =FONT_S
 	movs	r3, #0
 	bl	cs_text
-	ldr	r1, =OWN_AUI
-	ldr	r1, [r1, #AU_RSEL]
 	ldr	r2, =redo_names
-	ldr	r2, [r2, r1, lsl #2]
+	ldr	r2, [r2, r5, lsl #2]
 	ldr	r1, =f_arrows
 	pop	{r4, r5, r6, lr}
 	b.w	fn_080228d0
@@ -2859,7 +2874,7 @@ ring_lab:	.hword	150, 48 | BIG, AU_L2
 		.hword	150, 121 | BIG, AU_L4
 	.p2align 2
 au_tabs:	.word	s_tkelv, 17 | 40 << 16, 102 | 30 << 16, ln_tkelv
-		.word	s_tprob, 123 | 40 << 16, 68 | 30 << 16, ln_tprob
+		.word	own_s_probes, 123 | 40 << 16, 68 | 30 << 16, ln_tprob
 		.word	s_whole, 195 | 40 << 16, 108 | 30 << 16, ln_twhole
 @ the checklist per kind: title, the two steps; what to keep still per kind and step
 kchk_txt:	.word	s_ckelv, s_kwire, s_kapart, 0
@@ -2871,9 +2886,9 @@ kind_txt:	.word	s_kord, s_kord2, s_ktight, s_ktight2, s_kmeas, s_kmeas2
 tol_names:	.word	s_t1, s_t2, s_t3, s_t4
 rng_txt:	.word	s_g10, s_g47, s_g1k, s_g10k, s_g120k, s_g470k, s_g2m2
 start_why:	.word	cs_empty, s_busy, s_busy, s_nonew, s_full	@ amp_start's answers
-sweep_why:	.word	s_w_unknown, cs_empty, s_w_unknown, s_w3_, s_w4_, s_w5_, s_w6_, s_w7_, s_w8_, s_full, s_w17_
-fit_why:	.word	s_w_unknown, s_busy, s_busy, s_nonew, s_busy	@ 100 + amp_fit_start's
-		.word	cs_empty, s_fw11, s_fw12, s_fw13, s_w8_		@ the fit's 10..14
+sweep_why:	.word	why_abort, cs_empty, why_abort, s_w3_, why_stall, s_w5_, s_w6_, s_w7_, s_w8_, s_full, s_w17_
+fit_why:	.word	why_abort, s_busy, s_busy, s_nonew, s_busy	@ 100 + amp_fit_start's
+		.word	cs_empty, s_fw11, s_fw12, why_check, s_w8_		@ the fit's 10..14
 @ where each step starts (1/1000): 1 kHz, 10 kHz, 100 kHz, 100 Hz, 20 Hz, 50 Hz, 20 / 30 / 50 /
 @ 70 kHz, the offset pass x 4, the 1 kHz check (from the reference readings of the 10k / 120k / 470k
 @ runs of 2026-12-21 / 22, one per ~100 s; the offset pass has none: estimated)
@@ -2950,9 +2965,10 @@ ln_kfail:	LINE	s_notfin, CEN | ORANGE, 50 | BIG
 		.word	0
 ln_resume:	LINE	s_welcome, CEN | BLUE, 50 | BIG
 		.word	0
-ln_askn:	LINE	s_qover, CEN, 48 | BIG
-		LINE	s_qo2, CEN | ORANGE, 108
-		LINE	s_oldst, CEN | GREEN, 144
+ln_askn:	LINE	s_qo2, CEN | ORANGE, 97
+		LINE	s_qo3, CEN | GREEN, 130
+		LINE	s_qo4, CEN | GREEN, 149
+		LINE	s_qo5, CEN | GREEN, 168
 		.word	0
 ln_pask:	LINE	s_what, CEN, 40
 		.word	0
@@ -3005,18 +3021,16 @@ ln_nosave:	LINE	s_notsaved, CEN | ORANGE, 50 | BIG
 		LINE	s_oldst, CEN | GREEN, 144
 		.word	0
 ln_redo:	LINE	s_rd1, CEN, 46
-		LINE	s_rd3, CEN | MUTED, 132
+		.word	0
+ln_rall:	LINE	s_rd5, CEN | MUTED, 142
+		.word	0
+ln_rkept:	LINE	s_rd3, CEN | MUTED, 132
 		LINE	s_rd4, CEN | MUTED, 151
 		.word	0
 
-s_menu:		.asciz	"Calibration"
-s_tkelv:	.asciz	"Kelvin clips"
-s_tprob:	.asciz	"Probes"
-s_whole:	.asciz	"Whole meter"
 s_left:		.asciz	"\xe2\x97\x80"
 s_right:	.asciz	"\xe2\x96\xb6"
 s_up:		.asciz	"\xe2\x96\xb2"
-s_down:		.asciz	"\xe2\x96\xbc"
 s_usb:		.asciz	"Unplug USB, run it on battery"
 s_dk1:		.asciz	"Removes the error that the clips and"
 s_dk2:		.asciz	"their cables add to every reading."
@@ -3044,19 +3058,14 @@ s_one:		.asciz	"1"			@ (x_kchk: the "2" follows)
 		.asciz	"2"
 s_short:	.asciz	"Short"
 s_open:		.asciz	"Open"
-s_kwire:	.asciz	"Both clips on one bare wire"
 s_kapart:	.asciz	"Clips apart, touching nothing"
 s_pwire:	.asciz	"Both tips on one bare wire"
 s_papart:	.asciz	"Tips apart, touching nothing"
-s_done:		.asciz	"done"
 f_miss:		.asciz	"31.6 kHz check off by %d %%: redo it"
-s_kall:		.asciz	"Both done and saved"
 s_kprb:		.asciz	"You use probes? Calibrate them too."
-s_kshort:	.asciz	"Short calibration"
 s_kopen:	.asciz	"Open calibration"
 s_keep1:	.asciz	"Don't touch the clips"
 s_keep2:	.asciz	"Hands away from the clips"
-s_keep3:	.asciz	"Hold the tips still"
 s_keep4:	.asciz	"Hands away from the tips"
 f_kpt:		.asciz	"Point %d of %d"
 f_kwhat:	.asciz	"%s at 0.%d V"
@@ -3069,34 +3078,33 @@ s_f100k:	.asciz	"100 kHz"
 s_reads:	.asciz	"Reading now"
 s_none:		.asciz	"---"
 s_qstop:	.asciz	"Stop the calibration?"
-s_qs1:		.asciz	"What it measured so far"
 s_qs2:		.asciz	"will be lost."
 s_oldst:	.asciz	"Your old calibration stays."
 s_notfin:	.asciz	"Not finished"
 s_welcome:	.asciz	"Welcome back"
 f_nsaved:	.asciz	"%d of 7 resistors %s saved."
-s_is:		.asciz	"is"
-s_are:		.asciz	"are"
+s_is:		.ascii	"i"
 s_s:		.asciz	"s"
+s_are:		.asciz	"are"
 f_next:		.asciz	"Next: %s"
-s_nx_fit:	.asciz	"the calculation"
 s_qover:	.asciz	"Start over?"
-f_gone:		.asciz	"The %d finished resistor%s"
-s_qo2:		.asciz	"will be deleted."
-s_qpause:	.asciz	"Pause now?"
+f_gone:		.asciz	"The %d stored measurement%s"
+s_qall:		.asciz	"Measure all 7 again?"
+s_qo3:		.asciz	"The meter keeps using your last"
+s_qo4:		.asciz	"saved calibration until you press"
+s_qo5:		.asciz	"Save at the end."
 f_pct:		.asciz	"%s is %d %% done and"
 s_qp2:		.asciz	"will have to start over."
 f_keepn:	.asciz	"%d finished resistor%s stay saved."
 s_paused:	.asciz	"Paused"
 s_turnoff:	.asciz	"You can turn the meter off."
 f_again:	.asciz	"%s will start over."
-f_rtitle:	.asciz	"Resistor %d of 7"
+f_rtitle:	.ascii	"Resistor "
+f_of7:		.asciz	"%d of 7"
 f_ptitle:	.asciz	"Resistor %d of 7: %s"
 s_what:		.asciz	"What kind is yours?"
 s_kord:		.asciz	"Ordinary"
 s_kord2:	.asciz	"Anything within 10 %"
-s_ktight:	.asciz	"Tight tolerance"
-s_ktight2:	.asciz	"0.1 % or better"
 s_kmeas:	.asciz	"Measured"
 s_kmeas2:	.asciz	"On a good meter, exact value known"
 s_mval:		.asciz	"Measured value"
@@ -3105,7 +3113,8 @@ s_meas1:	.asciz	"What did the good meter read?"
 s_meas2:	.asciz	"Type every digit you have."
 s_vtol:		.asciz	"Tolerance"
 s_point:	.asciz	"."
-f_arrows:	.asciz	"\xe2\x96\xb2  %s  \xe2\x96\xbc"
+f_arrows:	.ascii	"\xe2\x96\xb2  %s  "
+s_down:		.asciz	"\xe2\x96\xbc"
 s_t1:		.asciz	"0.1 %"
 s_t2:		.asciz	"0.05 %"
 s_t3:		.asciz	"0.02 %"
@@ -3113,7 +3122,8 @@ s_t4:		.asciz	"0.01 %"
 f_range:	.asciz	"Must be between %s"
 s_g10:		.asciz	"9 and 11 \xce\xa9"
 s_g47:		.asciz	"42.3 and 51.7 \xce\xa9"
-s_g1k:		.asciz	"0.9 and 1.1 k\xce\xa9"
+s_g1k:		.ascii	"0.9 and 1."
+s_r1k:		.asciz	"1 k\xce\xa9"
 s_g10k:		.asciz	"9 and 11 k\xce\xa9"
 s_g120k:	.asciz	"108 and 132 k\xce\xa9"
 s_g470k:	.asciz	"423 and 517 k\xce\xa9"
@@ -3123,9 +3133,9 @@ s_waiting:	.asciz	"Waiting for the resistor"
 s_good:		.asciz	"Good, starting by itself"
 f_not:		.asciz	"Not %s"
 s_handsc:	.asciz	"Hands off the clips"
-s_hands:	.asciz	"Hands off until it is done"
+s_hands:	.ascii	"Hands off until it is "
+s_done:		.asciz	"done"
 s_finished:	.asciz	"Finished"
-f_of7:		.asciz	"%d of 7"
 s_warm:		.asciz	"Warming up"
 f_warm:		.asciz	"%d:%02d, max 5:00"
 f_pc:		.asciz	"%d%%"
@@ -3158,13 +3168,12 @@ s_redot:	.asciz	"Redo a resistor"
 s_rd1:		.asciz	"Measure again:"
 s_rd3:		.asciz	"The old one is kept until the"
 s_rd4:		.asciz	"new one is done."
+s_rd5:		.asciz	"Starts again from the first one."
 s_rall:		.asciz	"All seven (start over)"
 s_busy:		.asciz	"The meter is busy"
 s_nonew:	.asciz	"No resistor is stored"
 s_full:		.asciz	"Storage is full: start over"
-s_w_unknown:	.asciz	"Stopped"
 s_w3_:		.asciz	"The screen was left"
-s_w4_:		.asciz	"No readings came in"
 s_w5_:		.asciz	"The reading was lost"
 s_w6_:		.asciz	"No steady range found"
 s_w7_:		.asciz	"No resistor found"
@@ -3172,10 +3181,8 @@ s_w8_:		.asciz	"The meter could not store it"
 s_w17_:		.asciz	"The resistor or a clip moved"
 s_fw11:		.asciz	"No finished resistor"
 s_fw12:		.asciz	"Too many unknowns"
-s_fw13:		.asciz	"The result was refused"
 s_r10:		.asciz	"10 \xce\xa9"
 s_r47:		.asciz	"47 \xce\xa9"
-s_r1k:		.asciz	"1 k\xce\xa9"
 s_r10k:		.asciz	"10 k\xce\xa9"
 s_r120k:	.asciz	"120 k\xce\xa9"
 s_r470k:	.asciz	"470 k\xce\xa9"
@@ -3197,3 +3204,29 @@ s_bpause:	.asciz	"Pause"
 s_bsave:	.asciz	"Save"
 s_bcont:	.asciz	"Continue"
 s_blater:	.asciz	"Later"
+
+@ texts in the gaps of the vendor's code (link_units.ld)
+	.section .rodata.own.au1,"a",%progbits
+s_kwire:	.asciz	"Both clips on one bare wire"
+	.section .rodata.own.au2,"a",%progbits
+s_qs1:		.asciz	"What it measured so far"
+	.section .rodata.own.au3,"a",%progbits
+s_menu:		.asciz	"Calibration"
+s_whole:	.asciz	"Whole meter"
+	.section .rodata.own.au4,"a",%progbits
+s_tkelv:	.asciz	"Kelvin clips"
+s_qpause:	.asciz	"Pause now?"
+	.section .rodata.own.au5,"a",%progbits
+s_kall:		.asciz	"Both done and saved"
+	.section .rodata.own.au6,"a",%progbits
+s_keep3:	.asciz	"Hold the tips still"
+	.section .rodata.own.au7,"a",%progbits
+s_kshort:	.asciz	"Short calibration"
+	.section .rodata.own.au8,"a",%progbits
+s_nx_fit:	.asciz	"the calculation"
+	.section .rodata.own.au9,"a",%progbits
+s_qo2:		.asciz	"will be erased."
+	.section .rodata.own.auA,"a",%progbits
+s_ktight:	.asciz	"Tight tolerance"
+	.section .rodata.own.auB,"a",%progbits
+s_ktight2:	.asciz	"0.1 % or better"
