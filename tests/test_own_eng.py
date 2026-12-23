@@ -11,6 +11,8 @@
   e07 the USB command at 100 kHz while results are asked for too: every slice, bit for bit; the estimate
   e08 rest: no interrupt, the old engine measures on; go on; the generator restart asked for over USB
   e09 100 kHz, 16 or 20 periods in a batch, changed over USB: timers, both engines' reading, the gains
+  e10 the new engine makes the reading (option 4, switched over USB): PREC, FAST, another part, and off again
+      (locked cells, calibration, part changes: test_eng_host.py h10)
 
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_eng.py [case prefixes]
 """
@@ -28,12 +30,15 @@ import eng_host                                         # noqa: E402
 
 from measure_model import DutSource                     # noqa: E402
 from test_own_control import C, KEY_OK, OK2, check, stretch_in           # noqa: E402
-from test_own_measure import V_BIAS, V_FREQ, V_LEVEL, own_rig, tap      # noqa: E402
+from test_own_measure import V_BIAS, V_FREQ, V_LEVEL, V_SPEED, own_rig, tap      # noqa: E402
 from test_own_ocal import _equ, INC                     # noqa: E402
 
 NE_RAM, NE_SIZE = _equ('NE_RAM', INC), _equ('NE_RAM_SIZE', INC)
 V_Z = 0x200050C4
 CAP_V = _equ('CAP_V', INC)
+with open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'eng', 'c', 'own_inc.h')) as _f:
+    _H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, _f) if w[:1] == ['#define'] and len(w) == 3}
+PR_SER = _H['OWN_PREC'] + _H['PR_SER']
 C.update(ENG=_equ('C_ENG', INC))
 
 
@@ -288,6 +293,43 @@ def e09_option(rig):
     check(len({(g[5][0], g[5][1], g[5][3]) for g in got}) == 1, 'e09: another cell: %r' % got)
 
 
+def e10_reading(rig):
+    dut = DutSource('R', 1000.0)
+    rig = own_rig(dut, usb=True, freq=1000)
+    now = lambda: eng_host.now_of(rig.ask_ok('ENG', b'\1\0\0'))
+
+    def see(what, by, z, tol=2e-4):
+        h, r = now(), flt(rig.rd(V_Z))
+        ser = flt(rig.rd(PR_SER))
+        print('  %-26s by %d: %.4f ohm, claims %.1f ppm; window of %d frames %.4f' % (what, h['by'], r, ser * 1e6, h['n'], abs(h['z'])))
+        check(h['by'] == by, 'e10 %s: by %d' % (what, h['by']))
+        check(abs(r / z - 1) < tol, 'e10 %s: %g' % (what, r))
+        if by == 2:
+            check(20e-6 <= ser < 1e-3 and abs(r / abs(h['z']) - 1) < 5e-5, 'e10 %s: error %g, window %r' % (what, ser, h['z']))
+        return r
+
+    rig.run(4.0)
+    old = see('option off, PREC', 0, 1000.0, 2e-3)
+    rig.ask_ok('ENG', b'\5' + struct.pack('<H', eng_host.O_READ))
+    rig.run(4.0)
+    new = see('option on, PREC', 2, old)
+    rig.wr(V_SPEED, 2)
+    rig.run(1.5)
+    see('FAST', 1, new)
+    rig.wr(V_SPEED, 1)
+    rig.run(1.5)
+    see('PREC again', 2, new)
+    dut.value = 1030.0
+    rig.run(3.0)
+    see('1030 ohm', 2, new * 1.03, 5e-4)
+    raw = rig.ask_ok('OCAL_RAW')
+    rig.run(0.6)
+    check(rig.ask_ok('OCAL_RAW') != raw, 'e10: the raw record stands still')
+    rig.ask_ok('ENG', b'\5\0\0')
+    rig.run(3.0)
+    see('option off again', 0, new * 1.03, 5e-4)
+
+
 def e02_call(rig):
     m = rig.m
     end = m.st['end']
@@ -303,7 +345,7 @@ def e02_call(rig):
 
 def main():
     rig = own_rig(DutSource('R', 1000.0), usb=True, freq=1000)
-    for fn in (e01_start, e03_slices, e04_same, e05_busy, e06_change, e07_usb, e08_turns, e09_option, e02_call):    # e02 calls into the running image: last
+    for fn in (e01_start, e03_slices, e04_same, e05_busy, e06_change, e07_usb, e08_turns, e09_option, e10_reading, e02_call):    # e02 calls into the running image: last
         if len(sys.argv) > 1 and not fn.__name__.startswith(tuple(sys.argv[1:])):
             continue
         fn(rig)

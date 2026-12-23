@@ -19,7 +19,6 @@
 #define NE_TXNUM        REG(DMA2_CH5 + 4U)
 #define NE_AR           REG(TIM1_BASE + TIM_AR)         /* one sample every AR + 1 ticks of 144 MHz */
 #define NE_HALF(b, o)   ((const ne_word *)((b) + 2U * (o)))
-#define NE_CODES        (*(volatile uint16_t *)0x200011C5U | (uint32_t)*(volatile uint8_t *)0x200011C8U << 16)
 #endif
 
 #define NE_TXC          0x00020000U     /* INTSTS: channel 5 complete */

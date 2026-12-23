@@ -20,9 +20,10 @@
 #define NE_QUIET        1365            /*   the usual at least the noise of the converter's steps, 1/12 count^2 x 128^2; */
 #define NE_SPIKE_K      4U              /*   from this k on (9 kHz): below, mains hum is in every batch */
 
-/* ne_eng.opt: what the USB command 5 switches off, to compare on one clip-on */
+/* ne_eng.opt: what the USB command 5 switches, to compare on one clip-on */
 #define NE_O_K16        0x01U           /* 16 periods in a batch above 36 kHz as before, not 20 (meas.s fp_calc) */
 #define NE_O_SPIKES     0x02U           /* batches with a spike are used */
+#define NE_O_READ       0x04U           /* the new engine makes the reading (eng_out.c) */
 
 /* ne_slice.flags */
 #define NE_F_CLIP       0x01U           /* a sample of V or I at a rail */
@@ -86,6 +87,7 @@ struct ne_core {
     uint16_t since;                     /* frames of this part in last[] */
     uint16_t h0, hn, hs;                /* h: the next one, how many; frames that made s0 */
     uint16_t has_odd, pad;
+    uint32_t t0;                        /* tick at which the window begins (never too early after a drift) */
     struct ne_cf odd;                   /* e of a frame that was off, waiting for the next */
     struct ne_cf he;                    /* e of the last frame */
     float    s0;                        /* the largest noise of the first frames */
@@ -118,8 +120,15 @@ struct ne_eng {
     int16_t  tab[NE_BATCH + 32U] __attribute__((aligned(4)));   /* sine of k periods; cosine from 32 / k on */
     struct ne_slice ring[NE_SLICES];
     uint32_t again;                     /* tick at which the generator starts again, 0 = not asked (ne_step) */
+    uint32_t parts, tpart;              /* part changes the old engine has counted; tick of the last one */
+    uint32_t from;                      /* who made the last reading: NE_BY_.. */
+    struct ne_cf se;                    /* its standard error, relative (size, angle), when by the window */
     struct ne_core core;
 };
+
+#define NE_BY_OLD       0U
+#define NE_BY_FAST      1U              /* the last 0.3 s */
+#define NE_BY_EST       2U              /* the window */
 
 #define NE_MAGIC        0x31454E45U     /* "ENE1" */
 
@@ -139,7 +148,10 @@ _Static_assert(sizeof(struct ne_eng) <= NE_RAM_SIZE, "the engine's state does no
 #define REG(a)          (*(volatile uint32_t *)(a))
 #define NE_WORD(a)      REG(a)
 #define NE_TICK         REG(0x20000480U)                /* ms, steps of 10 */
+#define NE_FLOAT(a)     (*(volatile float *)(a))
+#define NE_CODES        (*(volatile uint16_t *)0x200011C5U | (uint32_t)*(volatile uint8_t *)0x200011C8U << 16)
 #define NE_NO_PLAN()    (REG(OWN_FUNC + MF_FPF) = 0)    /* meas.s own_fplan works the plan out again */
+float own_fact(uint32_t word);          /* meas.s: the frequency made */
 void meas_restart_dac(void);            /* meas.s: generator and capture start again */
 #endif
 
@@ -156,6 +168,9 @@ void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per);    
 uint32_t ne_core_run(void);             /* all slices made since; returns the frames completed */
 int ne_core_fast(const struct ne_core *c, struct ne_cf *z);     /* Z of the last 0.3 s, 0 = none */
 uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se);     /* Z of the window; frames in it, 0 = none */
+void ne_part(void);                     /* has the old engine seen a part change? */
+struct ne_cf ne_reading(struct ne_cf q, float k);       /* meas.s meas_publish: V / I to publish */
+void ne_error(void);                    /* and its standard errors, after prec_se */
 uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out);    /* the USB command C_ENG: status | bytes << 32 */
 
 #endif

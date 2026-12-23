@@ -17,7 +17,8 @@ OWN = os.path.join(ROOT, 'firmware', 'own')
 TXC, HTX = 0x20000, 0x40000
 F_CLIP, F_LOST, F_BIAS = 1, 2, 4
 SLICES, KEEP = 96, 600
-O_K16, O_SPIKES = 1, 2
+O_K16, O_SPIKES, O_READ = 1, 2, 4
+BY_OLD, BY_FAST, BY_EST = 0, 1, 2
 
 
 class Slice(C.Structure):
@@ -57,7 +58,7 @@ class Core(C.Structure):
                [('n', C.c_uint16), ('ns', C.c_uint16), ('state', C.c_uint16), ('codes', C.c_uint8), ('ready', C.c_uint8),
                 ('k', C.c_float), ('hz', C.c_float), ('nl', C.c_uint16), ('wait', C.c_uint16), ('last', Frame * 9), ('z0', Cf)] + \
                [(n, C.c_uint16) for n in 'w0 wn since h0 hn hs has_odd pad'.split()] + \
-               [('odd', Cf), ('he', Cf), ('s0', C.c_float), ('h', Cf * 60), ('w', Cf * KEEP)]
+               [('t0', C.c_uint32), ('odd', Cf), ('he', Cf), ('s0', C.c_float), ('h', Cf * 60), ('w', Cf * KEEP)]
 
 
 class Eng(C.Structure):
@@ -67,7 +68,7 @@ class Eng(C.Structure):
                [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias'.split()] + \
                [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc),
                 ('tab', C.c_int16 * 160), ('ring', Slice * SLICES),
-                ('again', C.c_uint32), ('core', Core)]
+                ('again', C.c_uint32), ('parts', C.c_uint32), ('tpart', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core)]
 
 
 HEAD = struct.Struct('<7IfHHBBBB')
@@ -87,7 +88,7 @@ def slices_of(d):
 
 
 NOW = struct.Struct('<9I7f4B')
-NOW_NAMES = 'frames resets starts strays drifts wilds state tick n zr zi ser sei fr fi hz codes ready dc pad'.split()
+NOW_NAMES = 'frames resets starts strays drifts wilds state tick n zr zi ser sei fr fi hz codes ready dc by'.split()
 
 
 def now_of(d):
@@ -111,7 +112,10 @@ def load():
     lib.ne_core_add.argtypes = [C.POINTER(Core), C.POINTER(Slice), C.c_uint32]
     lib.ne_core_est.argtypes = [C.POINTER(Core), C.POINTER(Cf), C.POINTER(Cf)]
     lib.ne_core_fast.argtypes = [C.POINTER(Core), C.POINTER(Cf)]
+    lib.ne_reading.argtypes, lib.ne_reading.restype = [Cf, C.c_float], Cf
+    lib.ne_error.restype = None
+    lib.err = [C.c_float.in_dll(lib, 'nh_' + n) for n in ('ser', 'sep')]
     lib.eng = Eng.in_dll(lib, 'ne_host')
     lib.buf = ((C.c_uint16 * 256) * 3).in_dll(lib, 'nh_buf')
-    lib.reg = {n: C.c_uint32.in_dll(lib, 'nh_' + n) for n in 'sts sts_late ch txnum ar tick codes level bias dc cal irq again'.split()}
+    lib.reg = {n: C.c_uint32.in_dll(lib, 'nh_' + n) for n in 'sts sts_late ch txnum ar tick codes level bias dc cal irq again freq speed screen lock parts'.split()}
     return lib

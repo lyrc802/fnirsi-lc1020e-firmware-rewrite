@@ -23,6 +23,7 @@
 #define NC_WILD         0.3f            /* a slice this far from the mean of its frame: the part is being touched */
 #define NC_WILD_MIN     30.0f           /* and at least so many counts (open or closed clips: V or I is only noise) */
 #define NC_SLIP_HZ      50e3f           /* above, USB makes the generator slip, V and I together: only the angle between them counts */
+#define NC_FRAME_MS     100U            /* ms in a frame */
 #define NC_MIN_S        5e-6f           /* the least scatter of a frame ever believed */
 
 typedef struct ne_cf cf;
@@ -160,6 +161,7 @@ static void nc_push(struct ne_core *c, cf e)
     if (c->wn == NE_KEEP) {
         c->w0 = (uint16_t)(c->w0 + 1U == NE_KEEP ? 0U : c->w0 + 1U);
         c->wn--;
+        c->t0 += NC_FRAME_MS;
     }
     *nc_w(c, c->wn++) = e;
 }
@@ -176,6 +178,7 @@ static void nc_start(struct ne_core *c, uint32_t n)
     c->z0 = nc_div(nc_x(v, c->k), i);
     c->wn = c->w0 = c->hn = c->h0 = c->hs = c->has_odd = 0;
     c->since = (uint16_t)n;
+    c->t0 = c->last[c->nl - n].tick - NC_FRAME_MS;
     for (uint32_t j = c->nl - n; j < c->nl; j++) {
         cf e = nc_e(c, &c->last[j]);
 
@@ -224,6 +227,7 @@ static void nc_drift(struct ne_core *c, cf s)
 
         c->w0 = (uint16_t)(w0 >= NE_KEEP ? w0 - NE_KEEP : w0);
         c->wn = (uint16_t)m;
+        c->t0 = c->last[c->nl - 1U].tick - m * NC_FRAME_MS;
         c->drifts++;
     }
 }

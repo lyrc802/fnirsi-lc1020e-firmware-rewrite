@@ -92,7 +92,7 @@ struct ne_now {
     struct ne_cf z, se;                 /* its Z in ohm, nothing corrected; the standard error, relative (size, angle) */
     struct ne_cf fast;                  /* Z of the last 0.3 s, 0 0 = none */
     float    hz;
-    uint8_t  codes, ready, dc, pad;     /* dc: the old engine waits for the DC */
+    uint8_t  codes, ready, dc, from;    /* dc: the old engine waits for the DC; from: NE_BY_.., the last reading */
 };
 
 static uint32_t ne_send_now(uint8_t *out)
@@ -100,7 +100,7 @@ static uint32_t ne_send_now(uint8_t *out)
     struct ne_core *c = &NE->core;
     struct ne_now o = { c->frames, c->resets, c->starts, c->strays, c->drifts, c->wilds, c->state, NE_TICK, 0,
                         { 0.0f, 0.0f }, { 0.0f, 0.0f }, { 0.0f, 0.0f }, c->hz, c->codes, c->ready,
-                        NE_WORD(OWN_FUNC + MF_BIASP) != 0U, 0 };
+                        NE_WORD(OWN_FUNC + MF_BIASP) != 0U, (uint8_t)NE->from };
 
     o.n = ne_core_est(c, &o.z, &o.se);
     ne_core_fast(c, &o.fast);
@@ -113,6 +113,7 @@ void ne_step(void)
 {
     struct ne_eng *e = NE;
 
+    ne_part();
     ne_core_run();
     if (e->magic != NE_MAGIC || NE_WORD(V_CAL_RUN))
         return;

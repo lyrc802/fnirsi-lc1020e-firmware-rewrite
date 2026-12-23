@@ -2745,6 +2745,15 @@ meas_publish:
 	vldr	s7, [r4, #MO_K]
 	vdiv.f32	s5, s5, s4
 	vdiv.f32	s6, s6, s4
+.ifdef NEWENG				@ make eng: the new engine's V / I instead, when it has one (eng_out.c)
+	vmov.f32	s0, s5
+	vmov.f32	s1, s6
+	vmov.f32	s2, s7
+	bl	ne_reading		@ s0 / s1 = the new one, or the same as before
+	vmov.f32	s5, s0
+	vmov.f32	s6, s1
+	vldr	s7, [r4, #MO_K]
+.endif
 	bl	ocal_gain		@ S4.3: r0 = 1, s0 / s1 = the factor F of the cell (keeps s4..s7)
 	cbz	r0, .Lpb_nom
 	vmul.f32	s2, s7, s0	@ Kr = K Re(F)
@@ -2964,6 +2973,9 @@ meas_publish:
 .Lpb_x:
 	vstr	s24, [r6, #VR_X]	@ X = Xs in both modes, as V1.1
 	bl	prec_se			@ PR_SER for fmt.s (before the display reads the values)
+.ifdef NEWENG
+	bl	ne_error		@ the new engine's own, when the reading is its window
+.endif
 	bl	meas_tail
 	ldr	r0, [r5, #VB_SPEED]
 	cmp	r0, #SPEED_PREC		@ PREC (v1.02.13, AVG before): the window's sums run on, so
