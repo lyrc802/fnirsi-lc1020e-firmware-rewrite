@@ -194,13 +194,13 @@ own_dma_enable:
 @   0x70 PWM mode 2, pulse 1, CC3 an output), once per period of
 @   P = AR + 1 timer ticks; at that match STS CC3ITF is set by hardware (manual 11.4.6:
 @   "set by hardware when the counter value is the same as the compare value"; cleared by
-@   writing 0, rc_w0). A conversion of 1.5 sample cycles takes 3 + 1.5 + 12.5 = 17 ADC clocks
+@   writing 0, rc_w0). A conversion of 13.5 sample cycles takes 3 + 13.5 + 12.5 = 29 ADC clocks
 @   (manual 9, "Programmable channel sampling time": TCONV = sampling time + 12.5 cycles, "an
 @   additional 3 cycles ... for each conversion in single conversion mode"; CTRL2 CTU 0, sample
-@   time code 0 for ADC1 channel 3 and ADC2 channel 4), 34 TIM1 ticks with the ADC at
+@   time code 2 for ADC1 channel 3 and ADC2 channel 4), 58 TIM1 ticks with the ADC at
 @   HCLK / 2 and TIM1 at HCLK (RCC_CFG2 ADCHPRES 1, APB2 / 2: measure_model.py header); the
 @   smallest P is 180 (100 kHz: AR = 144000000 / (8 f) - 1 = 179), so a conversion triggered at
-@   CNT = 1 ends, with its DMA request, before CNT = P / 2 by at least 55 ticks (the manual
+@   CNT = 1 ends, with its DMA request, before CNT = P / 2 by at least 31 ticks (the manual
 @   gives no trigger or DMA latency; that margin is the part not stated by it).
 @   Procedure: CC3ITF cleared, then CNT read, until one such read finds CNT in [P / 2, 3 P / 4):
 @   then the latest match lies at CNT = 1 of this period, at least P / 2 - 1 ticks before the

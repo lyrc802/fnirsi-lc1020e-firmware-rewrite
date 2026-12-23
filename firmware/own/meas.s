@@ -48,7 +48,7 @@
 @ only (meas_comp; never on screen 3, so fn_0800bb64 stores the V1.1 format); S4.4 the bias
 @ transient: after a bias change a window is published only once the DC midpoints are steady
 @ (meas_bias_wait). S4.7 needs no code: ADC1 IN3 / ADC2 IN4 are fast channels (user manual
-@ figure 9-3), so the 1.5-cycle sample time stays.
+@ figure 9-3), 1.5 cycles allowed; 13.5 used (1.02.82, measure_32.s: 1.5 read codes near 2048 wrong).
 @ The words of OWN_FUNC this file writes: MF_SP, MF_HOLDP, MF_HL, MF_PSEQ, MF_BIASP, MF_BMID,
 @ MF_BT0, MF_RHV, MF_RHI, MF_RHT, MF_RHN, MF_A3T, MF_FPF / MF_FPP / MF_FPNK (own_fplan), and MF_AUTO = 0 at a setting change (own.inc).
 @

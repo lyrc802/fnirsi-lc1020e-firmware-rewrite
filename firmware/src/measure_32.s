@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ measure_32.s - measurement module part 32: DMA/ADC/timer start-up routine and the helpers after it.
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 	.syntax unified
@@ -129,7 +130,11 @@ fn_08007bdc:
 	add r1, sp, #0x2c
 	mov r0, r5
 	bl fn_08007b74
+.ifdef OWN
+	movs r3, #2			@ ADC1 samples for 13.5 clocks (188 ns), not 1.5
+.else
 	movs r3, #0
+.endif
 	movs r2, #1
 	movs r1, #3
 	mov r0, r5
@@ -168,7 +173,11 @@ fn_08007bdc:
 	add r1, sp, #0x2c
 	mov r0, r5
 	bl fn_08007b74
+.ifdef OWN
+	movs r3, #2			@ ADC2 samples for 13.5 clocks (188 ns), not 1.5
+.else
 	movs r3, #0
+.endif
 	movs r2, #1
 	movs r1, #4
 	mov r0, r5
