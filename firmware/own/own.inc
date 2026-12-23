@@ -639,6 +639,7 @@
         .equ    C_MONITOR,      0x37
         .equ    C_OCAL_LEVEL,   0x38            @ DAC test amplitude while locked (capability 28)
         .equ    C_FCAL_WRITE,   0x39            @ frequency terms (lyrc802 P2, fcal.s)
+        .equ    C_ENG,          0x3A            @ slices of the new engine (only in `make eng`, eng_usb.c)
         .equ    E_KEY,          0x90            @ events (type 4, while DTR is set)
         .equ    E_SCREEN,       0x91
         .equ    E_SETTING,      0x93
@@ -968,15 +969,15 @@
         .error  "own.inc: O_PWR runs past the end of our RAM"
         .endif
 
-@ The new measurement engine (own/eng_*.c, only in `make eng`; eng.h has the layout): the last 8 KiB of the
+@ The new measurement engine (own/eng_*.c, only in `make eng`; eng.h has the layout): the last 12 KiB of the
 @ GUI heap 0x2000824C..0x2001424B. The heap needs 17,060 of its 48 KiB at most (highest address written in
-@ the emulator, 2026-12-23: calibration, checker, language, part type screens); that build gives it 40 KiB
+@ the emulator, 2026-12-23: calibration, checker, language, part type screens); that build gives it 36 KiB
 @ (src/guilib_30.s fn_08022c94). Zeroed at every start by the scatter-load.
         .equ    V_HEAP,         0x2000824C
         .equ    V_HEAP_END,     0x2001424C
-        .equ    NE_HEAP,        0xA000          @ the heap's size in `make eng`
-        .equ    NE_RAM,         0x20012250      @ 8-aligned
-        .equ    NE_RAM_SIZE,    0x1FF8
+        .equ    NE_HEAP,        0x9000          @ the heap's size in `make eng`
+        .equ    NE_RAM,         0x20011250      @ 8-aligned
+        .equ    NE_RAM_SIZE,    0x2FF8
         .if     V_HEAP + NE_HEAP > NE_RAM || NE_RAM + NE_RAM_SIZE > V_HEAP_END
         .error  "own.inc: NE_RAM is not inside the freed end of the GUI heap"
         .endif

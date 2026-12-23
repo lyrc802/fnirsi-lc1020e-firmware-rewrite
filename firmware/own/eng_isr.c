@@ -6,21 +6,17 @@
  * doing. Batches of one state add up to a slice of about 10 ms; ne_get hands the slices out.
  * Signs: bin = 2 / N sum x (cos - j sin), so a voltage ahead of the current has the larger angle.
  */
+#define NH                              /* eng_host.h: its variables live here */
 #include "eng.h"
 
-#ifdef NE_HOST
-#include "eng_host.h"                   /* the registers and the four DSP instructions, for the tests */
-#else
+#ifndef NE_HOST
 #include <arm_acle.h>
-#define REG(a)          (*(volatile uint32_t *)(a))
 #define NE_STS          REG(0x40020400U)                /* DMA2 INTSTS */
 #define NE_CLEAR(f)     (REG(0x40020404U) = (f))        /* DMA2 INTCLR */
 #define NE_CH           REG(DMA2_CH5)
 #define NE_TXNUM        REG(DMA2_CH5 + 4U)
 #define NE_AR           REG(TIM1_BASE + TIM_AR)         /* one sample every AR + 1 ticks of 144 MHz */
 #define NE_HALF(b, o)   ((const ne_word *)((b) + 2U * (o)))
-#define NE_TICK         REG(0x20000480U)                /* ms, steps of 10 */
-#define NE_WORD(a)      REG(a)
 #define NE_CODES        (*(volatile uint16_t *)0x200011C5U | (uint32_t)*(volatile uint8_t *)0x200011C8U << 16)
 #endif
 
@@ -135,17 +131,30 @@ static NE_LOOP void ne_stat(const ne_word *x, struct ne_sum *r)
     r->max = ne_hi(max);
 }
 
+static inline int32_t ne_q(int64_t x)
+{
+    return (int32_t)((x + 2) >> 2);     /* a bin sum / 4: at most 1.4e9 */
+}
+
 /* ne_rest - 128^2 x the mean square of a batch outside DC and the bin:
  *   128 sum(x^2) - sum(x)^2 - 128 |bin sum|^2 / S.
  * The last term must be right to 1e-8, more than a float has: the bin sums / 4 (at most 1.4e9),
  * squared, / 2^29 fit 32 bits, and 128 x 2^4 x 2^29 / S = m / 2^27. */
 static int64_t ne_rest(const struct ne_sum *r, uint32_t m)
 {
-    int32_t c = (int32_t)((r->c + 2) >> 2), s = (int32_t)((r->s + 2) >> 2);
+    int32_t c = ne_q(r->c), s = ne_q(r->s);
     uint64_t q = (uint64_t)((int64_t)c * c) + (uint64_t)((int64_t)s * s);
     uint32_t u = (uint32_t)((q + (1U << 28)) >> 29);
 
     return (int64_t)((uint64_t)r->sq << 7) - (int64_t)((uint64_t)r->sum * r->sum) - (int64_t)(((uint64_t)u * m) >> 27);
+}
+
+/* ne_flt - the float whose bits are x. */
+static inline float ne_flt(uint32_t x)
+{
+    union { uint32_t u; float f; } b = { x };
+
+    return b.f;
 }
 
 /* ne_f - a 64-bit sum as a float (libgcc's own is refused by the link). */
@@ -194,6 +203,13 @@ static void ne_empty(struct ne_eng *e)
     ne_clear(&e->i);
 }
 
+/* ne_gap - the next batch does not follow the last one: a burst not yet done starts over. */
+static void ne_gap(struct ne_eng *e)
+{
+    if (e->bn < e->bw)
+        e->bn = 0;
+}
+
 /* ne_init - the engine's state as after a start, and its interrupt on. */
 void ne_init(void)
 {
@@ -206,6 +222,7 @@ void ne_init(void)
     e->batches = e->lost = 0;
     e->fm = e->fs = 1;
     e->ph = e->skip = e->late = 0;
+    e->bn = e->bw = 0;
     ne_empty(e);
     e->magic = NE_MAGIC;
 #ifndef NE_HOST
@@ -229,6 +246,18 @@ void ne_change(uint32_t ms)
         e->skip = (uint16_t)skip;
     e->ph = 0;
     ne_empty(e);
+    ne_gap(e);
+    ne_unmask(m);
+}
+
+/* ne_burst - the next n batches (at most NE_BURST) one by one into the burst; 0 = none. */
+void ne_burst(uint32_t n)
+{
+    struct ne_eng *e = NE;
+    uint32_t m = ne_mask();
+
+    e->bn = 0;
+    e->bw = n < NE_BURST ? n : NE_BURST;
     ne_unmask(m);
 }
 
@@ -320,7 +349,11 @@ static void ne_close(struct ne_eng *e)
     o->tick = NE_TICK;
     o->state = (uint16_t)e->state;
     o->n = (uint8_t)e->n;
-    o->flags = (uint8_t)e->flags;
+    o->flags = (uint8_t)(e->flags | (e->w_bias ? NE_F_BIAS : 0U));
+    o->hz = e->hz;
+    o->level = (uint16_t)(ne_flt(e->w_level) * 1.0e4f + 0.5f);
+    o->codes = (uint8_t)((e->w_codes & 7U) | (e->w_codes >> 8 & 7U) << 3 | (e->w_codes >> 16 & 3U) << 6);
+    o->k = (uint8_t)e->k;
     __asm__ volatile ("" : : : "memory");       /* the slice before its number */
     e->head++;
     ne_empty(e);
@@ -347,6 +380,7 @@ void ne_irq(void)
     if (f == (NE_TXC | NE_HTX)) {       /* both: at least one half went by unseen */
         e->lost++;
         e->flags |= NE_F_LOST;
+        ne_gap(e);
     }
     half = (256U - NE_TXNUM) & 128U ? 0U : 128U;        /* the one not being written */
     cs += 16U / e->k;                   /* a quarter period on */
@@ -360,6 +394,7 @@ void ne_irq(void)
     if (NE_STS & (NE_TXC | NE_HTX)) {   /* the DMA came round into this half meanwhile */
         e->lost++;
         e->flags |= NE_F_LOST;
+        ne_gap(e);
     } else {
         if (at > e->late)
             e->late = (uint16_t)at;
@@ -372,6 +407,18 @@ void ne_irq(void)
             e->amax = (uint16_t)a.max;
         e->n++;
         e->batches++;
+        if (e->bn < e->bw) {
+            int32_t *b = e->burst[e->bn];
+
+            b[0] = ne_q(v.c);
+            b[1] = ne_q(v.s);
+            b[2] = ne_q(i.c);
+            b[3] = ne_q(i.s);
+            e->bhz = e->hz;
+            e->bk = e->k;
+            __asm__ volatile ("" : : : "memory");
+            e->bn++;
+        }
     }
     /* fs slices share fm batches as evenly as they can, so any fs in a row hold exactly fm */
     e->ph += e->fs;

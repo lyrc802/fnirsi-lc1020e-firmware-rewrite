@@ -2768,6 +2768,10 @@ cmd_table:
 	.word	h_ocal_level
 	.short	C_FCAL_WRITE, 0
 	.word	h_fcal_write
+.ifdef NEWENG				@ make eng: the slices of the new engine (eng_usb.c)
+	.short	C_ENG, 0
+	.word	ne_cmd
+.endif
 	.short	C_MONITOR, 0
 	.word	h_monitor
 	.short	C_SET_TABLES, 0

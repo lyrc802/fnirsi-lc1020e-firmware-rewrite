@@ -1,13 +1,18 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
-/* eng_host.h - eng_isr.c on the Mac (tests/test_eng_host.py): the registers it reads as plain variables,
- * the DSP instructions in plain C. Not part of the firmware. */
+/* eng_host.h - eng_*.c on the Mac (tests/test_eng_host.py), included by eng.h: the registers they read as
+ * plain variables (they live in eng_isr.c, which defines NH as nothing), the DSP instructions in plain C.
+ * Not part of the firmware. */
 #ifndef ENG_HOST_H
 #define ENG_HOST_H
 
-struct ne_eng ne_host;
-uint32_t nh_sts, nh_sts_late;           /* INTSTS; what it reads once the flags were cleared (a torn batch) */
-uint32_t nh_ch, nh_txnum, nh_ar, nh_tick, nh_codes, nh_level, nh_bias;
-uint16_t nh_buf[3][256] __attribute__((aligned(4)));    /* V, I, ADC3 */
+#ifndef NH
+#define NH extern
+#endif
+
+NH struct ne_eng ne_host;
+NH uint32_t nh_sts, nh_sts_late;           /* INTSTS; what it reads once the flags were cleared (a torn batch) */
+NH uint32_t nh_ch, nh_txnum, nh_ar, nh_tick, nh_codes, nh_level, nh_bias, nh_dc;
+NH uint16_t nh_buf[3][256] __attribute__((aligned(4)));    /* V, I, ADC3 */
 
 #define NE_STS          nh_sts
 #define NE_CLEAR(f)     ((void)(f), nh_sts = nh_sts_late)
@@ -17,7 +22,7 @@ uint16_t nh_buf[3][256] __attribute__((aligned(4)));    /* V, I, ADC3 */
 #define NE_HALF(b, o)   ((const ne_word *)&nh_buf[((b) - CAP_V) / 0x200U][o])
 #define NE_TICK         nh_tick
 #define NE_CODES        nh_codes
-#define NE_WORD(a)      ((a) == V_LEVEL ? nh_level : nh_bias)
+#define NE_WORD(a)      ((a) == V_LEVEL ? nh_level : (a) == V_BIAS ? nh_bias : nh_dc)
 
 static inline int32_t nh_b(int32_t x) { return (int16_t)x; }
 static inline int32_t nh_t(int32_t x) { return x >> 16; }

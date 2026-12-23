@@ -8,6 +8,7 @@
   h03 every whole frequency 20 Hz..100 kHz: any fs slices in a row are one frame of fm batches
   h04 hum of 60 / 120 Hz (50 / 100 Hz at 120 Hz) gone from a frame with equal weights
   h05 lost, torn and clipped batches, changes, the ring
+  h06 the USB command: slices, a number already gone, settings of a slice, a burst
 
 Run: python3 -I tests/test_eng_host.py   (after `make -C firmware eng`; a few seconds)
 """
@@ -17,10 +18,11 @@ import math
 import os
 import random
 import re
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from eng_host import F_CLIP, F_LOST, HTX, OWN, SLICES, TXC, Slice, load      # noqa: E402
+from eng_host import BURST, F_BIAS, F_CLIP, F_LOST, HTX, OWN, SLICES, TXC, Slice, burst_of, load, slices_of      # noqa: E402
 
 LIB = load()
 E, REG = LIB.eng, LIB.reg
@@ -204,7 +206,8 @@ def h05():
         for _ in range(skip):
             feed([0] * 128, flat)
         s = one()
-        check(s.flags == 0 and s.n == 10 and s.state == (st + 1) & 0xFFFF, 'h05: first slice after %s: flags %d, n %d, state %d after %d' % (reg, s.flags, s.n, s.state, st))
+        check(s.flags == (F_BIAS if reg == 'bias' else 0) and s.n == 10 and s.state == (st + 1) & 0xFFFF, 'h05: first slice after %s: flags %d, n %d, state %d after %d' % (reg, s.flags, s.n, s.state, st))
+    REG['bias'].value = 0
     REG['ar'].value += 1                                # a start with the timers of another frequency
     LIB.ne_arm(1, 72000)
     for _ in range(50):
@@ -223,8 +226,77 @@ def h05():
     check(get(seq) == -1 and get(seq + 1).n == 10, 'h05: the ring')
 
 
+def usb(req, status=0):
+    """C_ENG; the answer lands at an odd address, as in cmd.s."""
+    buf = C.create_string_buffer(b'\xEE' * 600, 600)
+    at = C.cast(C.addressof(buf) + 1, C.c_char_p)
+    r = LIB.ne_cmd(req, len(req), at)
+    n = r >> 32
+    check(r & 0xFFFFFFFF == status and n <= 511, 'h06: %r: status %d, %d bytes' % (req, r & 0xFFFFFFFF, n))
+    check(buf.raw[1 + n:] == b'\xEE' * (599 - n) and buf.raw[0] == 0xEE, 'h06: wrote outside the answer')
+    return buf.raw[1:1 + n]
+
+
+def h06():
+    rnd = random.Random(3)
+    hz, k = arm(100000)
+    REG['codes'].value, REG['bias'].value = 7 | 3 << 8 | 2 << 16, 0x3F000000
+    REG['level'].value, REG['dc'].value = struct.unpack('<I', struct.pack('<f', 0.2))[0], 1
+    batch = lambda: [round(2048 + 900 * math.cos(2 * math.pi * k * n / 128 + 1) + rnd.gauss(0, 1)) for n in range(128)]
+    feed([2048] * 128, [2048] * 128)
+    settle()
+    first = E.head
+    pool = [batch() for _ in range(16)]
+    while E.head < first + 10:
+        feed(pool[E.batches % 16], pool[(E.batches + 5) % 16])
+    h, sl = slices_of(usb(b'\0' + struct.pack('<I', first)))
+    check((h['first'], h['n'], h['head'], h['k'], h['dc'], h['hz']) == (first, 7, first + 10, 16, 1, 100000.0), 'h06: %r' % h)
+    h, more = slices_of(usb(b'\0' + struct.pack('<I', first + 7)))
+    check(h['n'] == 3 and [bytes(s) for s in sl + more] == [bytes(get(first + j)) for j in range(10)], 'h06: the slices')
+    s = sl[0]
+    check((s.codes, s.level, s.flags, s.k, s.hz) == (7 | 3 << 3 | 2 << 6, 2000, F_BIAS, 16, 100000.0), 'h06: settings of a slice')
+    check(slices_of(usb(b'\0' + struct.pack('<I', first + 10)))[0]['n'] == 0, 'h06: none there yet')
+    while E.head < first + SLICES + 20:
+        feed(pool[0], pool[1])
+    h, sl = slices_of(usb(b'\0' + struct.pack('<I', first)))
+    check(h['first'] == E.head - SLICES + 8 and h['n'] == 7 and bytes(sl[0]) == bytes(get(h['first'])), 'h06: a number already gone')
+    # a burst: gapless, starts over after a lost batch and after a change
+    usb(b'\1' + struct.pack('<H', 1000))
+    check((E.bn, E.bw) == (0, BURST), 'h06: burst asked')
+    for _ in range(40):
+        feed(pool[0], pool[1])
+    check(E.bn == 40 and burst_of(usb(b'\2\0\0'))[4] == [], 'h06: not done, nothing sent')
+    feed(pool[0], pool[1], both=True)
+    check(E.bn == 1, 'h06: a gap: it starts over with this batch')
+    feed(pool[0], pool[1], torn=True)
+    check(E.bn == 0, 'h06: a torn batch')
+    feed(pool[0], pool[1])
+    LIB.ne_change(5)
+    check(E.bn == 0, 'h06: a change')
+    settle()
+    fed = []
+    while E.bn < BURST:
+        fed.append((pool[rnd.randrange(16)], pool[rnd.randrange(16)]))
+        feed(*fed[-1])
+    feed(pool[0], pool[1])
+    LIB.ne_change(5)
+    got = []
+    while len(got) < BURST:
+        n, want, bk, bhz, b = burst_of(usb(b'\2' + struct.pack('<H', len(got))))
+        check((n, want, bk, bhz) == (BURST, BURST, 16, 100000.0) and b, 'h06: burst head')
+        got += b
+    g = 4 * float(re.findall(r'\{ ([\d.e-]+)f, \d+U \}', open(os.path.join(OWN, 'eng_isr.c')).read())[4])
+    for x, z in zip(fed, got):
+        for y, v in zip(x, z):
+            w = sum(a * cmath.exp(-2j * math.pi * k * n / 128) for n, a in enumerate(y)) / 64
+            check(abs(v * g / w - 1) < 1e-6, 'h06: a batch of the burst: %r, not %r' % (v * g, w))
+    check(burst_of(usb(b'\2' + struct.pack('<H', BURST)))[4] == [], 'h06: past the end')
+    for bad in (b'', b'\0', b'\0\0\0\0', b'\3\0\0', b'\1\0'):
+        usb(bad, 2)
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05):
+    for fn in (h01, h02, h03, h04, h05, h06):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

@@ -8,20 +8,22 @@ library; Slice / Eng mirror eng.h. Needs build/eng/c/own_inc.h (`make -C firmwar
 import ctypes as C
 import glob
 import os
+import struct
 import subprocess
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OWN = os.path.join(ROOT, 'firmware', 'own')
 TXC, HTX = 0x20000, 0x40000
-F_CLIP, F_LOST = 1, 2
-SLICES = 128
+F_CLIP, F_LOST, F_BIAS = 1, 2, 4
+SLICES, BURST = 128, 256
 
 
 class Slice(C.Structure):
     _fields_ = [(n, C.c_float) for n in 'vr vi ir ii vdc idc vn in_'.split()] + \
                [(n, C.c_uint16) for n in 'vmin vmax imin imax amin amax'.split()] + \
-               [('tick', C.c_uint32), ('state', C.c_uint16), ('n', C.c_uint8), ('flags', C.c_uint8)]
+               [('tick', C.c_uint32), ('state', C.c_uint16), ('n', C.c_uint8), ('flags', C.c_uint8)] + \
+               [('hz', C.c_float), ('level', C.c_uint16), ('codes', C.c_uint8), ('k', C.c_uint8)]
 
     @property
     def v(self):
@@ -43,7 +45,27 @@ class Eng(C.Structure):
                [(n, C.c_uint16) for n in 'fm fs ph skip n late'.split()] + \
                [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias'.split()] + \
                [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc),
-                ('tab', C.c_int16 * 160), ('ring', Slice * SLICES)]
+                ('tab', C.c_int16 * 160), ('ring', Slice * SLICES),
+                ('bn', C.c_uint32), ('bw', C.c_uint32), ('bhz', C.c_float), ('bk', C.c_uint32), ('burst', C.c_int32 * 4 * BURST)]
+
+
+HEAD = struct.Struct('<7IfHHBBBB')
+HEAD_NAMES = 'head first state batches lost tick dc hz late fm fs k n size'.split()
+
+
+def slices_of(d):
+    """The answer of C_ENG 0 (eng_usb.c): (dict of the head, [Slice])."""
+    h = dict(zip(HEAD_NAMES, HEAD.unpack_from(d)))
+    if h['size'] != C.sizeof(Slice) or len(d) != HEAD.size + h['n'] * h['size']:
+        raise ValueError('slices: %d bytes for %d of %d' % (len(d), h['n'], h['size']))
+    return h, [Slice.from_buffer_copy(d, HEAD.size + j * h['size']) for j in range(h['n'])]
+
+
+def burst_of(d):
+    """The answer of C_ENG 2: batches there, wanted, k, hz, [(V, I) as complex sums / 4]."""
+    n, want, k, hz = struct.unpack_from('<HHIf', d)
+    b = [struct.unpack_from('<4i', d, o) for o in range(12, len(d), 16)]
+    return n, want, k, hz, [(complex(x[0], -x[1]), complex(x[2], -x[3])) for x in b]
 
 
 def load():
@@ -54,7 +76,8 @@ def load():
     lib = C.CDLL(out)
     lib.ne_plan.argtypes, lib.ne_plan.restype = [C.c_float, C.c_uint32], C.c_float
     lib.ne_get.argtypes = [C.c_uint32, C.POINTER(Slice)]
+    lib.ne_cmd.argtypes, lib.ne_cmd.restype = [C.c_char_p, C.c_uint32, C.c_char_p], C.c_uint64
     lib.eng = Eng.in_dll(lib, 'ne_host')
     lib.buf = ((C.c_uint16 * 256) * 3).in_dll(lib, 'nh_buf')
-    lib.reg = {n: C.c_uint32.in_dll(lib, 'nh_' + n) for n in 'sts sts_late ch txnum ar tick codes level bias'.split()}
+    lib.reg = {n: C.c_uint32.in_dll(lib, 'nh_' + n) for n in 'sts sts_late ch txnum ar tick codes level bias dc'.split()}
     return lib

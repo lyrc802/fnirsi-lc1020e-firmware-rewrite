@@ -1,0 +1,124 @@
+/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* eng_usb.c - what the new measurement engine sees, over USB (engine-plan.md E3): the command C_ENG.
+ *
+ *   request                 answer
+ *   0, seq u32              ne_head, then the slices from number seq on, as many as fit and are there (a
+ *                           number already gone: from the oldest one still safe; ne_head.first tells)
+ *   1, n u16                nothing: the next n batches (at most 256) are recorded one by one
+ *   2, from u16             batches recorded u16, wanted u16, k u32, hz f32; once they are all there, the
+ *                           batches from number `from` on (4 x i32: V cos, V sin, I cos, I sin, / 4)
+ * tools: tests/eng_host.py has the records, lc1020e/tools/ppm/e3_rec.py reads them.
+ */
+#include "eng.h"
+
+#define NE_OUT          511U            /* answer data after the status byte (cmd.s DATA_MAX) */
+
+typedef uint32_t ne_any __attribute__((aligned(1), may_alias));      /* a word at any address */
+
+struct ne_head {
+    uint32_t head;                      /* slices made since the start */
+    uint32_t first;                     /* the number of the first slice that follows */
+    uint32_t state, batches, lost, tick;
+    uint32_t dc;                        /* the old engine: not 0 = the DC has not settled */
+    float    hz;
+    uint16_t late, fm;
+    uint8_t  fs, k, n, size;            /* n slices of size bytes follow */
+};
+
+#define NE_FIT          ((NE_OUT - sizeof(struct ne_head)) / sizeof(struct ne_slice))
+#define NE_BFIT         ((NE_OUT - 12U) / 16U)
+
+/* ne_put - whole words to any address; returns the end. */
+static uint8_t *ne_put(uint8_t *o, const void *x, uint32_t bytes)
+{
+    const ne_any *w = x;
+
+    for (; bytes; bytes -= 4U, o += 4)
+        *(ne_any *)o = *w++;
+    return o;
+}
+
+static uint64_t ne_ans(uint32_t status, uint32_t bytes)
+{
+    return (uint64_t)bytes << 32 | status;
+}
+
+static uint32_t ne_send(uint32_t seq, uint8_t *out)
+{
+    struct ne_eng *e = NE;
+    struct ne_head h;
+    struct ne_slice s;
+    uint8_t *o = out + sizeof h;
+    int r = ne_get(seq, &s);
+
+    if (r < 0) {                        /* gone: go on 8 slices (80 ms) inside the ring */
+        seq = e->head - NE_SLICES + 8U;
+        r = ne_get(seq, &s);
+    }
+    h.first = seq;
+    h.n = 0;
+    while (r > 0) {
+        o = ne_put(o, &s, sizeof s);
+        if (++h.n == NE_FIT)
+            break;
+        r = ne_get(++seq, &s);
+    }
+    h.head = e->head;
+    h.state = e->state;
+    h.batches = e->batches;
+    h.lost = e->lost;
+    h.tick = NE_TICK;
+    h.dc = NE_WORD(OWN_FUNC + MF_BIASP);
+    h.hz = e->hz;
+    h.late = e->late;
+    e->late = 0;
+    h.fm = e->fm;
+    h.fs = (uint8_t)e->fs;
+    h.k = (uint8_t)e->k;
+    h.size = sizeof s;
+    ne_put(out, &h, sizeof h);
+    return (uint32_t)(o - out);
+}
+
+static uint32_t ne_send_burst(uint32_t from, uint8_t *out)
+{
+    const struct ne_eng *e = NE;
+    const volatile uint32_t *bn = &e->bn;
+    uint32_t n = *bn, w[3] = { n | e->bw << 16, e->bk, 0 };
+    uint8_t *o = out + 12;
+
+    __asm__ volatile ("" : : : "memory");       /* the number before the batches */
+    ne_put((uint8_t *)&w[2], &e->bhz, 4);
+    ne_put(out, w, 12);
+    if (n == e->bw)
+        for (uint32_t j = 0; j < NE_BFIT && from + j < n; j++)
+            o = ne_put(o, e->burst[from + j], 16);
+    return (uint32_t)(o - out);
+}
+
+/* ne_cmd - a handler of cmd.s cmd_table: r0 = request, r1 = its length, r2 = room for the answer;
+ * r0 = status and r1 = bytes come back as one 64-bit number. */
+uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
+{
+    uint32_t a;
+
+    if (len < 3U)
+        return ne_ans(S_BAD_ARG, 0);
+    if (NE->magic != NE_MAGIC)          /* no capture yet */
+        return ne_ans(S_NOT_NOW, 0);
+    a = req[1] | (uint32_t)req[2] << 8;
+    switch (req[0]) {
+    case 0:
+        if (len < 5U)
+            break;
+        return ne_ans(S_OK, ne_send(a | (uint32_t)req[3] << 16 | (uint32_t)req[4] << 24, out));
+    case 1:
+        ne_burst(a);
+        return ne_ans(S_OK, 0);
+    case 2:
+        return ne_ans(S_OK, ne_send_burst(a, out));
+    default:
+        break;
+    }
+    return ne_ans(S_BAD_ARG, 0);
+}

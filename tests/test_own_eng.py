@@ -2,12 +2,13 @@
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 """test_own_eng.py - the build with the new measurement engine (`make -C firmware eng`), emulator tests.
 
-  e01 the meter starts with the 40 KiB GUI heap and measures 1 k; only the engine writes its RAM
+  e01 the meter starts with the 36 KiB GUI heap and measures 1 k; only the engine writes its RAM
   e02 C and assembly agree on the call: ne_plan (float in s0, k in r0, float result in s0)
   e03 the slices of a real run give the part's Z, batches without a gap, at 100 Hz .. 100 kHz
   e04 the ARM code does bit for bit what the same source does on this computer (eng_host.py)
   e05 100 kHz: no batch lost while the screens are redrawn and USB is busy; interrupt load
   e06 level, offset, gain: no slice mixes the time before and after a change
+  e07 the USB command at 100 kHz while results are asked for too: every slice, bit for bit; a burst
 
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_eng.py [case prefixes]
 """
@@ -24,13 +25,14 @@ from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_S0       
 import eng_host                                         # noqa: E402
 
 from measure_model import DutSource                     # noqa: E402
-from test_own_control import KEY_OK, OK2, check, stretch_in              # noqa: E402
+from test_own_control import C, KEY_OK, OK2, check, stretch_in           # noqa: E402
 from test_own_measure import V_BIAS, V_FREQ, V_LEVEL, own_rig, tap      # noqa: E402
 from test_own_ocal import _equ, INC                     # noqa: E402
 
 NE_RAM, NE_SIZE = _equ('NE_RAM', INC), _equ('NE_RAM_SIZE', INC)
 V_Z = 0x200050C4
 CAP_V = _equ('CAP_V', INC)
+C.update(ENG=_equ('C_ENG', INC))
 
 
 def bits(x):
@@ -83,9 +85,8 @@ def one_state(sl, what):
 
 
 def e01_start(rig):
-    lo, hi = (rig.m.app_sym['ne_' + n] & ~1 for n in ('init', 'irq'))
-    code = sorted(v & ~1 for k, v in rig.m.app_sym.items() if v & ~1 > hi)[0]
-    lo, hi = min(v & ~1 for k, v in rig.m.app_sym.items() if k.startswith('ne_') and k not in ('ne_cos', 'ne_cal')), code
+    ours = [v & ~1 for k, v in rig.m.app_sym.items() if k.startswith('ne_') and k not in ('ne_cos', 'ne_cal')]
+    lo, hi = min(ours), min(v & ~1 for v in rig.m.app_sym.values() if v & ~1 > max(ours))
     bad = []
 
     def wrote(uc, acc, a, n, v, u):
@@ -192,6 +193,35 @@ def e06_change(rig):
     check(len(by) >= 5, 'e06: %d states' % len(by))
 
 
+def e07_usb(rig):
+    set_freq(rig, 100000)
+    host, want = [], []
+    seq = eng(rig).head
+    rig.ask_ok('ENG', b'\1' + struct.pack('<H', eng_host.BURST))
+    t_end, polls = rig.m.now() + 2.0, 0
+    while rig.m.now() < t_end:
+        h, sl = eng_host.slices_of(rig.ask_ok('ENG', b'\0' + struct.pack('<I', seq)))
+        check(h['first'] == seq and h['lost'] == 0, 'e07: %r' % h)
+        e = eng(rig)
+        want += [bytes(e.ring[j % 128]) for j in range(seq, seq + h['n'])]
+        host += [bytes(s) for s in sl]
+        seq += h['n']
+        polls += 1
+        if h['n'] < 7:                          # caught up: the old engine's result, as the recorder does
+            rig.ask_ok('MEASURE')
+            rig.ask_ok('OCAL_RAW')
+    check(host == want and len(host) > 180, 'e07: %d slices in 2 s, the same: %s' % (len(host), host == want))
+    b = []
+    while len(b) < eng_host.BURST:
+        n, bw, k, hz, x = eng_host.burst_of(rig.ask_ok('ENG', b'\2' + struct.pack('<H', len(b))))
+        check((n, bw, k, hz) == (eng_host.BURST, eng_host.BURST, 16, 100000.0) and x, 'e07: burst head')
+        b += x
+    z = sum(v / i for v, i in b) / len(b)
+    s = eng_host.Slice.from_buffer_copy(host[-1])
+    check(abs(z / (s.v / s.i) - 1) < 1e-3, 'e07: the burst has V / I %r, the slices %r' % (z, s.v / s.i))
+    print('  %d slices in %d answers, burst V / I off by %.1e' % (len(host), polls, abs(z / (s.v / s.i) - 1)))
+
+
 def e02_call(rig):
     m = rig.m
     end = m.st['end']
@@ -207,7 +237,7 @@ def e02_call(rig):
 
 def main():
     rig = own_rig(DutSource('R', 1000.0), usb=True, freq=1000)
-    for fn in (e01_start, e03_slices, e04_same, e05_busy, e06_change, e02_call):    # e02 calls into the running image: last
+    for fn in (e01_start, e03_slices, e04_same, e05_busy, e06_change, e07_usb, e02_call):    # e02 calls into the running image: last
         if len(sys.argv) > 1 and not fn.__name__.startswith(tuple(sys.argv[1:])):
             continue
         fn(rig)
