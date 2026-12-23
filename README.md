@@ -44,7 +44,7 @@ Every feature says where it comes from:
 | **[The screen and the keys](#the-screen-and-the-keys)** | | |
 | [What each key does](#what-each-key-does) | `MODIFIED` | Short and long press of every key, also shown on the meter |
 | [One big reading](#one-big-reading) | `NEW` | One large value; a key steps through the others |
-| [New look](#new-look) | `MODIFIED` | New pictures, fonts, colors and settings pages |
+| [New look](#new-look) | `NEW` | Every screen redesigned: colors, fonts, icons and settings pages |
 | [Screen saver](#screen-saver) | `NEW` | Protects the display when the meter sits idle |
 | **[Measuring](#measuring)** | | |
 | [AUTO finds the part](#auto-finds-the-part) | `MODIFIED` | Clip on any part and the meter switches to the right function |
@@ -262,9 +262,9 @@ capacitance, `C:[ESR]` is the ESR of a capacitor.
 
 ### New look
 
-**`MODIFIED`** From zombu4: the drawing code, ported from FNIRSI's firmware. Different here: every picture, font and color, and the settings pages.
+**`NEW`** Not in zombu4's version.
 
-All screens have been redrawn: dark blue, larger text, and settings on short pages. None of FNIRSI's pictures are used on these screens.
+Every screen has been redesigned: flat dark blue with light blue highlights, larger text, new icons, and settings on short pages.
 
 <p align="center">
   <img src=".github/assets/fork/settings-1.png" alt="Settings, page 1" width="260">
@@ -281,6 +281,8 @@ All screens have been redrawn: dark blue, larger text, and settings on short pag
 | 2 | Off Time, Sorting, Settle beep, Screen saver, Keys |
 | 3 | System: the version, and Restore |
 
+- The four fields along the bottom (FREQ, LEVEL, OFFSET, RANGE) stay where they were, so the keys still match the screen.
+- The pictures, fonts and colors are all new. The code that puts them on the screen comes from FNIRSI's firmware, through zombu4's.
 - The fonts are Chakra Petch and Share Tech Mono (SIL Open Font License).
 - There's no start-up picture. The meter starts right on the measuring screen.
 - The pictures are stored packed: only the colors each one uses, and repeated pixels counted instead of listed. That freed about
