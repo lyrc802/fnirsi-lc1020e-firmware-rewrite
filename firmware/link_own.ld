@@ -88,6 +88,8 @@ SECTIONS
   {
     KEEP(*(.text.own.*))
     KEEP(*(.rodata.own.*))
+    /* the new measurement engine, C (own/eng_*.c, `make eng` only; no such object in `make own`) */
+    KEEP(*eng_*.o(.text .text.* .rodata .rodata.*))
     . = ALIGN(4);
     own_image_end = .;
   } > FLASH

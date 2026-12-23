@@ -4,7 +4,8 @@
 
 Usage (from the repository root, after `make -C firmware vendor-data IMAGE=...` and
 `make -C firmware own`):
-    python3 -I tests/check_pack.py
+    python3 -I tests/check_pack.py [--eng]
+(--eng: the build with the new measurement engine, `make -C firmware eng`, build/eng)
 
 Checks 1 to 4 of the packing (revision 2). Inputs: the vendor
 application vendor/LC1020E_V1.1_250702.bin (V1.1, at 0x08006000), our build
@@ -807,7 +808,18 @@ def run():
     return notes
 
 
+def use_eng():
+    """Check build/eng instead of build/own: the same patches and the smaller GUI heap."""
+    global OWN_BIN, OWN_ELF, OWN_MAP
+    OWN_BIN, OWN_ELF, OWN_MAP = (p.replace('%sown%s' % (os.sep, os.sep), '%seng%s' % (os.sep, os.sep))
+                                 for p in (OWN_BIN, OWN_ELF, OWN_MAP))
+    PATCHES.append((0x08022C96, 4, 'GUI heap 40 KiB instead of 48: mov.w r1, #0xa000 (make eng, own.inc NE_RAM)'))
+    PATCH_BYTES[0x08022C96] = bytes.fromhex('4ff42041')
+
+
 def main():
+    if '--eng' in sys.argv[1:]:
+        use_eng()
     try:
         notes = run()
     except AssertionError as e:

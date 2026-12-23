@@ -220,7 +220,11 @@ fn_08022c68:
 	.type fn_08022c94, %function
 fn_08022c94:
 	push	{r4, lr}
+.ifdef NEWENG				@ lyrc802, make eng: 8 KiB of the heap are the new engine's (own.inc NE_RAM)
+	mov.w	r1, #0xa000		@ size
+.else
 	mov.w	r1, #0xc000		@ size
+.endif
 	ldr	r0, .L08022ca8		@ r0 = 0x2000824c
 	bl	fn_08027a20
 	ldr	r1, .L08022cac		@ r1 = 0x200004ec

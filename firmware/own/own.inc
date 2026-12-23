@@ -968,6 +968,19 @@
         .error  "own.inc: O_PWR runs past the end of our RAM"
         .endif
 
+@ The new measurement engine (own/eng_*.c, only in `make eng`; eng.h has the layout): the last 8 KiB of the
+@ GUI heap 0x2000824C..0x2001424B. The heap needs 17,060 of its 48 KiB at most (highest address written in
+@ the emulator, 2026-12-23: calibration, checker, language, part type screens); that build gives it 40 KiB
+@ (src/guilib_30.s fn_08022c94). Zeroed at every start by the scatter-load.
+        .equ    V_HEAP,         0x2000824C
+        .equ    V_HEAP_END,     0x2001424C
+        .equ    NE_HEAP,        0xA000          @ the heap's size in `make eng`
+        .equ    NE_RAM,         0x20012250      @ 8-aligned
+        .equ    NE_RAM_SIZE,    0x1FF8
+        .if     V_HEAP + NE_HEAP > NE_RAM || NE_RAM + NE_RAM_SIZE > V_HEAP_END
+        .error  "own.inc: NE_RAM is not inside the freed end of the GUI heap"
+        .endif
+
 @ The parity SRAM 0x20020000..0x20023FFF (16 KiB; no vendor or start code uses it; a word must
 @ be written before it is read: own_start clears it all at every start). Idea 2 (lyrc802 2026):
 @ its first 8 KiB hold the OCAL_WRITE staging buffer, its second 8 KiB the amplitude fit's work

@@ -56,9 +56,13 @@ Application mode (our build, `make own` in firmware/):
       amp.s, recs.s or save.s symbols allowed
   A8  the same for own/fcal.s (lyrc802 full coverage P2) and the frequency terms 0x08067000..
       0x08067FFF, 0x08068000 (FCAL_END) the exclusive end bound; fcal.s or save.s symbols allowed
+  A9  the C objects of the new measurement engine (<build>/c/*.o beside the image; only `make eng` has
+      them): no reference to a label of save.s, no flash address outside the image in their code or
+      constant data; A1..A3 and A5 apply to them unchanged
   W3 / W4 do not apply (the settings pages are this mode's own targets; the application holds
   addresses of its own area).
 """
+import glob
 import os
 import re
 import struct
@@ -353,8 +357,28 @@ def save_symbols(elf, src):
     return found, sorted(labels - set(found))
 
 
+def c_objects(objs, elf):
+    """The C objects: ({address of each of their functions in the ELF}, {undefined symbols}, constant data)."""
+    defined, undef, consts = set(), set(), b''
+    for o in objs:
+        for line in subprocess.run(['arm-none-eabi-nm', o], capture_output=True, text=True, check=True).stdout.splitlines():
+            p = line.split()
+            if p[-2] in 'tT':
+                defined.add(p[-1])
+            elif p[-2] == 'U':
+                undef.add(p[-1])
+        sec = ''
+        for line in subprocess.run([OBJDUMP, '-s', o], capture_output=True, text=True, check=True).stdout.splitlines():
+            h = re.match(r'^Contents of section (\S+):', line)
+            sec = h.group(1) if h else sec
+            m = re.match(r'^ [0-9a-f]+ ((?:[0-9a-f]{2,8} ){1,4})', line)
+            if m and sec.startswith('.rodata'):
+                consts += bytes.fromhex(m.group(1).replace(' ', '')).ljust(16, b'\0')
+    return {a for a, t, b, n, f in elf_symbols(elf) if n in defined and t == 'FUNC'}, undef, consts
+
+
 def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC, amp_src=AMP_SRC, fcal_src=FCAL_SRC,
-              recs_src=RECS_SRC):
+              recs_src=RECS_SRC, c_objs=None):
     """Application-mode scan; returns (findings, flash-controller users)."""
     data = open(binp, 'rb').read()
     bad = []
@@ -394,6 +418,17 @@ def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC, amp_src
         names = '+'.join(os.path.basename(x) for x in srcs if x)
         areas.append((tag, names, syms, {a for a, t in syms.values()}, area))
 
+    if c_objs is None:
+        c_objs = sorted(glob.glob(os.path.join(os.path.dirname(binp), 'c', '*.o')))
+    c_addr, c_undef, c_consts = c_objects(c_objs, elf)
+    if c_undef & set(found):
+        bad.append('A9 the C objects refer to save.s: %s' % sorted(c_undef & set(found)))
+    if c_objs and not c_addr:
+        bad.append('A9 no function of the C objects found in the ELF')
+    for (v,) in struct.iter_unpack('<I', c_consts):
+        if in_flash(v) or FC_LO <= v < FC_HI:
+            bad.append('A9 constant 0x%08X in the C objects' % v)
+
     def in_area(v):
         return OCAL_AREA[0] <= v <= OCAL_AREA[1]
 
@@ -418,6 +453,8 @@ def check_app(binp, elf, src=SAVE_SRC, base=APP_BASE, ocal_src=OCAL_SRC, amp_src
             bad.append('A4 flash address 0x%08X (%s) in save.s %s at %s outside the gate' % (v, how, name, where))
         if kind != 'store' and fa in ocal_addr and in_flash(v) and not in_area(v) and v not in own_syms:
             bad.append('A6 flash address 0x%08X (%s) in ocal.s %s at %s outside the area' % (v, how, name, where))
+        if kind != 'store' and fa in c_addr and in_flash(v) and not base <= v < base + len(data):
+            bad.append('A9 flash address 0x%08X (%s) in C %s at %s' % (v, how, name, where))
         for tag, fn, syms, addr, area in areas:
             if kind != 'store' and fa in addr and in_flash(v) and not any(lo <= v <= hi for lo, hi in area) \
                     and v not in save_addr | addr:
@@ -480,14 +517,21 @@ def app_controls():
         '.thumb_func\n.type bad_targets, %function\nbad_targets:\n'
         ' ldr r3, =0x08069800\n ldr r3, =0x08010000\n bx lr\n.ltorg\n'
         '.p2align 2\ngate_ranges:\n .word 0x08066000, 0x08067000, 0x1FFFF800\n')
+    c_s = os.path.join(d, 'c.s')
+    open(c_s, 'w').write(head +
+        '.global c_planted\n.thumb_func\n.type c_planted, %function\nc_planted:\n'
+        ' ldr r0, =0x08070000\n movw r1, #0x2000\n movt r1, #0x4002\n str r0, [r1, #0x14]\n'
+        ' ldr r0, =c_planted\n b.w flash_word\n.ltorg\n'
+        '.section .rodata.c, "a"\n .word 5, 0x0807F000\n')
     objs = []
-    for s in (other, save, ocal_s, amp_s):
+    for s in (other, save, ocal_s, amp_s, c_s):
         subprocess.run(['arm-none-eabi-as', '-mcpu=cortex-m4', '-mthumb', '-o', s[:-2] + '.o', s], check=True)
         objs.append(s[:-2] + '.o')
     elf, binp = os.path.join(d, 'ctl.elf'), os.path.join(d, 'ctl.bin')
     subprocess.run(['arm-none-eabi-ld', '-Ttext=0x%08X' % APP_BASE, '-e', 'rogue', '-o', elf] + objs, check=True)
     subprocess.run(['arm-none-eabi-objcopy', '-O', 'binary', elf, binp], check=True)
-    bad, users = check_app(binp, elf, src=save, ocal_src=ocal_s, amp_src=amp_s, fcal_src=None, recs_src=None)
+    bad, users = check_app(binp, elf, src=save, ocal_src=ocal_s, amp_src=amp_s, fcal_src=None, recs_src=None,
+                           c_objs=[c_s[:-2] + '.o'])
     expect = ['A3 flash-controller address outside save.s: rogue',
               'A5 store to flash 0x08070000 in rogue',
               'A4 flash address 0x08069800',
@@ -499,7 +543,11 @@ def app_controls():
               'A7 flash address 0x0807F004',
               'A7 flash address 0x0807AFFC',
               'A7 flash address 0x08058FFC',
-              'A5 store to flash 0x0807B000 in amp_planted']
+              'A5 store to flash 0x0807B000 in amp_planted',
+              'A9 the C objects refer to save.s',
+              'A9 constant 0x0807F000',
+              'A9 flash address 0x08070000',
+              'A3 flash-controller address outside save.s: c_planted']
     fails = 0
     for e in expect:
         ok = sum(1 for b in bad if b.startswith(e)) == 1
