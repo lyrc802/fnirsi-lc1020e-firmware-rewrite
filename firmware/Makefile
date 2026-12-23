@@ -45,7 +45,7 @@ OWNDEF  := --defsym OWN=1
 endif
 CC      := $(CROSS)gcc
 CFLAGS  := -std=c11 -O2 -mthumb -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard -ffreestanding \
-           -fno-math-errno -fno-common -fno-unwind-tables -fno-asynchronous-unwind-tables \
+           -fno-math-errno -ffp-contract=off -fno-common -fno-unwind-tables -fno-asynchronous-unwind-tables \
            -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections \
            -Wall -Wextra -Wdouble-promotion -Werror
 OWN_SRC := $(wildcard own/*.s)

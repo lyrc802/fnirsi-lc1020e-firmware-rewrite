@@ -718,7 +718,25 @@ cap_setup:
 	mov	r2, #256
 	str	r2, [r0, #4]
 	str	r1, [r0, #12]
+.ifdef NEWENG				@ make eng: ADC3's channel interrupts for the new engine (eng_isr.c)
+	ldr	r2, =DMA2_CH5
+	cmp	r0, r2
+	beq	.Lcs_eng
+.endif
 	bx	lr
+.ifdef NEWENG
+.Lcs_eng:
+	push	{r0, r1, r3, r4, r12, lr}
+	vpush	{s0-s15}
+	ldr	r0, =V_FREQ
+	ldr	r0, [r0]
+	bl	own_fplan		@ r1 = k, r3 = P
+	mov	r0, r1
+	mov	r1, r3
+	bl	ne_arm
+	vpop	{s0-s15}
+	pop	{r0, r1, r3, r4, r12, pc}
+.endif
 
 @ ----------------------------------------------------------------------------
 @ cap_take - step 1 of the continuous capture: r0 = 1 when a half completed since the last take
@@ -748,8 +766,10 @@ cap_take:
 	blo	.Lct_no			@ just past a boundary: next call
 	ldr	r1, =CAP_CLR1
 	str	r1, [r0, #4]
+.ifndef NEWENG				@ (there ch5's flags are the new engine's: eng_isr.c ne_irq)
 	mov	r1, #CAP_CLR2
 	str	r1, [r0, #0x404]
+.endif
 	and	r8, r7, #128
 	eor	r8, r8, #128
 	lsl	r8, r8, #1		@ r8 = byte offset of the complete half (0 or 256)
@@ -4550,6 +4570,14 @@ meas_restart_dac:
 	.thumb_func
 	.type	own_dac_setup, %function
 own_dac_setup:
+.ifdef NEWENG				@ make eng: the generator is about to change while the capture still runs
+	push	{r0-r3, r12, lr}
+	vpush	{s0-s15}
+	movs	r0, #26			@ eng.h NE_MS_SET
+	bl	ne_change
+	vpop	{s0-s15}
+	pop	{r0-r3, r12, lr}
+.endif
 	push	{r4, r5, r6, r7, r8, lr}
 	vpush	{d8, d9}
 	sub	sp, sp, #0x40

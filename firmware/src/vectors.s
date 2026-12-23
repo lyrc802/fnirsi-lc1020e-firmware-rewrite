@@ -95,7 +95,11 @@ vectors:
 	.word branch_to_self_0800628a @ 73 external interrupt 57 (DMA2)
 	.word fn_080085d0             @ 74 external interrupt 58 (DMA2)
 	.word branch_to_self_0800628a @ 75 external interrupt 59 (DMA2)
+.ifdef NEWENG
+	.word ne_irq                  @ 76 external interrupt 60 (DMA2 channel 5): own/eng_isr.c
+.else
 	.word branch_to_self_0800628a @ 76 external interrupt 60 (DMA2)
+.endif
 	.word branch_to_self_0800628a @ 77 external interrupt 61 (ETH)
 	.word branch_to_self_0800628a @ 78 external interrupt 62 (ETH_WKUP)
 	.word branch_to_self_0800628a @ 79 external interrupt 63 (CAN2_TX)

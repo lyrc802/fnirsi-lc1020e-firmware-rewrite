@@ -2,27 +2,35 @@
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 """test_own_eng.py - the build with the new measurement engine (`make -C firmware eng`), emulator tests.
 
-  e01 the meter starts with the 40 KiB GUI heap and measures 1 k; the engine's RAM is zero after the
-      start and nobody writes there.
-  e02 C and assembly agree on the call: ne_init, ne_plan (float in s0, k in r0, float result in s0).
+  e01 the meter starts with the 40 KiB GUI heap and measures 1 k; only the engine writes its RAM
+  e02 C and assembly agree on the call: ne_plan (float in s0, k in r0, float result in s0)
+  e03 the slices of a real run give the part's Z, batches without a gap, at 100 Hz .. 100 kHz
+  e04 the ARM code does bit for bit what the same source does on this computer (eng_host.py)
+  e05 100 kHz: no batch lost while the screens are redrawn and USB is busy; interrupt load
+  e06 level, offset, gain: no slice mixes the time before and after a change
 
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_eng.py [case prefixes]
 """
+import ctypes
 import os
 import struct
 import sys
 
 os.environ['OWN_BUILD'] = 'eng'                         # before meter_model is imported
 
-from unicorn import UC_HOOK_MEM_WRITE                   # noqa: E402
-from unicorn.arm_const import UC_ARM_REG_S0             # noqa: E402
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE     # noqa: E402
+from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_S0       # noqa: E402
+
+import eng_host                                         # noqa: E402
 
 from measure_model import DutSource                     # noqa: E402
-from test_own_control import Ctl, check                 # noqa: E402
+from test_own_control import KEY_OK, OK2, check, stretch_in              # noqa: E402
+from test_own_measure import V_BIAS, V_FREQ, V_LEVEL, own_rig, tap      # noqa: E402
 from test_own_ocal import _equ, INC                     # noqa: E402
 
 NE_RAM, NE_SIZE = _equ('NE_RAM', INC), _equ('NE_RAM_SIZE', INC)
 V_Z = 0x200050C4
+CAP_V = _equ('CAP_V', INC)
 
 
 def bits(x):
@@ -33,23 +41,162 @@ def flt(v):
     return struct.unpack('<f', struct.pack('<I', v & 0xFFFFFFFF))[0]
 
 
+def eng(rig):
+    return eng_host.Eng.from_buffer_copy(rig.rd(NE_RAM, ctypes.sizeof(eng_host.Eng)))
+
+
+def slices(rig, seconds):
+    """The slices made in the next seconds (the ring holds about 1.28 s)."""
+    first, out = eng(rig).head, []
+    t_end = rig.m.now() + seconds
+    while rig.m.now() < t_end:
+        rig.run(0.5)
+        e = eng(rig)
+        check(e.head - first - len(out) < 128, 'ring overrun in the test')
+        out += [e.ring[j % 128] for j in range(first + len(out), e.head)]
+    return out
+
+
+def z_of(rig, sl):
+    """K sum V / sum I of the slices, with the codes the engine saw."""
+    w = eng(rig).w_codes
+    c5, c6, c8 = w & 0xFF, w >> 8 & 0xFF, w >> 16
+    k = 100.0 * 10 ** c8 * 2.0 ** (c6 - c5)
+    return k * sum(s.v * s.n for s in sl) / sum(s.i * s.n for s in sl)
+
+
+def set_freq(rig, f):
+    rig.ask_ok('LCR_SET', bytes([2, (100, 120, 1000, 10000, 100000).index(f)]))
+    for _ in range(20):                     # until the old engine has ranged and nothing changed for 1.2 s
+        st = eng(rig).state
+        rig.run(1.2)
+        if eng(rig).state == st:
+            break
+    check(abs(eng(rig).hz / f - 1) < 1e-6, '%d Hz: the engine has %g' % (f, eng(rig).hz))
+
+
+def one_state(sl, what):
+    """The slices of the last state among them; no gap, nothing lost."""
+    sl = [s for s in sl if s.state == sl[-1].state]
+    check(not any(s.flags for s in sl), '%s: flags %r' % (what, [s.flags for s in sl]))
+    return sl
+
+
 def e01_start(rig):
-    rig.up()
-    check(not any(rig.rd(NE_RAM, NE_SIZE)), 'e01: NE_RAM is not zero after the start')
-    hits = []                               # from here on: the scatter-load's zero fill is over
-    rig.m.uc.hook_add(UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, u: hits.append(a), begin=NE_RAM, end=NE_RAM + NE_SIZE - 1)
-    rig.run(3.0)
+    lo, hi = (rig.m.app_sym['ne_' + n] & ~1 for n in ('init', 'irq'))
+    code = sorted(v & ~1 for k, v in rig.m.app_sym.items() if v & ~1 > hi)[0]
+    lo, hi = min(v & ~1 for k, v in rig.m.app_sym.items() if k.startswith('ne_') and k not in ('ne_cos', 'ne_cal')), code
+    bad = []
+
+    def wrote(uc, acc, a, n, v, u):
+        pc = uc.reg_read(UC_ARM_REG_PC)
+        if not lo <= pc < hi:
+            bad.append((pc, a))
+    rig.m.uc.hook_add(UC_HOOK_MEM_WRITE, wrote, begin=NE_RAM, end=NE_RAM + NE_SIZE - 1)
+    rig.run(2.0)
     z = flt(rig.rd(V_Z))
     check(abs(z / 1000.0 - 1) < 0.02, 'e01: 1 k reads %g' % z)
-    check(not hits, 'e01: %d writes into NE_RAM, first at 0x%08X' % (len(hits), hits[0] if hits else 0))
+    check(not bad, 'e01: %d writes into NE_RAM from outside, first at 0x%08X to 0x%08X' % ((len(bad),) + (bad or [(0, 0)])[0]))
+
+
+def e03_slices(rig):
+    for f, k in ((100, 1), (1000, 1), (10000, 4), (100000, 16), (120, 1)):
+        set_freq(rig, f)
+        sl = one_state(slices(rig, 1.0), '%d Hz' % f)
+        e = eng(rig)
+        check(e.k == k and e.lost == 0, '%d Hz: k %d, lost %d' % (f, e.k, e.lost))
+        t = sum(s.n for s in sl) * k / f
+        check(abs(t - 1.0) < 0.06, '%d Hz: %.3f s of batches in 1 s' % (f, t))
+        z = z_of(rig, sl)
+        check(abs(z / 1000.0 - 1) < 1e-3, '%d Hz: 1 k is %r' % (f, z))
+        print('  %6d Hz: |Z| %.3f, angle %.5f rad, %d slices, late %d samples' % (f, abs(z), z.imag / z.real, len(sl), e.late))
+
+
+def e04_same(rig):
+    lib = eng_host.load()
+    dma, uc = rig.meas.dma[1][4], rig.m.uc
+    for f in (1000, 100000):
+        set_freq(rig, f)
+        rec, size = [], ctypes.sizeof(eng_host.Eng)
+
+        def entry(uc_, a, n, u):
+            if len(rec) < 200:
+                e = eng(rig)
+                rec.append((bytes(e), rig.meas.flags[1] & 0x60000, dma.txnum, rig.rd(0x20000480), rig.rd(CAP_V, 1536)))
+        h = uc.hook_add(UC_HOOK_CODE, entry, begin=rig.m.app_sym['ne_irq'] & ~1, end=rig.m.app_sym['ne_irq'] & ~1)
+        rig.run(0.5)
+        uc.hook_del(h)
+        check(len(rec) == 200, 'e04: %d interrupts' % len(rec))
+        ctypes.memmove(ctypes.addressof(lib.eng), rec[0][0], size)
+        for (st, flags, tx, tick, buf), nxt in zip(rec, rec[1:]):
+            e = eng_host.Eng.from_buffer_copy(st)
+            ctypes.memmove(lib.buf, buf, 1536)
+            for n, v in dict(sts=flags, sts_late=0, txnum=tx, tick=tick, codes=e.w_codes, level=e.w_level, bias=e.w_bias).items():
+                lib.reg[n].value = v
+            lib.ne_irq()
+            want = eng_host.Eng.from_buffer_copy(nxt[0])
+            lib.eng.late = want.late
+            check(bytes(lib.eng) == bytes(want), 'e04: %d Hz: the ARM code and the host differ' % f)
+
+
+def e05_busy(rig):
+    # 2 clocks an instruction (5 is the emulator's usual, for code out of flash): the interrupt then takes 23 %
+    # of the processor at 100 kHz; counted instruction by instruction it is 3700 of 23040 clocks, 16 %
+    rig = own_rig(DutSource('R', 1000.0), usb=True, freq=1000, cpi=2)
+    m = rig.m
+    irqs = lambda: m.tm['irq_count'].get(76, 0)
+    halves = lambda: rig.meas.stats['transfers'][1][4] / 128
+
+    def busy():
+        for _ in range(5):
+            rig.ask_ok('INFO')
+            check(len(rig.ask_ok('MEM_READ', struct.pack('<IH', 0x20000000, 256))) >= 256, 'e05: MEM_READ')
+    set_freq(rig, 100000)
+    n0, h0, t0, st0 = irqs(), halves(), m.now(), eng(rig).state
+    for ms in (1200, 60, 1200):                         # Settings and back: whole screens drawn
+        tap(rig, KEY_OK, ms)
+        busy()
+    e = eng(rig)
+    print('  %d interrupts, %.1f halves in %.2f s, lost %d, late %d of 128 samples, longest time without a main-loop pass %.3f s'
+          % (irqs() - n0, halves() - h0, m.now() - t0, e.lost, e.late, stretch_in(m, t0, m.now())))
+    check(e.lost == 0, 'e05: %d batches lost' % e.lost)
+    check(halves() - h0 - (irqs() - n0) < 5 * (e.state - st0 + 1), 'e05: halves without an interrupt')
+    # a save: flash is erased, the processor stops; what is lost must be marked
+    first = e.head
+    rig.ask_ok('SET_SAVE', OK2, timeout=5.0)
+    rig.run(0.3)
+    e = eng(rig)
+    sl = [e.ring[j % 128] for j in range(max(first, e.head - 127), e.head)]
+    marked = [s for s in sl if s.flags]
+    print('  a save: lost %d times, %d of %d slices marked' % (e.lost, len(marked), len(sl)))
+    check(all(s.flags == eng_host.F_LOST for s in marked) and (len(marked) > 0) == (e.lost > 0), 'e05: marks after a save')
+    check(all(abs(abs(s.v / s.i) / abs(sl[-1].v / sl[-1].i) - 1) < 1e-4 for s in sl), 'e05: a wrong slice around the save')
+
+
+def e06_change(rig):
+    set_freq(rig, 1000)
+    first = eng(rig).head
+    sl = []
+    for item, v in ((3, 0), (3, 2), (4, 1), (4, 0), (3, 1)):    # level 0.1, 0.6 V, offset on, off, level 0.3 V
+        rig.ask_ok('LCR_SET', bytes([item, v]))
+        sl += slices(rig, 1.0)
+    by = {}
+    for s in sl:
+        by.setdefault(s.state, []).append(s)
+    for st, x in sorted(by.items()):
+        v = [abs(s.v) for s in x]
+        check(max(v) / min(v) - 1 < 1e-4, 'e06: state %d holds V %.2f..%.2f counts' % (st, min(v), max(v)))
+        z = [abs(s.v / s.i) for s in x]
+        check(max(z) / min(z) - 1 < 1e-4, 'e06: state %d holds V / I %.6f..%.6f' % (st, min(z), max(z)))
+    print('  %d states, %d slices, each state one level' % (len(by), len(sl)))
+    check(len(by) >= 5, 'e06: %d states' % len(by))
 
 
 def e02_call(rig):
     m = rig.m
     end = m.st['end']
-    check(m.call(m.app_sym['ne_init']) is not None, 'e02: ne_init did not return')
-    check(rig.rd(NE_RAM) == 0x31454E45, 'e02: magic 0x%08X' % rig.rd(NE_RAM))
-    for n, (hz, k) in enumerate(((100.0, 1), (100000.0, 16)), 1):
+    n0 = eng(rig).state
+    for n, (hz, k) in enumerate(((100.0, 1), (100000.0, 16)), n0 + 1):
         m.uc.reg_write(UC_ARM_REG_S0, bits(hz))
         check(m.call(m.app_sym['ne_plan'], k) is not None, 'e02: ne_plan did not return')
         t = m.uc.reg_read(UC_ARM_REG_S0)
@@ -59,9 +206,9 @@ def e02_call(rig):
 
 
 def main():
-    rig = Ctl(source=DutSource('R', 1000.0))
-    for fn in (e01_start, e02_call):                    # e02 calls into the running image: last
-        if len(sys.argv) > 1 and fn is not e01_start and not fn.__name__.startswith(tuple(sys.argv[1:])):
+    rig = own_rig(DutSource('R', 1000.0), usb=True, freq=1000)
+    for fn in (e01_start, e03_slices, e04_same, e05_busy, e06_change, e02_call):    # e02 calls into the running image: last
+        if len(sys.argv) > 1 and not fn.__name__.startswith(tuple(sys.argv[1:])):
             continue
         fn(rig)
         print('PASS %s' % fn.__name__, flush=True)

@@ -1,0 +1,48 @@
+/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* eng_host.h - eng_isr.c on the Mac (tests/test_eng_host.py): the registers it reads as plain variables,
+ * the DSP instructions in plain C. Not part of the firmware. */
+#ifndef ENG_HOST_H
+#define ENG_HOST_H
+
+struct ne_eng ne_host;
+uint32_t nh_sts, nh_sts_late;           /* INTSTS; what it reads once the flags were cleared (a torn batch) */
+uint32_t nh_ch, nh_txnum, nh_ar, nh_tick, nh_codes, nh_level, nh_bias;
+uint16_t nh_buf[3][256] __attribute__((aligned(4)));    /* V, I, ADC3 */
+
+#define NE_STS          nh_sts
+#define NE_CLEAR(f)     ((void)(f), nh_sts = nh_sts_late)
+#define NE_CH           nh_ch
+#define NE_TXNUM        nh_txnum
+#define NE_AR           nh_ar
+#define NE_HALF(b, o)   ((const ne_word *)&nh_buf[((b) - CAP_V) / 0x200U][o])
+#define NE_TICK         nh_tick
+#define NE_CODES        nh_codes
+#define NE_WORD(a)      ((a) == V_LEVEL ? nh_level : nh_bias)
+
+static inline int32_t nh_b(int32_t x) { return (int16_t)x; }
+static inline int32_t nh_t(int32_t x) { return x >> 16; }
+
+static inline int64_t __smlald(int32_t a, int32_t b, int64_t s)
+{
+    return s + (int64_t)nh_b(a) * nh_b(b) + (int64_t)nh_t(a) * nh_t(b);
+}
+
+static inline int32_t __smlad(int32_t a, int32_t b, int32_t s)
+{
+    return s + nh_b(a) * nh_b(b) + nh_t(a) * nh_t(b);
+}
+
+static uint32_t nh_ge;                  /* the GE flags, a halfword each */
+
+static inline uint32_t __usub16(uint32_t a, uint32_t b)
+{
+    nh_ge = ((a & 0xFFFFU) >= (b & 0xFFFFU) ? 0xFFFFU : 0U) | (a >> 16 >= b >> 16 ? 0xFFFF0000U : 0U);
+    return 0;
+}
+
+static inline uint32_t __sel(uint32_t a, uint32_t b)
+{
+    return (a & nh_ge) | (b & ~nh_ge);
+}
+
+#endif

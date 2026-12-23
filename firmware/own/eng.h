@@ -25,17 +25,37 @@ struct ne_slice {
     float    vn, in;                    /* power outside the bin and DC, counts^2 */
     uint16_t vmin, vmax, imin, imax, amin, amax;    /* extremes; a = ADC3 */
     uint32_t tick;                      /* ms, at its end */
-    uint16_t state;                     /* ne_eng.state it belongs to */
+    uint16_t state;                     /* ne_eng.state it belongs to (its low 16 bits) */
     uint8_t  n;                         /* batches in it */
     uint8_t  flags;
+};
+
+/* what one channel adds up over a slice (exact: whole numbers) */
+struct ne_acc {
+    int64_t  c, s;                      /* sum of x cos, x sin (table: 32767 = 1) */
+    int64_t  p;                         /* 128^2 x the power outside the bin and DC, summed over the batches */
+    uint32_t sum;                       /* sum of x */
+    uint16_t min, max;
 };
 
 struct ne_eng {
     uint32_t magic;                     /* NE_MAGIC once ne_init has run */
     uint32_t state;                     /* raised by every setting or gain change */
-    uint32_t k;                         /* periods in a batch */
+    uint32_t k;                         /* periods in a batch; 0 = the timers do not fit the plan, idle */
     float    hz;                        /* the frequency made */
     uint32_t head;                      /* slices written since the start; the next goes to head % NE_SLICES */
+    uint32_t batches;                   /* batches used since the start */
+    uint32_t lost;                      /* times a batch was missed or overwritten while read */
+    uint16_t fm, fs;                    /* a frame of 0.1 s = fm batches = fs slices, any fs slices in a row */
+    uint16_t ph;                        /* where the slice being filled stands (0..fm - 1) */
+    uint16_t skip;                      /* batches still to drop after a change */
+    uint16_t n;                         /* batches in the slice being filled */
+    uint16_t late;                      /* most samples that came in from the end of a half to the end of its processing */
+    uint32_t flags;                     /* of the slice being filled */
+    uint32_t w_codes, w_level, w_bias;  /* the settings the last batch was taken with */
+    uint16_t amin, amax;                /* ADC3 */
+    struct ne_acc v, i;                 /* the slice being filled */
+    int16_t  tab[NE_BATCH + 32U] __attribute__((aligned(4)));   /* sine of k periods; cosine from 32 / k on */
     struct ne_slice ring[NE_SLICES];
 };
 
@@ -43,6 +63,10 @@ struct ne_eng {
 
 _Static_assert(sizeof(struct ne_slice) == 52, "ne_slice: a hole in the layout");
 _Static_assert(sizeof(struct ne_eng) <= NE_RAM_SIZE, "the engine's state does not fit NE_RAM");
+
+/* settle times after a change, ms (the defaults of ocal_settle: engine-spec.md 4) */
+#define NE_MS_SET       26U             /* restart, frequency, level, offset */
+#define NE_MS_CODES     5U              /* a gain or range code */
 
 #ifdef NE_HOST                          /* on the Mac: the tests own the memory */
 extern struct ne_eng ne_host;
@@ -52,6 +76,10 @@ extern struct ne_eng ne_host;
 #endif
 
 void ne_init(void);
-float ne_plan(float hz, uint32_t k);
+float ne_plan(float hz, uint32_t k);    /* the length of a batch, s */
+void ne_arm(uint32_t k, uint32_t p);    /* meas.s cap_setup: the capture starts again */
+void ne_change(uint32_t ms);            /* a setting or a gain is about to change */
+void ne_irq(void);                      /* DMA2 channel 5, half and full (src/vectors.s) */
+int ne_get(uint32_t seq, struct ne_slice *out);     /* 1 = copied, 0 = not there yet, -1 = already gone */
 
 #endif

@@ -1,8 +1,200 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
-/* eng_isr.c - the new measurement engine, capture side (engine-plan.md A and B). */
+/* eng_isr.c - the new measurement engine, capture side (engine-plan.md A and B).
+ *
+ * The DMA fills 256 samples of V, I and ADC3 in a circle; at every half (128 samples = one batch = k
+ * whole periods) DMA2 channel 5 interrupts and ne_irq works that half off, whatever the main loop is
+ * doing. Batches of one state add up to a slice of about 10 ms; ne_get hands the slices out.
+ * Signs: bin = 2 / N sum x (cos - j sin), so a voltage ahead of the current has the larger angle.
+ */
 #include "eng.h"
 
-/* ne_init - the engine's state as after a start. */
+#ifdef NE_HOST
+#include "eng_host.h"                   /* the registers and the four DSP instructions, for the tests */
+#else
+#include <arm_acle.h>
+#define REG(a)          (*(volatile uint32_t *)(a))
+#define NE_STS          REG(0x40020400U)                /* DMA2 INTSTS */
+#define NE_CLEAR(f)     (REG(0x40020404U) = (f))        /* DMA2 INTCLR */
+#define NE_CH           REG(DMA2_CH5)
+#define NE_TXNUM        REG(DMA2_CH5 + 4U)
+#define NE_AR           REG(TIM1_BASE + TIM_AR)         /* one sample every AR + 1 ticks of 144 MHz */
+#define NE_HALF(b, o)   ((const ne_word *)((b) + 2U * (o)))
+#define NE_TICK         REG(0x20000480U)                /* ms, steps of 10 */
+#define NE_WORD(a)      REG(a)
+#define NE_CODES        (*(volatile uint16_t *)0x200011C5U | (uint32_t)*(volatile uint8_t *)0x200011C8U << 16)
+#endif
+
+#define NE_TXC          0x00020000U     /* INTSTS: channel 5 complete */
+#define NE_HTX          0x00040000U     /* channel 5 half */
+#define NE_CH_IE        0x00000006U     /* CHCFG: TXCIE, HTXIE */
+#define NE_IRQ          60U             /* DMA2 channel 5 */
+#define NE_PRIO         0x40U           /* above USB (0x80) */
+#define NE_FRAME_S      10U             /* slices in a frame of 0.1 s, at most */
+
+#ifdef NE_HOST
+#define NE_LOOP
+#else
+#define NE_LOOP         __attribute__((noipa))          /* compiled on its own: inlined, gcc runs out of registers */
+#endif
+
+typedef uint32_t ne_word __attribute__((may_alias));    /* two samples */
+
+/* 32767 cos(2 pi n / 128). Half a turn on = the exact negative, so DC drops out exactly; sine and cosine
+ * are the same numbers a quarter period apart, so rounding them changes the size only (below), not the angle. */
+static const int16_t ne_cos[NE_BATCH] = {
+    32767, 32728, 32609, 32412, 32137, 31785, 31356, 30852, 30273, 29621, 28898, 28105,
+    27245, 26319, 25329, 24279, 23170, 22005, 20787, 19519, 18204, 16846, 15446, 14010,
+    12539, 11039, 9512, 7962, 6393, 4808, 3212, 1608, 0, -1608, -3212, -4808,
+    -6393, -7962, -9512, -11039, -12539, -14010, -15446, -16846, -18204, -19519, -20787, -22005,
+    -23170, -24279, -25329, -26319, -27245, -28105, -28898, -29621, -30273, -30852, -31356, -31785,
+    -32137, -32412, -32609, -32728, -32767, -32728, -32609, -32412, -32137, -31785, -31356, -30852,
+    -30273, -29621, -28898, -28105, -27245, -26319, -25329, -24279, -23170, -22005, -20787, -19519,
+    -18204, -16846, -15446, -14010, -12539, -11039, -9512, -7962, -6393, -4808, -3212, -1608,
+    0, 1608, 3212, 4808, 6393, 7962, 9512, 11039, 12539, 14010, 15446, 16846,
+    18204, 19519, 20787, 22005, 23170, 24279, 25329, 26319, 27245, 28105, 28898, 29621,
+    30273, 30852, 31356, 31785, 32137, 32412, 32609, 32728,
+};
+
+/* per k = 1, 2, 4, 8, 16, with S = the sum of the squares of the 128 table values used:
+ * g = 1 / (8 sqrt(S)): sum of one batch -> amplitude in counts; m = 2^67 / S: ne_rest.
+ * tests/test_eng_host.py works both out again. */
+static const struct { float g; uint32_t m; } ne_cal[5] = {
+    { 4.768512555e-07f, 2147610627U },
+    { 4.768527577e-07f, 2147624158U },
+    { 4.768519439e-07f, 2147616828U },
+    { 4.768499877e-07f, 2147599208U },
+    { 4.768493222e-07f, 2147593213U },
+};
+
+/* the sums of one channel over one batch */
+struct ne_sum {
+    int64_t  c, s;
+    uint32_t sum, sq;                   /* sq at most 128 x 4095^2 < 2^31 */
+    uint32_t min, max;
+};
+
+static inline uint32_t ne_lo(uint32_t w)
+{
+    uint32_t a = w & 0xFFFFU, b = w >> 16;
+    return a < b ? a : b;
+}
+
+static inline uint32_t ne_hi(uint32_t w)
+{
+    uint32_t a = w & 0xFFFFU, b = w >> 16;
+    return a > b ? a : b;
+}
+
+/* ne_bin - the bin sums of the 128 samples at x with the sine and cosine tables. Two short loops (this and
+ * ne_stat) instead of one: one would need more registers than there are. Four words a turn, by offset. */
+static NE_LOOP void ne_bin(const ne_word *x, const ne_word *sn, const ne_word *cs, struct ne_sum *r)
+{
+    const ne_word *end = x + NE_BATCH / 2U;
+    int64_t c = 0, s = 0;
+
+    do {
+#pragma GCC unroll 4
+        for (uint32_t j = 0; j < 4U; j++) {
+            int32_t w = (int32_t)x[j];
+
+            c = __smlald(w, (int32_t)cs[j], c);
+            s = __smlald(w, (int32_t)sn[j], s);
+        }
+        x += 4;
+        sn += 4;
+        cs += 4;
+    } while (x != end);
+    r->c = c;
+    r->s = s;
+}
+
+/* ne_stat - sum, sum of squares and extremes of the 128 samples at x. */
+static NE_LOOP void ne_stat(const ne_word *x, struct ne_sum *r)
+{
+    const ne_word *end = x + NE_BATCH / 2U;
+    int32_t sum = 0, sq = 0;
+    uint32_t min = 0xFFFFFFFFU, max = 0;
+
+    do {
+#pragma GCC unroll 4
+        for (uint32_t j = 0; j < 4U; j++) {
+            uint32_t w = x[j];
+
+            sum = __smlad((int32_t)w, 0x00010001, sum);
+            sq = __smlad((int32_t)w, (int32_t)w, sq);
+            __usub16(w, min);
+            min = __sel(min, w);
+            __usub16(w, max);
+            max = __sel(w, max);
+        }
+        x += 4;
+    } while (x != end);
+    r->sum = (uint32_t)sum;
+    r->sq = (uint32_t)sq;
+    r->min = ne_lo(min);
+    r->max = ne_hi(max);
+}
+
+/* ne_rest - 128^2 x the mean square of a batch outside DC and the bin:
+ *   128 sum(x^2) - sum(x)^2 - 128 |bin sum|^2 / S.
+ * The last term must be right to 1e-8, more than a float has: the bin sums / 4 (at most 1.4e9),
+ * squared, / 2^29 fit 32 bits, and 128 x 2^4 x 2^29 / S = m / 2^27. */
+static int64_t ne_rest(const struct ne_sum *r, uint32_t m)
+{
+    int32_t c = (int32_t)((r->c + 2) >> 2), s = (int32_t)((r->s + 2) >> 2);
+    uint64_t q = (uint64_t)((int64_t)c * c) + (uint64_t)((int64_t)s * s);
+    uint32_t u = (uint32_t)((q + (1U << 28)) >> 29);
+
+    return (int64_t)((uint64_t)r->sq << 7) - (int64_t)((uint64_t)r->sum * r->sum) - (int64_t)(((uint64_t)u * m) >> 27);
+}
+
+/* ne_f - a 64-bit sum as a float (libgcc's own is refused by the link). */
+static float ne_f(int64_t x)
+{
+    uint64_t a = x < 0 ? 0U - (uint64_t)x : (uint64_t)x;
+    float f = (float)(uint32_t)(a >> 32) * 4294967296.0f + (float)(uint32_t)a;
+
+    return x < 0 ? -f : f;
+}
+
+static inline uint32_t ne_mask(void)
+{
+    uint32_t m = 0;
+#ifndef NE_HOST
+    __asm__ volatile ("mrs %0, PRIMASK\n\tcpsid i" : "=r" (m) : : "memory");
+#endif
+    return m;
+}
+
+static inline void ne_unmask(uint32_t m)
+{
+#ifndef NE_HOST
+    __asm__ volatile ("msr PRIMASK, %0" : : "r" (m) : "memory");
+#else
+    (void)m;
+#endif
+}
+
+static void ne_clear(struct ne_acc *a)
+{
+    a->c = a->s = a->p = 0;
+    a->sum = 0;
+    a->min = 0xFFFFU;
+    a->max = 0;
+}
+
+/* ne_empty - the slice being filled starts over. */
+static void ne_empty(struct ne_eng *e)
+{
+    e->n = 0;
+    e->flags = 0;
+    e->amin = 0xFFFFU;
+    e->amax = 0;
+    ne_clear(&e->v);
+    ne_clear(&e->i);
+}
+
+/* ne_init - the engine's state as after a start, and its interrupt on. */
 void ne_init(void)
 {
     struct ne_eng *e = NE;
@@ -11,17 +203,194 @@ void ne_init(void)
     e->k = 0;
     e->hz = 0.0f;
     e->head = 0;
+    e->batches = e->lost = 0;
+    e->fm = e->fs = 1;
+    e->ph = e->skip = e->late = 0;
+    ne_empty(e);
     e->magic = NE_MAGIC;
+#ifndef NE_HOST
+    *(volatile uint8_t *)(NVIC_IPR + NE_IRQ) = NE_PRIO;
+    REG(NVIC_ICPR1) = 1U << (NE_IRQ - 32U);
+    REG(NVIC_ISER1) = 1U << (NE_IRQ - 32U);
+#endif
 }
 
-/* ne_plan - a frequency set: hz as made, k periods in a batch. Nothing taken before it counts any
- * more. Returns the length of a batch in seconds. */
+/* ne_change - a setting or a gain is about to change (call it before the hardware is touched): nothing
+ * taken before now counts any more, nor anything of the next ms milliseconds. The batch being filled is
+ * always dropped. */
+void ne_change(uint32_t ms)
+{
+    struct ne_eng *e = NE;
+    float b = (float)ms * 0.001f * e->hz / (float)(e->k ? e->k : 1U);
+    uint32_t skip = (uint32_t)b + 2U, m = ne_mask();
+
+    e->state++;
+    if (skip > e->skip)
+        e->skip = (uint16_t)skip;
+    e->ph = 0;
+    ne_empty(e);
+    ne_unmask(m);
+}
+
+/* ne_plan - a frequency set: hz as made, k periods in a batch (1, 2, 4, 8 or 16). The capture is off.
+ * Returns the length of a batch in seconds. */
 float ne_plan(float hz, uint32_t k)
 {
     struct ne_eng *e = NE;
+    uint32_t fm = (uint32_t)(0.1f * hz / (float)k + 0.5f);
 
-    e->state++;
     e->hz = hz;
     e->k = k;
+    e->fm = (uint16_t)(fm ? fm : 1U);
+    e->fs = e->fm < NE_FRAME_S ? e->fm : NE_FRAME_S;
+    for (uint32_t n = 0; n < NE_BATCH + 32U; n++)
+        e->tab[n] = ne_cos[(n * k - 32U) & (NE_BATCH - 1U)];
+    e->skip = 0;                        /* counted in batches of the old length */
+    ne_change(NE_MS_SET);
     return (float)k / hz;
+}
+
+/* ne_arm - the capture is about to start again (channel 5 set up and off): k, and P = 72 MHz / hz, of the
+ * frequency word. The old engine also starts it again after the word has changed but before the timers have
+ * (seen 0.25 s long): then the samples are no k periods and nothing is taken until the next start. */
+void ne_arm(uint32_t k, uint32_t p)
+{
+    struct ne_eng *e = NE;
+
+    if (e->magic != NE_MAGIC)
+        ne_init();
+    ne_plan(72.0e6f / (float)p, k);
+    if (NE_AR + 1U != k * p / 64U)
+        e->k = 0;
+    e->w_codes = NE_CODES;
+    e->w_level = NE_WORD(V_LEVEL);
+    e->w_bias = NE_WORD(V_BIAS);
+    NE_CLEAR(NE_TXC | NE_HTX);
+    NE_CH |= NE_CH_IE;
+}
+
+/* ne_watch - settings the old engine changes without telling us (until step E5 calls ne_change there). */
+static void ne_watch(struct ne_eng *e)
+{
+    uint32_t codes = NE_CODES, level = NE_WORD(V_LEVEL), bias = NE_WORD(V_BIAS);
+
+    if (level != e->w_level || bias != e->w_bias)
+        ne_change(NE_MS_SET);
+    else if (codes != e->w_codes)
+        ne_change(NE_MS_CODES);
+    e->w_codes = codes;
+    e->w_level = level;
+    e->w_bias = bias;
+}
+
+static void ne_add(struct ne_acc *a, const struct ne_sum *r, uint32_t m)
+{
+    a->c += r->c;
+    a->s += r->s;
+    a->p += ne_rest(r, m);
+    a->sum += r->sum;
+    if (r->min < a->min)
+        a->min = (uint16_t)r->min;
+    if (r->max > a->max)
+        a->max = (uint16_t)r->max;
+}
+
+/* ne_close - the slice is full: into the ring. */
+static void ne_close(struct ne_eng *e)
+{
+    struct ne_slice *o = &e->ring[e->head % NE_SLICES];
+    float n = 1.0f / (float)e->n, g = ne_cal[__builtin_ctz(e->k)].g * n, d = n / 128.0f, w = d / 128.0f;
+
+    o->vr = ne_f(e->v.c) * g;
+    o->vi = ne_f(-e->v.s) * g;
+    o->ir = ne_f(e->i.c) * g;
+    o->ii = ne_f(-e->i.s) * g;
+    o->vdc = (float)e->v.sum * d;
+    o->idc = (float)e->i.sum * d;
+    o->vn = e->v.p > 0 ? ne_f(e->v.p) * w : 0.0f;
+    o->in = e->i.p > 0 ? ne_f(e->i.p) * w : 0.0f;
+    o->vmin = e->v.min;
+    o->vmax = e->v.max;
+    o->imin = e->i.min;
+    o->imax = e->i.max;
+    o->amin = e->amin;
+    o->amax = e->amax;
+    if (o->vmin == 0U || o->vmax >= 4095U || o->imin == 0U || o->imax >= 4095U)
+        e->flags |= NE_F_CLIP;
+    o->tick = NE_TICK;
+    o->state = (uint16_t)e->state;
+    o->n = (uint8_t)e->n;
+    o->flags = (uint8_t)e->flags;
+    __asm__ volatile ("" : : : "memory");       /* the slice before its number */
+    e->head++;
+    ne_empty(e);
+}
+
+/* ne_irq - a half of the three buffers is full. */
+void ne_irq(void)
+{
+    struct ne_eng *e = NE;
+    uint32_t f = NE_STS & (NE_TXC | NE_HTX), at, half, m;
+    const ne_word *sn = (const ne_word *)e->tab, *cs = sn;
+    struct ne_sum v, i, a;
+
+    if (!f)
+        return;
+    NE_CLEAR(f);                        /* not the global flag: it would clear a half completing now */
+    if (e->magic != NE_MAGIC || !e->k)
+        return;
+    ne_watch(e);
+    if (e->skip) {
+        e->skip--;
+        return;
+    }
+    if (f == (NE_TXC | NE_HTX)) {       /* both: at least one half went by unseen */
+        e->lost++;
+        e->flags |= NE_F_LOST;
+    }
+    half = (256U - NE_TXNUM) & 128U ? 0U : 128U;        /* the one not being written */
+    cs += 16U / e->k;                   /* a quarter period on */
+    ne_bin(NE_HALF(CAP_V, half), sn, cs, &v);
+    ne_stat(NE_HALF(CAP_V, half), &v);
+    ne_bin(NE_HALF(CAP_I, half), sn, cs, &i);
+    ne_stat(NE_HALF(CAP_I, half), &i);
+    ne_stat(NE_HALF(CAP_3, half), &a);
+
+    at = (256U - NE_TXNUM) & 127U;
+    if (NE_STS & (NE_TXC | NE_HTX)) {   /* the DMA came round into this half meanwhile */
+        e->lost++;
+        e->flags |= NE_F_LOST;
+    } else {
+        if (at > e->late)
+            e->late = (uint16_t)at;
+        m = ne_cal[__builtin_ctz(e->k)].m;
+        ne_add(&e->v, &v, m);
+        ne_add(&e->i, &i, m);
+        if (a.min < e->amin)
+            e->amin = (uint16_t)a.min;
+        if (a.max > e->amax)
+            e->amax = (uint16_t)a.max;
+        e->n++;
+        e->batches++;
+    }
+    /* fs slices share fm batches as evenly as they can, so any fs in a row hold exactly fm */
+    e->ph += e->fs;
+    if (e->ph >= e->fm) {
+        e->ph -= e->fm;
+        if (e->n)
+            ne_close(e);
+    }
+}
+
+/* ne_get - slice number seq (0 = the first since the start) for the main loop. */
+int ne_get(uint32_t seq, struct ne_slice *out)
+{
+    const struct ne_eng *e = NE;
+    const volatile uint32_t *head = &e->head;
+
+    if ((int32_t)(*head - seq) <= 0)
+        return 0;
+    *out = e->ring[seq % NE_SLICES];
+    __asm__ volatile ("" : : : "memory");
+    return *head - seq < NE_SLICES ? 1 : -1;    /* at NE_SLICES the interrupt may be writing it */
 }
