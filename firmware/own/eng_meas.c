@@ -268,14 +268,17 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
         m->fresh = 0;
         m->tb = t;
     } else {
-        const float pv = (float)(s->vmax - s->vmin) * pk, pi = (float)(s->imax - s->imin) * pk;
+        /* as large as one batch is (1 ms at 1 kHz), as the old engine has it: over the 10 ms of a slice hum swings, and that
+         * does no harm. At a rail: too large in any case, yet the signal itself is not big, so one step at a time */
+        const float pv = vclip ? nm_max((float)(s->vmax - s->vmin) * pk, NM_HI + 1.0f) : w.pv;
+        const float pi = iclip ? nm_max((float)(s->imax - s->imin) * pk, NM_HI + 1.0f) : w.pi;
         const uint16_t uv = (uint16_t)(pv + 0.5f), ui = (uint16_t)(pi + 0.5f);
 
         m->pv[0] = uv > m->pv[0] ? uv : m->pv[0];
         m->pi[0] = ui > m->pi[0] ? ui : m->pi[0];
         if (pv > NM_HI || pi > NM_HI || vclip || iclip) {       /* noise, or DC on its way: three in a row */
-            w.pv = vclip ? pv : nm_max(w.pv, pv);               /* at a rail, yet the signal itself is not big: hum, one */
-            w.pi = iclip ? pi : nm_max(w.pi, pi);               /*   step at a time */
+            w.pv = pv;
+            w.pi = pi;
             to = nm_pick(now, &w, NM_FIT, bot, top);
             if (++m->out >= 3U && to != now) {
                 m->held += m->held < 2U;
@@ -313,7 +316,8 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
                 w.pi *= m->held ? NM_ROOM : 1.0f;
                 to = nm_pick(now, &w, NM_FIT, bot, top);
                 if (to != now && nm_pick(now, &w, NM_HI, bot, top) != now &&
-                    (!m->held || (nm_total(to) >= nm_total(now) && (to & 0xFFU) >= (now & 0xFFU)))) {
+                    (nm_total(to) > nm_total(now) || (to & 0xFFU) > (now & 0xFFU))) {   /* only for a step up: down is for three
+                                                                                         * in a row */
                     nm_set(e, now, to);
                     return;
                 }

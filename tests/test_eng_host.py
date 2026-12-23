@@ -510,7 +510,7 @@ class Bench:
 
     def __init__(self, z, level=0.2, hz=1000, bias=0.0, noise=0.4, seed=1):
         self.rnd = random.Random(seed)
-        self.z, self.noise, self.dc = z, noise, [0.0, 0.0]
+        self.z, self.noise, self.dc, self.hum = z, noise, [0.0, 0.0], 0.0
         C.memset(C.byref(E), 0, C.sizeof(E))
         C.memset(LIB.ram, 0, len(LIB.ram))
         REG['ar'].value = 72000 // 64 - 1
@@ -567,7 +567,7 @@ class Bench:
             for a, gain, dc in ((v, 2 ** c5, self.dc[0]), (i, 2 ** c6, self.dc[1])):
                 sg = math.hypot(0.3, self.noise * gain / 30)
                 mid = 2048 + dc * gain
-                pk = abs(a) + 2.4 * sg
+                pk = abs(a) + 2.4 * sg + self.hum * gain        # hum: slow, moves the extremes of a slice only
                 lo, hi = max(0, min(4095, mid - pk)), max(0, min(4095, mid + pk))
                 am = min(abs(a), 2607) if lo < 4095 and hi > 0 else 0
                 q = complex(self.rnd.gauss(0, sg), self.rnd.gauss(0, sg)) / 25
@@ -854,6 +854,15 @@ def h16():
         b.run(2)
         check(b.codes() in b.cells() and E.m.held == 0, 'h16: %d ohm, then 1 k: %r' % (z, b.codes()))
     print('  changes of the cell in the second half minute: at most %d; held %d' % (worst, seen))
+    for z in range(300000, 3000000, 90000):             # slow hum that reaches no rail: the cell of the part, as without it
+        b = Bench(complex(z))
+        b.run(2)
+        c, m0 = b.codes(), E.m.moves
+        s = E.ring[(E.head - 1) % SLICES]
+        for hum in (0, 1) * 8:
+            b.hum = hum * 0.95 * min(min(x, 4095 - y) / 2 ** g for x, y, g in ((s.vmin, s.vmax, c[0]), (s.imin, s.imax, c[1])))
+            b.run(1.3)
+        check(b.codes() == c and E.m.moves == m0 and E.m.held == 0, 'h16: %d ohm: slow hum moves the cell %r -> %r' % (z, c, b.codes()))
     check(seen >= 1 and worst == 0, 'h16: it goes on hopping (%d) or the hum is too small (held %d)' % (worst, seen))
 
 
