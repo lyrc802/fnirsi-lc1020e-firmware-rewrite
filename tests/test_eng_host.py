@@ -291,7 +291,22 @@ def h06():
             w = sum(a * cmath.exp(-2j * math.pi * k * n / 128) for n, a in enumerate(y)) / 64
             check(abs(v * g / w - 1) < 1e-6, 'h06: a batch of the burst: %r, not %r' % (v * g, w))
     check(burst_of(usb(b'\2' + struct.pack('<H', BURST)))[4] == [], 'h06: past the end')
-    for bad in (b'', b'\0', b'\0\0\0\0', b'\3\0\0', b'\1\0'):
+    # rest and go on; the generator's restart
+    st = E.state
+    usb(b'\3\0\0')
+    check(REG['irq'].value == 0 and E.state == st, 'h06: rest')
+    usb(b'\3\1\0')
+    check(REG['irq'].value == 1 and E.state == st + 1 and E.skip >= 2, 'h06: go on')
+    REG['tick'].value, REG['cal'].value = 5000, 0
+    usb(b'\4' + struct.pack('<H', 100))
+    for t, n in ((5000, 0), (5090, 0), (5110, 1), (5120, 1)):
+        REG['tick'].value = t
+        LIB.ne_step()
+        check(REG['again'].value == n, 'h06: restart at %d' % t)
+    REG['cal'].value = 1
+    usb(b'\4\0\0', 3)
+    REG['cal'].value = 0
+    for bad in (b'', b'\0', b'\0\0\0\0', b'\5\0\0', b'\1\0'):
         usb(bad, 2)
 
 

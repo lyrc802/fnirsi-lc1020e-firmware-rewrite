@@ -14,6 +14,8 @@
 #define NE_STS          REG(0x40020400U)                /* DMA2 INTSTS */
 #define NE_CLEAR(f)     (REG(0x40020404U) = (f))        /* DMA2 INTCLR */
 #define NE_CH           REG(DMA2_CH5)
+#define NE_IRQ_OFF(b)   do { REG(NVIC_ICER1) = (b); __asm__ volatile ("dsb\n\tisb" : : : "memory"); } while (0)
+#define NE_IRQ_ON(b)    do { REG(NVIC_ICPR1) = (b); REG(NVIC_ISER1) = (b); } while (0)
 #define NE_TXNUM        REG(DMA2_CH5 + 4U)
 #define NE_AR           REG(TIM1_BASE + TIM_AR)         /* one sample every AR + 1 ticks of 144 MHz */
 #define NE_HALF(b, o)   ((const ne_word *)((b) + 2U * (o)))
@@ -223,13 +225,13 @@ void ne_init(void)
     e->fm = e->fs = 1;
     e->ph = e->skip = e->late = 0;
     e->bn = e->bw = 0;
+    e->again = 0;
     ne_empty(e);
     e->magic = NE_MAGIC;
 #ifndef NE_HOST
     *(volatile uint8_t *)(NVIC_IPR + NE_IRQ) = NE_PRIO;
-    REG(NVIC_ICPR1) = 1U << (NE_IRQ - 32U);
-    REG(NVIC_ISER1) = 1U << (NE_IRQ - 32U);
 #endif
+    ne_run(1);
 }
 
 /* ne_change - a setting or a gain is about to change (call it before the hardware is touched): nothing
@@ -259,6 +261,19 @@ void ne_burst(uint32_t n)
     e->bn = 0;
     e->bw = n < NE_BURST ? n : NE_BURST;
     ne_unmask(m);
+}
+
+/* ne_run - 0: the engine rests, its interrupt off, as if it were not there; 1: it goes on, as after a change. */
+void ne_run(uint32_t on)
+{
+    const uint32_t bit = 1U << (NE_IRQ - 32U);
+
+    NE_IRQ_OFF(bit);
+    if (!on)
+        return;
+    ne_change(0);
+    NE_CLEAR(NE_TXC | NE_HTX);
+    NE_IRQ_ON(bit);
 }
 
 /* ne_plan - a frequency set: hz as made, k periods in a batch (1, 2, 4, 8 or 16). The capture is off.

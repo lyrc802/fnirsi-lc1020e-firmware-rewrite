@@ -291,6 +291,9 @@ ctl_loop:
 	bl	cal_step		@ the calibration sweep (cal.s, stage 3)
 	bl	amp_step		@ the amplitude sweep (amp.s, idea 2)
 	bl	ocal_step		@ the OCAL_LOCK release rules (ocal.s)
+.ifdef NEWENG
+	bl	ne_step			@ make eng: the generator restart asked for over USB (eng_usb.c)
+.endif
 	bl	job_step		@ (1)
 	bl	pwr_step		@ Off Time and low-voltage power-off (power.s); here, before
 					@ inj_post, the event slot holds only events of the key scan

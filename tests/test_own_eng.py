@@ -9,6 +9,7 @@
   e05 100 kHz: no batch lost while the screens are redrawn and USB is busy; interrupt load
   e06 level, offset, gain: no slice mixes the time before and after a change
   e07 the USB command at 100 kHz while results are asked for too: every slice, bit for bit; a burst
+  e08 rest: no interrupt, the old engine measures on; go on; the generator restart asked for over USB
 
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_eng.py [case prefixes]
 """
@@ -222,6 +223,33 @@ def e07_usb(rig):
     print('  %d slices in %d answers, burst V / I off by %.1e' % (len(host), polls, abs(z / (s.v / s.i) - 1)))
 
 
+def e08_turns(rig):
+    set_freq(rig, 100000)
+    ask = lambda op, a: rig.ask_ok('ENG', struct.pack('<BH', op, a))
+    irqs = lambda: rig.m.tm['irq_count'].get(76, 0)
+    ask(3, 0)
+    n, h, r0 = irqs(), eng(rig).head, rig.ask_ok('OCAL_RAW')      # (its first word: the window number)
+    rig.run(1.0)
+    check((irqs(), eng(rig).head) == (n, h), 'e08: the engine does not rest')
+    r1 = rig.ask_ok('OCAL_RAW')
+    check(struct.unpack_from('<I', r1)[0] >= struct.unpack_from('<I', r0)[0] + 3, 'e08: the old engine stands still')
+    ask(4, 100)                                         # a restart while it rests: it must stay off
+    rig.run(1.0)
+    check((irqs(), eng(rig).head) == (n, h), 'e08: the restart woke it')
+    ask(3, 1)
+    sl = one_state(slices(rig, 0.5), 'e08')
+    check(len(sl) >= 45, 'e08: %d slices after it goes on' % len(sl))
+    st, g = eng(rig).state, rig.rd(0x200011FC)
+    ask(4, 100)
+    rig.run(0.05)
+    check(eng(rig).state == st, 'e08: the restart came too early')
+    rig.run(1.0)
+    check(eng(rig).state > st and eng(rig).lost == 0, 'e08: no restart')
+    z = z_of(rig, one_state(slices(rig, 0.5), 'e08 after the restart'))
+    check(abs(z / 1000.0 - 1) < 1e-3, 'e08: %r after the restart' % z)
+    check(abs(flt(rig.rd(V_Z)) / 1000.0 - 1) < 0.02, 'e08: the old engine reads %g' % flt(rig.rd(V_Z)))
+
+
 def e02_call(rig):
     m = rig.m
     end = m.st['end']
@@ -237,7 +265,7 @@ def e02_call(rig):
 
 def main():
     rig = own_rig(DutSource('R', 1000.0), usb=True, freq=1000)
-    for fn in (e01_start, e03_slices, e04_same, e05_busy, e06_change, e07_usb, e02_call):    # e02 calls into the running image: last
+    for fn in (e01_start, e03_slices, e04_same, e05_busy, e06_change, e07_usb, e08_turns, e02_call):    # e02 calls into the running image: last
         if len(sys.argv) > 1 and not fn.__name__.startswith(tuple(sys.argv[1:])):
             continue
         fn(rig)

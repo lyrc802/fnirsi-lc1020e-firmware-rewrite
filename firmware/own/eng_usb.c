@@ -7,6 +7,9 @@
  *   1, n u16                nothing: the next n batches (at most 256) are recorded one by one
  *   2, from u16             batches recorded u16, wanted u16, k u32, hz f32; once they are all there, the
  *                           batches from number `from` on (4 x i32: V cos, V sin, I cos, I sin, / 4)
+ *   3, on u16              nothing: the engine rests (0: its interrupt off) or goes on (1)
+ *   4, ms u16              nothing: the generator starts again after ms (the answer is gone by then: at 100 kHz
+ *                           USB makes it slip); status 3 while a calibration runs
  * tools: tests/eng_host.py has the records, lc1020e/tools/ppm/e3_rec.py reads them.
  */
 #include "eng.h"
@@ -96,6 +99,18 @@ static uint32_t ne_send_burst(uint32_t from, uint8_t *out)
     return (uint32_t)(o - out);
 }
 
+/* ne_step - once per main-loop pass: the restart asked for by request 4. */
+void ne_step(void)
+{
+    struct ne_eng *e = NE;
+
+    if (e->magic != NE_MAGIC || !e->again || (int32_t)(NE_TICK - e->again) < 0)
+        return;
+    e->again = 0;
+    if (!NE_WORD(V_CAL_RUN))
+        meas_restart_dac();
+}
+
 /* ne_cmd - a handler of cmd.s cmd_table: r0 = request, r1 = its length, r2 = room for the answer;
  * r0 = status and r1 = bytes come back as one 64-bit number. */
 uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
@@ -117,6 +132,14 @@ uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
         return ne_ans(S_OK, 0);
     case 2:
         return ne_ans(S_OK, ne_send_burst(a, out));
+    case 3:
+        ne_run(a);
+        return ne_ans(S_OK, 0);
+    case 4:
+        if (NE_WORD(V_CAL_RUN))
+            return ne_ans(S_NOT_NOW, 0);
+        NE->again = (NE_TICK + a) | 1U;         /* (0 = not asked) */
+        return ne_ans(S_OK, 0);
     default:
         break;
     }

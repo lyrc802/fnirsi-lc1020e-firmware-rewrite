@@ -46,7 +46,7 @@ class Eng(C.Structure):
                [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias'.split()] + \
                [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc),
                 ('tab', C.c_int16 * 160), ('ring', Slice * SLICES),
-                ('bn', C.c_uint32), ('bw', C.c_uint32), ('bhz', C.c_float), ('bk', C.c_uint32), ('burst', C.c_int32 * 4 * BURST)]
+                ('again', C.c_uint32), ('bn', C.c_uint32), ('bw', C.c_uint32), ('bhz', C.c_float), ('bk', C.c_uint32), ('burst', C.c_int32 * 4 * BURST)]
 
 
 HEAD = struct.Struct('<7IfHHBBBB')
@@ -79,5 +79,5 @@ def load():
     lib.ne_cmd.argtypes, lib.ne_cmd.restype = [C.c_char_p, C.c_uint32, C.c_char_p], C.c_uint64
     lib.eng = Eng.in_dll(lib, 'ne_host')
     lib.buf = ((C.c_uint16 * 256) * 3).in_dll(lib, 'nh_buf')
-    lib.reg = {n: C.c_uint32.in_dll(lib, 'nh_' + n) for n in 'sts sts_late ch txnum ar tick codes level bias dc'.split()}
+    lib.reg = {n: C.c_uint32.in_dll(lib, 'nh_' + n) for n in 'sts sts_late ch txnum ar tick codes level bias dc cal irq again'.split()}
     return lib

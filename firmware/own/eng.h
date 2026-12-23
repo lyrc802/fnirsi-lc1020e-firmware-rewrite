@@ -64,6 +64,7 @@ struct ne_eng {
     struct ne_acc v, i;                 /* the slice being filled */
     int16_t  tab[NE_BATCH + 32U] __attribute__((aligned(4)));   /* sine of k periods; cosine from 32 / k on */
     struct ne_slice ring[NE_SLICES];
+    uint32_t again;                     /* tick at which the generator starts again, 0 = not asked (ne_step) */
     /* a burst: batches one by one, without a gap and of one state (it starts over until it has that) */
     uint32_t bn, bw;                    /* batches in it, batches wanted (bn = bw: done) */
     float    bhz;                       /* its frequency; */
@@ -88,6 +89,7 @@ _Static_assert(sizeof(struct ne_eng) <= NE_RAM_SIZE, "the engine's state does no
 #define REG(a)          (*(volatile uint32_t *)(a))
 #define NE_WORD(a)      REG(a)
 #define NE_TICK         REG(0x20000480U)                /* ms, steps of 10 */
+void meas_restart_dac(void);            /* meas.s: generator and capture start again */
 #endif
 
 void ne_init(void);
@@ -96,6 +98,8 @@ void ne_arm(uint32_t k, uint32_t p);    /* meas.s cap_setup: the capture starts 
 void ne_change(uint32_t ms);            /* a setting or a gain is about to change */
 void ne_irq(void);                      /* DMA2 channel 5, half and full (src/vectors.s) */
 int ne_get(uint32_t seq, struct ne_slice *out);     /* 1 = copied, 0 = not there yet, -1 = already gone */
+void ne_run(uint32_t on);               /* 0: the interrupt stays off, 1: on again */
+void ne_step(void);                     /* ctl.s, once per main-loop pass */
 void ne_burst(uint32_t n);              /* record the next n batches one by one */
 uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out);    /* the USB command C_ENG: status | bytes << 32 */
 
