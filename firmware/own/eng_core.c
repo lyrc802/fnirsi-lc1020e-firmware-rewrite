@@ -23,6 +23,16 @@
 #define NC_WILD         0.3f            /* a slice this far from the mean of its frame: the part is being touched */
 #define NC_WILD_MIN     30.0f           /* and at least so many counts (open or closed clips: V or I is only noise) */
 #define NC_SLIP_HZ      50e3f           /* above, USB makes the generator slip, V and I together: only the angle between them counts */
+#define NC_JUMP         300e-6f         /* there every slip also moves the reading (1 k: 30 ppm, at most 170): the floor for 2 s, */
+#define NC_JUMP_N       20.0f           /* in frames; over a longer time many slips average out */
+#define NC_VALUE        0.01f           /* another value without an open: so far off, */
+#define NC_VALUE_N      3U              /* so many frames in a row that agree; not another part */
+#define NC_CLIP_MS      250U            /* after a part is clipped in: the probes still wobble (meas.s meas_avghold) */
+#define NC_SET_MS       100U            /* after a setting or a range has settled (meas.s meas_change) */
+#define NC_CALM_MS      10000U          /* so long after a change what still settles is dropped again (nc_drift) */
+#define NC_OPEN         11e6f           /* ohm up to 1 kHz, above that by 1 / f (meas.s own_open_lim / 10) */
+#define NC_GONE         0.05f           /* less than this of the current the part drew, and within the noise: it is gone */
+#define NC_SURE         3U              /* slices in a row: an open flickers below that for one */
 #define NC_FRAME_MS     100U            /* ms in a frame */
 #define NC_MIN_S        5e-6f           /* the least scatter of a frame ever believed */
 
@@ -58,6 +68,39 @@ static void nc_reset(struct ne_core *c)
     c->wn = c->w0 = c->hn = c->h0 = c->wait = 0;
     c->since = 0;
     c->resets++;
+}
+
+/* nc_change - a reset at tick t; the window may begin ms later. */
+static void nc_change(struct ne_core *c, uint32_t t, uint32_t ms)
+{
+    if ((int32_t)(t + ms - c->gate) > 0 || c->gate - t > NC_CLIP_MS)
+        c->gate = t + ms;
+    c->begun = t;
+    nc_reset(c);
+}
+
+/* nc_contact - is a part clipped in? A part is only ever swapped through an open: no current, a huge resistance. */
+static void nc_contact(struct ne_core *c, const struct ne_slice *s, float av, float ai)
+{
+    const float err = 0.05f + 3.0f * __builtin_sqrtf(s->in / (64.0f * (float)s->n));
+    const float lim = s->hz > 1000.0f ? NC_OPEN * 1000.0f / s->hz : NC_OPEN;
+    /* the second for a range too low to tell so many ohms (by hand) */
+    const int none = av * c->k > lim * ai || (ai < err && ai < NC_GONE * c->ion);
+
+    if (none == c->open) {
+        c->none = 0;
+        return;
+    }
+    if (!none && ai <= 5.0f * err)
+        return;
+    if (++c->none < NC_SURE)
+        return;
+    c->none = 0;
+    c->open = (uint8_t)none;
+    c->dc = 0;
+    if (!none)
+        c->parts++;
+    nc_change(c, s->tick, none ? NC_SET_MS : NC_CLIP_MS);
 }
 
 static cf *nc_w(struct ne_core *c, uint32_t j)
@@ -110,13 +153,20 @@ static cf nc_sigma(struct ne_core *c)
     return (cf){ s[0], s[1] };
 }
 
-/* nc_far - how far the means a of na and b of nb frames are apart (as e); more than 1 = not the same reading. */
-static float nc_far(cf a, cf b, float na, float nb, cf s)
+/* nc_floor - so far apart the mean of n frames may be from the others whatever their scatter says. */
+static float nc_floor(const struct ne_core *c, float n)
+{
+    return c->hz > NC_SLIP_HZ ? nc_max(NC_FLOOR, NC_JUMP * __builtin_sqrtf(NC_JUMP_N / nc_max(n, NC_JUMP_N))) : NC_FLOOR;
+}
+
+/* nc_far - how far the means a of na and b of nb frames are apart (as e); more than 1 = not the same reading; o = so far
+ * apart they may always be. */
+static float nc_far(cf a, cf b, float na, float nb, cf s, float o)
 {
     cf d = nc_div(nc_sub(a, b), (cf){ 1.0f + b.r, b.i });
-    float r = NC_T * __builtin_sqrtf(1.0f / na + 1.0f / nb);
+    const float r = NC_T * __builtin_sqrtf(1.0f / na + 1.0f / nb);
 
-    return nc_max(nc_abs(d.r) / nc_max(NC_FLOOR, s.r * r), nc_abs(d.i) / nc_max(NC_FLOOR, s.i * r));
+    return nc_max(nc_abs(d.r) / nc_max(o, s.r * r), nc_abs(d.i) / nc_max(o, s.i * r));
 }
 
 /* nc_rest - what an exponential has still to go after its values a, b, c, 0.3 s apart. */
@@ -176,6 +226,7 @@ static void nc_start(struct ne_core *c, uint32_t n)
         i = nc_add(i, c->last[j].i);
     }
     c->z0 = nc_div(nc_x(v, c->k), i);
+    c->ion = __builtin_sqrtf(nc_p(i)) / (float)n;
     c->wn = c->w0 = c->hn = c->h0 = c->hs = c->has_odd = 0;
     c->since = (uint16_t)n;
     c->t0 = c->last[c->nl - n].tick - NC_FRAME_MS;
@@ -216,7 +267,7 @@ static void nc_drift(struct ne_core *c, cf s)
 
         part = nc_add(part, nc_sum(c, c->wn - ms[j], c->wn - at));
         at = ms[j];
-        x = nc_far(nc_x(part, 1.0f / a), nc_x(nc_sub(all, part), 1.0f / b), a, b, s);
+        x = nc_far(nc_x(part, 1.0f / a), nc_x(nc_sub(all, part), 1.0f / b), a, b, s, nc_floor(c, a < b ? a : b));
         if (x > best) {
             best = x;
             m = at;
@@ -235,6 +286,7 @@ static void nc_drift(struct ne_core *c, cf s)
 static void nc_frame(struct ne_core *c, const struct ne_frame *f)
 {
     cf e, s;
+    float d;
 
     if (c->nl == NE_LAST) {
         for (uint32_t j = 1; j < NE_LAST; j++)
@@ -245,9 +297,12 @@ static void nc_frame(struct ne_core *c, const struct ne_frame *f)
     c->frames++;
     if (!c->ready) {
         c->wait++;
-        if (c->nl < NE_LAST || (c->wait < NC_WAIT && !nc_settled(c)))
+        if (c->nl < 3U || (int32_t)(c->last[c->nl - 3U].tick - NC_FRAME_MS - c->gate) < 0)
+            return;
+        if (c->dc && (c->nl < NE_LAST || (c->wait < NC_WAIT && !nc_settled(c))))
             return;
         c->ready = 1;
+        c->dc = 0;
         nc_start(c, 3);
         return;
     }
@@ -256,19 +311,25 @@ static void nc_frame(struct ne_core *c, const struct ne_frame *f)
     e = nc_e(c, f);
     nc_hist(c, e, f->noise);
     s = nc_sigma(c);
-    if (nc_far(e, nc_x(nc_sum(c, 0, c->wn), 1.0f / (float)c->wn), 1.0f, (float)c->wn, s) > 1.0f) {
-        if (c->has_odd && nc_far(e, c->odd, 1.0f, 1.0f, s) <= 1.0f) {
-            nc_start(c, 2);                             /* two that agree: another part, or another contact */
-            return;
+    d = nc_far(e, nc_x(nc_sum(c, 0, c->wn), 1.0f / (float)c->wn), 1.0f, (float)c->wn, s, NC_VALUE);
+    if (d > 1.0f) {
+        if (c->has_odd && nc_far(e, c->odd, 1.0f, 1.0f, s, NC_VALUE) <= 1.0f)
+            c->has_odd++;
+        else {
+            c->has_odd = 1;
+            c->odd = e;
         }
-        c->strays++;
-        c->has_odd = 1;
-        c->odd = e;
+        if (c->has_odd >= NC_VALUE_N) {
+            nc_start(c, NC_VALUE_N);                    /* the value has changed, by hand or by heat */
+            c->begun = f->tick;
+        } else
+            c->strays++;
         return;
     }
     c->has_odd = 0;
     nc_push(c, e);
-    nc_drift(c, s);
+    if (f->tick - c->begun < NC_CALM_MS)
+        nc_drift(c, s);
 }
 
 /* ne_core_add - one slice; per = slices in a frame. */
@@ -280,16 +341,22 @@ void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per)
     float k;
 
     if (s->state != c->state || s->codes != c->codes || !c->k) {
-        nc_reset(c);
+        nc_change(c, s->tick, NC_SET_MS);
         c->state = s->state;
         c->codes = s->codes;
         c->k = ne_factor(s->codes);
         c->hz = s->hz;
+        c->ion = 0.0f;
     }
-    if (s->flags & (NE_F_CLIP | NE_F_LOST) || !s->n) {
+    if (((s->flags & NE_F_BIAS) != 0) != c->bias) {
+        c->bias ^= 1U;
+        c->dc = 1;
+    }
+    if (s->flags & (NE_F_CLIP | NE_F_LOST) || !s->n) {  /* (says nothing about a part either) */
         nc_empty(c);
         return;
     }
+    nc_contact(c, s, av, ai);
     if (s->hz > NC_SLIP_HZ && ai > 0.0f) {              /* turned until I points along the real axis */
         v = nc_x(nc_mul(v, (cf){ i.r, -i.i }), 1.0f / ai);
         i = (cf){ ai, 0.0f };

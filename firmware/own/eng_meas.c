@@ -131,13 +131,11 @@ static void nm_new(struct ne_meas *m)
     m->out = m->up = m->tries = 0;
 }
 
-/* nm_part - another part: cap and all start over; view.s shows MEASURING again. */
-static void nm_part(struct ne_meas *m)
+/* nm_anew - far from what was there: every range is allowed again, the next reading goes out at once. Not another part. */
+static void nm_anew(struct ne_meas *m)
 {
     m->cap = 3;
     m->trips = 0;
-    if (m->pub)
-        NE_W(OWN_FUNC + MF_PCHG) = NE_W(OWN_FUNC + MF_PCHG) + 1U;
     m->pub = 0;
 }
 
@@ -257,7 +255,7 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
         /* a new part strictly, so that it gets the same cell every time; at the edge noise must not keep it jumping */
         if (to != now && (vclip || iclip || (m->fresh && m->tries < 3U) || nm_pick(now, &w, NM_HI, bot, top) != now)) {
             if (!m->fresh) {
-                nm_part(m);
+                nm_anew(m);
                 m->tries = 0;
             }
             m->tries++;
@@ -290,7 +288,7 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
             to = nm_pick(now, &w, NM_FIT, bot, top);
             if (nm_total(to) >= 4.0f * nm_total(now) || (to & 0xFFU) >= (now & 0xFFU) + 2U) {
                 if (++m->up >= 2U) {
-                    nm_part(m);
+                    nm_anew(m);
                     nm_set(e, now, to);
                     m->fresh = m->tries = 1;
                     return;
@@ -535,12 +533,12 @@ static void nm_publish(struct ne_eng *e)
     float av = 0.0f, ai = 0.0f, in = 0.0f;
     uint32_t n;
 
-    if (same && (c->wilds != m->wilds || (m->was && c->ready && c->starts != m->starts)))
-        nm_part(m);
-    m->wilds = c->wilds;
-    m->starts = c->starts;
-    m->was = same && c->ready;
-    if (m->was)
+    if (c->parts != m->parts) {                         /* clipped in after an open: view.s shows MEASURING again */
+        m->parts = c->parts;
+        nm_anew(m);
+        NE_W(OWN_FUNC + MF_PCHG) = NE_W(OWN_FUNC + MF_PCHG) + 1U;
+    }
+    if (same && c->ready)
         NE_W(OWN_FUNC + MF_BIASP) = 0;
     if (NE_W(V_HOLD)) {
         m->tpub = t;
@@ -550,7 +548,7 @@ static void nm_publish(struct ne_eng *e)
         if (!m->said) {
             m->said = 1;
             NE_W(OWN_MEAS + NM_MO_OVL) = 3;
-            nm_part(m);
+            nm_anew(m);
             nm_none(m);
         }
         m->tpub = t;                                    /* once; nothing more while it lasts */
@@ -641,7 +639,7 @@ static void nm_begin(struct ne_meas *m)
     }
     NE_W(OWN_FUNC + MF_SP) = 0;
     NE_W(OWN_FUNC + MF_AUTO) = 0;
-    m->pub = m->over = m->said = m->was = 0;
+    m->pub = m->over = m->said = 0;
     m->cap = 3;
     m->trips = 0;
     m->tcap = m->tset = 0;

@@ -16,6 +16,7 @@
   h11 measuring by itself: the cell for 24 parts at every level, with and without the offset, coming from any other part;
       how many changes, how soon a reading, none of them wrong
   h12 around it: the offset by hand, screen 2, a range by hand, overload, hold, part changes, handing back to the old engine
+  h13 100 kHz: slips of the start position do not start the estimate over, a change of 2 % and more does, within 0.6 s, and is not another part
   h08 batches with a mains spike are left out from 9 kHz on, all of them and hardly any other; not below
 
 Run: python3 -I tests/test_eng_host.py   (after `make -C firmware eng`; a few seconds)
@@ -26,6 +27,7 @@ import math
 import os
 import random
 import re
+import statistics
 import struct
 import sys
 
@@ -359,7 +361,7 @@ def h09():
     rnd = random.Random(6)
     c, z, se, state = Core(), Cf(), Cf(), [0]
 
-    def run(zt, frames, hz=1000.0, noise=1.0, dc=lambda t: 0.0, bump=None, turn=lambda j: 0.0):
+    def run(zt, frames, hz=1000.0, noise=1.0, dc=lambda t: 0.0, bump=None, turn=lambda j: 0.0, flags=0):
         """frames x 10 slices of a part of zt ohm (codes 0 0 1: K 1000) -> [n in the window]"""
         out, sg = [], noise / math.sqrt(640)
         for j in range(frames * 10):
@@ -368,37 +370,41 @@ def h09():
             v, i = (x + complex(rnd.gauss(0, sg), rnd.gauss(0, sg)) for x in (v, i))
             run.tick += 10
             s = Slice(vr=v.real, vi=v.imag, ir=i.real, ii=i.imag, vdc=2048 + dc(j / 100), idc=2048, vn=noise ** 2, in_=noise ** 2,
-                      tick=run.tick, state=state[0], n=10, codes=1 << 6, hz=hz, k=1)
+                      tick=run.tick, state=state[0], n=10, codes=1 << 6, hz=hz, k=1, flags=flags)
             LIB.ne_core_add(C.byref(c), C.byref(s), 10)
             if j % 10 == 9:
                 out.append(LIB.ne_core_est(C.byref(c), C.byref(z), C.byref(se)))
         return out
     run.tick = 0
-    A, B = lambda t: 700 + 300j, lambda t: 703 + 300j
+    A, B = lambda t: 700 + 300j, lambda t: 715 + 300j
     off = lambda want: complex(z) / want - 1
     n = run(A, 60)
-    check(n.index(3) == 8 and n[-1] == 54 and c.starts == 1, 'h09: ready after %r' % n[:12])
+    check(n.index(3) == 4 and n[-1] == 58 and c.starts == 1, 'h09: ready after %r' % n[:12])
     e = off(A(0))
     check(max(abs(e.real) / se.r, abs(e.imag) / se.i) < 4 and se.r < 2e-5, 'h09: %r off, claimed %r %r' % (e, se.r, se.i))
-    n = run(A, 1, bump=lambda j: 0.01)
-    check(n == [54] and c.strays == 1, 'h09: a stray frame counts')
+    n = run(A, 1, bump=lambda j: 0.02)
+    check(n == [58] and c.strays == 1, 'h09: a stray frame counts')
     n = run(A, 20)
-    check(n[-1] == 74 and c.starts == 1, 'h09: after the stray %r' % n)
+    check(n[-1] == 78 and c.starts == 1, 'h09: after the stray %r' % n)
     n = run(B, 10)
-    check(n[:3] == [74, 2, 3] and c.starts == 2 and abs(off(B(0))) < 6 * abs(complex(se)), 'h09: another part: %r' % n)
-    n = run(lambda t: B(0) * (1 + 1e-4 * t), 100)
-    check(c.drifts > 1 and n[-1] < 60 and c.starts == 2 and abs(off(B(0) * 1.001)) < 3e-4, 'h09: drift %r, off %r' % (n[-1], off(B(0) * 1.001)))
+    check(n[:4] == [78, 78, 3, 4] and c.starts == 2 and c.parts == 0 and abs(off(B(0))) < 6 * abs(complex(se)), 'h09: another value: %r' % n)
+    n = run(lambda t: B(0) * (1 + 1e-4 * t), 60)
+    check(c.drifts > 0 and c.starts == 2, 'h09: what still settles is not dropped')
+    run(B, 200)
+    k = c.drifts
+    n = run(lambda t: B(0) * 1.003, 650)                # small and late: faded in, nothing starts again
+    check(c.drifts == k and c.starts == 2 and n[-1] == 600 and abs(off(B(0) * 1.003)) < 1e-4, 'h09: 0.3 %% more: %d frames, off %r' % (n[-1], off(B(0) * 1.003)))
     k = c.wilds
     n = run(A, 1, bump=lambda j: -1 if j > 4 else 0)
     check(c.wilds == k + 1, 'h09: a contact lost inside a frame')
     state[0] += 1
-    n = run(A, 60, dc=lambda t: 3000 * math.exp(-t / 0.8))
+    n = run(A, 60, dc=lambda t: 3000 * math.exp(-t / 0.8), flags=F_BIAS)
     want = 0.8 * math.log(3000 / 50)
     first = next(j for j, x in enumerate(n) if x) / 10
     check(want - 0.3 < first < want + 1.2, 'h09: ready %.1f s after the offset, 50 counts are left at %.1f' % (first, want))
     state[0] += 1
     n = run(A, 40, hz=100000.0, turn=lambda j: math.radians(10) * (j // 7 * 17 % 36))
-    check(n[-1] == 34 and abs(off(A(0))) < 6 * abs(complex(se)), 'h09: 100 kHz with slips: n %d, off %r' % (n[-1], off(A(0))))
+    check(n[-1] >= 34 and abs(off(A(0))) < 6 * abs(complex(se)), 'h09: 100 kHz with slips: n %d, off %r' % (n[-1], off(A(0))))
     state[0] += 1                                       # the error it claims, over many starts
     r = []
     for _ in range(150):
@@ -473,8 +479,8 @@ def h10():
     read(0, text='part change')
     run(B, 1)
     read(0, text='0.1 s after it')
-    run(B, 1)
-    read(2, B, '0.2 s after it')                        # two frames that agree: the window has begun anew
+    run(B, 2)
+    read(2, B, '0.3 s after it')                        # three frames that agree: the window has begun anew
     run(B, 10)
     read(2, B, 'the new part')
     REG['parts'].value += 1                             # seen by the old one only
@@ -567,7 +573,8 @@ class Bench:
             E.ring[E.head % SLICES] = Slice(
                 vr=f[0].real, vi=f[0].imag, ir=f[1].real, ii=f[1].imag, vmin=x[0], vmax=x[1], vdc=x[2], vn=x[3],
                 imin=x[4], imax=x[5], idc=x[6], in_=x[7], amin=2000, amax=2000 + a3, tick=REG['tick'].value, state=E.state & 0xFFFF,
-                n=10, codes=c5 | c6 << 3 | c8 << 6, hz=E.hz, k=1, flags=F_CLIP if min(x[0], x[4]) <= 0 or max(x[1], x[5]) >= 4095 else 0)
+                n=10, codes=c5 | c6 << 3 | c8 << 6, hz=E.hz, k=1,
+                flags=(F_CLIP if min(x[0], x[4]) <= 0 or max(x[1], x[5]) >= 4095 else 0) | (F_BIAS if REG['bias'].value else 0))
             E.head += 1
         LIB.ne_measure()
         if REG['shows'].value != self.shows:
@@ -693,13 +700,20 @@ def h12():
     b.run(1)
     check(b.word(H['V_HOLD']) == 0 and len(b.pubs) > n, 'h12: the hold does not end')
 
-    # a part change is counted once or twice, not all the time; a steady part never
+    # another value without an open is followed, but it is not another part; one clipped in after an open is, once
     b = Bench(1000 + 0j)
     b.run(5)
     check(b.word(PCHG) == 0, 'h12: %d part changes on a steady part' % b.word(PCHG))
     b.z = 1200 + 0j
     b.run(2)
-    check(1 <= b.word(PCHG) <= 2 and abs(b.pubs[-1][1] / 1200 - 1) < 1e-3, 'h12: 1 k -> 1.2 k: %d part changes, %r' % (b.word(PCHG), b.pubs[-1]))
+    check(b.word(PCHG) == 0 and abs(b.pubs[-1][1] / 1200 - 1) < 1e-3, 'h12: 1 k -> 1.2 k: %d part changes, %r' % (b.word(PCHG), b.pubs[-1]))
+    for k, z in enumerate((1000, 1000, 10, 470e3, -1591j)):
+        b.z = 60e6 + 0j
+        b.run(1)
+        check(b.word(PCHG) == k, 'h12: %d part changes with nothing clipped in' % b.word(PCHG))
+        b.z = complex(z)
+        b.run(3)
+        check(b.word(PCHG) == k + 1 and abs(b.pubs[-1][1] / z - 1) < 1e-2, 'h12: %r clipped in: %d part changes, %r' % (z, b.word(PCHG), b.pubs[-1]))
 
     # a word written alone: no reading under the wrong name; the generator starts again by itself after half a second
     a0, n = REG['again'].value, len(b.pubs)
@@ -730,8 +744,44 @@ def h12():
     REG['bias'].value = 0
 
 
+def h13():
+    """100 kHz: the start position slips every 0.2..3 s and moves the reading (1 k on the meter, 2026-12-23)."""
+    rnd, z, se = random.Random(7), Cf(), Cf()
+
+    def feed_part(c, tick, z0, secs, est):
+        nonlocal jump, until
+        for _ in range(int(secs * 100)):
+            tick += 10
+            if tick >= until:
+                until, jump = tick + rnd.uniform(200, 3000), complex(max(-85, min(85, rnd.gauss(0, 45))), max(-85, min(85, rnd.gauss(0, 45)))) * 1e-6
+            i = 700.0
+            v = z0 * (1 + jump) * i / LIB.ne_factor(74) * (1 + complex(rnd.gauss(0, 25e-6), rnd.gauss(0, 25e-6)))
+            x = Slice(vr=v.real, vi=v.imag, ir=i, vn=1.0, in_=1.0, n=50, vmin=1000, vmax=3000, imin=1000, imax=3000, vdc=2048, idc=2048,
+                      tick=tick, state=1, codes=74, hz=100000.0, k=20)
+            n = c.frames
+            LIB.ne_core_add(C.byref(c), C.byref(x), 10)
+            if c.frames != n and LIB.ne_core_est(C.byref(c), C.byref(z), C.byref(se)):
+                est.append((tick, complex(z)))
+        return tick
+
+    LIB.ne_factor.restype, LIB.ne_factor.argtypes = C.c_float, [C.c_uint32]
+    for step in (0.02, -0.05, 0.1, 0.03j):
+        jump, until, c, est = 0j, 0, Core(), []
+        t1 = feed_part(c, 1000, 1000 + 0j, 60, est)
+        check(c.starts == 1 and c.drifts == 0, 'h13: a steady part starts over %d times, drops %d' % (c.starts - 1, c.drifts))
+        off = [abs(q / 1000 - 1) * 1e6 for t, q in est if t > 11000]
+        # 45 ppm a position, a new one every 1.6 s: 3 x 45 / sqrt(6) after 10 s, 3 x 45 / sqrt(37) after 60 s
+        check(max(off) < 55 and off[-1] < 22, 'h13: off by at most %.0f ppm, %.0f at the end' % (max(off), off[-1]))
+        z1, est = 1000 * (1 + step), []
+        feed_part(c, t1, z1, 5, est)
+        seen = next((t - t1 for t, q in est if abs(q / z1 - 1) < 2e-4), None)
+        check(seen is not None and seen <= 600, 'h13: a change of %r is seen after %r ms' % (step, seen))
+        check(c.starts == 2 and c.parts == 0, 'h13: %d starts, %d parts after a change' % (c.starts, c.parts))
+        print('  steady: at most %.0f ppm off after 10 s, mean %.0f; a change of %g %% shown after %d ms' % (max(off), statistics.mean(off), abs(step) * 100, seen))
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

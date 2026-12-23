@@ -87,9 +87,14 @@ struct ne_core {
     uint16_t w0, wn;                    /* the oldest; how many */
     uint16_t since;                     /* frames of this part in last[] */
     uint16_t h0, hn, hs;                /* h: the next one, how many; frames that made s0 */
-    uint16_t has_odd, pad;
+    uint16_t has_odd;                   /* frames in a row that are off and agree */
+    uint8_t  open, none;                /* 1 = nothing is clipped in; slices in a row that say otherwise */
+    uint8_t  bias, dc, pad[2];          /* the DC offset is on; 1 = it was switched and may still be settling */
+    uint32_t parts;                     /* parts clipped in since the start: only ever after an open */
+    uint32_t gate, begun;               /* ticks: the window may begin; the last change of part or settings */
+    float    ion;                       /* |I| of the part when the window began, counts; 0 = not known */
     uint32_t t0;                        /* tick at which the window begins (never too early after a drift) */
-    struct ne_cf odd;                   /* e of a frame that was off, waiting for the next */
+    struct ne_cf odd;                   /* e of the first of them */
     struct ne_cf he;                    /* e of the last frame */
     float    s0;                        /* the largest noise of the first frames */
     struct ne_cf h[NE_HIST];
@@ -105,17 +110,17 @@ struct ne_meas {
     uint32_t speed, screen, range;      /* as seen last */
     uint32_t tset;                      /* tick since when the words differ from it, 0 = they do not */
     uint32_t tpub;                      /* tick of the last publish */
-    uint32_t starts, wilds;             /* of the estimate, as seen last */
+    uint32_t parts;                     /* of the estimate, as seen last */
     uint32_t tb, tdown;                 /* start of the p-p bucket; the last step down */
     uint32_t tcap;                      /* when the cap below goes, 0 = never */
     uint32_t moves;                     /* gain or range changes since the start */
     uint16_t pv[2], pi[2];              /* the largest p-p of the bucket being filled and of the one before; 0 = none */
     uint8_t  fresh;                     /* 1 = the part is new: jump on what one slice says */
     uint8_t  over, out, up;             /* slices in a row: at a rail in the lowest cell; too large; far too small */
-    uint8_t  pub, was;                  /* published since the last change; the estimate was ready */
+    uint8_t  pub;                       /* published since the last change */
     uint8_t  cap, trips;                /* highest range allowed after the amplifier was overdriven; how often */
     uint8_t  said;                      /* the overload set is out */
-    uint8_t  tries, pad[2];             /* jumps since the part is new */
+    uint8_t  tries, pad[3];             /* jumps since the part is new */
 };
 
 struct ne_eng {
