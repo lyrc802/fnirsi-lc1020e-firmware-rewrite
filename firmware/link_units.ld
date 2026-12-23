@@ -66,6 +66,7 @@
     KEEP(*(.text.fn_080074a0))
     /* hole 0x080074A0..0x080074FB (92 B, dead code, discarded in link_own.ld): our sections */
     KEEP(*(.text.own.fqA))
+    KEEP(*(.rodata.own.viewG))
     . = 0x080074FC - 0x08006198;
     KEEP(*(.text.round_half_even_increment_64))
     KEEP(*(.text.fn_0800751a))
@@ -171,6 +172,7 @@
     KEEP(*(.rodata.own.usb))
     KEEP(*(.rodata.own.ctl))
     KEEP(*(.text.own.init))
+    KEEP(*(.text.own.lvlD))
     . = 0x080090A4 - 0x08006198;
     KEEP(*(.text.fn_080090a4))
     KEEP(*(.text.fn_0800911c))
@@ -195,6 +197,7 @@
     KEEP(*(.text.fn_08009bfc))
     /* hole 0x08009BA0..0x08009C13 (116 B, dead code, discarded in link_own.ld): our sections */
     KEEP(*(.rodata.own.fplan))
+    KEEP(*(.rodata.own.viewE))
     . = 0x08009C14 - 0x08006198;
     KEEP(*(.text.fn_08009c14))
     KEEP(*(.text.fn_08009e30))
@@ -211,6 +214,7 @@
     KEEP(*(.text.own.boot))
     KEEP(*(.rodata.own.xtal))
     KEEP(*(.rodata.own.fit))
+    KEEP(*(.text.own.lvlB))
     . = 0x0800A9EC - 0x08006198;
     KEEP(*(.text.fn_0800a9ec))
     KEEP(*(.text.copy_words_from_0x08068000_plus_offset))
@@ -233,6 +237,7 @@
     KEEP(*(.text.fn_0800adcc))
     /* hole 0x0800ADCC..0x0800AE9F (212 B, dead code, discarded in link_own.ld): our sections */
     KEEP(*(.text.own.usbC1))
+    KEEP(*(.rodata.own.viewF))
     . = 0x0800AEA0 - 0x08006198;
     KEEP(*(.text.fn_0800aea0))
     KEEP(*(.text.fn_0800aec0))
@@ -262,6 +267,7 @@
     KEEP(*(.text.fn_0800b6c4))
     /* hole 0x0800B634..0x0800B6DB (168 B, dead code, discarded in link_own.ld): our sections */
     KEEP(*(.text.own.fmtC))
+    KEEP(*(.text.own.lvlC))
     . = 0x0800B6DC - 0x08006198;
     KEEP(*(.text.fn_0800b6dc))
     KEEP(*(.text.fn_0800b73c))
@@ -372,6 +378,7 @@
     KEEP(*(.text.fn_0800fc1c))
     /* hole 0x0800FC1C..0x0800FD77 (348 B, dead code, discarded in link_own.ld): our sections */
     KEEP(*(.text.own.usbA))
+    KEEP(*(.text.own.lvlA))
     . = 0x0800FD78 - 0x08006198;
     KEEP(*(.text.fn_0800fd78))
     KEEP(*(.text.fn_0800fd98))

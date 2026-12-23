@@ -926,8 +926,13 @@
         .if     O_MAN + MAN_SIZE > O_PREC
         .error  "own.inc: O_MAN overlaps O_PREC"
         .endif
-        .if     O_PREC + PREC_SIZE > O_ENG
-        .error  "own.inc: O_PREC overlaps O_ENG"
+        .equ    O_LVL,          0x4D34          @ view.s lvl_*: the level by the part
+        .equ    OWN_LVL,        OWN_RAM + O_LVL
+        .equ    LV_SET,         0               @ the level set (f32)
+        .equ    LV_EFF,         4               @ the level put out last (f32)
+        .equ    LV_CLS,         8               @ the part
+        .if     O_PREC + PREC_SIZE > O_LVL || O_LVL + 12 > O_ENG
+        .error  "own.inc: O_PREC overlaps O_LVL / O_ENG"
         .endif
         .if     O_ENG + ENG_SIZE > O_OCAL
         .error  "own.inc: O_ENG overlaps O_OCAL"
@@ -1073,8 +1078,8 @@
         .equ    MF_C8R,         0xF0            @ meas.s: ranges (c8) taken off the top while the DC offset is
                                                 @   on: 3 = only the lowest, until Z is known, then those its
                                                 @   current would overdrive (meas_c8lim); 0 none
-        .equ    MF_LPIC,        0xF4            @ view.s vw_lred: the LEVEL value label made red (0: none)
-        .equ    MF_WPIC,        0xF8            @ the same in the long-LEVEL window
+        .equ    MF_LPIC,        0xF4            @ view.s vw_lred: the LEVEL value label made amber (0: none)
+        .equ    MF_LSEQ,        0xF8            @ view.s lvl_step: the publish seen last
         .equ    MF_END,         0xFC
         .if     MF_END > FUNC_SIZE
         .error  "own.inc: the OWN_FUNC words do not fit O_FUNC"

@@ -93,10 +93,9 @@ gate_ranges:
 load_freqs:
 	.word	100, 120, 1000, 10000, 100000
 @ load_levels - load_fix's floats: the levels 0.1, 0.2, 0.6 (fn_0800d940 mode 1, our 0.2 V), the
-@   default nominal 1000.0, the tolerance limit 99.9, the default tolerance 5.0 (fn_0800b4c8) and the
-@   old middle level 0.3 (before v1.02.14)
+@   default nominal 1000.0, the tolerance limit 99.9, the default tolerance 5.0 (fn_0800b4c8)
 load_levels:
-	.word	0x3DCCCCCD, 0x3E4CCCCD, 0x3F19999A, 0x447A0000, 0x42C7CCCD, 0x40A00000, 0x3E99999A
+	.word	0x3DCCCCCD, 0x3E4CCCCD, 0x3F19999A, 0x447A0000, 0x42C7CCCD, 0x40A00000
 
 	.section .text.own.save,"ax",%progbits
 	.p2align 2
@@ -772,7 +771,12 @@ stage_cal_fix:
 	subs	r3, r3, #1
 	bne	.Lcf_copy
 .Lcf_out:
-	bx	lr
+	ldr	r0, =OWN_LVL		@ the level set, not the one a capacitor holds (view.s lvl_apply)
+	ldr	r0, [r0, #LV_SET]
+	cbz	r0, 1f
+	ldr	r1, =OWN_STAGE
+	str	r0, [r1, #V_LEVEL - V_BLOCK]
+1:	bx	lr
 
 @ ----------------------------------------------------------------------------
 @ stage_same - S2.10: r0 = 1 when copy A is valid with its trailer (not the vendor format) and
@@ -901,11 +905,8 @@ load_fix:
 	ldr	r3, [r2, #8]
 	cmp	r1, r3
 	beq	.Llf_bias
-	ldr	r12, [r2, #24]		@ the old 0.3 (v1.02.14): 0.2
-	cmp	r1, r12
-	it	eq
-	ldreq	r3, [r2, #4]
-	str	r3, [r0, #V_LEVEL - V_BLOCK]	@ else the default 0.6
+	ldr	r3, [r2, #4]
+	str	r3, [r0, #V_LEVEL - V_BLOCK]	@ else the default 0.2
 .Llf_bias:
 	movs	r1, #0			@ v1.02.17: never an offset at power-on (it is set by hand
 	str	r1, [r0, #V_BIAS - V_BLOCK]	@   for one part, owner 2026-12-14)

@@ -456,6 +456,9 @@ ds_freq:
 	.thumb_func
 	.type	ds_level, %function
 ds_level:
+	ldr	r1, =OWN_LVL
+	movs	r2, #0
+	str	r2, [r1, #LV_EFF]	@ a level set (view.s lvl_apply)
 	ldr	r1, =V_LEVEL		@ the word
 	movs	r2, #1			@ cursor 1
 	b	ds_cursor		@ the common part
@@ -473,8 +476,8 @@ ds_cursor:
 	pop	{r4, lr}		@ restore
 	b.w	fn_0800da6c		@ the cursor labels and values redrawn
 
-@ ds_bias - cursor 2, bias 0x2000113C = r0 (0 or 0x3F000000); with 0.5 V and the level bits
-@   above 0.35 V (signed, ui_42.s .L0800da1c): level = 0.35 V (1.02.80); fn_08009f10,
+@ ds_bias - cursor 2, bias 0x2000113C = r0 (0 or 0x3F000000); with 0.5 V a level above 0.35 V
+@   becomes 0.35 V (lvl_apply); fn_08009f10,
 @   fn_0800da6c (tail call; app_01.s 704 + fn_0800d940 mode 2). Stack: 8 bytes.
 	.thumb_func
 	.type	ds_bias, %function
@@ -484,14 +487,7 @@ ds_bias:
 	movs	r1, #2			@ cursor 2:
 	str	r1, [r4, #B_CURSOR]	@ stored
 	str	r0, [r4, #B_BIAS]	@ the bias
-	cbz	r0, .Ldb_restart	@ 0 V: the level stays
-	ldr	r1, [r4, #B_LEVEL]	@ 0.5 V: the level bits
-	ldr	r2, =0x3EB33333
-	cmp	r1, r2			@ above 0.35 V (signed)?
-	ble	.Ldb_restart		@ no: the level stays
-	str	r2, [r4, #B_LEVEL]	@ yes: 0.35 V
-.Ldb_restart:
-	bl	fn_08009f10		@ the measurement restart
+	bl	fn_08009f10		@ the measurement restart (0.5 V: at most 0.35 V of level, lvl_apply)
 	pop	{r4, lr}		@ restore
 	b.w	fn_0800da6c		@ the cursor labels and values redrawn
 

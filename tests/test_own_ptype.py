@@ -25,7 +25,7 @@ VW_CH, VW_LIST, VW_SEC, VW_OLDL, VW_AFSET, VW_LCK = 0x04, 0x08, 0x00, 0x114, 0x1
 V_FREQ, V_LEVEL, V_BIAS, V_FUNC, V_RANGE = 0x20001144, 0x20001138, 0x2000113C, 0x20001148, 0x2000114C
 V_CIRCUIT, V_SECONDARY = 0x20001154, 0x200011E8
 LV2 = 0x3E4CCCCD
-IT_SIZE, L_ITEMS, F_AUTOF = 24, 4, 2
+IT_SIZE, L_ITEMS, F_AUTOF = 16, 4, 2
 
 fails = checks = 0
 
@@ -80,7 +80,7 @@ N = {k: S['vn_' + k] for k in ('elco', 'tant', 'ceramic', 'x7r', 'c0g', 'film', 
 check(names(S['vl_esr']) == [N['elco'], N['tant'], N['ceramic'], N['film']], 'vl_esr: ELCO TANTAL CERAMIC FILM')
 check(rdw(item(S['vl_esr'], 2) + 4) == 100000, 'vl_esr CERAMIC at 100 kHz')
 for i in (2, 3):
-    check(rdw(item(S['vl_d'], i) + 20) & F_AUTOF, 'vl_d item %d has F_AUTOF' % i)
+    check(rdw(item(S['vl_d'], i) + 12) & F_AUTOF, 'vl_d item %d has F_AUTOF' % i)
 
 # ------------------------------------------------------------------ vw_pmatch (and vw_fam through it)
 wr(OWN_ENG + EN_PNAME, 0)
@@ -101,7 +101,7 @@ wr(OWN_ENG + EN_PNAME, 0)
 
 # ------------------------------------------------------------------ vw_keep
 def settings(f, afset, lv=LV2, bias=0, circ=1, rng=0):
-    wr(V_FREQ, f); wr(OWN_PICK + VW_AFSET, afset); wr(V_LEVEL, lv); wr(V_BIAS, bias)
+    wr(V_FREQ, f); wr(OWN_PICK + VW_AFSET, afset); wr(V_LEVEL, lv); wr(0x20018000 + 0x4D34, lv); wr(V_BIAS, bias)
     wr(V_CIRCUIT, circ); wr(V_RANGE, rng)
 
 

@@ -83,10 +83,10 @@ def status(result, step=0, copy=0):
 
 
 # the setting words save.s load_fix checks (S2.11), block offset -> a valid
-# value (fn_0800b4c8's defaults): frequency 1000, level 0.6, bias 0, Func 0, range 0, circuit 0,
+# value (fn_0800b4c8's defaults): frequency 1000, level 0.2, bias 0, Func 0, range 0, circuit 0,
 # compare quantity 1, nominal 1000.0, tolerance 5.0; speed 1 (PREC, v1.02.13), V_SBEEP 0 (its old Circuit
 # bits 3..4 are cleared, v1.02.17)
-VALID_WORDS = {0xBC8: 1000, 0xBBC: 0x3F19999A, 0xBC0: 0, 0xBCC: 0, 0xBD0: 0, 0xBD8: 0, 0xBFC: 1,
+VALID_WORDS = {0xBC8: 1000, 0xBBC: 0x3E4CCCCD, 0xBC0: 0, 0xBCC: 0, 0xBD0: 0, 0xBD8: 0, 0xBFC: 1,
                0xC08: 0x447A0000, 0xC0C: 0x40A00000, 0xBD4: 1, 0xC04: 0}
 
 
@@ -950,7 +950,7 @@ def s24_invalid_loaded_words_repaired_in_ram():
         # (words written into the copy, expected RAM words)
         ({0xBC8: 60, 0xBBC: 0x3F000000, 0xBC0: 0x3E000000, 0xBCC: 7, 0xBD0: 9, 0xBD8: 3, 0xBFC: 0,
           0xC08: 0, 0xC0C: f2u(-1.0)},
-         {0xBC8: 100, 0xBBC: L06, 0xBC0: 0, 0xBCC: 0, 0xBD0: 0, 0xBD8: 0, 0xBFC: 1, 0xC08: 0x447A0000,
+         {0xBC8: 100, 0xBBC: L02, 0xBC0: 0, 0xBCC: 0, 0xBD0: 0, 0xBD8: 0, 0xBFC: 1, 0xC08: 0x447A0000,
           0xC0C: 0x40A00000}),
         ({0xBC8: 50, 0xBBC: L06, 0xBC0: B05, 0xBFC: 4, 0xC08: f2u(-5.0), 0xC0C: f2u(100.0)},
          {0xBC8: 1000, 0xBBC: L06, 0xBC0: 0, 0xBFC: 1, 0xC08: 0x447A0000, 0xC0C: 0x40A00000}),

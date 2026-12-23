@@ -112,15 +112,14 @@ def width(t):
     return sum((struct.unpack('<I', GLY[GID[c] * 8:GID[c] * 8 + 4])[0] >> 20) / 16 for c in t)
 
 
-LEVELS = {0x3E4CCCCD: 0.2, 0x3F19999A: 0.6}
 for name in ('vl_c', 'vl_esr', 'vl_d', 'vl_l', 'vl_health'):
     a = rig.s[name]
     n = iw(a)
     check(2 <= n <= 6, '%s: %d items' % (name, n))
-    check(name != 'vl_health' or all(iw(a + 4 + 24 * k + 20) == 4 for k in range(n)), 'vl_health: F_HEALTH on every item')
+    check(name != 'vl_health' or all(iw(a + 4 + 16 * k + 12) == 4 for k in range(n)), 'vl_health: F_HEALTH on every item')
     for i in range(n):
-        it = a + 4 + 24 * i
-        nm, hz, lv, bs, ci, fl = (iw(it + 4 * k) for k in range(6))
+        it = a + 4 + 16 * i
+        nm, hz, ci, fl = (iw(it + 4 * k) for k in range(4))
         t = istr(nm)
         check(all(c in GID for c in t), '%s[%d] chars %r' % (name, i, t))
         check(width(t) <= 70, '%s[%d] %r %.0f px' % (name, i, t, width(t)))
@@ -133,9 +132,6 @@ for name in ('vl_c', 'vl_esr', 'vl_d', 'vl_l', 'vl_health'):
         check(i > 0 or name == 'vl_l' or t == 'ELCO', '%s: ELCO first' % name)
         check(fl & 1 == 0, '%s[%d] F_ONLYR on a real item' % (name, i))
         check(hz in (100, 120, 1000, 10000, 100000) or (hz == 0 and fl & 2), '%s[%d] Hz %d' % (name, i, hz))
-        check(lv in LEVELS, '%s[%d] level %#x' % (name, i, lv))
-        check(bs in (0, 0x3F000000), '%s[%d] bias %#x' % (name, i, bs))
-        check(bs == 0 or LEVELS.get(lv) == 0.2, '%s[%d] bias with level %#x' % (name, i, lv))
         check(ci in (0, 1, 2), '%s[%d] circuit %d' % (name, i, ci))
 check(width('MANUAL') <= 70, 'MANUAL width')
 for k in range(6):                        # the window titles: 300 px window, 10 px margins

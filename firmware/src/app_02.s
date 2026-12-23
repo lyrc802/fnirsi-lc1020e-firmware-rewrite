@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ app_02.s - application code, 11 functions at 0x0800b000..0x0800c848 and 0x08014b74..0x08014bd4
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 	.syntax unified
@@ -480,7 +481,11 @@ fn_0800b4c8:
 .L0800b5e8:
 	.word	0x12345678
 .L0800b5ec:
+.ifdef OWN
+	.word	0x3e4ccccd		@ 0.2 V
+.else
 	.word	0x3f19999a
+.endif
 .L0800b5f0:
 	.word	0x447a0000
 .L0800b5f4:

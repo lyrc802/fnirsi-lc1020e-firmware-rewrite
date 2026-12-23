@@ -309,6 +309,7 @@ PATCHES = [
     (0x0800CF64, 4, 'dead animation pool word: freed picture d_0804499c -> 0'),
     # stage 1: S1.1 timer / DAC set-up calls, the measurement core call,
     # S1.6 the I-channel upper limit, S1.9 the factory-table protection
+    (0x0800B5EC, 4, 'fn_0800b4c8: default level 0.2 V for 0.6 V'),
     (0x08007CD6, 2, 'ADC1 sample time 13.5 clocks: movs r3, #2'), (0x08007D3A, 2, 'ADC2 sample time 13.5 clocks: movs r3, #2'),
     (0x08007C00, 4, 'bl own_tim1_setup for bl fn_08007e7c'), (0x08008808, 4, 'bl own_dac_setup for bl fn_08008814'),
     (0x08009F20, 4, 'bl own_dac_setup for bl fn_08008814'), (0x080281D4, 4, 'bl own_measure for bl fn_0800a068'),

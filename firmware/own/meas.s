@@ -4553,8 +4553,9 @@ own_dac_setup:
 	push	{r4, r5, r6, r7, r8, lr}
 	vpush	{d8, d9}
 	sub	sp, sp, #0x40
-	vmov.f32	s16, s0		@ the level float across the call
 	mov	r8, r0			@ the frequency across the call
+	bl	lvl_apply		@ s0 = the level, limited by the part (view.s)
+	vmov.f32	s16, s0		@ the level float across the call
 	ldr	r0, .Lds_tim8		@ TIM8, the table's timer (18f port)
 	bl	fn_0800c33c		@ its RCC reset (APB2PRST bit 13): stopped, no more DAC trigger
 	bl	meas_c8low
@@ -4974,23 +4975,39 @@ own_dac_null:
 @   (the measurement restarts at the new frequency).
 @ ============================================================================
 @ own_level_step - the same for the level (mode 1, b.w at 0x0800D9DC): level_cycle with the custom
-@   level (MF_CUSTL); with the offset on level_cycleo and at most 0.35 V. Positive floats order as their bits.
+@   level (MF_CUSTL); with the offset on level_cycleo and at most 0.35 V; a capacitor: at most lvl_ulim. Positive floats order as their bits.
 @ ============================================================================
 	.global	own_level_step
 	.thumb_func
 	.type	own_level_step, %function
 own_level_step:
-	ldr	r3, =OWN_FUNC
-	ldr	r6, [r3, #MF_CUSTL]	@ r6 = the custom level (0 none)
-	ldr	r3, =level_cycle
-	ldr	r1, [r2, #VB_BIAS]
-	cbz	r1, 1f
-	adds	r3, r3, #level_cycleo - level_cycle
+	push	{r0, lr}
+	addw	r4, r2, #VB_LEVEL
+	bl	lvl_shown
+	str	r0, [r4]		@ from the level shown
+	ldr	r5, =OWN_LVL
+	movs	r0, #0
+	str	r0, [r5, #LV_EFF]	@ a level set (lvl_apply)
+	bl	lvl_ulim		@ r0 = the limit
 	ldr	r1, =F_LVL035
-	cmp	r6, r1
+	ldr	r2, [r4, #VB_BIAS - VB_LEVEL]
+	cbz	r2, 1f
+	cmp	r0, r1
+	it	hi
+	movhi	r0, r1
+1:	ldr	r3, =level_cycle
+	cmp	r0, r1
+	it	eq
+	addeq	r3, r3, #level_cycleo - level_cycle
+	it	lo
+	addlo	r3, r3, #level_cyclec - level_cycle
+	ldr	r6, =OWN_FUNC
+	ldr	r6, [r6, #MF_CUSTL]	@ r6 = the custom level (0 none)
+	cmp	r6, r0
 	it	hi
 	movhi	r6, #0
-1:	addw	r2, r2, #VB_LEVEL
+	mov	r2, r4
+	pop	{r0, lr}
 	b	.Lfs_step
 
 	.global	own_freq_step
@@ -5739,6 +5756,8 @@ level_cycle:				@ 0.1, 0.2, 0.6 V (0: no entry)
 	.word	0x3DCCCCCD, F_LVL02, 0x3F19999A, 0, 0, 0
 level_cycleo:				@ with the offset on
 	.word	0x3DCCCCCD, F_LVL02, F_LVL035, 0, 0, 0
+level_cyclec:				@ a capacitor on the probes, no offset
+	.word	0x3DCCCCCD, F_LVL02, 0, 0, 0, 0
 
 @ hold_words - block offsets of the six words a hold latches (meas_hold, S2.7 / D2): frequency,
 @   level, bias, range, speed, circuit

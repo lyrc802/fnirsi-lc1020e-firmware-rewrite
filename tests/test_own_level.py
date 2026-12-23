@@ -102,8 +102,8 @@ def c03_custom_level_editor():
     """Long LEVEL opens the custom level window (nothing set by the hold itself); LEFT / RIGHT pick tenths / hundredths,
     UP / DOWN carry within 0.05 .. 1.10 V (0.35 V with the offset on); OK sets it (MANUAL), long OK cancels; it joins
     the LEVEL cycle; OFFSET keeps 0.35 V and lowers a level above it to 0.35 V; the field shows 2 decimals only when needed."""
-    rig = rig_for(2, 0, DutSource('C', 1e-7))
-    rig.run(2.0)
+    rig = M.own_rig(DutSource('R', 1000.0), block=M.block_with(**{'0x%08x' % V_FUNC: 1, '0x%08x' % V_LEVEL: LV2}))    # (a capacitor: c14)
+    rig.run(3.0)
 
     def lab(off):
         return text(rig, rd(rig, OWN_PICK + off))
@@ -362,29 +362,138 @@ def c09_level_and_offset_measure_again():
     return True
 
 
+OWN_LVL, V_RES_C = 0x20018000 + 0x4D34, 0x200050BC
+LV6, LV35, LV11 = 0x3F19999A, 0x3EB33333, 0x3F8CCCCD
+VW_CH = OWN_PICK + 4
+
+
+def amber(rig):
+    return rd(rig, 0x20018000 + 0x5DE0 + 0xF4) != 0
+
+
+def watch(rig, secs, step=0.1):
+    """Runs and returns the highest level put out (V_LEVEL, volts)."""
+    top = 0.0
+    for _ in range(int(round(secs / step))):
+        rig.run(step)
+        top = max(top, f32(rd(rig, V_LEVEL)))
+    return top
+
+
 @case
-def c10_unsafe_level_red():
-    """1.02.81 (owner 2026-12-22): the LEVEL value is white on red when 1.414 x level - offset is above 0.5 V for ELCO, 0.3 V for TANTAL;
-    never for CERAMIC / FILM or Func R; the custom level window while the value is being set."""
-    rig = rig_for(2, 0, DutSource('C', 1e-6))
-    rig.run(2.0)
-    red = lambda off: rd(rig, 0x20018000 + 0x5DE0 + off)
-    for ch, lv, off, want in ((0, 0.2, 0, 0), (0, 0.35, 0, 0), (0, 0.36, 0, 1), (0, 0.6, 0, 1), (0, 0.35, 1, 0), (1, 0.2, 0, 0), (1, 0.21, 0, 0),
-                              (1, 0.22, 0, 1), (1, 0.35, 0, 1), (1, 0.35, 1, 0), (2, 1.1, 0, 0), (3, 0.6, 0, 0), (0, 1.0, 0, 1)):
-        wr(rig, OWN_PICK + 4, ch)
-        wr(rig, V_BIAS, B5 if off else 0)
-        wr(rig, V_LEVEL, struct.unpack('<I', struct.pack('<f', lv))[0])
-        rig.run(0.15)
-        check(rd(rig, OWN_PICK + 4) == ch and (rd(rig, V_BIAS) != 0) == bool(off), 'type %d offset %d not kept' % (ch, off))
-        check(red(0xF4) == (rd(rig, 0x200059FC) if want else 0), 'type %d %.2f V offset %d: red %#x, want %d' % (ch, lv, off, red(0xF4), want))
-    wr(rig, V_LEVEL, LV2)
-    rig.press(KEY_LEVEL, 2500)
-    rig.run(0.3)
-    check(rd(rig, OWN_PICK + VW_FED) == 2 and red(0xF8) == 0, 'window at 0.20 V: red %#x' % red(0xF8))
-    for want in (0, 1, 1):                         # 0.30, 0.40, 0.50 V
-        rig.press(K_UP)
-        rig.run(0.2)
-        check(red(0xF8) == (rd(rig, OWN_PICK + VW_WL1) if want else 0), 'window %d: red %#x, want %d' % (rd(rig, OWN_PICK + VW_FVAL), red(0xF8), want))
+def c10_capacitor_held_at_02v():
+    """1.02.83 (owner 2026-12-22): whatever the level set, a part is identified at 0.2 V. A capacitor stays there in every Func (amber
+    LEVEL value); a resistor goes to the level set; open probes wait at 0.2 V."""
+    for func in (1, 4, 0):
+        blk = M.block_with(**{'0x%08x' % V_FUNC: func, '0x%08x' % V_LEVEL: LV6})
+        rig = M.own_rig(DutSource('C', 1e-6), block=blk)
+        top = watch(rig, 6.0)
+        check(top < 0.21, 'Func %d, 1 uF: the level reached %.2f V' % (func, top))
+        check(rd(rig, OWN_LVL + 8) & 3 == 1, 'Func %d, 1 uF: class %#x, want 1' % (func, rd(rig, OWN_LVL + 8)))
+        if func != 0:                             # (Func AUTO: the finder sets the item's own 0.2 V)
+            check(rd(rig, OWN_LVL) == LV6 and amber(rig), 'Func %d: set %#x amber %d' % (func, rd(rig, OWN_LVL), amber(rig)))
+        rig = M.own_rig(DutSource('R', 1000.0), block=blk)
+        rig.run(4.0)
+        check(rd(rig, V_LEVEL) == LV6 and not amber(rig), 'Func %d, 1 kohm: level %#x amber %d, want 0.6 V' % (func, rd(rig, V_LEVEL), amber(rig)))
+        rig = M.own_rig(M.OpenGauss(80.0), block=blk)
+        top = watch(rig, 4.0)
+        check(top < 0.21 and not amber(rig), 'Func %d, open: %.2f V amber %d' % (func, top, amber(rig)))
+    return True
+
+
+@case
+def c11_swap_part():
+    """A resistor at 0.6 V, taken off (0.2 V again), then a capacitor clipped in: it never gets more than 0.2 V once the meter saw the
+    probes open."""
+    src = Phases(DutSource('R', 1000.0))
+    rig = M.own_rig(src, block=M.block_with(**{'0x%08x' % V_FUNC: 1, '0x%08x' % V_LEVEL: LV6}))
+    rig.run(4.0)
+    check(rd(rig, V_LEVEL) == LV6, 'resistor: %#x' % rd(rig, V_LEVEL))
+    src.opn[:] = [rig.m.now(), 1e9]
+    rig.run(4.0)
+    check(rd(rig, V_LEVEL) == LV2, 'taken off: %#x' % rd(rig, V_LEVEL))
+    src.part = DutSource('C', 1e-5)
+    src.opn[1] = rig.m.now()
+    top = watch(rig, 5.0)
+    check(top < 0.21, '10 uF clipped in: %.2f V' % top)
+    return True
+
+
+@case
+def c12_offset_order():
+    """A capacitor with the offset: 0.35 V only once the offset has settled (MF_BIASP 0); offset off: 0.2 V in the same restart; off
+    and on again quickly: 0.2 V until it has settled again."""
+    rig = M.own_rig(DutSource('C', 1e-6), block=M.block_with(**{'0x%08x' % V_FUNC: 1, '0x%08x' % V_LEVEL: LV6}))
+    rig.run(4.0)
+    rig.press(KEY_OFFSET)
+    early = settled = False
+    for _ in range(200):
+        rig.run(0.1)
+        hi = f32(rd(rig, V_LEVEL)) > 0.21
+        early |= hi and not settled and rd(rig, M.OWN_FUNC + 0x80) != 0
+        settled |= hi
+        if settled:
+            break
+    check(settled and not early, 'offset on: raised %d, before it settled %d' % (settled, early))
+    check(rd(rig, V_LEVEL) == LV35, 'offset on: %#x, want 0.35 V' % rd(rig, V_LEVEL))
+    rig.press(KEY_OFFSET)
+    rig.run(0.05)
+    check((rd(rig, V_BIAS), rd(rig, V_LEVEL)) == (0, LV2), 'offset off: bias %#x level %#x' % (rd(rig, V_BIAS), rd(rig, V_LEVEL)))
+    rig.press(KEY_OFFSET)
+    rig.run(0.05)
+    check((rd(rig, V_BIAS), rd(rig, V_LEVEL)) == (B5, LV2), 'on again at once: bias %#x level %#x' % (rd(rig, V_BIAS), rd(rig, V_LEVEL)))
+    return True
+
+
+@case
+def c13_func_c_types():
+    """Func C: ELCO / TANTAL held at 0.2 V, FILM / CERAMIC chosen by hand get every level."""
+    for ch, want in ((0, LV2), (1, LV2), (2, LV6), (3, LV6)):
+        rig = rig_for(2, 0, DutSource('C', 1e-6))
+        rig.run(2.0)
+        wr(rig, VW_CH, ch)
+        wr(rig, OWN_LVL + 4, 0)
+        wr(rig, V_LEVEL, LV6)
+        rig.run(4.0)
+        check(rd(rig, VW_CH) == ch and rd(rig, V_LEVEL) == want, 'type %d (now %d): %#x, want %#x' % (ch, rd(rig, VW_CH), rd(rig, V_LEVEL), want))
+    return True
+
+
+@case
+def c14_level_key_and_window():
+    """The LEVEL key and window with a capacitor in Func R: only 0.1 / 0.2 V, the window stops at 0.20 V; with a resistor 0.6 V is there."""
+    blk = M.block_with(**{'0x%08x' % V_FUNC: 1, '0x%08x' % V_LEVEL: LV2})
+    for part, most in ((DutSource('C', 1e-6), 0.2), (DutSource('R', 1000.0), 0.6)):
+        rig = M.own_rig(part, block=blk)
+        rig.run(4.0)
+        seen = set()
+        for _ in range(4):
+            rig.press(KEY_LEVEL)
+            rig.run(2.5)
+            seen.add(round(f32(rd(rig, V_LEVEL)), 2))
+        check(max(seen) == most and 0.1 in seen, 'LEVEL key: %r, want up to %.1f V' % (sorted(seen), most))
+        rig.press(KEY_LEVEL, 2500)
+        rig.run(0.3)
+        check(rd(rig, OWN_PICK + VW_FED) == 2, 'the window did not open')
+        for _ in range(4):
+            rig.press(K_UP)
+            rig.run(0.2)
+        v = rd(rig, OWN_PICK + VW_FVAL)
+        check((v == 20) if most == 0.2 else v > 20, 'window: %d hundredths' % v)
+    return True
+
+
+@case
+def c15_level_set_is_saved():
+    """The saved settings hold the level set, not the one a capacitor holds."""
+    rig = M.own_rig(DutSource('C', 1e-6), block=M.block_with(**{'0x%08x' % V_FUNC: 1, '0x%08x' % V_LEVEL: LV6}))
+    rig.run(4.0)
+    check((rd(rig, OWN_LVL), rd(rig, V_LEVEL)) == (LV6, LV2), 'set %#x, in force %#x' % (rd(rig, OWN_LVL), rd(rig, V_LEVEL)))
+    rig.press(0x0001, 1300)                        # power off: the save
+    rig.run(1.9)
+    for base in (0x0807F000, 0x08066000):
+        got = struct.unpack('<I', bytes(rig.m.uc.mem_read(base + V_LEVEL - 0x2000057C, 4)))[0]
+        check(got == LV6, 'copy %#x: level %#x, want 0.6 V' % (base, got))
     return True
 
 
@@ -400,6 +509,8 @@ def c07_z_auto_is_range_only():
     rig.run(1.0)
     check(rd(rig, V_BIAS) == B5 and rd(rig, MN_ON) == 0, 'Z hand OFFSET: bias %#x MANUAL %d, want 0.5 V and 0' % (rd(rig, V_BIAS), rd(rig, MN_ON)))
     LV6 = 0x3F19999A
+    rig.press(KEY_OFFSET)                          # (0.6 V needs the offset off)
+    rig.run(1.0)
     wr(rig, V_LEVEL, LV6)
     wr(rig, V_FREQ, 100000)
     rig.run(4.0)
@@ -408,13 +519,13 @@ def c07_z_auto_is_range_only():
     lift[0] = rig.m.now()
     rig.run(6.0)
     got = (rd(rig, V_LEVEL), rd(rig, V_FREQ), rd(rig, MN_ON), rd(rig, V_BIAS))
-    check(got == (LV6, 100000, 0, 0), 'Z after the lift: %r, want (0.6 V, 100000, AUTO, offset 0)' % (got,))
+    check(got == (LV2, 100000, 0, 0) and rd(rig, OWN_LVL) == LV6, 'Z after the lift: %r set %#x, want 0.2 V waiting, 0.6 V set, 100000, AUTO, offset 0' % (got, rd(rig, OWN_LVL)))
     wr(rig, V_RANGE, 2)
     rig.run(1.5)
     check(rd(rig, MN_ON) == 1, 'Z hand RANGE: MANUAL %d, want 1' % rd(rig, MN_ON))
     rig.press(KEY_RANGE, 2500)
     rig.run(2.0)
-    got = (rd(rig, V_LEVEL), rd(rig, V_FREQ), rd(rig, MN_ON), rd(rig, V_RANGE))
+    got = (rd(rig, OWN_LVL), rd(rig, V_FREQ), rd(rig, MN_ON), rd(rig, V_RANGE))
     check(got == (LV6, 100000, 0, 0), 'Z long RANGE: %r, want (0.6 V, 100000, AUTO, range 0)' % (got,))
     return True
 
