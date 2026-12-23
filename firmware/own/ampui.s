@@ -9,7 +9,8 @@
 @ the first, safe one). "Exit" never loses anything; what does (Stop, Pause, Start over) asks first,
 @ the sweep going on behind the question.
 @
-@ MENU: LEFT / RIGHT the calibration (Kelvin clips, Probes, Whole meter), UP / DOWN the button.
+@ MENU: one selection: the calibrations (Kelvin clips, Probes, Whole meter; LEFT / RIGHT, OK opens it), DOWN
+@   Start, RIGHT Exit, UP back. Below, the calibration stays marked by white text only.
 @ Kelvin clips / Probes (screen 3 with item 5's dialog open under the panel, as cal.s wants it): KCHK,
 @   the checklist (UP / DOWN the step) -> KRUN, the sweep of cal.s (short: type 0, open: 11) ->
 @   the checklist with the step done; KFAIL why; KASK Stop? Kelvin clips always run Full, the
@@ -326,8 +327,21 @@ au_key:
 	mov	r2, r8
 	cmp	r7, #M_MENU
 	bne	4f
-	cbnz	r6, .Lky_sel		@ MENU: UP / DOWN the button, LEFT / RIGHT the calibration
-	ldrb	r0, [r4, #AU_TAB]
+	ldr	r0, [r4, #AU_SEL]	@ MENU: 0 the calibrations, 1 Start, 2 Exit
+	cbz	r6, 2f
+	cmp	r5, #0			@ UP / DOWN the row
+	ite	mi
+	movmi	r0, #0
+	cmppl	r0, #1
+	it	lo
+	movlo	r0, #1
+	b	3f
+2:	cbz	r0, 2f
+	adds	r0, r5, #3		@ LEFT Start, RIGHT Exit
+	lsrs	r0, r0, #1
+3:	str	r0, [r4, #AU_SEL]
+	b	.Lky_show
+2:	ldrb	r0, [r4, #AU_TAB]
 	movs	r2, #3
 	bl	au_wrap
 	strb	r0, [r4, #AU_TAB]
@@ -399,13 +413,16 @@ au_wrap:
 	bx	lr
 
 @ au_nsel - r0 = the places the arrows move over (fields + buttons), r1 = the fields (PASK's rows;
-@   PVAL's digits and tolerance; 0 elsewhere). Changes r0..r3.
+@   PVAL's digits and tolerance; MENU's calibrations count as one; 0 elsewhere). Changes r0..r3.
 	.thumb_func
 	.type	au_nsel, %function
 au_nsel:
 	ldr	r3, =OWN_AUI
 	movs	r1, #0
 	ldr	r2, [r3, #AU_MODE]
+	cmp	r2, #M_MENU
+	it	eq
+	moveq	r1, #1
 	cmp	r2, #M_PASK
 	it	eq
 	moveq	r1, #NKIND
@@ -1778,10 +1795,15 @@ x_menu:
 	ldrb	r8, [r4, #AU_TAB]
 	ldr	r7, =au_tabs		@ per tab: name, place, size, lines
 	movs	r6, #0
-1:	cmp	r6, r8
+1:	movs	r0, #TB_S
+	cmp	r6, r8
+	bne	2f
+	ldr	r0, [r4, #AU_SEL]
+	cmp	r0, #0
 	ite	eq
 	moveq	r0, #TB_S | TB_ON
-	movne	r0, #TB_S
+	movne	r0, #TB_S | TB_W	@ a button is chosen
+2:
 	str	r0, [sp]
 	mov	r0, r5
 	ldm	r7, {r1, r2, r3}

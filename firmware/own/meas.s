@@ -5752,12 +5752,14 @@ meas_ck:
 @ freq_cycle - the frequency key cycle of own_freq_step (S2.12), Hz
 freq_cycle:
 	.word	60, 100, 120, 1000, 10000, 100000
-level_cycle:				@ 0.1, 0.2, 0.6 V (0: no entry)
-	.word	0x3DCCCCCD, F_LVL02, 0x3F19999A, 0, 0, 0
-level_cycleo:				@ with the offset on
-	.word	0x3DCCCCCD, F_LVL02, F_LVL035, 0, 0, 0
-level_cyclec:				@ a capacitor on the probes, no offset
-	.word	0x3DCCCCCD, F_LVL02, 0, 0, 0, 0
+@ the LEVEL key's, overlapping, 6 words each (0: no entry): 0.1, 0.2, 0.6, 1.0 V; level_cyclec with a
+@   capacitor on the probes and no offset 0.1, 0.2; level_cycleo with the offset on 0.1, 0.2, 0.35
+level_cycle:
+	.word	0x3F19999A, 0x3F800000
+level_cyclec:
+	.word	0, 0
+level_cycleo:
+	.word	0x3DCCCCCD, F_LVL02, 0, 0, F_LVL035, 0
 
 @ hold_words - block offsets of the six words a hold latches (meas_hold, S2.7 / D2): frequency,
 @   level, bias, range, speed, circuit

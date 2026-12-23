@@ -133,10 +133,10 @@ def c03_custom_level_editor():
     check((lvl(), rd(rig, MN_ON), field(), rd(rig, OWN_PICK + VW_WIN)) == (0.35, 1, '0.35V', 0),
           'OK: %r' % ((lvl(), rd(rig, MN_ON), field(), rd(rig, OWN_PICK + VW_WIN)),))
     seen = []
-    for _ in range(5):
+    for _ in range(6):
         keys(KEY_LEVEL)
         seen.append((lvl(), field()))
-    check(seen == [(0.6, '0.6V'), (0.1, '0.1V'), (0.2, '0.2V'), (0.35, '0.35V'), (0.6, '0.6V')], 'LEVEL cycle %r' % seen)
+    check(seen == [(0.6, '0.6V'), (1.0, '1.0V'), (0.1, '0.1V'), (0.2, '0.2V'), (0.35, '0.35V'), (0.6, '0.6V')], 'LEVEL cycle %r' % seen)
     hold(KEY_LEVEL)
     keys(*[K_UP] * 8)
     check(lab(VW_WL1) == '1.[1]0 V', 'upper limit %r' % lab(VW_WL1))
@@ -144,7 +144,7 @@ def c03_custom_level_editor():
     check(lab(VW_WL1) == '0.[0]5 V', 'lower limit %r' % lab(VW_WL1))
     hold(K_OK)
     check((lvl(), rd(rig, OWN_PICK + VW_WIN)) == (0.6, 0), 'long OK did not cancel: %r' % lvl())
-    keys(KEY_LEVEL, KEY_LEVEL, KEY_LEVEL)
+    keys(KEY_LEVEL, KEY_LEVEL, KEY_LEVEL, KEY_LEVEL)
     check(lvl() == 0.35, 'cancel lost the custom level: %r' % lvl())
     keys(KEY_OFFSET)
     check((rd(rig, V_BIAS), lvl()) == (B5, 0.35), 'OFFSET at 0.35 V: level %r' % lvl())
@@ -461,9 +461,9 @@ def c13_func_c_types():
 
 @case
 def c14_level_key_and_window():
-    """The LEVEL key and window with a capacitor in Func R: only 0.1 / 0.2 V, the window stops at 0.20 V; with a resistor 0.6 V is there."""
+    """The LEVEL key and window with a capacitor in Func R: only 0.1 / 0.2 V, the window stops at 0.20 V; with a resistor 0.6 and 1.0 V are there."""
     blk = M.block_with(**{'0x%08x' % V_FUNC: 1, '0x%08x' % V_LEVEL: LV2})
-    for part, most in ((DutSource('C', 1e-6), 0.2), (DutSource('R', 1000.0), 0.6)):
+    for part, most in ((DutSource('C', 1e-6), 0.2), (DutSource('R', 1000.0), 1.0)):
         rig = M.own_rig(part, block=blk)
         rig.run(4.0)
         seen = set()
@@ -471,7 +471,7 @@ def c14_level_key_and_window():
             rig.press(KEY_LEVEL)
             rig.run(2.5)
             seen.add(round(f32(rd(rig, V_LEVEL)), 2))
-        check(max(seen) == most and 0.1 in seen, 'LEVEL key: %r, want up to %.1f V' % (sorted(seen), most))
+        check(seen == ({0.1, 0.2} if most == 0.2 else {0.1, 0.2, 0.6, 1.0}), 'LEVEL key: %r, want up to %.1f V' % (sorted(seen), most))
         rig.press(KEY_LEVEL, 2500)
         rig.run(0.3)
         check(rd(rig, OWN_PICK + VW_FED) == 2, 'the window did not open')

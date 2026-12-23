@@ -184,7 +184,11 @@ def u01_menu():
     want(tx.take(), 'Need 7 resistors, each within 10 %:')
     tap(rig, KEY_RIGHT)                           # around
     check(rig.rd8(OWN_AUI + AU_TAB) == 0, 'tab %d' % rig.rd8(OWN_AUI + AU_TAB))
-    tap(rig, KEY_DOWN)
+    st = lambda: (rig.rd(OWN_AUI + AU_SEL), rig.rd8(OWN_AUI + AU_TAB))
+    for key, sel in ((KEY_UP, 0), (KEY_DOWN, 1), (KEY_DOWN, 1), (KEY_LEFT, 1), (KEY_RIGHT, 2), (KEY_RIGHT, 2), (KEY_DOWN, 2), (KEY_UP, 0),
+                     (KEY_DOWN, 1), (KEY_RIGHT, 2), (KEY_LEFT, 1), (KEY_RIGHT, 2)):     # one selection: 0 the calibrations, 1 Start, 2 Exit
+        tap(rig, key)
+        check(st() == (sel, 0), 'key %#x: selection, tab %r, want (%d, 0)' % (key, st(), sel))
     tap(rig, KEY_OK)                              # Exit
     left(rig)
     tap(rig, KEY_UP)                              # the menu goes on working

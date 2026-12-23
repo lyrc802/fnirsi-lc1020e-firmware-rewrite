@@ -904,6 +904,8 @@ load_fix:
 	beq	.Llf_bias
 	ldr	r3, [r2, #8]
 	cmp	r1, r3
+	it	ne
+	cmpne	r1, #0x3F800000		@ 1.0 V
 	beq	.Llf_bias
 	ldr	r3, [r2, #4]
 	str	r3, [r0, #V_LEVEL - V_BLOCK]	@ else the default 0.2

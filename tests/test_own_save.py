@@ -961,6 +961,7 @@ def s24_invalid_loaded_words_repaired_in_ram():
         ({0xBC8: 120, 0xC08: 0x7FC00000, 0xC0C: 0},
          {0xBC8: 120, 0xC08: 0x447A0000, 0xC0C: 0}),
         ({0xBC8: 120, 0xBBC: L03, 0xBC0: B05}, {0xBC8: 120, 0xBBC: L02, 0xBC0: 0}),   # old 0.3 V -> 0.2 V
+        ({0xBC8: 1000, 0xBBC: 0x3F800000}, {0xBC8: 1000, 0xBBC: 0x3F800000}),            # 1.0 V kept
         ({0xBC8: 1000, 0xBBC: L02, 0xBC0: 0}, {0xBC8: 1000, 0xBBC: L02, 0xBC0: 0}),      # 0.2 V kept
         ({0xC04: 0x3B}, {0xC04: 0x23}),                          # the old Circuit bits cleared, the others kept
         ({0xBD4: 0}, {0xBD4: 1}), ({0xBD4: 2}, {0xBD4: 2}),     # speed: 0 (SLOW before v1.02.13) -> PREC, FAST kept
