@@ -1,0 +1,734 @@
+/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* eng_meas.c - the new measurement engine measures by itself (engine-plan.md G and H; notes engine-measure.md):
+ * ranging, changes of settings and parts, hold, corrections, publishing. With the option NE_O_ALL, on screens
+ * 1 and 2; the old engine keeps the calibrations, locked cells, speed 0 and screen 3.
+ *
+ * Ranging: a slice (10 ms) tells how large V and I would be at every gain, so the codes are worked out and set
+ * at once, not walked to. The cell is the one the calibration has measured: the highest range whose lowest I gain
+ * keeps the peak-to-peak value at 3500 counts, then the highest gains that do.
+ *   a new part: from the size of the signal and its noise, slice by slice until the cell fits
+ *   after that: from the largest p-p of the last 0.1 .. 0.2 s; a cell that fits 3500 .. 3600 stays
+ */
+#include "eng.h"
+
+#define NM_FIT          3500.0f         /* p-p a cell is chosen for */
+#define NM_HI           3600.0f         /* and up to which it is kept */
+#define NM_RAIL         64.0f           /* a higher gain must leave so many counts to the rails */
+#define NM_BUCKET_MS    100U
+#define NM_CALM_MS      1000U           /* after a step down no small step up for so long */
+#define NM_PUB_MS       250U
+#define NM_OLD_MS       300U            /* the last frame must be younger */
+#define NM_NONE_MS      2000U           /* so long without a reading: the no-reading set */
+#define NM_A3           250U            /* p-p of ADC3 without the offset: the current amplifier is overdriven */
+#define NM_V_UP         1.4f            /* volts at the range resistor with the offset: a range is taken below this, */
+#define NM_V_DN         1.5f            /*   left above this (it distorts from 1.7 V) */
+#define NM_RS           130.0f          /* ohm, the source */
+#define NM_AI           1.72e5f         /* counts of current: drive x this x 10^c8 x 2^c6 / (|Z| + 130) */
+#define NM_OPEN2        1e10f           /* (100 kohm)^2: no inductor above */
+#define NM_WANDER       20e-6f          /* what every reading may wander besides its scatter (E4) */
+#define NM_MARK         0x200011FCU     /* 0 = the generator has been started again */
+#define NM_REQ          0x200011C4U     /* not 0 = somebody wants the capture started again */
+#define NM_PEAKS        0x200011CAU     /* ADC1 max, min, p-p, mid; ADC2; ADC3 */
+#define NM_RES          0x20005098U     /* Xs Xp Rs Rp Cs Cp Ls Lp, then R C L |Z| X angle Q D */
+#define NM_BIG          1e10f           /* overload, no reading */
+#define NM_MO_SEQ       0x2CU           /* OWN_MEAS words others read (engine-spec.md 5) */
+#define NM_MO_OVL       0x34U
+#define NM_MO_BIAS      0x1CU
+
+typedef struct ne_cf cf;
+
+#ifndef NE_HOST
+uint32_t ne_a_gain(float re, float im, struct ne_cf *f);        /* eng_shim.s */
+void ne_a_fcal(uint32_t freq, uint32_t *w);
+uint32_t ne_a_cal(uint32_t freq, float *x);
+uint32_t ne_a_lead(uint32_t a, uint32_t b, uint32_t level, float *x, float w, float f);
+float meas_deg(float y, float x);
+uint32_t fn_0800a030(void);             /* above this / 10 ohm nothing is connected */
+void own_cmp_judge(void);
+void fn_0800f854(void);                 /* the display */
+void ds_hold(uint32_t on);
+void fn_0800b164(void);                 /* the V gain from its byte, */
+void fn_0800af58(void);                 /*   the I gain, */
+void fn_080093b8(uint32_t c8);          /*   the range */
+#endif
+
+static inline float nm_max(float a, float b) { return a > b ? a : b; }
+static inline float nm_abs(float x) { return __builtin_fabsf(x); }
+static inline float nm_p(cf a) { return a.r * a.r + a.i * a.i; }
+static inline cf nm_mul(cf a, cf b) { return (cf){ a.r * b.r - a.i * b.i, a.r * b.i + a.i * b.r }; }
+
+/* ---- ranging ---- */
+
+/* nm_gain - 2^(c - from) */
+static float nm_gain(int c, int from)
+{
+    return c >= from ? (float)(1U << (c - from)) : 1.0f / (float)(1U << (from - c));
+}
+
+/* nm_fits - a channel with this p-p and these extremes, r times larger. */
+static int nm_fits(float pp, float r, float lim, uint32_t lo, uint32_t hi)
+{
+    if (pp * r > lim)
+        return 0;
+    return r <= 1.0f || (r * ((float)hi - 2048.0f) < 2048.0f - NM_RAIL && r * (2048.0f - (float)lo) < 2048.0f - NM_RAIL);
+}
+
+/* what the ranging looks at: a slice, or the largest of the last buckets */
+struct nm_see {
+    float    pv, pi;                    /* p-p of V and I, counts */
+    uint16_t vlo, vhi, ilo, ihi;
+};
+
+/* nm_pick - the codes c5 | c6 << 8 | c8 << 16 for what is seen with the codes now; the range is one of bot .. top. */
+static uint32_t nm_pick(uint32_t now, const struct nm_see *s, float lim, int bot, int top)
+{
+    static const float ten[7] = { 1e-3f, 1e-2f, 0.1f, 1.0f, 10.0f, 100.0f, 1e3f };
+    const int c5 = (int)(now & 0xFFU), c6 = (int)(now >> 8 & 0xFFU), c8 = (int)(now >> 16);
+    int v, r, i;
+
+    for (v = 7; v && !nm_fits(s->pv, nm_gain(v, c5), lim, s->vlo, s->vhi); v--)
+        ;
+    for (r = top; r > bot && !nm_fits(s->pi, ten[r - c8 + 3] * nm_gain(0, c6), lim, s->ilo, s->ihi); r--)
+        ;
+    for (i = 7; i && !nm_fits(s->pi, ten[r - c8 + 3] * nm_gain(i, c6), lim, s->ilo, s->ihi); i--)
+        ;
+    return (uint32_t)v | (uint32_t)i << 8 | (uint32_t)r << 16;
+}
+
+/* nm_size - the p-p to expect of a channel at any gain, from one slice: the signal by its bin, noise 6 sigma without that
+ * of the converter's steps; a signal of less than a count may not show at all. */
+static float nm_size(float a, float noise, uint32_t n)
+{
+    float x = 2.0f * a + 6.0f * __builtin_sqrtf(nm_max(0.0f, noise - 0.1f)) + 6.0f * __builtin_sqrtf(noise / (64.0f * (float)n));
+
+    return a < 2.0f ? nm_max(x, 2.0f * a + 1.2f) : x;
+}
+
+/* nm_volts - the highest range the DC offset and the level do not overdrive (master file ch. 6). z = V / I with K;
+ * known 0: only |z| >= z.r is known. */
+static int nm_volts(cf z, int known, float level, int c8)
+{
+    const cf t = { z.r + NM_RS, z.i };
+    const float a2 = nm_p(t);
+    float g, v;
+    int r = 3;
+
+    if (known && (z.i < 0.0f || a2 > NM_OPEN2))
+        g = nm_max(z.r, 0.0f) / nm_max(a2 - NM_RS * t.r, 1.0f);       /* a capacitor passes only what its parallel resistance does */
+    else
+        g = 1.0f / nm_max(t.r, NM_RS);
+    v = 1e5f * (0.5f * g + 1.4142f * level / __builtin_sqrtf(a2));
+    for (; r && v > (r == c8 ? NM_V_DN : NM_V_UP); r--)
+        v *= 0.1f;
+    return r;
+}
+
+static void nm_new(struct ne_meas *m)
+{
+    m->fresh = 1;
+    m->pv[0] = m->pv[1] = m->pi[0] = m->pi[1] = 0;
+    m->tb = NE_TICK;
+    m->out = m->up = m->tries = 0;
+}
+
+/* nm_part - another part: cap and all start over; view.s shows MEASURING again. */
+static void nm_part(struct ne_meas *m)
+{
+    m->cap = 3;
+    m->trips = 0;
+    if (m->pub)
+        NE_W(OWN_FUNC + MF_PCHG) = NE_W(OWN_FUNC + MF_PCHG) + 1U;
+    m->pub = 0;
+}
+
+static void nm_set(struct ne_eng *e, uint32_t now, uint32_t to)
+{
+    const uint32_t d = now ^ to;
+
+    ne_change(NE_MS_CODES);
+    NE_B(0x200011C5U) = (uint8_t)to;
+    NE_B(0x200011C6U) = (uint8_t)(to >> 8);
+    NE_B(0x200011C8U) = (uint8_t)(to >> 16);
+    if (d & 0xFFU)
+        fn_0800b164();
+    if (d & 0xFF00U)
+        fn_0800af58();
+    if (d >> 16)
+        fn_080093b8(to >> 16);
+    e->w_codes = to;
+    e->m.moves++;
+    e->m.pv[0] = e->m.pv[1] = e->m.pi[0] = e->m.pi[1] = 0;
+    e->m.tb = NE_TICK;
+    e->m.out = e->m.up = 0;
+}
+
+static float nm_total(uint32_t codes)                   /* the whole gain of the current */
+{
+    static const float ten[4] = { 1.0f, 10.0f, 100.0f, 1e3f };
+
+    return ten[codes >> 16 & 3U] * (float)(1U << (codes >> 8 & 7U));
+}
+
+static void nm_peaks(uint32_t a, uint32_t hi, uint32_t lo, float k)
+{
+    NE_H(a) = (uint16_t)hi;
+    NE_H(a + 2U) = (uint16_t)lo;
+    NE_H(a + 4U) = (uint16_t)((float)(hi - lo) * k + 0.5f);
+    NE_H(a + 6U) = (uint16_t)((hi + lo) / 2U);
+}
+
+/* nm_range - one slice of the state now. */
+static void nm_range(struct ne_eng *e, const struct ne_slice *s)
+{
+    struct ne_meas *m = &e->m;
+    const uint32_t now = e->w_codes, t = NE_TICK, forced = NE_W(V_RANGE), bias = m->bias;
+    const uint32_t hot = s->amax > s->amin ? (uint32_t)s->amax - s->amin : 0U;
+    const int c8 = (int)(now >> 16);
+    /* few samples a period miss the peaks */
+    const float pk = s->k == 16U ? 17734.0f / 16384.0f : s->k == 8U ? 16705.0f / 16384.0f : 1.0f;
+    const float av = __builtin_sqrtf(s->vr * s->vr + s->vi * s->vi), ai = __builtin_sqrtf(s->ir * s->ir + s->ii * s->ii);
+    const int vclip = s->vmin == 0U || s->vmax >= 4095U, iclip = s->imin == 0U || s->imax >= 4095U;
+    int top = 3, bot = 0, big, a3;
+    struct nm_see w;
+    uint32_t to;
+
+    nm_peaks(NM_PEAKS, s->vmax, s->vmin, pk);
+    nm_peaks(NM_PEAKS + 8U, s->imax, s->imin, pk);
+    nm_peaks(NM_PEAKS + 16U, s->amax, s->amin, 1.0f);
+
+    if (m->tcap && (int32_t)(t - m->tcap) >= 0) {
+        m->cap = 3;
+        m->tcap = 0;
+    }
+    if (forced) {
+        top = (int)forced - 1;
+        bot = top;
+    }
+    a3 = c8 > 0 && (bias ? hot > (s->hz >= 50e3f ? A3_OVH : A3_OV) : !forced && hot > NM_A3);
+    if (bias) {
+        const float k = ne_factor(s->codes), err = 0.05f + 3.0f * __builtin_sqrtf(s->in / (64.0f * (float)s->n));
+        union { uint32_t u; float f; } l = { m->level };
+        cf z = { l.f * NM_AI * nm_total(now) / (ai + err) - NM_RS, 0.0f };
+        const int known = ai > 5.0f * err && !vclip && !iclip;
+        int most;
+
+        if (known) {
+            const cf q = nm_mul((cf){ s->vr, s->vi }, (cf){ s->ir, -s->ii });
+
+            z = (cf){ q.r * k / (ai * ai), q.i * k / (ai * ai) };
+        }
+        most = nm_volts(z, known, l.f, c8);
+        if (most < top)
+            top = most;
+        bot = top < bot ? top : bot;                    /* by hand too: a lower range than an overdriven one */
+    }
+    if (a3) {                                           /* nothing measured here counts: down, then anew */
+        m->cap = (uint8_t)(c8 - 1);
+        m->tcap = ++m->trips < 3U ? (t + NM_CALM_MS) | 1U : 0U;
+        if (m->trips > 3U)
+            m->trips = 3;
+        nm_set(e, now, bias ? 0U : now & 0xFFU);
+        m->fresh = 1;
+        m->tdown = t;
+        return;
+    }
+    if (bias && (vclip || iclip) && now) {              /* the jump of the DC, or a part clipped in: the same without the cap */
+        if (!m->fresh && ++m->out < 3U && c8 == 0)
+            return;                                     /* (never overdriven there: may be a spike) */
+        nm_set(e, now, 0);
+        m->fresh = 1;
+        m->tdown = t;
+        return;
+    }
+    if (m->cap < top) {
+        top = m->cap;
+        bot = top < bot ? top : bot;
+    }
+
+    w = (struct nm_see){ nm_size(av * pk, s->vn, s->n), nm_size(ai * pk, s->in, s->n), s->vmin, s->vmax, s->imin, s->imax };
+    if (vclip)
+        w.pv = 1e9f;                                    /* its lowest gain */
+    if (iclip)
+        w.pi = 1e9f;
+    big = 2.0f * nm_max(av, ai) * pk > NM_HI;
+
+    if (m->fresh || big) {
+        to = nm_pick(now, &w, NM_FIT, bot, top);
+        /* a new part strictly, so that it gets the same cell every time; at the edge noise must not keep it jumping */
+        if (to != now && (vclip || iclip || (m->fresh && m->tries < 3U) || nm_pick(now, &w, NM_HI, bot, top) != now)) {
+            if (!m->fresh) {
+                nm_part(m);
+                m->tries = 0;
+            }
+            m->tries++;
+            nm_set(e, now, to);
+            m->fresh = 1;
+            return;
+        }
+        m->fresh = 0;
+        m->tb = t;
+    } else {
+        const float pv = (float)(s->vmax - s->vmin) * pk, pi = (float)(s->imax - s->imin) * pk;
+        const uint16_t uv = (uint16_t)(pv + 0.5f), ui = (uint16_t)(pi + 0.5f);
+
+        m->pv[0] = uv > m->pv[0] ? uv : m->pv[0];
+        m->pi[0] = ui > m->pi[0] ? ui : m->pi[0];
+        if (pv > NM_HI || pi > NM_HI || vclip || iclip) {       /* noise, or DC on its way: three in a row */
+            w.pv = nm_max(w.pv, pv);
+            w.pi = nm_max(w.pi, pi);
+            to = nm_pick(now, &w, NM_FIT, bot, top);
+            if (++m->out >= 3U && to != now) {
+                nm_set(e, now, to);
+                m->tdown = t;
+                return;
+            }
+            if (m->out > 3U)
+                m->out = 3;
+        } else {
+            m->out = 0;
+            /* far too small now, twice: something else is connected */
+            to = nm_pick(now, &w, NM_FIT, bot, top);
+            if (nm_total(to) >= 4.0f * nm_total(now) || (to & 0xFFU) >= (now & 0xFFU) + 2U) {
+                if (++m->up >= 2U) {
+                    nm_part(m);
+                    nm_set(e, now, to);
+                    m->fresh = m->tries = 1;
+                    return;
+                }
+            } else
+                m->up = 0;
+        }
+        if (t - m->tb >= NM_BUCKET_MS) {
+            const int full = m->pv[1] != 0U;
+
+            w.pv = (float)(m->pv[0] > m->pv[1] ? m->pv[0] : m->pv[1]);
+            w.pi = (float)(m->pi[0] > m->pi[1] ? m->pi[0] : m->pi[1]);
+            m->pv[1] = m->pv[0];
+            m->pi[1] = m->pi[0];
+            m->pv[0] = m->pi[0] = 0;
+            m->tb = t;
+            if (full && !m->out && t - m->tdown >= NM_CALM_MS) {
+                to = nm_pick(now, &w, NM_FIT, bot, top);
+                if (to != now && nm_pick(now, &w, NM_HI, bot, top) != now) {
+                    nm_set(e, now, to);
+                    return;
+                }
+            }
+        }
+    }
+    /* the cell stays: at a rail in it = overloaded */
+    if (!vclip && !iclip) {
+        m->over = m->said = 0;
+        NE_W(OWN_MEAS + NM_MO_OVL) = 0;
+    } else if (m->over < 3U)
+        m->over++;
+}
+
+/* ---- publishing ---- */
+
+/* nm_at - an address the compiler may not take apart: (base / 4 + j) * 4 would hold a constant that looks like flash
+ * (tests/check_never_brick.py A9). */
+static inline uint32_t nm_at(uint32_t a)
+{
+    __asm__ volatile ("" : "+r" (a));
+    return a;
+}
+
+static float nm_ratio(float a, float b)                 /* a / b; an infinity with the sign of a for b = 0 */
+{
+    return b == 0.0f ? __builtin_copysignf(__builtin_inff(), a) : a / b;
+}
+
+/* nm_out - the end of every publish. */
+static void nm_out(struct ne_meas *m)
+{
+    const uint32_t type = NE_W(V_CMP_TYPE);
+
+    if ((float)(fn_0800a030() / 10U) < NE_F(V_Z))
+        NE_B(0x2000000BU) = 1;
+    else if (NE_B(0x2000000BU)) {
+        NE_B(0x2000000BU) = 0;
+        NE_W(0x2000511CU) = 0;
+    }
+    if (type >= 1U && type <= 3U)
+        NE_F(V_CMP_VALUE) = NE_F(nm_at(V_R) + 4U * (type - 1U));
+    NE_W(OWN_FUNC + MF_PSEQ) = NE_W(OWN_FUNC + MF_PSEQ) + 1U;
+    own_cmp_judge();
+    fn_0800f854();
+    NE_W(V_NO_READING) = 0;
+    NE_W(V_NO_READ_CNT) = 0;
+    NE_W(0x20001200U) = 1;
+    NE_W(0x20001200U) = 0;
+    m->tpub = NE_TICK;
+}
+
+/* nm_none - overload, or no reading. */
+static void nm_none(struct ne_meas *m)
+{
+    static const uint32_t at[7] = { V_R, V_C, V_L, V_Z, V_X, V_Q, V_D };
+
+    for (uint32_t j = 0; j < 7U; j++)
+        NE_F(at[j]) = NM_BIG;
+    NE_F(V_THETA) = -400.0f;
+    nm_out(m);
+}
+
+/* nm_raw - the raw record (engine-spec.md 6): the corrections take the amplitudes and codes from it. */
+static void nm_raw(const struct ne_eng *e, cf z, float av, float ai, float in, uint32_t n)
+{
+    const uint32_t r = OWN_OCAL + OCS_RAW, w = NE_W(OWN_MEAS + NM_MO_SEQ) + 1U;
+
+    NE_W(OWN_MEAS + NM_MO_SEQ) = w;
+    NE_W(r + RW_WIN) = w;
+    NE_W(r + RW_C5) = e->w_codes;                       /* the lock byte 0 */
+    NE_W(r + RW_FREQ) = e->m.freq;
+    NE_W(r + RW_LEVEL) = e->m.level;
+    NE_W(r + RW_BIAS) = e->m.bias;
+    NE_H(r + RW_N) = (uint16_t)(n < 0xFFFFU ? n : 0xFFFFU);
+    NE_B(r + RW_CLS) = 3;                               /* resolved; the reference is I */
+    NE_B(r + RW_FL) = 0;
+    NE_F(r + RW_ZR) = z.r;
+    NE_F(r + RW_ZI) = z.i;
+    NE_F(r + RW_AV) = av;
+    NE_F(r + RW_AI) = ai;
+    /* the correction for a reference that carries noise itself: here only where slices are turned by their own current */
+    NE_F(r + RW_SV) = 0.0f;
+    NE_F(r + RW_SI) = in;
+    for (uint32_t j = 0; j < 2U; j++) {
+        NE_H(r + RW_MAX1 + 6U * j) = NE_H(NM_PEAKS + 8U * j);
+        NE_H(r + RW_MIN1 + 6U * j) = NE_H(NM_PEAKS + 8U * j + 2U);
+        NE_H(r + RW_MID1 + 6U * j) = NE_H(NM_PEAKS + 8U * j + 6U);
+    }
+    NE_W(r + RW_TAMP) = 0;
+}
+
+/* nm_polar - what the corrections start from: Re, Im, size, angle in degrees, cos, sin. */
+static void nm_polar(cf z, float *x)
+{
+    const float a = __builtin_sqrtf(nm_p(z));
+
+    x[0] = z.r;
+    x[1] = z.i;
+    x[2] = a;
+    x[3] = a > 0.0f ? meas_deg(z.i, z.r) : 0.0f;
+    x[4] = a > 0.0f ? z.r / a : 1.0f;
+    x[5] = a > 0.0f ? z.i / a : 0.0f;
+}
+
+/* nm_correct - gain, then short and open; x = angle, cos, sin, size. 0 = the overload set. */
+static int nm_correct(cf z, float *x)
+{
+    struct { uint32_t a, b, own; float w, f; } c;
+    float y[6];
+    cf f;
+    uint32_t r = 0;
+    const uint32_t gain = ne_a_gain(z.r, z.i, &f);
+
+    if (gain)
+        z = nm_mul(z, f);
+    if (!(nm_p(z) < 1e30f))                             /* (not a number either) */
+        return 0;
+    ne_a_fcal(NE_W(V_FREQ), &c.a);
+    nm_polar(z, x);
+    if (!c.own && gain) {
+        r = ne_a_lead(c.a, c.b, NE_W(V_LEVEL), x, c.w, c.f);
+        if (r)
+            return r == 1U;
+        nm_polar(z, x);
+    }
+    if (ne_a_cal(c.a, x))
+        return 0;
+    if (c.w == 0.0f)
+        return 1;
+    nm_polar(z, y);                                     /* between two entries: the two results blended */
+    if (ne_a_cal(c.b, y))
+        return 0;
+    f = (cf){ x[3] * x[1] + c.w * (y[3] * y[1] - x[3] * x[1]), x[3] * x[2] + c.w * (y[3] * y[2] - x[3] * x[2]) };
+    nm_polar(f, y);
+    x[0] = y[3];
+    x[1] = y[4];
+    x[2] = y[5];
+    x[3] = y[2];
+    return 1;
+}
+
+/* nm_serpar - 1 = parallel: above 10 kohm, below 1 kohm not, between as it was (at first by 3162 ohm). */
+static uint32_t nm_serpar(float a)
+{
+    const uint32_t c = NE_W(V_CIRCUIT), was = NE_W(OWN_FUNC + MF_SP);
+    uint32_t p = was ? was - 1U : a >= 3162.28f;
+
+    if (a > 1e4f)
+        p = 1;
+    else if (a < 1e3f)
+        p = 0;
+    NE_W(OWN_FUNC + MF_SP) = p + 1U;
+    return c == 1U ? 0U : c == 2U ? 1U : p;
+}
+
+/* nm_put - a raw reading z (ohm, with K) corrected, worked out and published. */
+static void nm_put(struct ne_eng *e, cf z, float av, float ai, float in, uint32_t n)
+{
+    const float w = 6.2831855f * e->hz;
+    const uint32_t res = nm_at(NM_RES);
+    float x[6], a, xs, rs;
+    uint32_t p;
+
+    nm_raw(e, z, av, ai, in, n);
+    if (!nm_correct(z, x)) {
+        nm_none(&e->m);
+        return;
+    }
+    a = x[3];
+    rs = a * x[1];
+    xs = a * x[2];
+    p = nm_serpar(a);
+    NE_F(res) = xs;
+    NE_F(res + 4U) = nm_ratio(a, x[2]);
+    NE_F(res + 8U) = rs;
+    NE_F(res + 12U) = nm_ratio(a, x[1]);
+    for (uint32_t j = 0; j < 2U; j++) {
+        const float q = NE_F(res + 4U * j);
+
+        NE_F(res + 16U + 4U * j) = nm_ratio(-1e9f, w * q);
+        NE_F(res + 24U + 4U * j) = q * 1e6f / w;
+    }
+    NE_W(V_SERPAR) = p;
+    NE_F(V_R) = NE_F(res + 8U + 4U * p);
+    NE_F(V_C) = NE_F(res + 16U + 4U * p);
+    NE_F(V_L) = NE_F(res + 24U + 4U * p);
+    NE_F(V_Z) = a;
+    NE_F(V_X) = xs;
+    NE_F(V_THETA) = x[0];
+    NE_F(V_Q) = xs == 0.0f ? 0.0f : nm_abs(nm_ratio(xs, rs));
+    NE_F(V_D) = rs == 0.0f ? 0.0f : nm_abs(nm_ratio(rs, xs));
+    NE_W(0x200011F4U) = n;
+    nm_out(&e->m);
+}
+
+/* nm_error - the standard error of the mean of the last 3 frames: their scatter, mixed with what the noise outside the bin says. */
+static cf nm_error(const struct ne_core *c, cf z)
+{
+    const struct ne_frame *l = &c->last[c->nl - 3U];
+    const float s0 = nm_max(l[0].noise, nm_max(l[1].noise, l[2].noise));
+    float r = 6.0f * s0 * s0, i = r;
+
+    for (uint32_t j = 0; j < 3U; j++) {
+        const cf d = nm_mul(l[j].i, z);                 /* V = z I / K */
+        const cf q = nm_mul((cf){ l[j].v.r * c->k - d.r, l[j].v.i * c->k - d.i }, (cf){ d.r, -d.i });
+        const float g = 1.0f / nm_p(d);
+
+        r += q.r * q.r * g * g;
+        i += q.i * q.i * g * g;
+    }
+    return (cf){ __builtin_sqrtf(r / 24.0f), __builtin_sqrtf(i / 24.0f) };
+}
+
+/* nm_publish - a reading, when one is due. */
+static void nm_publish(struct ne_eng *e)
+{
+    struct ne_meas *m = &e->m;
+    struct ne_core *c = &e->core;
+    const uint32_t t = NE_TICK, prec = m->speed == SPEED_PREC;
+    const int same = c->state == (uint16_t)e->state;
+    cf z, se = { 0.0f, 0.0f };
+    float av = 0.0f, ai = 0.0f, in = 0.0f;
+    uint32_t n;
+
+    if (same && (c->wilds != m->wilds || (m->was && c->ready && c->starts != m->starts)))
+        nm_part(m);
+    m->wilds = c->wilds;
+    m->starts = c->starts;
+    m->was = same && c->ready;
+    if (m->was)
+        NE_W(OWN_FUNC + MF_BIASP) = 0;
+    if (NE_W(V_HOLD)) {
+        m->tpub = t;
+        return;
+    }
+    if (m->over >= 3U) {
+        if (!m->said) {
+            m->said = 1;
+            NE_W(OWN_MEAS + NM_MO_OVL) = 3;
+            nm_part(m);
+            nm_none(m);
+        }
+        m->tpub = t;                                    /* once; nothing more while it lasts */
+        return;
+    }
+    if (m->pub && t - m->tpub < NM_PUB_MS)
+        return;
+    if (!same || m->fresh || c->nl < 3U || (c->ready && c->since < 2U) || t - c->last[c->nl - 1U].tick >= NM_OLD_MS ||
+        (NE_W(OWN_FUNC + MF_BIASP) && m->screen != 1U)) {
+        if (t - m->tpub >= NM_NONE_MS)
+            nm_none(m);
+        return;
+    }
+    n = prec ? ne_core_est(c, &z, &se) : 0U;
+    if (n) {
+        e->from = NE_BY_EST;
+        se.r = __builtin_sqrtf(se.r * se.r + NM_WANDER * NM_WANDER);
+        se.i = __builtin_sqrtf(se.i * se.i + NM_WANDER * NM_WANDER);
+    } else {
+        ne_core_fast(c, &z);
+        n = 3;
+        e->from = NE_BY_FAST;
+        if (prec) {
+            se = nm_error(c, z);
+            se.r = __builtin_sqrtf(se.r * se.r + NM_WANDER * NM_WANDER);
+            se.i = __builtin_sqrtf(se.i * se.i + NM_WANDER * NM_WANDER);
+        }
+    }
+    e->se = se;
+    NE_F(OWN_PREC + PR_SER) = se.r;                     /* 0 at FAST: no limit to the digits */
+    NE_F(OWN_ENG + EN_SEP) = se.i;
+    for (uint32_t j = c->nl - 3U; j < c->nl; j++) {
+        av += __builtin_sqrtf(nm_p(c->last[j].v));
+        ai += __builtin_sqrtf(nm_p(c->last[j].i));
+    }
+    av /= 3.0f;
+    ai /= 3.0f;
+    if (e->hz > 50e3f) {                                /* the noise power a slice's current carries, all its batches together */
+        const struct ne_slice *s = &e->ring[(e->head - 1U) % NE_SLICES];
+
+        in = s->in / (float)(s->n ? s->n : 1U);
+    }
+    m->pub = 1;
+    nm_put(e, z, av, ai, in, n * e->fm);
+}
+
+/* ---- once per main-loop pass ---- */
+
+/* ne_mine - may the new engine measure now? */
+int ne_mine(const struct ne_eng *e)
+{
+    const uint32_t s = NE_W(V_SCREEN);
+
+    return e->magic == NE_MAGIC && (e->opt & NE_O_ALL) && (s == 1U || s == 2U) && NE_W(V_SPEED) && !NE_W(V_CAL_RUN) &&
+           !NE_W(OWN_OCAL + OCS_LOCK) && !NE_W(OWN_AMP + AM_ST);
+}
+
+/* nm_hold - a hold ends when frequency, level, offset, range, speed or circuit changes. */
+static void nm_hold(void)
+{
+    static const uint32_t at[6] = { V_FREQ, V_LEVEL, V_BIAS, V_RANGE, V_SPEED, V_CIRCUIT };
+    int moved = 0;
+
+    if (!NE_W(V_HOLD)) {
+        NE_W(OWN_FUNC + MF_HOLDP) = 0;
+        return;
+    }
+    for (uint32_t j = 0; j < 6U; j++) {
+        const uint32_t w = NE_W(at[j]);
+
+        moved |= w != NE_W(OWN_FUNC + MF_HL + 4U * j);
+        NE_W(OWN_FUNC + MF_HL + 4U * j) = w;
+    }
+    if (moved && NE_W(OWN_FUNC + MF_HOLDP)) {
+        ds_hold(0);
+        NE_W(OWN_FUNC + MF_HOLDP) = 0;
+    } else
+        NE_W(OWN_FUNC + MF_HOLDP) = 1;
+}
+
+/* nm_begin - the generator has started with other settings, or again: nothing of before counts. */
+static void nm_begin(struct ne_meas *m)
+{
+    if (m->bias != NE_W(OWN_MEAS + NM_MO_BIAS)) {
+        NE_W(OWN_MEAS + NM_MO_BIAS) = m->bias;
+        NE_W(OWN_FUNC + MF_BIASP) = 1;
+        NE_W(OWN_FUNC + MF_BT0) = NE_TICK;
+    }
+    NE_W(OWN_FUNC + MF_SP) = 0;
+    NE_W(OWN_FUNC + MF_AUTO) = 0;
+    m->pub = m->over = m->said = m->was = 0;
+    m->cap = 3;
+    m->trips = 0;
+    m->tcap = m->tset = 0;
+    m->tpub = NE_TICK;
+    nm_new(m);
+}
+
+uint32_t ne_measure(void)
+{
+    struct ne_eng *e = NE;
+    struct ne_meas *m = &e->m;
+    struct ne_slice s;
+    const uint32_t screen = NE_W(V_SCREEN);
+    int r;
+
+    if (!ne_mine(e)) {
+        if (m->own && screen >= 1U && screen <= 3U) {   /* back to the old engine: as after a restart */
+            m->own = 0;
+            NE_W(NM_MARK) = 0;
+        }
+        return m->own;                                  /* (on other screens nobody measures) */
+    }
+    if (!m->own || NE_B(NM_REQ) || NE_W(OWN_MEAS + MO_G) != m->mo_g) {
+        m->own = 1;                                     /* taken over, or somebody else has touched the capture */
+        NE_B(NM_REQ) = 0;
+        meas_restart_dac();
+        m->mo_g = NE_W(OWN_MEAS + MO_G);
+    }
+    nm_hold();
+    if (!NE_W(NM_MARK)) {
+        NE_W(NM_MARK) = 1;
+        nm_begin(m);
+    }
+    if (NE_W(V_SPEED) != m->speed || screen != m->screen) {
+        m->speed = NE_W(V_SPEED);
+        m->screen = screen;
+        ne_change(NE_MS_CODES);
+        m->pub = 0;
+        nm_new(m);
+    }
+    if (NE_W(V_RANGE) != m->range) {
+        m->range = NE_W(V_RANGE);
+        nm_new(m);
+    }
+    /* a word written alone: its writer starts the generator again; should it not, this does */
+    if (NE_W(V_FREQ) != m->freq || NE_W(V_LEVEL) != m->level || NE_W(V_BIAS) != m->bias) {
+        if (!m->tset)
+            m->tset = NE_TICK | 1U;
+        else if ((int32_t)(NE_TICK - m->tset) >= 500)
+            meas_restart_dac();
+        return 1;
+    }
+    m->tset = 0;
+    while ((r = ne_get(m->seq, &s)) != 0) {
+        if (r < 0) {
+            m->seq = e->head - NE_SLICES + 8U;
+            continue;
+        }
+        m->seq++;
+        NE_W(OWN_MEAS + MO_TARM) = s.tick;
+        if (s.state == (uint16_t)e->state && !(s.flags & NE_F_LOST))
+            nm_range(e, &s);
+    }
+    ne_core_run();
+    nm_publish(e);
+    return 1;
+}
+
+#ifdef NE_HOST
+/* nh_restart - meas_restart_dac as the tests need it. */
+void nh_restart(void)
+{
+    struct ne_eng *e = NE;
+
+    nh_again++;
+    if (!e->m.own)
+        return;
+    ne_change(NE_MS_SET);
+    e->m.freq = NE_W(V_FREQ);
+    e->m.level = NE_W(V_LEVEL);
+    e->m.bias = NE_W(V_BIAS);
+    if (e->m.bias && e->m.bias != NE_W(OWN_MEAS + NM_MO_BIAS)) {        /* meas.s meas_c8low */
+        NE_W(0x200011C4U) = NE_B(NM_REQ);
+        NE_B(0x200011C8U) = 0;
+        nh_codes = 0;
+    }
+    e->w_codes = nh_codes;
+    NE_W(NM_MARK) = 0;
+}
+#endif

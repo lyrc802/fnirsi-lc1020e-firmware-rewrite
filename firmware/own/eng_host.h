@@ -30,7 +30,47 @@ NH uint16_t nh_buf[3][256] __attribute__((aligned(4)));    /* V, I, ADC3 */
 #define NE_IRQ_OFF(b)   ((void)(b), nh_irq = 0)
 #define NE_IRQ_ON(b)    ((void)(b), nh_irq = 1)
 #define NE_NO_PLAN()    ((void)0)
-#define meas_restart_dac()      ((void)nh_again++)
+#define meas_restart_dac()      nh_restart()
+void nh_restart(void);                  /* eng_meas.c */
+
+/* the meter's RAM, for eng_meas.c (NE_WORD above has its own few variables: a test sets both) */
+NH uint8_t nh_ram[0x24000] __attribute__((aligned(8)));
+NH uint32_t nh_shows;                   /* publishes shown */
+#define NE_W(a)         (*(volatile uint32_t *)(void *)&nh_ram[(a) - 0x20000000U])
+#define NE_F(a)         (*(volatile float *)(void *)&nh_ram[(a) - 0x20000000U])
+#define NE_H(a)         (*(volatile uint16_t *)(void *)&nh_ram[(a) - 0x20000000U])
+#define NE_B(a)         (*(volatile uint8_t *)&nh_ram[(a) - 0x20000000U])
+
+static inline uint32_t ne_a_gain(float re, float im, struct ne_cf *f) { (void)re; (void)im; (void)f; return 0; }
+static inline void ne_a_fcal(uint32_t freq, uint32_t *w) { w[0] = w[1] = freq; w[2] = 1; w[3] = 0; }
+static inline uint32_t ne_a_cal(uint32_t freq, float *x)
+{
+    float a = x[2];
+
+    (void)freq;
+    x[0] = x[3];
+    x[1] = x[4];
+    x[2] = x[5];
+    x[3] = a;
+    return 0;
+}
+static inline uint32_t ne_a_lead(uint32_t a, uint32_t b, uint32_t level, float *x, float w, float f)
+{
+    (void)a; (void)b; (void)level; (void)x; (void)w; (void)f;
+    return 0;
+}
+static inline float meas_deg(float y, float x) { return __builtin_atan2f(y, x) * 57.29578f; }
+static inline uint32_t fn_0800a030(void) { return 110000000U; }
+static inline void own_cmp_judge(void) { }
+static inline void fn_0800f854(void) { nh_shows++; }
+static inline void ds_hold(uint32_t on) { NE_W(V_HOLD) = on; NE_B(0x200011C4U) = 1; }
+static inline void nh_setters(void)
+{
+    nh_codes = NE_B(0x200011C5U) | (uint32_t)NE_B(0x200011C6U) << 8 | (uint32_t)NE_B(0x200011C8U) << 16;
+}
+#define fn_0800b164()           nh_setters()
+#define fn_0800af58()           nh_setters()
+#define fn_080093b8(c8)         ((void)(c8), nh_setters())
 
 static inline uint32_t nh_word(uint32_t a)
 {

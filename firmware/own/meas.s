@@ -323,6 +323,11 @@
 own_measure:
 	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
 	vpush	{d8, d9, d10, d11, d12, d13, d14, d15}
+.ifdef NEWENG				@ make eng: the new engine measures by itself (eng_meas.c), when it may
+	bl	ne_measure
+	cmp	r0, #0
+	bne	.Lom_ret
+.endif
 	ldr	r5, =V_BLOCK
 	ldr	r4, =OWN_MEAS
 	ldr	r0, [r5, #VB_SCREEN]
@@ -2620,6 +2625,11 @@ meas_weight:
 @   Screens 1 and 2: meas_comp (S4.1 / S4.2); where it cannot be used and on screen 3 the
 @   magnitude chain (see meas_publish). Changes r0..r3, r6, r12, s0..s15, s22..s31.
 @ ----------------------------------------------------------------------------
+.ifdef NEWENG
+	.global	meas_cal
+	.global	meas_compl
+	.global	own_dac_null
+.endif
 	.thumb_func
 	.type	meas_cal, %function
 meas_cal:

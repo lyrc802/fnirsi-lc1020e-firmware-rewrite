@@ -13,6 +13,9 @@
   h09 the estimate: a made-up part with noise, DC settling, a stray frame, another part, a drift, a contact lost,
       slips of the generator at 100 kHz; the error it claims
   h10 the reading handed to the old engine: window, last 0.3 s or its own; part changes, settings, calibration
+  h11 measuring by itself: the cell for 24 parts at every level, with and without the offset, coming from any other part;
+      how many changes, how soon a reading, none of them wrong
+  h12 around it: the offset by hand, screen 2, a range by hand, overload, hold, part changes, handing back to the old engine
   h08 batches with a mains spike are left out from 9 kHz on, all of them and hardly any other; not below
 
 Run: python3 -I tests/test_eng_host.py   (after `make -C firmware eng`; a few seconds)
@@ -27,6 +30,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import eng_host             # noqa: E402
 from eng_host import F_BIAS, F_CLIP, F_LOST, HTX, O_K16, O_READ, O_SPIKES, OWN, SLICES, TXC, Cf, Core, Slice, load, now_of, slices_of      # noqa: E402
 
 LIB = load()
@@ -491,8 +495,243 @@ def h10():
         REG[n].value = x
 
 
+class Bench:
+    """The meter around ne_measure: part, level, offset -> a slice every 10 ms (model of the master file ch. 2 and 6)."""
+    W = dict(freq=0x20001144, level=0x20001138, bias=0x2000113C, range=0x2000114C, speed=0x20001150, screen=0x20001168)
+
+    def __init__(self, z, level=0.2, hz=1000, bias=0.0, noise=0.4, seed=1):
+        self.rnd = random.Random(seed)
+        self.z, self.noise, self.dc = z, noise, [0.0, 0.0]
+        C.memset(C.byref(E), 0, C.sizeof(E))
+        C.memset(LIB.ram, 0, len(LIB.ram))
+        REG['ar'].value = 72000 // 64 - 1
+        for n, x in dict(tick=5000, codes=0, lock=0, parts=0, cal=0).items():
+            REG[n].value = x
+        self.set(freq=hz, level=level, bias=bias, range=0, speed=1, screen=1)
+        LIB.ne_arm(1, 72000)
+        E.hz = E.core.hz = hz
+        E.opt = eng_host.O_ALL
+        self.pubs, self.shows, self.seen, self.wait, self.log = [], REG['shows'].value, None, 0, []
+
+    def set(self, **w):
+        for n, x in w.items():
+            v = struct.unpack('<I', struct.pack('<f', x))[0] if n in ('level', 'bias') else x
+            struct.pack_into('<I', LIB.ram, self.W[n] - 0x20000000, v)
+            if n in REG:
+                REG[n].value = v
+        for n in ('level', 'bias'):
+            if n in w:
+                setattr(self, n, w[n])
+
+    def word(self, a, f='<I'):
+        return struct.unpack_from(f, LIB.ram, a - 0x20000000)[0]
+
+    def restart(self):
+        LIB.nh_restart()
+
+    def codes(self):
+        c = REG['codes'].value
+        return c & 255, c >> 8 & 255, c >> 16
+
+    def volts(self, c8):
+        """At the range resistor (master file ch. 6)."""
+        t = abs(self.z + 130)
+        g = 1 / (self.z.real + 130) if self.z.imag >= 0 else self.z.real / (abs(self.z) ** 2 + 130 * self.z.real)
+        return 100 * 10 ** c8 * (self.bias * g + 1.414 * self.level / t)
+
+    def step(self):
+        c5, c6, c8 = self.codes()
+        if self.seen != (E.state, c5, c6, c8):          # settling: nothing for 20 ms
+            self.seen, self.wait = (E.state, c5, c6, c8), 2
+        REG['tick'].value += 10
+        self.dc = [x * math.exp(-0.01) for x in self.dc]
+        if self.wait:
+            self.wait -= 1
+        else:
+            drive, t = self.level * 1753, self.z + 130
+            v = drive * 2 ** c5 * self.z / t
+            i = self.level * 1.753e5 * 10 ** c8 * 2 ** c6 / t
+            a3 = 10
+            if self.bias and self.volts(c8) > 1.65:
+                i, a3 = i * 0.01, 200
+            f, x = [], []
+            for a, gain, dc in ((v, 2 ** c5, self.dc[0]), (i, 2 ** c6, self.dc[1])):
+                sg = math.hypot(0.3, self.noise * gain / 30)
+                mid = 2048 + dc * gain
+                pk = abs(a) + 2.4 * sg
+                lo, hi = max(0, min(4095, mid - pk)), max(0, min(4095, mid + pk))
+                am = min(abs(a), 2607) if lo < 4095 and hi > 0 else 0
+                q = complex(self.rnd.gauss(0, sg), self.rnd.gauss(0, sg)) / 25
+                f.append((a * am / abs(a) if a else 0) + q)
+                x += [int(round(lo)), int(round(hi)), min(4095, max(0, mid)), sg * sg]
+            E.ring[E.head % SLICES] = Slice(
+                vr=f[0].real, vi=f[0].imag, ir=f[1].real, ii=f[1].imag, vmin=x[0], vmax=x[1], vdc=x[2], vn=x[3],
+                imin=x[4], imax=x[5], idc=x[6], in_=x[7], amin=2000, amax=2000 + a3, tick=REG['tick'].value, state=E.state & 0xFFFF,
+                n=10, codes=c5 | c6 << 3 | c8 << 6, hz=E.hz, k=1, flags=F_CLIP if min(x[0], x[4]) <= 0 or max(x[1], x[5]) >= 4095 else 0)
+            E.head += 1
+        LIB.ne_measure()
+        if REG['shows'].value != self.shows:
+            self.shows = REG['shows'].value
+            z = cmath.rect(self.word(0x200050C4, '<f'), math.radians(self.word(0x200050CC, '<f')))
+            self.pubs.append((REG['tick'].value, z, self.codes()))
+
+    def run(self, s):
+        for _ in range(int(s * 100)):
+            self.step()
+
+    def cells(self):
+        """The cells allowed: the calibration's rule, half a percent of play at the edges."""
+        out, tops = set(), {3}
+        if self.bias:
+            tops = {max(r for r in range(4) if r == 0 or self.volts(r) <= lim) for lim in (1.38, 1.51)}
+        t = self.z + 130
+        v, i = self.level * 1753 * abs(self.z / t), self.level * 1.753e5 / abs(t)
+        for lim in (3480, 3500, 3510):
+            for top in tops:
+                def fit(a, g, r=1):
+                    return 2 * a * g * r + 4.8 * math.hypot(0.3, self.noise * g / 30) <= lim
+                c5 = max([c for c in range(8) if fit(v, 2 ** c)] or [0])
+                c8 = max([r for r in range(top + 1) if fit(i, 1, 10 ** r)] or [0])
+                out.add((c5, max([c for c in range(8) if fit(i, 2 ** c, 10 ** c8)] or [0]), c8))
+        return out
+
+
+def h11():
+    parts = [0.02, 1, 10, 47, 130, 330, 1000, 3300, 5100, 10e3, 15e3, 31.55e3, 47e3, 120e3, 470e3, 1e6, 2.2e6, -1591j, -20j, 5 - 3j, -159e3j, 63j, 6283j, 0.4 + 0.1j]
+    worst = {}
+    for bias in (0.0, 0.5):
+        for level in (0.05, 0.1, 0.2, 0.35) if bias else (0.05, 0.1, 0.2, 0.6, 1.1):
+            for z in parts:
+                z = complex(z)
+                b = Bench(z, level, bias=bias, seed=int(abs(z)) + int(level * 100))
+                b.run(1.6)
+                what = 'h11 %r %g V offset %g' % (z, level, bias)
+                check(b.codes() in b.cells(), '%s: cell %r, allowed %r' % (what, b.codes(), b.cells()))
+                check(E.m.moves <= 5, '%s: %d changes' % (what, E.m.moves))
+                check(b.pubs and all(abs(p[1] / z - 1) < 0.01 + 1.0 / max(abs(z), 1) for p in b.pubs), '%s: readings %r' % (what, b.pubs[:3]))
+                first = (b.pubs[0][0] - 5000) / 1000
+                worst[bias] = max(worst.get(bias, (0,)), (first, what, E.m.moves))
+                # another part, from here and back: the cell does not depend on where it came from
+                for z2 in (complex(b.rnd.choice(parts)), z):
+                    m0, n0, b.z = E.m.moves, len(b.pubs), z2
+                    b.run(1.6)
+                    check(b.codes() in b.cells(), '%s: then %r: cell %r, allowed %r' % (what, z2, b.codes(), b.cells()))
+                    check(E.m.moves - m0 <= 6, '%s: then %r: %d changes' % (what, z2, E.m.moves - m0))
+                    check(abs(b.pubs[-1][1] / z2 - 1) < 0.01 + 1.0 / max(abs(z2), 1), '%s: then %r reads %r' % (what, z2, b.pubs[-1]))
+    for k, x in worst.items():
+        print('  offset %g V: slowest first reading %.2f s after the start (%s, %d changes)' % ((k,) + x))
+    REG['bias'].value = 0
+
+
+def h12():
+    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'eng', 'c', 'own_inc.h')))
+         if w[:1] == ['#define'] and len(w) == 3}
+    F, OVL, BIASP, PCHG = H['OWN_FUNC'], H['OWN_MEAS'] + 0x34, H['OWN_FUNC'] + H['MF_BIASP'], H['OWN_FUNC'] + H['MF_PCHG']
+    theta = lambda b: b.word(0x200050CC, '<f')
+
+    # the offset switched on and off by hand: the DC jumps and dies away in a second
+    for z in (10, 5100, 120e3, 2.2e6, -1591j):
+        b = Bench(complex(z))
+        b.run(2)
+        b.set(bias=0.5)
+        b.restart()
+        b.dc = [12.0, 12.0]
+        n = len(b.pubs)
+        b.run(0.8)
+        check(b.word(BIASP) == 1, 'h12 %r: the DC counts as settled at once' % z)
+        b.run(6)
+        check(b.word(BIASP) == 0, 'h12 %r: the DC never settles' % z)
+        check(b.codes() in b.cells(), 'h12 %r offset on: cell %r, allowed %r' % (z, b.codes(), b.cells()))
+        check(all(abs(p[1] / z - 1) < 0.05 for p in b.pubs[n:]), 'h12 %r offset on: %r' % (z, b.pubs[n:n + 4]))
+        b.set(bias=0.0)
+        b.restart()
+        b.dc = [-12.0, -12.0]
+        b.run(6)
+        check(b.codes() in b.cells() and b.word(BIASP) == 0, 'h12 %r offset off: cell %r, allowed %r' % (z, b.codes(), b.cells()))
+
+    # screen 2: nothing is published while the DC settles
+    b = Bench(1000 + 0j)
+    b.run(1)
+    b.set(screen=2, bias=0.5)
+    b.restart()
+    b.dc = [12.0, 12.0]
+    n = len(b.pubs)
+    b.run(0.9)
+    check(len(b.pubs) == n, 'h12: published on screen 2 while the DC settles')
+    b.run(4)
+    check(len(b.pubs) > n, 'h12: nothing on screen 2 after the DC has settled')
+
+    # a range by hand: too low a range measures, too high a one is overloaded, once; the part lifted, then AUTO
+    b = Bench(1000 + 0j)
+    b.set(range=1)
+    b.run(1)
+    check(b.codes()[2] == 0 and abs(b.pubs[-1][1] / 1000 - 1) < 0.01, 'h12: range 1 by hand: %r' % (b.pubs[-1:],))
+    b.set(range=4)
+    n = len(b.pubs)
+    b.run(3)
+    check(b.codes()[1:] == (0, 3) and len(b.pubs) == n + 1 and theta(b) == -400 and b.word(OVL) == 3,
+          'h12: range 4 by hand: %r, %d publishes, overload %d' % (b.codes(), len(b.pubs) - n, b.word(OVL)))
+    b.set(range=0)
+    b.run(1)
+    check(b.codes() in b.cells() and b.word(OVL) == 0 and abs(b.pubs[-1][1] / 1000 - 1) < 0.01, 'h12: AUTO again: %r' % (b.pubs[-1:],))
+    # ... and with the offset a lower range than the overdriven one by hand
+    b.set(range=4, bias=0.5)
+    b.restart()
+    b.run(3)
+    check(b.volts(b.codes()[2]) < 1.55 and abs(b.pubs[-1][1] / 1000 - 1) < 0.01, 'h12: range 4 with the offset: %r %r' % (b.codes(), b.pubs[-1:]))
+
+    # hold: nothing until it ends; it ends at a change of a setting
+    b = Bench(1000 + 0j)
+    b.run(1)
+    hold = lambda x: struct.pack_into('<I', LIB.ram, H['V_HOLD'] - 0x20000000, x)
+    hold(1)
+    n = len(b.pubs)
+    b.run(3)
+    check(len(b.pubs) == n, 'h12: published under hold')
+    b.set(level=0.1)
+    b.restart()
+    b.run(1)
+    check(b.word(H['V_HOLD']) == 0 and len(b.pubs) > n, 'h12: the hold does not end')
+
+    # a part change is counted once or twice, not all the time; a steady part never
+    b = Bench(1000 + 0j)
+    b.run(5)
+    check(b.word(PCHG) == 0, 'h12: %d part changes on a steady part' % b.word(PCHG))
+    b.z = 1200 + 0j
+    b.run(2)
+    check(1 <= b.word(PCHG) <= 2 and abs(b.pubs[-1][1] / 1200 - 1) < 1e-3, 'h12: 1 k -> 1.2 k: %d part changes, %r' % (b.word(PCHG), b.pubs[-1]))
+
+    # a word written alone: no reading under the wrong name; the generator starts again by itself after half a second
+    a0, n = REG['again'].value, len(b.pubs)
+    b.set(level=0.1)
+    b.run(0.4)
+    check(len(b.pubs) == n and REG['again'].value == a0, 'h12: a reading with another level than set')
+    b.run(1)
+    check(REG['again'].value == a0 + 1 and len(b.pubs) > n, 'h12: the generator does not follow the level')
+
+    # no slices at all (the capture stands still): the no-reading set every 2 s
+    seen, E.k = E.head, E.k
+    for _ in range(450):
+        REG['tick'].value += 10
+        LIB.ne_measure()
+    check(theta(b) == -400, 'h12: an old reading stays when the capture stands still')
+
+    # speed 0, a locked cell, a calibration, screen 3, the option off: the old engine's, told to start anew
+    for text, addr, x, back in (('speed 0', 0x20001150, 0, 1), ('lock', H['OWN_OCAL'] + H['OCS_LOCK'], 1 << 24, 0), ('calibration', H['V_CAL_RUN'], 1, 0),
+                                ('sweep', H['OWN_AMP'] + H['AM_ST'], 1, 0), ('screen 3', 0x20001168, 3, 1)):
+        b = Bench(1000 + 0j)
+        b.run(1)
+        struct.pack_into('<I', LIB.ram, addr - 0x20000000, x)
+        check(LIB.ne_measure() == 0 and b.word(0x200011FC) == 0, 'h12 %s: not handed back' % text)
+        struct.pack_into('<I', LIB.ram, addr - 0x20000000, back)
+        n = len(b.pubs)
+        b.run(1)
+        check(E.m.own == 1 and len(b.pubs) > n, 'h12 %s: not taken over again' % text)
+    REG['bias'].value = 0
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

@@ -13,6 +13,8 @@
   e09 100 kHz, 16 or 20 periods in a batch, changed over USB: timers, both engines' reading, the gains
   e10 the new engine makes the reading (option 4, switched over USB): PREC, FAST, another part, and off again
       (locked cells, calibration, part changes: test_eng_host.py h10)
+  e11 the new engine alone (option 8): old against new at five frequencies, six parts one after the other
+  e12 table, timers, ADCs and DMA after our start as after the old one, at eight settings
 
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_eng.py [case prefixes]
 """
@@ -330,6 +332,77 @@ def e10_reading(rig):
     see('option off again', 0, new * 1.03, 5e-4)
 
 
+def e11_alone(rig):
+    """Its own rig per case would take long: one, with everything in a row."""
+    dut = DutSource('R', 1000.0, noise_lsb=1.0)
+    rs, DutSource.RS = DutSource.RS, 130.0
+    rig = own_rig(dut, usb=True, freq=1000)
+    codes = lambda: tuple(rig.rd8(a) for a in (0x200011C5, 0x200011C6, 0x200011C8))
+    z = lambda: (flt(rig.rd(V_Z)), flt(rig.rd(0x200050CC)))
+    option = lambda o: rig.ask_ok('ENG', b'\5' + struct.pack('<H', o))
+    pair = lambda: [(option(o), rig.run(2.6), codes(), z())[2:] for o in (0, eng_host.O_ALL)]
+
+    def settings(text, tol=3e-4):
+        old, new = pair()
+        print('  %-26s old %r %.6g ohm %.3f deg, new %r %.6g ohm %.3f deg' % ((text, old[0]) + old[1] + (new[0],) + new[1]), flush=True)
+        check(eng(rig).m.own == 1, 'e11 %s: the new engine does not measure' % text)
+        check(abs(new[1][0] / old[1][0] - 1) < tol and abs(new[1][1] - old[1][1]) < 0.05, 'e11 %s: old %r, new %r' % (text, old, new))
+
+    rig.run(2.0)
+    settings('1 k, 1 kHz')
+    for f in (5000, 60, 73000, 100000):
+        rig.wr(V_FREQ, f)
+        rig.ask_ok('ENG', b'\4\1\0')
+        settings('1 k, %d Hz' % f)
+    rig.wr(V_FREQ, 1000)
+    rig.ask_ok('ENG', b'\4\1\0')
+    rig.run(1.5)
+    # parts one after the other: how long until the reading is right, how many changes
+    for r in (10.0, 470e3, 1e9, 5100.0, 47.0, 10e3):
+        dut.value, t0, n0 = r, rig.m.now(), eng(rig).m.moves
+        while rig.m.now() - t0 < 3 and not abs(z()[0] / r - 1) < 1e-3:
+            rig.run(0.05)
+        t = rig.m.now() - t0
+        rig.run(0.7)
+        print('  -> %8g ohm: right after %.2f s, %d changes, cell %r, %.6g' % (r, t, eng(rig).m.moves - n0, codes(), z()[0]), flush=True)
+        if r < 1e8:
+            check(t < 1.0 and abs(z()[0] / r - 1) < 1e-3, 'e11: %g ohm reads %g after %.2f s' % (r, z()[0], t))
+    e = eng(rig)
+    check(e.lost == 0, 'e11: %d batches lost' % e.lost)
+    DutSource.RS = rs
+
+
+def e12_start(rig):
+    """The same end state of the hardware after the old start and after ours."""
+    rs, DutSource.RS = DutSource.RS, 130.0      # without it 1.1 V at 100 kHz overloads, with either engine
+    rig = own_rig(DutSource('R', 1000.0, noise_lsb=1.0), usb=True, freq=1000)
+    rig.run(1.5)
+    regs = [('TIM8', 0x40013400, (0x04, 0x08, 0x0C, 0x18, 0x1C, 0x20, 0x28, 0x2C, 0x30, 0x44)), ('TIM1', 0x40012C00, (0x04, 0x08, 0x0C, 0x18, 0x1C, 0x20, 0x28, 0x2C, 0x30, 0x3C, 0x44)),
+            ('DAC', 0x40007400, (0,)), ('DMA V', 0x40020008, (0, 8, 12)), ('DMA I', 0x40020094, (0, 8, 12)), ('DMA 3', 0x40020458, (0, 8, 12)), ('DMA DAC', 0x40020430, (0, 8, 12))]
+    regs += [('ADC%d' % (i + 1), b, (0x04, 0x08, 0x0C, 0x10, 0x2C, 0x30, 0x34, 0x58, 0x60)) for i, b in enumerate((0x40020800, 0x40020C00, 0x40021800))]
+    for f, level, bias in ((1000, 0.2, 0.0), (60, 0.6, 0.0), (120, 1.0, 0.0), (4501, 0.05, 0.0), (33333, 0.2, 0.5), (73000, 0.35, 0.0), (100000, 0.2, 0.5), (100000, 1.1, 0.0)):
+        rig.wr(V_FREQ, f)
+        rig.wr(V_LEVEL, struct.pack('<f', level))
+        rig.wr(V_BIAS, struct.pack('<f', bias))
+        got = []
+        for o in (0, eng_host.O_ALL):
+            rig.ask_ok('ENG', b'\5' + struct.pack('<H', o))
+            rig.run(2.0)        # (the level limit has to know the part again after a change)
+            rig.ask_ok('ENG', b'\4\1\0')
+            rig.run(0.5)
+            check(eng(rig).m.own == (o != 0), 'e12: owner with option %d' % o)
+            d = dict(('%s +%02X' % (n, x), rig.rd(b + x)) for n, b, off in regs for x in off)
+            d['level'], d['clamped'] = rig.rd(V_LEVEL), rig.rd(_H['OWN_OCAL'] + 0x18)
+            d['table'] = rig.rd(0x20005120, 360)[:2 * rig.meas.dma[1][2].init]
+            d['length'] = rig.meas.dma[1][2].init
+            got.append(d)
+        diff = dict((n, (got[0][n], got[1][n])) for n in got[0] if got[0][n] != got[1][n])
+        print('  %6d Hz %.2f V offset %g: %d entries, %s' % (f, level, bias, got[1]['length'],
+              'all the same' if not diff else ', '.join('%s %s' % (n, 'differs' if n == 'table' else '%X / %X' % x) for n, x in diff.items())), flush=True)
+        check(not diff, 'e12: %r' % sorted(diff))
+    DutSource.RS = rs
+
+
 def e02_call(rig):
     m = rig.m
     end = m.st['end']
@@ -345,7 +418,7 @@ def e02_call(rig):
 
 def main():
     rig = own_rig(DutSource('R', 1000.0), usb=True, freq=1000)
-    for fn in (e01_start, e03_slices, e04_same, e05_busy, e06_change, e07_usb, e08_turns, e09_option, e10_reading, e02_call):    # e02 calls into the running image: last
+    for fn in (e01_start, e03_slices, e04_same, e05_busy, e06_change, e07_usb, e08_turns, e09_option, e10_reading, e11_alone, e12_start, e02_call):    # e02 calls into the running image: last
         if len(sys.argv) > 1 and not fn.__name__.startswith(tuple(sys.argv[1:])):
             continue
         fn(rig)

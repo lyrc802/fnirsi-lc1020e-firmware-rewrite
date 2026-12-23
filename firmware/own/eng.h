@@ -24,6 +24,7 @@
 #define NE_O_K16        0x01U           /* 16 periods in a batch above 36 kHz as before, not 20 (meas.s fp_calc) */
 #define NE_O_SPIKES     0x02U           /* batches with a spike are used */
 #define NE_O_READ       0x04U           /* the new engine makes the reading (eng_out.c) */
+#define NE_O_ALL        0x08U           /* the new engine ranges, measures and publishes by itself (eng_meas.c) */
 
 /* ne_slice.flags */
 #define NE_F_CLIP       0x01U           /* a sample of V or I at a rail */
@@ -95,6 +96,28 @@ struct ne_core {
     struct ne_cf w[NE_KEEP];
 };
 
+/* measuring by itself (eng_meas.c) */
+struct ne_meas {
+    uint32_t own;                       /* 1 = the new engine has the hardware */
+    uint32_t seq;                       /* the slice wanted next for the ranging */
+    uint32_t mo_g;                      /* captures started by others, counted by fix.s */
+    uint32_t freq, level, bias;         /* what the generator was started with */
+    uint32_t speed, screen, range;      /* as seen last */
+    uint32_t tset;                      /* tick since when the words differ from it, 0 = they do not */
+    uint32_t tpub;                      /* tick of the last publish */
+    uint32_t starts, wilds;             /* of the estimate, as seen last */
+    uint32_t tb, tdown;                 /* start of the p-p bucket; the last step down */
+    uint32_t tcap;                      /* when the cap below goes, 0 = never */
+    uint32_t moves;                     /* gain or range changes since the start */
+    uint16_t pv[2], pi[2];              /* the largest p-p of the bucket being filled and of the one before; 0 = none */
+    uint8_t  fresh;                     /* 1 = the part is new: jump on what one slice says */
+    uint8_t  over, out, up;             /* slices in a row: at a rail in the lowest cell; too large; far too small */
+    uint8_t  pub, was;                  /* published since the last change; the estimate was ready */
+    uint8_t  cap, trips;                /* highest range allowed after the amplifier was overdriven; how often */
+    uint8_t  said;                      /* the overload set is out */
+    uint8_t  tries, pad[2];             /* jumps since the part is new */
+};
+
 struct ne_eng {
     uint32_t magic;                     /* NE_MAGIC once ne_init has run */
     uint32_t opt;                       /* NE_O_..: at NE_OPT, read by meas.s; 0 after a start */
@@ -124,6 +147,7 @@ struct ne_eng {
     uint32_t from;                      /* who made the last reading: NE_BY_.. */
     struct ne_cf se;                    /* its standard error, relative (size, angle), when by the window */
     struct ne_core core;
+    struct ne_meas m;
 };
 
 #define NE_BY_OLD       0U
@@ -152,7 +176,12 @@ _Static_assert(sizeof(struct ne_eng) <= NE_RAM_SIZE, "the engine's state does no
 #define NE_CODES        (*(volatile uint16_t *)0x200011C5U | (uint32_t)*(volatile uint8_t *)0x200011C8U << 16)
 #define NE_NO_PLAN()    (REG(OWN_FUNC + MF_FPF) = 0)    /* meas.s own_fplan works the plan out again */
 float own_fact(uint32_t word);          /* meas.s: the frequency made */
+uint32_t own_fplan(uint32_t word);      /* meas.s: the plan of a frequency, into MF_FPP / MF_FPNK */
 void meas_restart_dac(void);            /* meas.s: generator and capture start again */
+#define NE_W(a)         REG(a)
+#define NE_F(a)         (*(volatile float *)(a))
+#define NE_H(a)         (*(volatile uint16_t *)(a))
+#define NE_B(a)         (*(volatile uint8_t *)(a))
 #endif
 
 void ne_init(void);
@@ -171,6 +200,10 @@ uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se);     
 void ne_part(void);                     /* has the old engine seen a part change? */
 struct ne_cf ne_reading(struct ne_cf q, float k);       /* meas.s meas_publish: V / I to publish */
 void ne_error(void);                    /* and its standard errors, after prec_se */
+uint32_t ne_measure(void);              /* meas.s own_measure: 1 = done, 0 = the old engine's turn */
+int ne_mine(const struct ne_eng *e);    /* may the new engine measure now? */
+void ne_start_table(uint32_t freq, float level);        /* measure_32.s fn_08009f10: the generator, */
+void ne_start_run(void);                /* then the capture and the timers (eng_hw.c) */
 uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out);    /* the USB command C_ENG: status | bytes << 32 */
 
 #endif

@@ -17,7 +17,7 @@ OWN = os.path.join(ROOT, 'firmware', 'own')
 TXC, HTX = 0x20000, 0x40000
 F_CLIP, F_LOST, F_BIAS = 1, 2, 4
 SLICES, KEEP = 96, 600
-O_K16, O_SPIKES, O_READ = 1, 2, 4
+O_K16, O_SPIKES, O_READ, O_ALL = 1, 2, 4, 8
 BY_OLD, BY_FAST, BY_EST = 0, 1, 2
 
 
@@ -61,6 +61,12 @@ class Core(C.Structure):
                [('t0', C.c_uint32), ('odd', Cf), ('he', Cf), ('s0', C.c_float), ('h', Cf * 60), ('w', Cf * KEEP)]
 
 
+class Meas(C.Structure):
+    _fields_ = [(n, C.c_uint32) for n in 'own seq mo_g freq level bias speed screen range tset tpub starts wilds tb tdown tcap moves'.split()] + \
+               [('pv', C.c_uint16 * 2), ('pi', C.c_uint16 * 2)] + \
+               [(n, C.c_uint8) for n in 'fresh over out up pub was cap trips said tries'.split()] + [('pad', C.c_uint8 * 2)]
+
+
 class Eng(C.Structure):
     _fields_ = [('magic', C.c_uint32), ('opt', C.c_uint32), ('want', C.c_uint32), ('state', C.c_uint32), ('k', C.c_uint32), ('hz', C.c_float),
                 ('head', C.c_uint32), ('batches', C.c_uint32), ('lost', C.c_uint32), ('spikes', C.c_uint32), ('vu', C.c_int64), ('iu', C.c_int64)] + \
@@ -68,7 +74,7 @@ class Eng(C.Structure):
                [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias'.split()] + \
                [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc),
                 ('tab', C.c_int16 * 160), ('ring', Slice * SLICES),
-                ('again', C.c_uint32), ('parts', C.c_uint32), ('tpart', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core)]
+                ('again', C.c_uint32), ('parts', C.c_uint32), ('tpart', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core), ('m', Meas)]
 
 
 HEAD = struct.Struct('<7IfHHBBBB')
@@ -115,7 +121,9 @@ def load():
     lib.ne_reading.argtypes, lib.ne_reading.restype = [Cf, C.c_float], Cf
     lib.ne_error.restype = None
     lib.err = [C.c_float.in_dll(lib, 'nh_' + n) for n in ('ser', 'sep')]
+    lib.ne_measure.argtypes, lib.ne_measure.restype = [], C.c_uint32
+    lib.ram = (C.c_uint8 * 0x24000).in_dll(lib, 'nh_ram')
     lib.eng = Eng.in_dll(lib, 'ne_host')
     lib.buf = ((C.c_uint16 * 256) * 3).in_dll(lib, 'nh_buf')
-    lib.reg = {n: C.c_uint32.in_dll(lib, 'nh_' + n) for n in 'sts sts_late ch txnum ar tick codes level bias dc cal irq again freq speed screen lock parts'.split()}
+    lib.reg = {n: C.c_uint32.in_dll(lib, 'nh_' + n) for n in 'shows sts sts_late ch txnum ar tick codes level bias dc cal irq again freq speed screen lock parts'.split()}
     return lib
