@@ -586,11 +586,9 @@ static void nm_publish(struct ne_eng *e)
     }
     av /= 3.0f;
     ai /= 3.0f;
-    if (e->hz > 50e3f) {                                /* the noise power a slice's current carries, all its batches together */
-        const struct ne_slice *s = &e->ring[(e->head - 1U) % NE_SLICES];
-
-        in = s->in / (float)(s->n ? s->n : 1U);
-    }
+    if (e->hz > 50e3f && e->fm)                         /* the noise power a slice's current usually carries, all its batches */
+        in = (float)(uint32_t)(e->iu >> 10) * (1.0f / 16.0f) * (float)e->fs / (float)e->fm;     /* together: not that of one */
+                                                                                                /* slice, USB scrambles some */
     m->pub = 1;
     nm_put(e, z, av, ai, in, n * e->fm);
 }

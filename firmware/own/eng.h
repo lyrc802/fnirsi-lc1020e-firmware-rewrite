@@ -153,7 +153,19 @@ struct ne_eng {
     struct ne_cf se;                    /* its standard error, relative (size, angle), when by the window */
     struct ne_core core;
     struct ne_meas m;
+    uint32_t log, lseq;                 /* 1 = every reading goes into NE_LOG; MF_PSEQ of the last one */
 };
+
+/* What the meter publishes, by whichever engine, for tests: no USB while it measures. In the work area of the calibration's
+ * fits, so off as soon as a calibration or another screen begins. At NE_LOG: how many, then the readings, oldest first. */
+struct ne_logged {
+    uint32_t tick;
+    float    z, theta;                  /* as published */
+    uint16_t wn;                        /* frames in the window of the new engine */
+    uint8_t  parts, codes;              /* parts clipped in (low 8 bits); c5 | c6 << 3 | c8 << 6 */
+};
+#define NE_LOG          PSRAM_FIT
+#define NE_LOGS         511U
 
 #define NE_BY_OLD       0U
 #define NE_BY_FAST      1U              /* the last 0.3 s */
@@ -202,6 +214,7 @@ void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per);    
 uint32_t ne_core_run(void);             /* all slices made since; returns the frames completed */
 int ne_core_fast(const struct ne_core *c, struct ne_cf *z);     /* Z of the last 0.3 s, 0 = none */
 uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se);     /* Z of the window; frames in it, 0 = none */
+void ne_log(void);                      /* a reading published since the last call: into the log */
 void ne_part(void);                     /* has the old engine seen a part change? */
 struct ne_cf ne_reading(struct ne_cf q, float k);       /* meas.s meas_publish: V / I to publish */
 void ne_error(void);                    /* and its standard errors, after prec_se */

@@ -9,6 +9,7 @@
  *   4, ms u16              nothing: the generator starts again after ms (the answer is gone by then: at 100 kHz
  *                           USB makes it slip); status 3 while a calibration runs
  *   5, opt u16             nothing: NE_O_.. from now on, the generator starts again; status 3 as above
+ *   6, on u16              nothing: the log of the readings (eng.h NE_LOG) starts empty (1) or stops (0); status 3 as above
  * tools: tests/eng_host.py has the records, lc1020e/tools/ppm/e3_rec.py reads them.
  */
 #include "eng.h"
@@ -115,6 +116,7 @@ void ne_step(void)
 
     ne_part();
     ne_core_run();
+    ne_log();
     if (e->magic != NE_MAGIC || NE_WORD(V_CAL_RUN))
         return;
     if (e->want != e->opt) {
@@ -156,6 +158,15 @@ uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
         if (NE_WORD(V_CAL_RUN))
             return ne_ans(S_NOT_NOW, 0);
         NE->want = a;
+        return ne_ans(S_OK, 0);
+    case 6:
+        if (NE_WORD(V_CAL_RUN))
+            return ne_ans(S_NOT_NOW, 0);
+        if (a) {
+            NE_W(NE_LOG) = 0;
+            NE->lseq = NE_W(OWN_FUNC + MF_PSEQ);
+        }
+        NE->log = a != 0U;
         return ne_ans(S_OK, 0);
     default:
         break;
