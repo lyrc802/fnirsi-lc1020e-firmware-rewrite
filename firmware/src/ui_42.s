@@ -579,7 +579,7 @@ fn_0800d940:
 	ldr	r5, .L0800da54		@ 0x3dcccccd
 	ldrd	r3, r4, [r1, #0x3bc]	@ r3 = 0x20001138, r4 = 0x2000113c
 .ifdef OWN
-	ldr.w	r7, .L0800da5c		@ 0x0800D958: 0.35 V, the highest level with the offset
+	ldr.w	r7, .L0800da5c		@ 0x0800D958: no level limit here with the offset
 .else
 	mov.w	r7, #0x3f000000
 .endif
@@ -727,7 +727,7 @@ fn_0800d940:
 	.word	0x000186a0
 .L0800da5c:
 .ifdef OWN
-	.word	0x3eb33333		@ 0x0800DA5C: 0.35 V, the highest level with the offset
+	.word	0x7f800000		@ 0x0800DA5C: no limit here (own/view.s lvl_apply)
 .else
 	.word	0x3e4ccccd
 .endif

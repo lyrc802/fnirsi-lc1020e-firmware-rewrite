@@ -524,6 +524,7 @@ def c13_func_c_types():
                 for _ in range(4):
                     rig.press(K_UP)
                     rig.run(0.2)
+                most = 0.35 if rd(rig, V_BIAS) else 0.2       # (open probes may end the offset meanwhile)
                 check(rd(rig, OWN_PICK + VW_FVAL) == round(most * 100), 'type %d offset %d: window %d' % (ch, off, rd(rig, OWN_PICK + VW_FVAL)))
                 rig.press(K_OK, 1500)
                 rig.run(0.3)
