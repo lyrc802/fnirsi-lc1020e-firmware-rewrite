@@ -3,10 +3,10 @@
 Run from the clone's firmware/ folder (reads src/rodata_0*.s and assets/vendor/)."""
 import glob, os, re, struct
 
-# (the vendor values; a descriptor of ours stored in 4 bits by patch_src.py has them in the .else branch)
-DESC = re.compile(r'^(d_[0-9a-f]{8}):\n(?:\.ifdef OWN\n(?:.*\n)*?\.else\n)?\t\.word 0x([0-9a-f]{8})\t+@ cf (\d+), (\d+) x (\d+)\n'
-                  r'\t\.word (\d+|0x[0-9a-f]+)\t+@ size(?: \d+)?\n(?:\.endif\n)?\t\.word (\S+)', re.M)
-INC = re.compile(r'^(d_[0-9a-f]{8}):\n((?:\.ifdef OWN\n(?:.*\n)*?\.else\n)?)\t\.incbin "([^"]+)"(?:, (\d+))?(?:, (\d+))?', re.M)
+# (the vendor values: the .else branch of our packed pictures' descriptors, the .ifndef OWN branch of their data)
+DESC = re.compile(r'^(d_[0-9a-f]{8}):\n(?:\.ifdef OWN\n(?:(?!\.endif|d_).*\n)*?\.else\n|\.ifndef OWN\n)?\t\.word 0x([0-9a-f]{8})\t+@ cf (\d+), (\d+) x (\d+)\n'
+                  r'\t\.word (\d+|0x[0-9a-f]+)\t+@ size(?: \d+)?\n\t\.word (d_\S+)', re.M)
+INC = re.compile(r'^(d_[0-9a-f]{8}):.*\n(?:\.ifndef OWN.*\n)?\t\.incbin "([^"]+)"(?:, (\d+))?(?:, (\d+))?', re.M)
 
 
 def load():
@@ -17,7 +17,7 @@ def load():
             desc.append(dict(file=f, label=m.group(1), hdr=m.group(2), cf=int(m.group(3)), w=int(m.group(4)), h=int(m.group(5)),
                              size=int(m.group(6), 0), data=m.group(7)))
         for m in INC.finditer(t):
-            inc[m.group(1)] = dict(bin=m.group(3), off=int(m.group(4) or 0), len=int(m.group(5)) if m.group(5) else None)
+            inc[m.group(1)] = dict(bin=m.group(2), off=int(m.group(3) or 0), len=int(m.group(4)) if m.group(4) else None)
     for d in desc:
         i = inc.get(d['data'])
         d['inc'] = i

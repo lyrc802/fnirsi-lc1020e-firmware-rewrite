@@ -25,15 +25,16 @@
 @ function at 0x0800f294.
 	.global d_0804bbf8
 d_0804bbf8:
+.ifdef OWN
+	.word 0x0484e109, pk_0804bbf8_n, pk_0804bbf8	@ cf 9, 312 x 36, packed (own/pics.s)
+.else
 	.word 0x0484e009		@ cf 9, 312 x 36
 	.word 5680			@ size
 	.word d_0804a5c8		@ data
+.endif
 	.global d_0804bc04
 d_0804bc04:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bd24
-	.incbin "assets/own/pic/0804bd24.bin"
-.else
+.ifndef OWN			@ ours: pk_0804bd24 (own/pics.s)
 	.incbin "assets/vendor/0804bbf8.bin", 12
 .endif
 
@@ -41,62 +42,28 @@ d_0804bc04:
 @ 0x0804bc04) followed by 80 bytes of data of the record at 0x0804bda4.
 	.global d_0804bd24
 d_0804bd24:
+.ifdef OWN
+	.word 0x01c07d09, pk_0804bd24_n, pk_0804bd24	@ cf 9, 31 x 14, packed (own/pics.s)
+.else
 	.word 0x01c07c09		@ cf 9, 31 x 14
 	.word 288			@ size
 	.word d_0804bc04		@ data
+.endif
 	.global d_0804bd30
 d_0804bd30:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
-	.incbin "assets/own/pic/0804bda4.bin", 0, 80
-.else
+.ifndef OWN			@ ours: pk_0804bda4 (own/pics.s)
 	.incbin "assets/vendor/0804bd24.bin", 12
-.endif
 
 @ Five words 0x20000000 (no reference proves an address; written as numbers)
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
-	.incbin "assets/own/pic/0804bda4.bin", 80, 4
-.else
 	.word 0x20000000
-.endif
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
-	.incbin "assets/own/pic/0804bda4.bin", 84, 4
-.else
 	.word 0x20000000
-.endif
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
-	.incbin "assets/own/pic/0804bda4.bin", 88, 4
-.else
 	.word 0x20000000
-.endif
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
-	.incbin "assets/own/pic/0804bda4.bin", 92, 4
-.else
 	.word 0x20000000
-.endif
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
-	.incbin "assets/own/pic/0804bda4.bin", 96, 4
-.else
 	.word 0x20000000
-.endif
 
 @ 16 bytes of image data (inside the data of the record at 0x0804bda4), reached
 @ only through the data pointer stored in that record
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
-	.incbin "assets/own/pic/0804bda4.bin", 100, 8
-.else
 	.byte 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x10
-.endif
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804bda4
-	.incbin "assets/own/pic/0804bda4.bin", 108, 8
-.else
 	.byte 0x00, 0x00, 0x00, 0x10, 0x44, 0x44, 0x44, 0x50
 .endif
 
@@ -104,15 +71,16 @@ d_0804bd30:
 @ 0x0804bd30) followed by the 3344 data bytes of the record at 0x0804cac0.
 	.global d_0804bda4
 d_0804bda4:
+.ifdef OWN
+	.word 0x01a01d09, pk_0804bda4_n, pk_0804bda4	@ cf 9, 7 x 13, packed (own/pics.s)
+.else
 	.word 0x01a01c09		@ cf 9, 7 x 13
 	.word 116			@ size
 	.word d_0804bd30		@ data
+.endif
 	.global d_0804bdb0
 d_0804bdb0:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804cac0
-	.incbin "assets/own/pic/0804cac0.bin"
-.else
+.ifndef OWN			@ ours: pk_0804cac0 (own/pics.s)
 	.incbin "assets/vendor/0804bda4.bin", 12
 .endif
 
@@ -121,15 +89,16 @@ d_0804bdb0:
 @ Loaded in the function at 0x0800e6c8.
 	.global d_0804cac0
 d_0804cac0:
+.ifdef OWN
+	.word 0x0281d10a, pk_0804cac0_n, pk_0804cac0	@ cf 10, 116 x 20, packed (own/pics.s)
+.else
 	.word 0x0281d00a		@ cf 10, 116 x 20
 	.word 3344			@ size
 	.word d_0804bdb0		@ data
+.endif
 	.global d_0804cacc
 d_0804cacc:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804cb74
-	.incbin "assets/own/pic/0804cb74.bin"
-.else
+.ifndef OWN			@ ours: pk_0804cb74 (own/pics.s)
 	.incbin "assets/vendor/0804cac0.bin", 12
 .endif
 
@@ -137,15 +106,16 @@ d_0804cacc:
 @ 0x0804cacc) followed by the 192 data bytes of the record at 0x0804cc40.
 	.global d_0804cb74
 d_0804cb74:
+.ifdef OWN
+	.word 0x01a04109, pk_0804cb74_n, pk_0804cb74	@ cf 9, 16 x 13, packed (own/pics.s)
+.else
 	.word 0x01a04009		@ cf 9, 16 x 13
 	.word 168			@ size
 	.word d_0804cacc		@ data
+.endif
 	.global d_0804cb80
 d_0804cb80:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804cc40
-	.incbin "assets/own/pic/0804cc40.bin"
-.else
+.ifndef OWN			@ ours: pk_0804cc40 (own/pics.s)
 	.incbin "assets/vendor/0804cb74.bin", 12
 .endif
 
@@ -154,15 +124,16 @@ d_0804cb80:
 @ the 3396 data bytes of the record at 0x0804d990
 	.global d_0804cc40
 d_0804cc40:
+.ifdef OWN
+	.word 0x02004109, pk_0804cc40_n, pk_0804cc40	@ cf 9, 16 x 16, packed (own/pics.s)
+.else
 	.word 0x02004009		@ cf 9, 16 x 16
 	.word 192			@ size
 	.word d_0804cb80		@ data
+.endif
 	.global d_0804cc4c
 d_0804cc4c:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804d990
-	.incbin "assets/own/pic/0804d990.bin"
-.else
+.ifndef OWN			@ not in our build (no user left)
 	.incbin "assets/vendor/0804cc43.bin", 9
 .endif
 
@@ -170,16 +141,16 @@ d_0804cc4c:
 @ 0x0804cc4c) followed by the 190 data bytes of the record at 0x0804da5c.
 	.global d_0804d990
 d_0804d990:
+.ifdef OWN
+	.word 0, 0, 0			@ no picture: only the vendor's Sorting window used it, which our build jumps over (0x0800E97E)
+.else
 	.word 0x08818809		@ cf 9, 98 x 68
 	.word 3396			@ size
 	.word d_0804cc4c		@ data
+.endif
 	.global d_0804d99c
 d_0804d99c:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804da5c
-	.incbin "assets/own/pic/0804da5c.bin"
-	.incbin "assets/vendor/0804d990.bin", 202, 2
-.else
+.ifndef OWN			@ ours: pk_0804da5c (own/pics.s)
 	.incbin "assets/vendor/0804d990.bin", 12
 .endif
 
@@ -187,15 +158,16 @@ d_0804d99c:
 @ 0x0804d99c) followed by the 7656 data bytes of the record at 0x0804f850.
 	.global d_0804da5c
 d_0804da5c:
+.ifdef OWN
+	.word 0x02403509, pk_0804da5c_n, pk_0804da5c	@ cf 9, 13 x 18, packed (own/pics.s)
+.else
 	.word 0x02403409		@ cf 9, 13 x 18
 	.word 190			@ size
 	.word d_0804d99c		@ data
+.endif
 	.global d_0804da68
 d_0804da68:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804f850
-	.incbin "assets/own/pic/0804f850.bin"
-.else
+.ifndef OWN			@ not in our build (no user left)
 	.incbin "assets/vendor/0804da5c.bin", 12
 .endif
 
@@ -203,16 +175,16 @@ d_0804da68:
 @ 0x0804da68) followed by the 570 data bytes of the record at 0x0804fa98.
 	.global d_0804f850
 d_0804f850:
+.ifdef OWN
+	.word 0, 0, 0			@ no picture: only the vendor's Sorting window used it, which our build jumps over (0x0800E97E)
+.else
 	.word 0x0d024809		@ cf 9, 146 x 104
 	.word 7656			@ size
 	.word d_0804da68		@ data
+.endif
 	.global d_0804f85c
 d_0804f85c:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fa98
-	.incbin "assets/own/pic/0804fa98.bin"
-	.incbin "assets/vendor/0804f850.bin", 582, 2
-.else
+.ifndef OWN			@ ours: pk_0804fa98 (own/pics.s)
 	.incbin "assets/vendor/0804f850.bin", 12
 .endif
 
@@ -220,60 +192,30 @@ d_0804f85c:
 @ 0x0804f85c) followed by 68 bytes of data of the record at 0x0804fce0.
 	.global d_0804fa98
 d_0804fa98:
+.ifdef OWN
+	.word 0x02e0b109, pk_0804fa98_n, pk_0804fa98	@ cf 9, 44 x 23, packed (own/pics.s)
+.else
 	.word 0x02e0b009		@ cf 9, 44 x 23
 	.word 570			@ size
 	.word d_0804f85c		@ data
+.endif
 	.global d_0804faa4
 d_0804faa4:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
-	.incbin "assets/own/pic/0804fce0.bin", 0, 68
-.else
+.ifndef OWN			@ ours: pk_0804fce0 (own/pics.s)
 	.incbin "assets/vendor/0804fa98.bin", 12
-.endif
 
 @ 16 bytes of image data: "Fgwwwwwwwwwwvd " and a NUL
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
-	.incbin "assets/own/pic/0804fce0.bin", 68, 15
-.else
 	.ascii "Fgwwwwwwwwwwvd "
-.endif
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
-	.incbin "assets/own/pic/0804fce0.bin", 83, 1
-.else
 	.byte 0x00
-.endif
 
 @ 468 bytes of image data (inside the data of the record at 0x0804fce0)
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
-	.incbin "assets/own/pic/0804fce0.bin", 84, 468
-.else
 	.incbin "assets/vendor/0804faf8.bin"
-.endif
 
 @ 16 bytes of image data: "Fwwwwwwwwwwwvd " and a NUL
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
-	.incbin "assets/own/pic/0804fce0.bin", 552, 15
-.else
 	.ascii "Fwwwwwwwwwwwvd "
-.endif
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
-	.incbin "assets/own/pic/0804fce0.bin", 567, 1
-.else
 	.byte 0x00
-.endif
 
 @ Last 2 data bytes of the record at 0x0804fce0 plus 2 padding bytes
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0804fce0
-	.incbin "assets/own/pic/0804fce0.bin", 568, 2
-	.byte 0x00, 0x00
-.else
 	.word 0x00000000
 .endif
 
@@ -281,9 +223,13 @@ d_0804faa4:
 @ 0x0804faa4). Loaded in the function at 0x0800e6c8.
 	.global d_0804fce0
 d_0804fce0:
+.ifdef OWN
+	.word 0x02e0b109, pk_0804fce0_n, pk_0804fce0	@ cf 9, 44 x 23, packed (own/pics.s)
+.else
 	.word 0x02e0b009		@ cf 9, 44 x 23
 	.word 0x0000023a		@ size 570
 	.word d_0804faa4		@ data
+.endif
 
 @ ----------------------------------------------------------------------------
 @ FFT descriptor (0x0804fcec): halfword +0 length n = 128, word +4 twiddle table
@@ -622,7 +568,7 @@ d_080510d0:
 .ifdef OWN
 @ lyrc802's version (the only place it is shown since v1.02.12: no splash); 15 characters + NUL take
 @ V1.1's 13 bytes and its 3 bytes of padding (14 characters: one more zero byte)
-	.asciz "Version:1.02.87"
+	.asciz "Version:1.02.88"
 .else
 	.asciz "Version:V1.1"
 

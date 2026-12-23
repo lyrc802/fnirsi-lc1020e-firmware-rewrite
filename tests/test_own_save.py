@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """test_own_save.py - the settings / calibration storage of our application build (firmware/own/save.s).
 
 Usage (from the repository root, after `make -C firmware own`):

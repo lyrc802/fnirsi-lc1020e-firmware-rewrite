@@ -452,11 +452,7 @@ d_0802f5e8:
 	.incbin "assets/vendor/0802f5f0.bin", 12, 8	@ +0x14 next font (0), +0x18 (0)
 	.global d_0802f604
 d_0802f604:				@ data of the image 0x0802ff28
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_0802ff28
-	.incbin "assets/own/pic/0802ff28.bin"
-	.p2align 2
-.else
+.ifndef OWN			@ ours: pk_0802ff28 (own/pics.s)
 	.incbin "assets/vendor/0802f5f0.bin", 0x14
 .endif
 
@@ -475,20 +471,15 @@ d_0802f604:				@ data of the image 0x0802ff28
 	.global d_0802ff28
 d_0802ff28:
 .ifdef OWN
-	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
-	.word 722			@ size
+	.word 0x05e07109, pk_0802ff28_n, pk_0802ff28	@ cf 9, 28 x 47, packed (own/pics.s)
 .else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
-.endif
 	.word d_0802f604		@ data
+.endif
 	.global d_0802ff34
 d_0802ff34:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08030858
-	.incbin "assets/own/pic/08030858.bin"
-	.p2align 2
-.else
+.ifndef OWN			@ ours: pk_08030858 (own/pics.s)
 	.incbin "assets/vendor/0802ff28.bin", 12
 .endif
 
@@ -498,20 +489,15 @@ d_0802ff34:
 	.global d_08030858
 d_08030858:
 .ifdef OWN
-	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
-	.word 722			@ size
+	.word 0x05e07109, pk_08030858_n, pk_08030858	@ cf 9, 28 x 47, packed (own/pics.s)
 .else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
-.endif
 	.word d_0802ff34		@ data
+.endif
 	.global d_08030864
 d_08030864:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08031188
-	.incbin "assets/own/pic/08031188.bin"
-	.p2align 2
-.else
+.ifndef OWN			@ ours: pk_08031188 (own/pics.s)
 	.incbin "assets/vendor/08030858.bin", 12
 .endif
 
@@ -521,20 +507,15 @@ d_08030864:
 	.global d_08031188
 d_08031188:
 .ifdef OWN
-	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
-	.word 722			@ size
+	.word 0x05e07109, pk_08031188_n, pk_08031188	@ cf 9, 28 x 47, packed (own/pics.s)
 .else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
-.endif
 	.word d_08030864		@ data
+.endif
 	.global d_08031194
 d_08031194:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08031ab8
-	.incbin "assets/own/pic/08031ab8.bin"
-	.p2align 2
-.else
+.ifndef OWN			@ ours: pk_08031ab8 (own/pics.s)
 	.incbin "assets/vendor/08031188.bin", 12
 .endif
 
@@ -544,20 +525,15 @@ d_08031194:
 	.global d_08031ab8
 d_08031ab8:
 .ifdef OWN
-	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
-	.word 722			@ size
+	.word 0x05e07109, pk_08031ab8_n, pk_08031ab8	@ cf 9, 28 x 47, packed (own/pics.s)
 .else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
-.endif
 	.word d_08031194		@ data
+.endif
 	.global d_08031ac4
 d_08031ac4:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080323e8
-	.incbin "assets/own/pic/080323e8.bin"
-	.p2align 2
-.else
+.ifndef OWN			@ ours: pk_080323e8 (own/pics.s)
 	.incbin "assets/vendor/08031ab8.bin", 12
 .endif
 
@@ -567,20 +543,15 @@ d_08031ac4:
 	.global d_080323e8
 d_080323e8:
 .ifdef OWN
-	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
-	.word 722			@ size
+	.word 0x05e07109, pk_080323e8_n, pk_080323e8	@ cf 9, 28 x 47, packed (own/pics.s)
 .else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
-.endif
 	.word d_08031ac4		@ data
+.endif
 	.global d_080323f4
 d_080323f4:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08032d18
-	.incbin "assets/own/pic/08032d18.bin"
-	.p2align 2
-.else
+.ifndef OWN			@ ours: pk_08032d18 (own/pics.s)
 	.incbin "assets/vendor/080323e8.bin", 12
 .endif
 
@@ -590,20 +561,15 @@ d_080323f4:
 	.global d_08032d18
 d_08032d18:
 .ifdef OWN
-	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
-	.word 722			@ size
+	.word 0x05e07109, pk_08032d18_n, pk_08032d18	@ cf 9, 28 x 47, packed (own/pics.s)
 .else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
-.endif
 	.word d_080323f4		@ data
+.endif
 	.global d_08032d24
 d_08032d24:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08033648
-	.incbin "assets/own/pic/08033648.bin"
-	.p2align 2
-.else
+.ifndef OWN			@ ours: pk_08033648 (own/pics.s)
 	.incbin "assets/vendor/08032d18.bin", 12
 .endif
 
@@ -613,20 +579,15 @@ d_08032d24:
 	.global d_08033648
 d_08033648:
 .ifdef OWN
-	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
-	.word 722			@ size
+	.word 0x05e07109, pk_08033648_n, pk_08033648	@ cf 9, 28 x 47, packed (own/pics.s)
 .else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
-.endif
 	.word d_08032d24		@ data
+.endif
 	.global d_08033654
 d_08033654:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08033f78
-	.incbin "assets/own/pic/08033f78.bin"
-	.p2align 2
-.else
+.ifndef OWN			@ ours: pk_08033f78 (own/pics.s)
 	.incbin "assets/vendor/08033648.bin", 12
 .endif
 
@@ -636,20 +597,15 @@ d_08033654:
 	.global d_08033f78
 d_08033f78:
 .ifdef OWN
-	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
-	.word 722			@ size
+	.word 0x05e07109, pk_08033f78_n, pk_08033f78	@ cf 9, 28 x 47, packed (own/pics.s)
 .else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
-.endif
 	.word d_08033654		@ data
+.endif
 	.global d_08033f84
 d_08033f84:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080348a8
-	.incbin "assets/own/pic/080348a8.bin"
-	.p2align 2
-.else
+.ifndef OWN			@ ours: pk_080348a8 (own/pics.s)
 	.incbin "assets/vendor/08033f78.bin", 12
 .endif
 
@@ -659,20 +615,15 @@ d_08033f84:
 	.global d_080348a8
 d_080348a8:
 .ifdef OWN
-	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
-	.word 722			@ size
+	.word 0x05e07109, pk_080348a8_n, pk_080348a8	@ cf 9, 28 x 47, packed (own/pics.s)
 .else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
-.endif
 	.word d_08033f84		@ data
+.endif
 	.global d_080348b4
 d_080348b4:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080351d8
-	.incbin "assets/own/pic/080351d8.bin"
-	.p2align 2
-.else
+.ifndef OWN			@ ours: pk_080351d8 (own/pics.s)
 	.incbin "assets/vendor/080348a8.bin", 12
 .endif
 
@@ -682,20 +633,15 @@ d_080348b4:
 	.global d_080351d8
 d_080351d8:
 .ifdef OWN
-	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
-	.word 722			@ size
+	.word 0x05e07109, pk_080351d8_n, pk_080351d8	@ cf 9, 28 x 47, packed (own/pics.s)
 .else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
-.endif
 	.word d_080348b4		@ data
+.endif
 	.global d_080351e4
 d_080351e4:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080352b4
-	.incbin "assets/own/pic/080352b4.bin"
-	.incbin "assets/vendor/080351d8.bin", 217, 3
-.else
+.ifndef OWN			@ ours: pk_080352b4 (own/pics.s)
 	.incbin "assets/vendor/080351d8.bin", 12
 .endif
 
@@ -704,16 +650,16 @@ d_080351e4:
 @ for glyph index 11.
 	.global d_080352b4
 d_080352b4:
+.ifdef OWN
+	.word 0x05e01909, pk_080352b4_n, pk_080352b4	@ cf 9, 6 x 47, packed (own/pics.s)
+.else
 	.word 0x05e01809		@ cf 9, 6 x 47
 	.word 205			@ size
 	.word d_080351e4		@ data
+.endif
 	.global d_080352c0
 d_080352c0:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08035710
-	.incbin "assets/own/pic/08035710.bin"
-	.incbin "assets/vendor/080352b4.bin", 1114, 2
-.else
+.ifndef OWN			@ ours: pk_08035710 (own/pics.s)
 	.incbin "assets/vendor/080352b4.bin", 12
 .endif
 
@@ -723,20 +669,15 @@ d_080352c0:
 	.global d_08035710
 d_08035710:
 .ifdef OWN
-	.word 0x00c03409		@ cf 9, 13 x 6 (redraw: 16 colors, gen_pics.py TO4)
-	.word 106			@ size
+	.word 0x00c03509, pk_08035710_n, pk_08035710	@ cf 9, 13 x 6, packed (own/pics.s)
 .else
 	.word 0x00c0340a		@ cf 10, 13 x 6
 	.word 1102			@ size
-.endif
 	.word d_080352c0		@ data
+.endif
 	.global d_0803571c
 d_0803571c:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08036040
-	.incbin "assets/own/pic/08036040.bin"
-	.p2align 2
-.else
+.ifndef OWN			@ ours: pk_08036040 (own/pics.s)
 	.incbin "assets/vendor/08035710.bin", 12
 .endif
 
@@ -746,20 +687,15 @@ d_0803571c:
 	.global d_08036040
 d_08036040:
 .ifdef OWN
-	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
-	.word 722			@ size
+	.word 0x05e07109, pk_08036040_n, pk_08036040	@ cf 9, 28 x 47, packed (own/pics.s)
 .else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
-.endif
 	.word d_0803571c		@ data
+.endif
 	.global d_0803604c
 d_0803604c:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08036970
-	.incbin "assets/own/pic/08036970.bin"
-	.p2align 2
-.else
+.ifndef OWN			@ ours: pk_08036970 (own/pics.s)
 	.incbin "assets/vendor/08036040.bin", 12
 .endif
 
@@ -769,20 +705,15 @@ d_0803604c:
 	.global d_08036970
 d_08036970:
 .ifdef OWN
-	.word 0x05e07009		@ cf 9, 28 x 47 (redraw: 16 colors, gen_pics.py TO4)
-	.word 722			@ size
+	.word 0x05e07109, pk_08036970_n, pk_08036970	@ cf 9, 28 x 47, packed (own/pics.s)
 .else
 	.word 0x05e0700a		@ cf 10, 28 x 47
 	.word 2340			@ size
-.endif
 	.word d_0803604c		@ data
+.endif
 	.global d_0803697c
 d_0803697c:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08036b24
-	.incbin "assets/own/pic/08036b24.bin"
-	.incbin "assets/vendor/08036970.bin", 433, 3
-.else
+.ifndef OWN			@ ours: pk_08036b24 (own/pics.s)
 	.incbin "assets/vendor/08036970.bin", 12
 .endif
 
@@ -791,16 +722,16 @@ d_0803697c:
 @ r1 to fn_08021c14.
 	.global d_08036b24
 d_08036b24:
+.ifdef OWN
+	.word 0x02a08509, pk_08036b24_n, pk_08036b24	@ cf 9, 33 x 21, packed (own/pics.s)
+.else
 	.word 0x02a08409		@ cf 9, 33 x 21
 	.word 421			@ size
 	.word d_0803697c		@ data
+.endif
 	.global d_08036b30
 d_08036b30:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08036cd8
-	.incbin "assets/own/pic/08036cd8.bin"
-	.incbin "assets/vendor/08036b24.bin", 433, 3
-.else
+.ifndef OWN			@ ours: pk_08036cd8 (own/pics.s)
 	.incbin "assets/vendor/08036b24.bin", 12
 .endif
 
@@ -809,16 +740,16 @@ d_08036b30:
 @ r1 to fn_08021c14.
 	.global d_08036cd8
 d_08036cd8:
+.ifdef OWN
+	.word 0x02a08509, pk_08036cd8_n, pk_08036cd8	@ cf 9, 33 x 21, packed (own/pics.s)
+.else
 	.word 0x02a08409		@ cf 9, 33 x 21
 	.word 421			@ size
 	.word d_08036b30		@ data
+.endif
 	.global d_08036ce4
 d_08036ce4:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08036e8c
-	.incbin "assets/own/pic/08036e8c.bin"
-	.incbin "assets/vendor/08036cd8.bin", 433, 3
-.else
+.ifndef OWN			@ ours: pk_08036e8c (own/pics.s)
 	.incbin "assets/vendor/08036cd8.bin", 12
 .endif
 
@@ -827,16 +758,16 @@ d_08036ce4:
 @ r1 to fn_08021c14.
 	.global d_08036e8c
 d_08036e8c:
+.ifdef OWN
+	.word 0x02a08509, pk_08036e8c_n, pk_08036e8c	@ cf 9, 33 x 21, packed (own/pics.s)
+.else
 	.word 0x02a08409		@ cf 9, 33 x 21
 	.word 421			@ size
 	.word d_08036ce4		@ data
+.endif
 	.global d_08036e98
 d_08036e98:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_08037040
-	.incbin "assets/own/pic/08037040.bin"
-	.incbin "assets/vendor/08036e8c.bin", 433, 3
-.else
+.ifndef OWN			@ ours: pk_08037040 (own/pics.s)
 	.incbin "assets/vendor/08036e8c.bin", 12
 .endif
 
@@ -845,15 +776,15 @@ d_08036e98:
 @ and fn_0800d3d8 and passed as r1 to fn_08021c14.
 	.global d_08037040
 d_08037040:
+.ifdef OWN
+	.word 0x02a08509, pk_08037040_n, pk_08037040	@ cf 9, 33 x 21, packed (own/pics.s)
+.else
 	.word 0x02a08409		@ cf 9, 33 x 21
 	.word 421			@ size
 	.word d_08036e98		@ data
+.endif
 	.global d_0803704c
 d_0803704c:
-.ifdef OWN
-@ redraw: our picture (lc1020e/tools/redraw/gen_pics.py) d_080371f4
-	.incbin "assets/own/pic/080371f4.bin"
-	.incbin "assets/vendor/08037040.bin", 433, 3
-.else
+.ifndef OWN			@ ours: pk_080371f4 (own/pics.s)
 	.incbin "assets/vendor/08037040.bin", 12
 .endif

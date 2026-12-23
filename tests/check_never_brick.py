@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """check_never_brick.py - static never-brick scan of the starter and the three slot bootloaders.
 
 Usage (from the repository root, after `make -C starter`, `make -C bootloader` and

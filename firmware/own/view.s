@@ -5941,6 +5941,10 @@ lvl_step:
 	ldr	r0, =V_BIAS
 	ldr	r0, [r0]
 	cbz	r0, .Lls_put
+	ldr	r1, =OWN_MEAS + 0x1C	@ MO_BIAS: meas.s has not seen the offset yet = a reading from before it
+	ldr	r1, [r1]
+	cmp	r0, r1
+	bne	.Lls_put
 	ldr	r0, [r6, #MF_BIASP]
 	cbnz	r0, .Lls_put
 	adds	r5, r5, #1
@@ -6370,7 +6374,7 @@ vv_13:	.asciz	"450"
 	.equ	CK_FAILOBJ,	0x20000210
 	.equ	CK_TITLE3,	0x20000230	@ the RANGE title, language 0 (+0x10 language 1)
 	.equ	CK_NTYPES,	6
-	.equ	CK_TSIZE,	32		@ item (24) + Func + tolerance
+	.equ	CK_TSIZE,	IT_SIZE + 8	@ item + Func + tolerance
 
 	.section .text.own.check,"ax",%progbits
 

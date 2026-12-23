@@ -1,3 +1,4 @@
+# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 """Rule 7 of meas.s (lyrc802 1.02.80): with the DC offset no range is used whose current amplifier the offset overdrives.
 
 The front end here: 130 ohm source, gains of the meter (V 1753 counts, I 1.72e5 counts at 1 V / 1 A, nominal), the current amplifier

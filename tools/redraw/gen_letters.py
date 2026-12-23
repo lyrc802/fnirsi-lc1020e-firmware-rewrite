@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PIL import Image, ImageDraw
 import gen_pics as g
 
-LETTERS, W, H = 'OVERSHT', 28, 47
+LETTERS, W, H = 'ORSHT', 28, 47
 
 
 def letter(c):

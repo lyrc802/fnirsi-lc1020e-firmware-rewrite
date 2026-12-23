@@ -1123,9 +1123,9 @@ rdp_unit:
 @   MF_MARK is cleared after it is read (a row without a formatter call, the vendor's default
 @   case, is then never marked by a stale value). AAPCS.
 @ Why a cover and not the image recolour (keys 0x47 / 0x48, fn_08024f78): the digit images
-@   0..9 and "L" of fn_0800d14c are cf 10, 256-entry palettes whose every used entry has alpha
-@   0xFF and a black background (rodata_01.s descriptors 0x05E0700A; the palette alpha becomes
-@   the mask byte in fn_080214b4 / fn_080215f4), and the recolour of fn_0801f980 turns every
+@   0..9 and "L" of fn_0800d14c have palettes whose every used entry has alpha 0xFF and a
+@   black background (the vendor's cf 10 pictures; the palette alpha becomes the mask byte in
+@   fn_080214b4 / fn_080215f4), and the recolour of fn_0801f980 turns every
 @   pixel into (colour w + pixel (255 - w)) 0x8081 >> 23 per channel without touching the mask:
 @   at w = 0xFF the whole 28 x 47 rectangle is the colour (the meter's solid blocks, 2026-11-22),
 @   and no w keeps the black black (pixel 0 gives colour w / 255).
@@ -1362,19 +1362,12 @@ row_letters:
 	.p2align 2
 ow_none:	.ascii	"----\0\0\0\0"		@ fn_0800d14c reads 7 bytes
 ow_short:	.ascii	"SHORT\0\0\0"
-own_letters:	.asciz	"OVERSHT"
+own_letters:	.asciz	"ORSHT"
 	.p2align 2
-own_let_imgs:				@ cf 9, 28 x 47, as own_letters (lc1020e/tools/redraw/gen_letters.py)
-	.irp	c, O, V, E, R, S, H, T
-	.word	0x05E07009, 722, own_let_\c
+own_let_imgs:				@ packed cf 9 (own/pics.s), 28 x 47, as own_letters (tools/redraw/gen_letters.py)
+	.irp	c, O, R, S, H, T
+	.word	0x05E07109, pk_let_\c\()_n, pk_let_\c
 	.endr
-own_let_O:	.incbin	"assets/own/pic/let_O.bin"
-own_let_V:	.incbin	"assets/own/pic/let_V.bin"
-own_let_E:	.incbin	"assets/own/pic/let_E.bin"
-own_let_R:	.incbin	"assets/own/pic/let_R.bin"
-own_let_S:	.incbin	"assets/own/pic/let_S.bin"
-own_let_H:	.incbin	"assets/own/pic/let_H.bin"
-own_let_T:	.incbin	"assets/own/pic/let_T.bin"
 	.section .text.own.fmt,"ax",%progbits
 
 @ ----------------------------------------------------------------------------

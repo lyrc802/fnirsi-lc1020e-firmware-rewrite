@@ -1,3 +1,4 @@
+# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 # Makefile - build the FNIRSI LC1020E application from its assembly source and prove it byte for byte.
 #
 #   make vendor-data IMAGE=<LC1020E_V1.1_250702.bin>

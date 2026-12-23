@@ -347,9 +347,7 @@ D['d_0804bd24'] = lambda w, h: chevron(w, h)
 D['d_0804cac0'] = lambda w, h: wordmark(w, h)
 D['d_0804cb74'] = lambda w, h: speaker(w, h)
 D['d_0804cc40'] = lambda w, h: bell(w, h)
-D['d_0804d990'] = lambda w, h: card(w, h, 25)
 D['d_0804da5c'] = lambda w, h: led(w, h)
-D['d_0804f850'] = lambda w, h: card(w, h, 34)
 D['d_0804fa98'] = lambda w, h: toggle(w, h, False)
 
 
@@ -403,8 +401,7 @@ def encode(im, cf):
 
 
 # The 8-bit pictures (cf 10: 256-entry palette, 1 B/px) of <= 16 colors, stored as cf 9 (16 entries, 4 bit/px):
-# the same palette colors and pixels in 40 % of the bytes (flash audit 2026-12-21; patch_src.py writes the cf 9
-# descriptors under .ifdef OWN and check_pack's freed tails).
+# the same palette colors and pixels (flash audit 2026-12-21). pack_pics.py then packs every picture.
 TO4 = {'d_0802ff28', 'd_08030858', 'd_08031188', 'd_08031ab8', 'd_080323e8', 'd_08032d18', 'd_08033648', 'd_08033f78',
        'd_080348a8', 'd_080351d8', 'd_08035710', 'd_08036040', 'd_08036970', 'd_08038ea8', 'd_0803a114', 'd_0803b15c',
        'd_0803c1a4', 'd_08044150'}
