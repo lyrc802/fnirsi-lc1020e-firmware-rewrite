@@ -68,6 +68,7 @@ from measure_model import MeasurePath, DutSource, TIM1, TIM5, TIM8, RANGE_OHM, G
 from usb_host import UsbDevice  # noqa: E402
 
 CASES = []
+K20 = os.environ.get('OWN_BUILD') == 'eng'      # make eng: 20 periods in a half at 100 kHz, not 16 (meas.s fp_calc)
 NOTES = []
 V11_ELF = os.path.join(REPO, 'firmware', 'build', 'app.elf')
 
@@ -122,8 +123,8 @@ def f2u(x):
 
 
 def kbin(f):
-    """The DFT bin of S1.2: k = 1 below 10 kHz, 4 below 100 kHz, else 16 (fn_08007e7c's thresholds)."""
-    return 1 if f < 10000 else 4 if f < 100000 else 16
+    """The DFT bin of S1.2: k = 1 below 10 kHz, 4 below 100 kHz, else 16 (fn_08007e7c's thresholds; make eng 20)."""
+    return 1 if f < 10000 else 4 if f < 100000 else 20 if K20 else 16
 
 
 def dft64(x, k):
@@ -607,7 +608,7 @@ def m01_timing():
     for f in FREQS:
         rig = own_rig(DutSource('R', 1000.0), freq=f)
         rig.run(0.2)
-        k = 128 if f < 10000 else 32 if f < 100000 else 8
+        k = 128 if f < 10000 else 32 if f < 100000 else 6.4 if K20 else 8
         ar1 = rig.meas.tim[TIM1].reg(0x2C)
         check(ar1 == 144000000 // (k * f) - 1, '%d Hz: TIM1 AR %d, expected %d' % (f, ar1, 144000000 // (k * f) - 1))
         n = 150 if f == 120 else 180 if f < 100000 else 36

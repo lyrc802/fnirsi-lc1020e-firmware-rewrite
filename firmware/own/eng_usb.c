@@ -6,10 +6,12 @@
  *                           number already gone: from the oldest one still safe; ne_head.first tells)
  *   1, n u16                nothing: the next n batches (at most 256) are recorded one by one
  *   2, from u16             batches recorded u16, wanted u16, k u32, hz f32; once they are all there, the
- *                           batches from number `from` on (4 x i32: V cos, V sin, I cos, I sin, / 4)
+ *                           batches from number `from` on (4 x i32: V cos, V sin, I cos, I sin, / 4; the noise
+ *                           power of V and I: the upper halves of two floats)
  *   3, on u16              nothing: the engine rests (0: its interrupt off) or goes on (1)
  *   4, ms u16              nothing: the generator starts again after ms (the answer is gone by then: at 100 kHz
  *                           USB makes it slip); status 3 while a calibration runs
+ *   5, opt u16             nothing: NE_O_.. from now on, the generator starts again; status 3 as above
  * tools: tests/eng_host.py has the records, lc1020e/tools/ppm/e3_rec.py reads them.
  */
 #include "eng.h"
@@ -26,10 +28,11 @@ struct ne_head {
     float    hz;
     uint16_t late, fm;
     uint8_t  fs, k, n, size;            /* n slices of size bytes follow */
+    uint32_t spikes, opt;
 };
 
 #define NE_FIT          ((NE_OUT - sizeof(struct ne_head)) / sizeof(struct ne_slice))
-#define NE_BFIT         ((NE_OUT - 12U) / 16U)
+#define NE_BFIT         ((NE_OUT - 12U) / sizeof NE->burst[0])
 
 /* ne_put - whole words to any address; returns the end. */
 static uint8_t *ne_put(uint8_t *o, const void *x, uint32_t bytes)
@@ -79,6 +82,8 @@ static uint32_t ne_send(uint32_t seq, uint8_t *out)
     h.fs = (uint8_t)e->fs;
     h.k = (uint8_t)e->k;
     h.size = sizeof s;
+    h.spikes = e->spikes;
+    h.opt = e->opt;
     ne_put(out, &h, sizeof h);
     return (uint32_t)(o - out);
 }
@@ -95,20 +100,24 @@ static uint32_t ne_send_burst(uint32_t from, uint8_t *out)
     ne_put(out, w, 12);
     if (n == e->bw)
         for (uint32_t j = 0; j < NE_BFIT && from + j < n; j++)
-            o = ne_put(o, e->burst[from + j], 16);
+            o = ne_put(o, e->burst[from + j], sizeof e->burst[0]);
     return (uint32_t)(o - out);
 }
 
-/* ne_step - once per main-loop pass: the restart asked for by request 4. */
+/* ne_step - once per main-loop pass: the restart asked for by request 4 or 5. */
 void ne_step(void)
 {
     struct ne_eng *e = NE;
 
-    if (e->magic != NE_MAGIC || !e->again || (int32_t)(NE_TICK - e->again) < 0)
+    if (e->magic != NE_MAGIC || NE_WORD(V_CAL_RUN))
+        return;
+    if (e->want != e->opt) {
+        e->opt = e->want;
+        NE_NO_PLAN();
+    } else if (!e->again || (int32_t)(NE_TICK - e->again) < 0)
         return;
     e->again = 0;
-    if (!NE_WORD(V_CAL_RUN))
-        meas_restart_dac();
+    meas_restart_dac();
 }
 
 /* ne_cmd - a handler of cmd.s cmd_table: r0 = request, r1 = its length, r2 = room for the answer;
@@ -139,6 +148,11 @@ uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
         if (NE_WORD(V_CAL_RUN))
             return ne_ans(S_NOT_NOW, 0);
         NE->again = (NE_TICK + a) | 1U;         /* (0 = not asked) */
+        return ne_ans(S_OK, 0);
+    case 5:
+        if (NE_WORD(V_CAL_RUN))
+            return ne_ans(S_NOT_NOW, 0);
+        NE->want = a;
         return ne_ans(S_OK, 0);
     default:
         break;

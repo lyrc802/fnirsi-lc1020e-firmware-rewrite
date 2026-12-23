@@ -159,6 +159,14 @@ static inline float ne_flt(uint32_t x)
     return b.f;
 }
 
+/* ne_bits - the bits of the float x. */
+static inline uint32_t ne_bits(float x)
+{
+    union { float f; uint32_t u; } b = { x };
+
+    return b.u;
+}
+
 /* ne_f - a 64-bit sum as a float (libgcc's own is refused by the link). */
 static float ne_f(int64_t x)
 {
@@ -221,7 +229,7 @@ void ne_init(void)
     e->k = 0;
     e->hz = 0.0f;
     e->head = 0;
-    e->batches = e->lost = 0;
+    e->batches = e->lost = e->spikes = 0;
     e->fm = e->fs = 1;
     e->ph = e->skip = e->late = 0;
     e->bn = e->bw = 0;
@@ -246,6 +254,7 @@ void ne_change(uint32_t ms)
     e->state++;
     if (skip > e->skip)
         e->skip = (uint16_t)skip;
+    e->vu = e->iu = 0;
     e->ph = 0;
     ne_empty(e);
     ne_gap(e);
@@ -276,7 +285,14 @@ void ne_run(uint32_t on)
     NE_IRQ_ON(bit);
 }
 
-/* ne_plan - a frequency set: hz as made, k periods in a batch (1, 2, 4, 8 or 16). The capture is off.
+/* ne_quarter - so many samples on, a sine of k periods in 128 is a quarter period further (k 20: 8 samples =
+ * 1 1/4 periods). */
+static inline uint32_t ne_quarter(uint32_t k)
+{
+    return k == 20U ? 8U : 32U / k;
+}
+
+/* ne_plan - a frequency set: hz as made, k periods in a batch (1, 2, 4, 8, 16 or 20). The capture is off.
  * Returns the length of a batch in seconds. */
 float ne_plan(float hz, uint32_t k)
 {
@@ -327,11 +343,26 @@ static void ne_watch(struct ne_eng *e)
     e->w_bias = bias;
 }
 
-static void ne_add(struct ne_acc *a, const struct ne_sum *r, uint32_t m)
+/* ne_spike - this batch has far more noise p than the usual *u: a spike from the mains (at 10 kHz one batch every
+ * 8.3 ms, 10 times off: E4). u follows what is not a spike, and slowly also what is, should the noise really rise. */
+static int ne_spike(int64_t p, int64_t *u)
+{
+    int r = *u && p > *u * NE_SPIKE;
+
+    if (!*u)
+        *u = p;
+    else
+        *u += ((r ? *u * NE_SPIKE : p) - *u) >> 6;
+    if (*u < NE_QUIET)
+        *u = NE_QUIET;
+    return r;
+}
+
+static void ne_add(struct ne_acc *a, const struct ne_sum *r, int64_t p)
 {
     a->c += r->c;
     a->s += r->s;
-    a->p += ne_rest(r, m);
+    a->p += p;
     a->sum += r->sum;
     if (r->min < a->min)
         a->min = (uint16_t)r->min;
@@ -381,6 +412,8 @@ void ne_irq(void)
     uint32_t f = NE_STS & (NE_TXC | NE_HTX), at, half, m;
     const ne_word *sn = (const ne_word *)e->tab, *cs = sn;
     struct ne_sum v, i, a;
+    int64_t pv, pi;
+    int spike = 0;
 
     if (!f)
         return;
@@ -398,7 +431,7 @@ void ne_irq(void)
         ne_gap(e);
     }
     half = (256U - NE_TXNUM) & 128U ? 0U : 128U;        /* the one not being written */
-    cs += 16U / e->k;                   /* a quarter period on */
+    cs += ne_quarter(e->k) / 2U;
     ne_bin(NE_HALF(CAP_V, half), sn, cs, &v);
     ne_stat(NE_HALF(CAP_V, half), &v);
     ne_bin(NE_HALF(CAP_I, half), sn, cs, &i);
@@ -414,14 +447,22 @@ void ne_irq(void)
         if (at > e->late)
             e->late = (uint16_t)at;
         m = ne_cal[__builtin_ctz(e->k)].m;
-        ne_add(&e->v, &v, m);
-        ne_add(&e->i, &i, m);
+        pv = ne_rest(&v, m);
+        pi = ne_rest(&i, m);
+        if (e->k >= NE_SPIKE_K)
+            spike = ne_spike(pv, &e->vu) | ne_spike(pi, &e->iu);
+        if (spike)
+            e->spikes++;
+        if (!spike || (e->opt & NE_O_SPIKES)) {
+            ne_add(&e->v, &v, pv);
+            ne_add(&e->i, &i, pi);
+            e->n++;
+            e->batches++;
+        }
         if (a.min < e->amin)
             e->amin = (uint16_t)a.min;
         if (a.max > e->amax)
             e->amax = (uint16_t)a.max;
-        e->n++;
-        e->batches++;
         if (e->bn < e->bw) {
             int32_t *b = e->burst[e->bn];
 
@@ -429,6 +470,7 @@ void ne_irq(void)
             b[1] = ne_q(v.s);
             b[2] = ne_q(i.c);
             b[3] = ne_q(i.s);
+            b[4] = (int32_t)(ne_bits(ne_f(pv)) >> 16 | (ne_bits(ne_f(pi)) & 0xFFFF0000U));
             e->bhz = e->hz;
             e->bk = e->k;
             __asm__ volatile ("" : : : "memory");

@@ -9,6 +9,8 @@
   h04 hum of 60 / 120 Hz (50 / 100 Hz at 120 Hz) gone from a frame with equal weights
   h05 lost, torn and clipped batches, changes, the ring
   h06 the USB command: slices, a number already gone, settings of a slice, a burst
+  h07 100 kHz: overtones 7 and 9 do not touch the reading with k 20, wherever the signal starts (they do with k 16)
+  h08 batches with a mains spike are left out from 9 kHz on, all of them and hardly any other; not below
 
 Run: python3 -I tests/test_eng_host.py   (after `make -C firmware eng`; a few seconds)
 """
@@ -22,7 +24,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from eng_host import BURST, F_BIAS, F_CLIP, F_LOST, HTX, OWN, SLICES, TXC, Slice, burst_of, load, slices_of      # noqa: E402
+from eng_host import BURST, F_BIAS, F_CLIP, F_LOST, HTX, O_K16, O_SPIKES, OWN, SLICES, TXC, Slice, burst_of, load, slices_of      # noqa: E402
 
 LIB = load()
 E, REG = LIB.eng, LIB.reg
@@ -38,13 +40,13 @@ def plan_k(f):
     k = 1
     while k * 4500 < f and k < 16:
         k *= 2
-    return k
+    return k if k < 16 or E.opt & O_K16 else 20
 
 
 def arm(f):
     """The capture starts at about f (P a multiple of 64 / k, as own_fplan); returns the frequency made."""
     k = plan_k(f)
-    q = 64 // k
+    q = 16 if k == 20 else 64 // k
     p = round(72e6 / f / q) * q
     REG['ar'].value = k * p // 64 - 1
     LIB.ne_arm(k, p)
@@ -250,11 +252,11 @@ def h06():
     while E.head < first + 10:
         feed(pool[E.batches % 16], pool[(E.batches + 5) % 16])
     h, sl = slices_of(usb(b'\0' + struct.pack('<I', first)))
-    check((h['first'], h['n'], h['head'], h['k'], h['dc'], h['hz']) == (first, 7, first + 10, 16, 1, 100000.0), 'h06: %r' % h)
+    check((h['first'], h['n'], h['head'], h['k'], h['dc'], h['hz']) == (first, 7, first + 10, 20, 1, 100000.0), 'h06: %r' % h)
     h, more = slices_of(usb(b'\0' + struct.pack('<I', first + 7)))
     check(h['n'] == 3 and [bytes(s) for s in sl + more] == [bytes(get(first + j)) for j in range(10)], 'h06: the slices')
     s = sl[0]
-    check((s.codes, s.level, s.flags, s.k, s.hz) == (7 | 3 << 3 | 2 << 6, 2000, F_BIAS, 16, 100000.0), 'h06: settings of a slice')
+    check((s.codes, s.level, s.flags, s.k, s.hz) == (7 | 3 << 3 | 2 << 6, 2000, F_BIAS, 20, 100000.0), 'h06: settings of a slice')
     check(slices_of(usb(b'\0' + struct.pack('<I', first + 10)))[0]['n'] == 0, 'h06: none there yet')
     while E.head < first + SLICES + 20:
         feed(pool[0], pool[1])
@@ -283,13 +285,17 @@ def h06():
     got = []
     while len(got) < BURST:
         n, want, bk, bhz, b = burst_of(usb(b'\2' + struct.pack('<H', len(got))))
-        check((n, want, bk, bhz) == (BURST, BURST, 16, 100000.0) and b, 'h06: burst head')
+        check((n, want, bk, bhz) == (BURST, BURST, 20, 100000.0) and b, 'h06: burst head')
         got += b
-    g = 4 * float(re.findall(r'\{ ([\d.e-]+)f, \d+U \}', open(os.path.join(OWN, 'eng_isr.c')).read())[4])
+    g = 4 * float(re.findall(r'\{ ([\d.e-]+)f, \d+U \}', open(os.path.join(OWN, 'eng_isr.c')).read())[2])
     for x, z in zip(fed, got):
         for y, v in zip(x, z):
             w = sum(a * cmath.exp(-2j * math.pi * k * n / 128) for n, a in enumerate(y)) / 64
             check(abs(v * g / w - 1) < 1e-6, 'h06: a batch of the burst: %r, not %r' % (v * g, w))
+        for y, p in zip(x, z[2:]):
+            w = sum(a * cmath.exp(-2j * math.pi * k * n / 128) for n, a in enumerate(y)) / 64
+            w = sum(a * a for a in y) / 128 - (sum(y) / 128) ** 2 - abs(w) ** 2 / 2
+            check(abs(p / w - 1) < 0.02, 'h06: noise power %.4f, not %.4f' % (p, w))
     check(burst_of(usb(b'\2' + struct.pack('<H', BURST)))[4] == [], 'h06: past the end')
     # rest and go on; the generator's restart
     st = E.state
@@ -306,12 +312,72 @@ def h06():
     REG['cal'].value = 1
     usb(b'\4\0\0', 3)
     REG['cal'].value = 0
-    for bad in (b'', b'\0', b'\0\0\0\0', b'\5\0\0', b'\1\0'):
+    for bad in (b'', b'\0', b'\0\0\0\0', b'\6\0\0', b'\1\0'):
         usb(bad, 2)
 
 
+def option(o):
+    if not E.magic:
+        arm(1000)
+    usb(b'\5' + struct.pack('<H', o))
+    n = REG['again'].value + (E.opt != o)
+    LIB.ne_step()
+    check(E.opt == o and REG['again'].value == n, 'option %d' % o)
+
+
+def h07():
+    over = ((1, 1400, 0), (2, 2, 1), (3, 7, 2), (5, 6, .5), (7, 1.8, 1), (9, .5, 2), (15, .3, 0), (17, .3, 1))
+    rnd = random.Random(5)
+    for o in (O_K16, 0):
+        option(o)
+        z = []
+        for deg in range(0, 45, 5):
+            hz, k = arm(100000)
+            check(k == (16 if o else 20), 'h07: k %d' % k)
+            feed([2048] * 128, [2048] * 128)
+            settle()
+            seq, th = E.head, lambda n: math.radians(deg) + 2 * math.pi * k * n / 128
+            i = [2048 + sum(a * math.cos(h * th(n) + p) for h, a, p in over) for n in range(128)]
+            v = [2048 + 1400 * math.cos(th(n)) for n in range(128)]
+            while E.head == seq:                        # (with the converter's own noise: without it the steps alone make 100 ppm)
+                feed(*([round(x + rnd.gauss(0, 1.3)) for x in y] for y in (v, i)))
+            s = get(seq)
+            z.append(s.v / s.i)
+        m = sum(z) / len(z)
+        w = max(abs(x / m - 1) for x in z) * 1e6
+        print('  k %d: V / I moves by up to %.0f ppm with the start position' % (k, w))
+        check(w > 1000 if o else w < 80, 'h07')
+    option(0)
+
+
+def h08():
+    rnd = random.Random(4)
+    for f, o, want in ((10000, 0, True), (10000, O_SPIKES, False), (100000, 0, True), (1000, 0, False)):
+        option(o)
+        hz, k = arm(f)
+        settle()
+        every = round(1 / 120 / (k / hz))
+        seq, n0, sp0, hit, total = E.head, E.batches, E.spikes, 0, 0
+        while E.head < seq + 40:
+            y = [2048 + 1000 * math.cos(2 * math.pi * k * n / 128) + rnd.gauss(0, 2) for n in range(128)]
+            total += 1
+            if total % every == 5:
+                hit += 1
+                at = rnd.randrange(100)
+                for j in range(20):
+                    y[at + j] += 60 * math.exp(-j / 4)
+            y = [round(q) for q in y]
+            feed([round(2048 + 1000 * math.cos(2 * math.pi * k * n / 128) + rnd.gauss(0, 1)) for n in range(128)], y)
+        used, seen = E.batches - n0, E.spikes - sp0
+        err = max(abs(get(seq + j).i - 1000) for j in range(40))
+        print('  %6d Hz, option %d: %d batches, %d with a spike, %d seen, %d used; worst slice off by %.2f counts' % (f, o, total, hit, seen, used, err))
+        check((seen == hit) == (k >= 4) and used == (total - seen if want else total), 'h08')
+        check(sum(get(seq + j).n for j in range(40)) == used, 'h08: n of the slices')
+    option(0)
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

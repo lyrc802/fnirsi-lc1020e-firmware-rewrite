@@ -978,6 +978,7 @@
         .equ    NE_HEAP,        0x9000          @ the heap's size in `make eng`
         .equ    NE_RAM,         0x20011250      @ 8-aligned
         .equ    NE_RAM_SIZE,    0x2FF8
+        .equ    NE_OPT,         4               @ eng.h ne_eng.opt (meas.s fp_calc)
         .if     V_HEAP + NE_HEAP > NE_RAM || NE_RAM + NE_RAM_SIZE > V_HEAP_END
         .error  "own.inc: NE_RAM is not inside the freed end of the GUI heap"
         .endif

@@ -16,7 +16,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OWN = os.path.join(ROOT, 'firmware', 'own')
 TXC, HTX = 0x20000, 0x40000
 F_CLIP, F_LOST, F_BIAS = 1, 2, 4
-SLICES, BURST = 128, 256
+SLICES, BURST = 128, 200
+O_K16, O_SPIKES = 1, 2
 
 
 class Slice(C.Structure):
@@ -40,32 +41,37 @@ class Acc(C.Structure):
 
 
 class Eng(C.Structure):
-    _fields_ = [('magic', C.c_uint32), ('state', C.c_uint32), ('k', C.c_uint32), ('hz', C.c_float),
-                ('head', C.c_uint32), ('batches', C.c_uint32), ('lost', C.c_uint32)] + \
+    _fields_ = [('magic', C.c_uint32), ('opt', C.c_uint32), ('want', C.c_uint32), ('state', C.c_uint32), ('k', C.c_uint32), ('hz', C.c_float),
+                ('head', C.c_uint32), ('batches', C.c_uint32), ('lost', C.c_uint32), ('spikes', C.c_uint32), ('vu', C.c_int64), ('iu', C.c_int64)] + \
                [(n, C.c_uint16) for n in 'fm fs ph skip n late'.split()] + \
                [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias'.split()] + \
                [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc),
                 ('tab', C.c_int16 * 160), ('ring', Slice * SLICES),
-                ('again', C.c_uint32), ('bn', C.c_uint32), ('bw', C.c_uint32), ('bhz', C.c_float), ('bk', C.c_uint32), ('burst', C.c_int32 * 4 * BURST)]
+                ('again', C.c_uint32), ('bn', C.c_uint32), ('bw', C.c_uint32), ('bhz', C.c_float), ('bk', C.c_uint32), ('burst', C.c_int32 * 5 * BURST)]
 
 
 HEAD = struct.Struct('<7IfHHBBBB')
 HEAD_NAMES = 'head first state batches lost tick dc hz late fm fs k n size'.split()
+HEAD2 = struct.Struct('<II')           # spikes, opt: since E5; the recordings of E3 have none
 
 
 def slices_of(d):
     """The answer of C_ENG 0 (eng_usb.c): (dict of the head, [Slice])."""
     h = dict(zip(HEAD_NAMES, HEAD.unpack_from(d)))
-    if h['size'] != C.sizeof(Slice) or len(d) != HEAD.size + h['n'] * h['size']:
+    at = len(d) - h['n'] * h['size']
+    if h['size'] != C.sizeof(Slice) or at not in (HEAD.size, HEAD.size + HEAD2.size):
         raise ValueError('slices: %d bytes for %d of %d' % (len(d), h['n'], h['size']))
-    return h, [Slice.from_buffer_copy(d, HEAD.size + j * h['size']) for j in range(h['n'])]
+    if at > HEAD.size:
+        h['spikes'], h['opt'] = HEAD2.unpack_from(d, HEAD.size)
+    return h, [Slice.from_buffer_copy(d, at + j * h['size']) for j in range(h['n'])]
 
 
 def burst_of(d):
-    """The answer of C_ENG 2: batches there, wanted, k, hz, [(V, I) as complex sums / 4]."""
+    """The answer of C_ENG 2: batches there, wanted, k, hz, [(V, I as complex sums / 4, noise power of V, of I in counts^2)]."""
     n, want, k, hz = struct.unpack_from('<HHIf', d)
-    b = [struct.unpack_from('<4i', d, o) for o in range(12, len(d), 16)]
-    return n, want, k, hz, [(complex(x[0], -x[1]), complex(x[2], -x[3])) for x in b]
+    b = [struct.unpack_from('<4iHH', d, o) for o in range(12, len(d), 20)]
+    power = lambda x: struct.unpack('<f', struct.pack('<I', x << 16))[0] / 128 ** 2
+    return n, want, k, hz, [(complex(x[0], -x[1]), complex(x[2], -x[3]), power(x[4]), power(x[5])) for x in b]
 
 
 def load():

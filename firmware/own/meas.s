@@ -897,6 +897,10 @@ meas_acq:
 	bl	own_fplan		@ r1 = k (from its cache)
 	cmp	r1, #8
 	blo	.Lac_sat		@ k 1 / 2 / 4: 32 or more samples per period, p-p as sampled
+.ifdef NEWENG
+	cmp	r1, #20			@ k 20: 32 different phases, likewise
+	beq	.Lac_sat
+.endif
 	movw	r0, #PP_K8		@ k 8: 16 samples per period
 	it	ne
 	movwne	r0, #PP_K16		@ k 16: 8 samples per period (zombu4's 100 kHz)
@@ -4051,7 +4055,10 @@ own_fplan:
 @   k = the power of two at or above f / 4500, at most 16: 1 below 4.5 kHz, 4 at 10 kHz, 16 at 50 /
 @   100 kHz (sampling 128 f / k at most 800 kS/s, the vendor's 100 kHz rate).
 @   P must be a multiple of q = 64 / k (TIM1 count k P / 64 whole); of those the nearest to
-@   72 MHz / f (either side, the nearer first) that has an n of fp_n. 20 Hz: P 3600000, n 180,
+@   72 MHz / f (either side, the nearer first) that has an n of fp_n. make eng: k 20 instead of 16
+@   (f above 36 kHz): 32 different phases of the signal are sampled instead of 8, so its overtones
+@   7, 9, 15, 17, 23, 25 no longer land on the measured bin, the first one that does is the 31st;
+@   P a multiple of 16, for fp_n s = 32 (its test in j n mod s is the same). 20 Hz: P 3600000, n 180,
 @   k 1; 10100 Hz: P 7120, n 178 (made 10112.4 Hz); 100 kHz: P 720, n 36, k 16. No plan within 200
 @   tries (never: at most 11 for any whole Hz): the 1 kHz plan. Changes r2, r12.
 @ ----------------------------------------------------------------------------
@@ -4086,6 +4093,18 @@ fp_calc:
 	movs	r6, #64
 	udiv	r6, r6, r5		@ r6 = q
 	lsl	r10, r6, #1		@ r10 = s = 128 / k, the samples of one period (fp_n)
+.ifdef NEWENG
+	cmp	r5, #16
+	bne	.Lfc_k20
+	ldr	r0, =NE_RAM + NE_OPT
+	ldr	r0, [r0]
+	tst	r0, #1			@ eng.h NE_O_K16: as before
+	bne	.Lfc_k20
+	movs	r5, #20
+	movs	r6, #16
+	mov	r10, #32
+.Lfc_k20:
+.endif
 	udiv	r7, r4, r6
 	mul	r7, r7, r6		@ r7 = Pa, the multiple of q at or below P0
 	add	r8, r7, r6		@ r8 = Pb, the one above
@@ -4771,6 +4790,11 @@ own_dac_null:
 	mov	r5, r1			@ r5 = n (N after the targets)
 	movs	r0, #128
 	udiv	r12, r0, r2		@ r12 = q, ADC samples a period
+.ifdef NEWENG
+	cmp	r2, #20			@ k 20: bin b folds when 20 b = +-20 mod 128, b = +-1 mod 32
+	it	eq
+	moveq	r12, #32
+.endif
 	lsrs	r3, r5, #1		@ r3 = n / 2
 	movs	r0, #0
 	mov	r1, sp

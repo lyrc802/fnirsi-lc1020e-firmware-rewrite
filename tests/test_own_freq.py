@@ -21,6 +21,7 @@ Checks, calling the functions of the built image in a stopped own_rig (test_own_
     0.3 degree of the model part at that frequency.
 
 Usage: venv/bin/python -I tests/test_own_freq.py   (from the repository root; needs unicorn)
+OWN_BUILD=eng in front: the build with the new engine, k 20 instead of 16 and a coarser grid (up to 2.6 % off above 36 kHz)
 """
 import cmath, math, os, struct, sys
 
@@ -29,6 +30,8 @@ import test_own_measure as M
 from measure_model import DutSource
 from unicorn.arm_const import UC_ARM_REG_R1, UC_ARM_REG_R3, UC_ARM_REG_S0
 
+K20 = os.environ.get('OWN_BUILD') == 'eng'              # make eng: 20 periods in 128 samples instead of 16, q = 32 phases (fp_calc)
+K_TOP = 20 if K20 else 16
 V_FREQ, V_MODE, V_KEY = 0x20001144, 0x200011A8, 0x20001192
 OWN_PICK = 0x20018000 + 0x4800
 VW_WIN, VW_WL1, VW_WL2, VW_FED, VW_FVAL, VW_FCUR = 0x3C, 0x40, 0x44, 0x168, 0x16C, 0x170
@@ -58,6 +61,8 @@ def plan(f):
         k *= 2
     q = 64 // k
     s = 128 // k
+    if k == 16 and K20:
+        k, q, s = 20, 16, 32
 
     def lands(n):       # a DAC step image of order 1..4 aliases onto the bin (even orders free at s <= 8)
         return any((j * n) % s in (0, 2, s - 2) for j in range(1, 5) if not (s <= 8 and j % 2 == 0))
@@ -97,15 +102,15 @@ for f in range(20, 100001):
     n, k, p = r
     d = p // n
     ok = (p % n == 0 and 12 <= n <= 180 and 20 <= d <= 65536 and (k * p) % 64 == 0 and k * p // 64 <= 65535
-          and 128 * 72e6 / p / k <= 800000 * 1.0001 and k in (1, 2, 4, 8, 16))
-    s_ = 128 // k
+          and 128 * 72e6 / p / k <= 800000 * 1.0001 and k in (1, 2, 4, 8, K_TOP))
+    s_ = 32 if k == 20 else 128 // k
     if any((j * n) % s_ in (0, 2, s_ - 2) for j in range(1, 5) if not (s_ <= 8 and j % 2 == 0)):
         ok = False
     if not ok:
         check(False, 'plan(%d) = %r breaks a limit or an image lands on the bin' % (f, r))
     e = abs(72e6 / p / f - 1)
     worst = max(worst, e)
-check(worst <= 0.012, 'frequency made: worst %r' % worst)
+check(worst <= (0.026 if K20 else 0.012), 'frequency made: worst %r' % worst)
 print('frequency made, worst relative error: %.3f %%' % (100 * worst))
 
 # ------------------------------------------------------------------ the firmware
@@ -138,11 +143,11 @@ def cstr(a, n=40):
 
 
 for f, nk in ((60, (150, 1)), (100, (180, 1)), (120, (150, 1)), (1000, (180, 1)), (10000, (180, 4)),
-              (100000, (36, 16))):
+              (100000, (36, K_TOP))):
     n, k, p, _ = call('own_fplan', f)
     check((n, k, p) == nk + (72000000 // f,), 'own_fplan(%d) = %r' % (f, (n, k, p)))
     check(plan(f) == nk + (72000000 // f,), 'rule(%d) = %r gives the old plan' % (f, plan(f)))
-for f, want in ((10100, (178, 4, 7120)), (200000, (36, 16, 720)), (99999, (36, 16, 720))):
+for f, want in ((10100, (178, 4, 7120)), (200000, (36, K_TOP, 720)), (99999, (36, K_TOP, 720))):
     check(call('own_fplan', f)[:3] == want, 'own_fplan(%d) = %r, want %r' % (f, call('own_fplan', f)[:3], want))
 for f in [20, 21, 99, 101, 1325, 4499, 4501, 6250, 9999, 10001, 33333, 50000, 99999, 100001, 150000, 199999,
           200000, 5, 0, 300000] + list(range(23, 100000, 3911)):
@@ -308,7 +313,7 @@ def dac_rule(n, amp, div):
 
 def null_plan(n, k):
     """(M, harmonic bins, image bins {b: hold weight}, targets) of own_dac_null, bins of one period."""
-    q = 128 // k
+    q = 32 if k == 20 else 128 // k
     pm = lambda x: x % q in (1, q - 1)
     hs = [b for b in range(2, n // 2 + 1) if pm(b)]
     sinc = lambda x: math.sin(x) / x
@@ -405,7 +410,7 @@ t_max = 0.0
 for f in (1000, 120, 100, 60, 10000, 100000, 33333, 70000, 25000, 50000):
     n, k, p = plan(f) if f not in (1000, 120, 60, 10000, 100000) else \
         {1000: (180, 1, 72000), 120: (150, 1, 600000), 60: (150, 1, 1200000), 10000: (180, 4, 7200),
-         100000: (36, 16, 720)}[f]                                   # 60 / 120 Hz: own_dac_setup's mains plan
+         100000: (36, K_TOP, 720)}[f]                                   # 60 / 120 Hz: own_dac_setup's mains plan
     div = 2.1 if f >= 100000 else 2.34
     mp, hs, im, tg = null_plan(n, k)
     for amp in (0.05, 0.2, 1.0):

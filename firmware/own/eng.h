@@ -13,7 +13,14 @@
 
 #define NE_BATCH        128U            /* samples of one half buffer = one batch, k whole periods */
 #define NE_SLICES       128U            /* slices kept, about 10 ms each (a power of two) */
-#define NE_BURST        256U            /* single batches a burst holds */
+#define NE_BURST        200U            /* single batches a burst holds */
+#define NE_SPIKE        4               /* a batch with this many times the usual noise power is not used, */
+#define NE_QUIET        1365            /*   the usual at least the noise of the converter's steps, 1/12 count^2 x 128^2; */
+#define NE_SPIKE_K      4U              /*   from this k on (9 kHz): below, mains hum is in every batch */
+
+/* ne_eng.opt: what the USB command 5 switches off, to compare on one clip-on */
+#define NE_O_K16        0x01U           /* 16 periods in a batch above 36 kHz as before, not 20 (meas.s fp_calc) */
+#define NE_O_SPIKES     0x02U           /* batches with a spike are used */
 
 /* ne_slice.flags */
 #define NE_F_CLIP       0x01U           /* a sample of V or I at a rail */
@@ -46,12 +53,16 @@ struct ne_acc {
 
 struct ne_eng {
     uint32_t magic;                     /* NE_MAGIC once ne_init has run */
+    uint32_t opt;                       /* NE_O_..: at NE_OPT, read by meas.s; 0 after a start */
+    uint32_t want;                      /* what opt is to become (ne_step) */
     uint32_t state;                     /* raised by every setting or gain change */
     uint32_t k;                         /* periods in a batch; 0 = the timers do not fit the plan, idle */
     float    hz;                        /* the frequency made */
     uint32_t head;                      /* slices written since the start; the next goes to head % NE_SLICES */
     uint32_t batches;                   /* batches used since the start */
     uint32_t lost;                      /* times a batch was missed or overwritten while read */
+    uint32_t spikes;                    /* batches not used for their noise */
+    int64_t  vu, iu;                    /* the usual ne_rest of a batch, V and I; 0 = none yet */
     uint16_t fm, fs;                    /* a frame of 0.1 s = fm batches = fs slices, any fs slices in a row */
     uint16_t ph;                        /* where the slice being filled stands (0..fm - 1) */
     uint16_t skip;                      /* batches still to drop after a change */
@@ -69,12 +80,14 @@ struct ne_eng {
     uint32_t bn, bw;                    /* batches in it, batches wanted (bn = bw: done) */
     float    bhz;                       /* its frequency; */
     uint32_t bk;                        /* its k */
-    int32_t  burst[NE_BURST][4];        /* the sums V cos, V sin, I cos, I sin / 4 */
+    int32_t  burst[NE_BURST][5];        /* the sums V cos, V sin, I cos, I sin / 4; the noise power outside the
+                                         * bin, counts^2 x 128^2: the upper halves of two floats, V | I << 16 */
 };
 
 #define NE_MAGIC        0x31454E45U     /* "ENE1" */
 
 _Static_assert(sizeof(struct ne_slice) == 60, "ne_slice: a hole in the layout");
+_Static_assert(__builtin_offsetof(struct ne_eng, opt) == NE_OPT, "meas.s looks for opt elsewhere");
 _Static_assert(sizeof(struct ne_eng) <= NE_RAM_SIZE, "the engine's state does not fit NE_RAM");
 
 /* settle times after a change, ms (the defaults of ocal_settle: engine-spec.md 4) */
@@ -89,6 +102,7 @@ _Static_assert(sizeof(struct ne_eng) <= NE_RAM_SIZE, "the engine's state does no
 #define REG(a)          (*(volatile uint32_t *)(a))
 #define NE_WORD(a)      REG(a)
 #define NE_TICK         REG(0x20000480U)                /* ms, steps of 10 */
+#define NE_NO_PLAN()    (REG(OWN_FUNC + MF_FPF) = 0)    /* meas.s own_fplan works the plan out again */
 void meas_restart_dac(void);            /* meas.s: generator and capture start again */
 #endif
 

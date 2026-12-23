@@ -26,6 +26,7 @@ NH uint16_t nh_buf[3][256] __attribute__((aligned(4)));    /* V, I, ADC3 */
 #define NE_WORD(a)      ((a) == V_LEVEL ? nh_level : (a) == V_BIAS ? nh_bias : (a) == OWN_FUNC + MF_BIASP ? nh_dc : nh_cal)
 #define NE_IRQ_OFF(b)   ((void)(b), nh_irq = 0)
 #define NE_IRQ_ON(b)    ((void)(b), nh_irq = 1)
+#define NE_NO_PLAN()    ((void)0)
 #define meas_restart_dac()      ((void)nh_again++)
 
 static inline int32_t nh_b(int32_t x) { return (int16_t)x; }
