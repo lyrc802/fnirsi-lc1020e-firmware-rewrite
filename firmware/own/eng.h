@@ -19,12 +19,17 @@
 #define NE_SPIKE        4               /* a batch with this many times the usual noise power is not used, */
 #define NE_QUIET        1365            /*   the usual at least the noise of the converter's steps, 1/12 count^2 x 128^2; */
 #define NE_SPIKE_K      4U              /*   from this k on (9 kHz): below, mains hum is in every batch */
+#define NE_SIGMA        6.0f            /* a sample this far off the sine is left out (mains spikes, 120 a second), at every frequency; */
+#define NE_SIGMA_MIN    8.0f            /*   but not under so many counts: there steps of the generator show */
+#define NE_OUT_MAX      16U             /*   and not more in a batch: then it is no spike */
+#define NE_ROOM         100             /* a sine that comes this near to a rail is clipped, that is no spike either */
 
 /* ne_eng.opt: what the USB command 5 switches, to compare on one clip-on */
 #define NE_O_K16        0x01U           /* 16 periods in a batch above 36 kHz as before, not 20 (meas.s fp_calc) */
 #define NE_O_SPIKES     0x02U           /* batches with a spike are used */
 #define NE_O_READ       0x04U           /* the new engine makes the reading (eng_out.c) */
 #define NE_O_ALL        0x08U           /* the new engine ranges, measures and publishes by itself (eng_meas.c) */
+#define NE_O_RAW        0x10U           /* no sample is left out */
 
 /* ne_slice.flags */
 #define NE_F_CLIP       0x01U           /* a sample of V or I at a rail */
@@ -155,6 +160,8 @@ struct ne_eng {
     struct ne_core core;
     struct ne_meas m;
     uint32_t log, lseq;                 /* 1 = every reading goes into NE_LOG; MF_PSEQ of the last one */
+    uint32_t outs;                      /* samples left out since the start */
+    uint8_t  hist[NE_BATCH];            /* ne_clean: samples by their distance from the sine */
 };
 
 /* What the meter publishes, by whichever engine, for tests: no USB while it measures. In the work area of the calibration's

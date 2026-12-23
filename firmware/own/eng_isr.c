@@ -213,7 +213,7 @@ void ne_init(void)
     e->k = 0;
     e->hz = 0.0f;
     e->head = 0;
-    e->batches = e->lost = e->spikes = 0;
+    e->batches = e->lost = e->spikes = e->outs = 0;
     e->fm = e->fs = 1;
     e->ph = e->skip = e->late = 0;
     e->again = 0;
@@ -329,6 +329,70 @@ static int ne_spike(int64_t p, int64_t *u)
     return r;
 }
 
+/* ne_clean - the samples at x that lie more than NE_SIGMA sigma off the sine of their batch are left out: they are put on
+ * it, and the sums with them (three rounds: as if fitted without them). sigma = 1.4826 x the median distance, so the spike
+ * itself does not widen it. x stays as it is: the old engine reads it too. Returns how many. */
+static uint32_t ne_clean(struct ne_eng *e, const uint16_t *x, const int16_t *sn, const int16_t *cs, struct ne_sum *r)
+{
+    const float g = 1.0f / (64.0f * 32767.0f * 32767.0f);
+    uint8_t at[NE_OUT_MAX];
+    int32_t now[NE_OUT_MAX];
+    float m = (float)r->sum * (1.0f / 128.0f), c = ne_f(r->c) * g, s = ne_f(r->s) * g, lim;
+    uint32_t n = 0, j, h, min = 0xFFFFU, max = 0;
+
+    for (uint32_t wide = 0;; wide += 2U) {              /* the median: steps of 1 count, in much noise of 4 */
+        for (j = 0; j < NE_BATCH; j++)
+            e->hist[j] = 0;
+        for (j = 0; j < NE_BATCH; j++) {
+            const uint32_t d = (uint32_t)__builtin_fabsf((float)x[j] - m - c * (float)cs[j] - s * (float)sn[j]) >> wide;
+
+            e->hist[d < NE_BATCH ? d : NE_BATCH - 1U]++;
+        }
+        for (j = h = 0; j < NE_BATCH - 1U && h + e->hist[j] < NE_BATCH / 2U; j++)
+            h += e->hist[j];
+        if (j < NE_BATCH - 1U) {
+            lim = NE_SIGMA * 1.4826f * ((float)j + (float)(NE_BATCH / 2U - h) / (float)e->hist[j]) * (float)(1U << wide);
+            break;
+        }
+        if (wide)
+            return 0;
+    }
+    if (lim < NE_SIGMA_MIN)
+        lim = NE_SIGMA_MIN;
+    for (j = 0; j < NE_BATCH; j++) {
+        const float y = m + c * (float)cs[j] + s * (float)sn[j];
+
+        if (__builtin_fabsf((float)x[j] - y) > lim) {
+            if (n == NE_OUT_MAX || y < (float)NE_ROOM || y > (float)(4095 - NE_ROOM))
+                return 0;
+            now[n] = x[j];
+            at[n++] = (uint8_t)j;
+        } else {
+            min = x[j] < min ? x[j] : min;
+            max = x[j] > max ? x[j] : max;
+        }
+    }
+    for (h = 0; h < 3U && n; h++) {
+        for (j = 0; j < n; j++) {
+            const int32_t y = (int32_t)(m + c * (float)cs[at[j]] + s * (float)sn[at[j]] + 0.5f), d = y - now[j];
+
+            r->c += (int64_t)d * cs[at[j]];
+            r->s += (int64_t)d * sn[at[j]];
+            r->sum += (uint32_t)d;
+            r->sq += (uint32_t)(d * (y + now[j]));
+            now[j] = y;
+        }
+        m = (float)r->sum * (1.0f / 128.0f);
+        c = ne_f(r->c) * g;
+        s = ne_f(r->s) * g;
+    }
+    if (n) {
+        r->min = min;
+        r->max = max;
+    }
+    return n;
+}
+
 static void ne_add(struct ne_acc *a, const struct ne_sum *r, int64_t p)
 {
     a->c += r->c;
@@ -418,6 +482,20 @@ void ne_irq(void)
         m = ne_cal[__builtin_ctz(e->k)].m;
         pv = ne_rest(&v, m);
         pi = ne_rest(&i, m);
+        if (!(e->opt & NE_O_RAW)) {     /* one sample at 6 sigma adds 29 % to the noise: at high frequencies only such batches */
+            const uint32_t slow = e->k < NE_SPIKE_K;
+            uint32_t nv = 0, ni = 0;
+
+            if (slow || (e->vu && pv > e->vu + (e->vu >> 2)))
+                nv = ne_clean(e, (const uint16_t *)(const void *)NE_HALF(CAP_V, half), (const int16_t *)(const void *)sn, (const int16_t *)(const void *)cs, &v);
+            if (slow || (e->iu && pi > e->iu + (e->iu >> 2)))
+                ni = ne_clean(e, (const uint16_t *)(const void *)NE_HALF(CAP_I, half), (const int16_t *)(const void *)sn, (const int16_t *)(const void *)cs, &i);
+            if (nv)
+                pv = ne_rest(&v, m);
+            if (ni)
+                pi = ne_rest(&i, m);
+            e->outs += nv + ni;
+        }
         if (e->k >= NE_SPIKE_K)
             spike = ne_spike(pv, &e->vu) | ne_spike(pi, &e->iu);
         if (spike)

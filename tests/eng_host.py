@@ -17,7 +17,7 @@ OWN = os.path.join(ROOT, 'firmware', 'own')
 TXC, HTX = 0x20000, 0x40000
 F_CLIP, F_LOST, F_BIAS = 1, 2, 4
 SLICES, KEEP = 96, 600
-O_K16, O_SPIKES, O_READ, O_ALL = 1, 2, 4, 8
+O_K16, O_SPIKES, O_READ, O_ALL, O_RAW = 1, 2, 4, 8, 16
 BY_OLD, BY_FAST, BY_EST = 0, 1, 2
 
 
@@ -75,7 +75,7 @@ class Eng(C.Structure):
                [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias'.split()] + \
                [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc),
                 ('tab', C.c_int16 * 160), ('ring', Slice * SLICES),
-                ('again', C.c_uint32), ('parts', C.c_uint32), ('tpart', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core), ('m', Meas), ('log', C.c_uint32), ('lseq', C.c_uint32)]
+                ('again', C.c_uint32), ('parts', C.c_uint32), ('tpart', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core), ('m', Meas), ('log', C.c_uint32), ('lseq', C.c_uint32), ('outs', C.c_uint32), ('hist', C.c_uint8 * 128)]
 
 
 HEAD = struct.Struct('<7IfHHBBBB')

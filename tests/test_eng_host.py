@@ -22,6 +22,8 @@
   h13 100 kHz: slips of the start position do not start the estimate over, a change of 2 % and more does, within 0.6 s, and is not another part
   h08 batches with a mains spike are left out from 9 kHz on, all of them and hardly any other; not below
 
+  h17 single samples thrown off by the mains are left out at every frequency (6 sigma), none of a clean or a clipped signal
+
 Run: python3 -I tests/test_eng_host.py   (after `make -C firmware eng`; a few seconds)
 """
 import cmath
@@ -36,7 +38,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eng_host             # noqa: E402
-from eng_host import F_BIAS, F_CLIP, F_LOST, HTX, O_K16, O_READ, O_SPIKES, OWN, SLICES, TXC, Cf, Core, Slice, load, now_of, slices_of      # noqa: E402
+from eng_host import F_BIAS, F_CLIP, F_LOST, HTX, O_K16, O_RAW, O_READ, O_SPIKES, OWN, SLICES, TXC, Cf, Core, Slice, load, now_of, slices_of      # noqa: E402
 
 LIB = load()
 E, REG = LIB.eng, LIB.reg
@@ -206,8 +208,9 @@ def h05():
     check(s.flags == F_LOST and s.n == 9 and E.lost == lost + 2, 'h05: torn')
     for lo, ch in ((0, 0), (4095, 1), (0, 1), (4095, 0)):
         x = [lo] + flat[1:]
-        feed(*((x, flat) if ch == 0 else (flat, x)))
-        check(one().flags == F_CLIP, 'h05: clip')
+        for E.opt, want in ((O_RAW, F_CLIP), (0, 0)):   # one sample alone at a rail: a spike, left out (a clipped signal: h17)
+            feed(*((x, flat) if ch == 0 else (flat, x)))
+            check(one().flags == want, 'h05: clip')
     s = one()
     check(s.flags == 0 and s.n == 10, 'h05: clean again')
     for reg, skip in (('codes', 6), ('level', 27), ('bias', 27)):
@@ -336,7 +339,7 @@ def h07():
 
 def h08():
     rnd = random.Random(4)
-    for f, o, want in ((10000, 0, True), (10000, O_SPIKES, False), (100000, 0, True), (1000, 0, False)):
+    for f, o, want in ((10000, O_RAW, True), (10000, O_RAW | O_SPIKES, False), (100000, O_RAW, True), (1000, O_RAW, False)):
         option(o)
         hz, k = arm(f)
         settle()
@@ -866,8 +869,49 @@ def h16():
     check(seen >= 1 and worst == 0, 'h16: it goes on hopping (%d) or the hum is too small (held %d)' % (worst, seen))
 
 
+def h17():
+    rnd = random.Random(17)
+    for f in (100, 1000, 10000, 100000):
+        for sg, hum in ((0.3, 0), (3, 0), (30, 0)) + (((30, 60),) if f == 100 else ()):
+            res = {}
+            for o in (O_RAW, 0):
+                option(o)
+                hz, k = arm(f)
+                settle()
+                seq, n0, bad, nb, t = E.head, E.outs, 0, 0, 0.0
+                while E.head < seq + 60:
+                    a = [1000 * math.cos(2 * math.pi * k * n / 128 + 1.7) for n in range(128)]
+                    y = [2048 + v + rnd.gauss(0, sg) + hum * math.sin(2 * math.pi * 60 * (t + n / 128 * k / hz)) for n, v in enumerate(a)]
+                    t += k / hz
+                    nb += 1
+                    if nb > 3 and rnd.random() < 0.15:  # against the signal: toward the far end of the scale
+                        for at in rnd.sample(range(128), 3):
+                            y[at] = 3900 if a[at] < 0 else 150
+                            bad += 1
+                    y = [min(4095, max(0, round(q))) for q in y]
+                    feed([round(2048 + v + rnd.gauss(0, 0.5)) for v in a], y)
+                m = sum(abs(get(seq + j).i) * get(seq + j).n for j in range(60)) / sum(get(seq + j).n for j in range(60))
+                res[o] = (1e6 * (m / 1000 - 1), E.outs - n0, bad, max(get(seq + j).imax for j in range(60)))
+            (e0, c0, _, _), (e1, c1, b1, top) = res[O_RAW], res[0]
+            print('  %6d Hz, noise %4.1f, hum %2d: |I| off by %+6.0f ppm as it is, %+5.0f with the filter; %d samples thrown off, %d left out' % (f, sg, hum, e0, e1, b1, c1))
+            lim = 30 + 4e3 * sg * math.sqrt(2 / 128 / sum(get(seq + j).n for j in range(60))) + (3000 if hum else 0)     # 4 sigma of the mean
+            check(c0 == 0 and abs(c1 - b1) <= 2 and abs(e1) < lim, 'h17: %d Hz, noise %g: off by %.0f, at most %.0f' % (f, sg, e1, lim))
+            check(top < 3200 + 5 * sg, 'h17: extremes of a slice with the spikes: %d' % top)
+    option(0)
+    for f in (100, 1000, 10000, 100000):                # nothing thrown off: nothing left out; over the scale: seen as before
+        for amp, clip in ((1000, False), (3, False), (2060, True), (2150, True), (2600, True)):
+            hz, k = arm(f)
+            settle()
+            seq, n0 = E.head, E.outs
+            while E.head < seq + 30:
+                y = [min(4095, max(0, round(2048 + amp * math.cos(2 * math.pi * k * n / 128 + .3) + 0.002 * amp * math.cos(6 * math.pi * k * n / 128) + rnd.gauss(0, .5)))) for n in range(128)]
+                feed(y, y)
+            check(E.outs == n0, 'h17: %d Hz, size %d: %d samples of a good signal left out' % (f, amp, E.outs - n0))
+            check(all(bool(get(seq + j).flags & F_CLIP) == clip for j in range(30)), 'h17: %d Hz, size %d: clipping' % (f, amp))
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()
