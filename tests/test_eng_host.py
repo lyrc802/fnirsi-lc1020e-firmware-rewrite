@@ -16,6 +16,7 @@
   h11 measuring by itself: the cell for 24 parts at every level, with and without the offset, coming from any other part;
       how many changes, how soon a reading, none of them wrong
   h12 around it: the offset by hand, screen 2, a range by hand, overload, hold, part changes, handing back to the old engine
+  h16 hum that comes and goes on a large part: the cell does not hop
   h15 100 kHz: slices made too small by USB do not move the signal size the corrections are taken with
   h14 the log of the readings in RAM: every one once, off on another screen
   h13 100 kHz: slips of the start position do not start the estimate over, a change of 2 % and more does, within 0.6 s, and is not another part
@@ -833,8 +834,31 @@ def h15():
     check(max(sizes) < 1.002 and min(sizes) > 0.998, 'h15: the size moves %.4f..%.4f' % (min(sizes), max(sizes)))
 
 
+def h16():
+    """A large part in hum that comes and goes: the signal is now too large for its cell, now not: at most two steps down, then it stays."""
+    worst, seen = 0, 0
+    for z in range(300000, 3000000, 90000):
+        b = Bench(complex(z))
+        for hum in (0, 1) * 12:
+            b.noise = 40.0 if hum else 0.3
+            b.run(1.3)
+        m0 = E.m.moves
+        for hum in (0, 1) * 12:
+            b.noise = 40.0 if hum else 0.3
+            b.run(1.3)
+        worst, seen = max(worst, E.m.moves - m0), max(seen, E.m.held)
+        b.noise = 0.3
+        b.z = 60e6 + 0j                                 # taken off, another one: free again
+        b.run(1)
+        b.z = 1000 + 0j
+        b.run(2)
+        check(b.codes() in b.cells() and E.m.held == 0, 'h16: %d ohm, then 1 k: %r' % (z, b.codes()))
+    print('  changes of the cell in the second half minute: at most %d; held %d' % (worst, seen))
+    check(seen >= 1 and worst == 0, 'h16: it goes on hopping (%d) or the hum is too small (held %d)' % (worst, seen))
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

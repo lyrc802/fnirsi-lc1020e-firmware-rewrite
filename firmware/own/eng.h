@@ -120,7 +120,8 @@ struct ne_meas {
     uint8_t  pub;                       /* published since the last change */
     uint8_t  cap, trips;                /* highest range allowed after the amplifier was overdriven; how often */
     uint8_t  said;                      /* the overload set is out */
-    uint8_t  tries, pad[3];             /* jumps since the part is new */
+    uint8_t  tries;                     /* jumps since the part is new */
+    uint8_t  held, pad[2];              /* times this part has got too large for its cell (hum): how willing to step up again */
 };
 
 struct ne_eng {

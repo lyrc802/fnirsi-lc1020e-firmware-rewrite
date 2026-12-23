@@ -13,6 +13,7 @@
 
 #define NM_FIT          3500.0f         /* p-p a cell is chosen for */
 #define NM_HI           3600.0f         /* and up to which it is kept */
+#define NM_ROOM         1.3f            /* back up after a step down only with so much room; after the second not at all */
 #define NM_RAIL         64.0f           /* a higher gain must leave so many counts to the rails */
 #define NM_BUCKET_MS    100U
 #define NM_CALM_MS      1000U           /* after a step down no small step up for so long */
@@ -129,7 +130,7 @@ static void nm_new(struct ne_meas *m)
     m->fresh = 1;
     m->pv[0] = m->pv[1] = m->pi[0] = m->pi[1] = 0;
     m->tb = NE_TICK;
-    m->out = m->up = m->tries = 0;
+    m->out = m->up = m->tries = m->held = 0;
 }
 
 /* nm_anew - far from what was there: every range is allowed again, the next reading goes out at once. Not another part. */
@@ -273,10 +274,11 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
         m->pv[0] = uv > m->pv[0] ? uv : m->pv[0];
         m->pi[0] = ui > m->pi[0] ? ui : m->pi[0];
         if (pv > NM_HI || pi > NM_HI || vclip || iclip) {       /* noise, or DC on its way: three in a row */
-            w.pv = nm_max(w.pv, pv);
-            w.pi = nm_max(w.pi, pi);
+            w.pv = vclip ? pv : nm_max(w.pv, pv);               /* at a rail, yet the signal itself is not big: hum, one */
+            w.pi = iclip ? pi : nm_max(w.pi, pi);               /*   step at a time */
             to = nm_pick(now, &w, NM_FIT, bot, top);
             if (++m->out >= 3U && to != now) {
+                m->held += m->held < 2U;
                 nm_set(e, now, to);
                 m->tdown = t;
                 return;
@@ -306,9 +308,12 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
             m->pi[1] = m->pi[0];
             m->pv[0] = m->pi[0] = 0;
             m->tb = t;
-            if (full && !m->out && t - m->tdown >= NM_CALM_MS) {
+            if (full && !m->out && t - m->tdown >= NM_CALM_MS && m->held < 2U) {
+                w.pv *= m->held ? NM_ROOM : 1.0f;
+                w.pi *= m->held ? NM_ROOM : 1.0f;
                 to = nm_pick(now, &w, NM_FIT, bot, top);
-                if (to != now && nm_pick(now, &w, NM_HI, bot, top) != now) {
+                if (to != now && nm_pick(now, &w, NM_HI, bot, top) != now &&
+                    (!m->held || (nm_total(to) >= nm_total(now) && (to & 0xFFU) >= (now & 0xFFU)))) {
                     nm_set(e, now, to);
                     return;
                 }
@@ -565,6 +570,7 @@ static void nm_publish(struct ne_eng *e)
     if (c->parts != m->parts) {                         /* clipped in after an open: view.s shows MEASURING again */
         m->parts = c->parts;
         nm_anew(m);
+        m->held = 0;
         NE_W(OWN_FUNC + MF_PCHG) = NE_W(OWN_FUNC + MF_PCHG) + 1U;
     }
     if (same && c->ready)
