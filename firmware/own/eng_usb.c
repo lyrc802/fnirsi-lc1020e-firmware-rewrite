@@ -10,6 +10,7 @@
  *                           USB makes it slip); status 3 while a calibration runs
  *   5, opt u16             nothing: NE_O_.. from now on, the generator starts again; status 3 as above
  *   6, on u16              nothing: the log of the readings (eng.h NE_LOG) starts empty (1) or stops (0); status 3 as above
+ *   7, first u16           u32: readings in the log; then those from number first on, 16 bytes each, as many as fit
  * tools: tests/eng_host.py has the records, lc1020e/tools/ppm/e3_rec.py reads them.
  */
 #include "eng.h"
@@ -168,6 +169,19 @@ uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
         }
         NE->log = a != 0U;
         return ne_ans(S_OK, 0);
+    case 7: {
+        uint32_t n = NE_W(NE_LOG), k = 0;       /* (what a calibration left there may be any number) */
+
+        n = n > NE_LOGS ? 0U : n;
+        for (ne_put(out, &n, 4); a + k < n && k < (NE_OUT - 4U) / 16U; k++) {
+            uint32_t x[4];
+
+            for (uint32_t j = 0; j < 4U; j++)
+                x[j] = NE_W(NE_LOG + 16U * (a + k + 1U) + 4U * j);
+            ne_put(out + 4U + 16U * k, x, sizeof x);
+        }
+        return ne_ans(S_OK, 4U + 16U * k);
+    }
     default:
         break;
     }

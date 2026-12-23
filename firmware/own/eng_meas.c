@@ -31,6 +31,7 @@
 #define NM_PEAKS        0x200011CAU     /* ADC1 max, min, p-p, mid; ADC2; ADC3 */
 #define NM_RES          0x20005098U     /* Xs Xp Rs Rp Cs Cp Ls Lp, then R C L |Z| X angle Q D */
 #define NM_BIG          1e10f           /* overload, no reading */
+#define NM_AMP_N        30U             /* slices the signal's size is taken from above 50 kHz */
 #define NM_MO_SEQ       0x2CU           /* OWN_MEAS words others read (engine-spec.md 5) */
 #define NM_MO_OVL       0x34U
 #define NM_MO_BIAS      0x1CU
@@ -522,6 +523,34 @@ static cf nm_error(const struct ne_core *c, cf z)
     return (cf){ __builtin_sqrtf(r / 24.0f), __builtin_sqrtf(i / 24.0f) };
 }
 
+/* nm_amp - |V| and |I|, counts, that the corrections are looked up with. Above 50 kHz a slice in which USB made the generator
+ * slip is too small by up to a tenth (its Z is right), so there the median of 0.3 s, not the mean. */
+static void nm_amp(const struct ne_eng *e, float *av, float *ai)
+{
+    const struct ne_core *c = &e->core;
+    const uint32_t head = e->head;
+    struct ne_slice s;
+    float v[NM_AMP_N], i[NM_AMP_N];
+    uint32_t n = 0;
+
+    for (uint32_t j = c->nl - 3U; j < c->nl; j++) {
+        *av += __builtin_sqrtf(nm_p(c->last[j].v)) / 3.0f;
+        *ai += __builtin_sqrtf(nm_p(c->last[j].i)) / 3.0f;
+    }
+    if (e->hz <= 50e3f || head < NM_AMP_N)
+        return;
+    for (uint32_t j = head - NM_AMP_N; j != head; j++) {
+        if (ne_get(j, &s) <= 0 || s.state != c->state || s.flags & (NE_F_CLIP | NE_F_LOST))
+            continue;
+        v[n] = __builtin_sqrtf(s.vr * s.vr + s.vi * s.vi);
+        i[n++] = __builtin_sqrtf(s.ir * s.ir + s.ii * s.ii);
+    }
+    if (n >= NM_AMP_N / 2U) {
+        *av = ne_median(v, n);
+        *ai = ne_median(i, n);
+    }
+}
+
 /* nm_publish - a reading, when one is due. */
 static void nm_publish(struct ne_eng *e)
 {
@@ -580,12 +609,7 @@ static void nm_publish(struct ne_eng *e)
     e->se = se;
     NE_F(OWN_PREC + PR_SER) = se.r;                     /* 0 at FAST: no limit to the digits */
     NE_F(OWN_ENG + EN_SEP) = se.i;
-    for (uint32_t j = c->nl - 3U; j < c->nl; j++) {
-        av += __builtin_sqrtf(nm_p(c->last[j].v));
-        ai += __builtin_sqrtf(nm_p(c->last[j].i));
-    }
-    av /= 3.0f;
-    ai /= 3.0f;
+    nm_amp(e, &av, &ai);
     if (e->hz > 50e3f && e->fm)                         /* the noise power a slice's current usually carries, all its batches */
         in = (float)(uint32_t)(e->iu >> 10) * (1.0f / 16.0f) * (float)e->fs / (float)e->fm;     /* together: not that of one */
                                                                                                 /* slice, USB scrambles some */

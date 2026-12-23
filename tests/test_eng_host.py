@@ -16,6 +16,7 @@
   h11 measuring by itself: the cell for 24 parts at every level, with and without the offset, coming from any other part;
       how many changes, how soon a reading, none of them wrong
   h12 around it: the offset by hand, screen 2, a range by hand, overload, hold, part changes, handing back to the old engine
+  h15 100 kHz: slices made too small by USB do not move the signal size the corrections are taken with
   h14 the log of the readings in RAM: every one once, off on another screen
   h13 100 kHz: slips of the start position do not start the estimate over, a change of 2 % and more does, within 0.6 s, and is not another part
   h08 batches with a mains spike are left out from 9 kHz on, all of them and hardly any other; not below
@@ -294,7 +295,7 @@ def h06():
     REG['cal'].value = 1
     usb(b'\4\0\0', 3)
     REG['cal'].value = 0
-    for bad in (b'', b'\0', b'\0\0\0\0', b'\7\0\0', b'\1\0'):
+    for bad in (b'', b'\0', b'\0\0\0\0', b'\10\0\0', b'\1\0'):
         usb(bad, 2)
 
 
@@ -795,6 +796,13 @@ def h14():
         LIB.ne_log()
     k = b.word(LOG)
     rows = [struct.unpack_from('<IffI', LIB.ram, LOG - 0x20000000 + 16 * (j + 1)) for j in range(k)]
+    got = []
+    while len(got) < k:
+        r = LIB.ne_cmd(b'\7' + struct.pack('<H', len(got)), 3, C.cast(out, C.c_char_p))
+        d = bytes(out)[:r >> 32]
+        check(r & 0xFFFFFFFF == 0 and struct.unpack_from('<I', d)[0] == k and len(d) > 4, 'h14: read back')
+        got += list(struct.iter_unpack('<IffI', d[4:]))
+    check(got == rows, 'h14: the answer is not the log')
     check(k == len(b.pubs) - n and k > 15, 'h14: %d in the log, %d published' % (k, len(b.pubs) - n))
     check(all(abs(r[1] / abs(p[1]) - 1) < 1e-6 for r, p in zip(rows, b.pubs[n:])) and all(x[0] < y[0] for x, y in zip(rows, rows[1:])), 'h14: %r' % rows[:2])
     check(rows[-1][3] & 0xFFFF == E.core.wn or rows[-1][3] & 0xFFFF > 50, 'h14: window %d' % (rows[-1][3] & 0xFFFF))
@@ -806,8 +814,27 @@ def h14():
     check(b.word(LOG) == k and E.log == 0, 'h14: goes on after another screen')
 
 
+def h15():
+    """100 kHz, USB busy: every 7th slice is too small by up to a tenth, V and I alike; the size the corrections see stays."""
+    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'eng', 'c', 'own_inc.h')))
+         if w[:1] == ['#define'] and len(w) == 3}
+    raw, sizes = H['OWN_OCAL'] + H['OCS_RAW'], []
+    b = Bench(1000 + 0j)
+    keep, E.hz = E.hz, 100000.0                         # (the bench has no timers)
+    b.run(2)
+    want = b.word(raw + H['RW_AI'], '<f')
+    for j in range(600):
+        b.level_was = b.level
+        b.level = b.level * (0.9 if j % 7 == 0 else 1)
+        b.step()
+        b.level = b.level_was
+        sizes.append(b.word(raw + H['RW_AI'], '<f') / want)
+    E.hz = keep
+    check(max(sizes) < 1.002 and min(sizes) > 0.998, 'h15: the size moves %.4f..%.4f' % (min(sizes), max(sizes)))
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

@@ -210,6 +210,7 @@ int ne_get(uint32_t seq, struct ne_slice *out);     /* 1 = copied, 0 = not there
 void ne_run(uint32_t on);               /* 0: the interrupt stays off, 1: on again */
 void ne_step(void);                     /* ctl.s, once per main-loop pass */
 float ne_factor(uint32_t codes);        /* K: Z = K V / I */
+float ne_median(float *v, uint32_t n);  /* sorts v */
 void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per);    /* one slice; per = slices in a frame */
 uint32_t ne_core_run(void);             /* all slices made since; returns the frames completed */
 int ne_core_fast(const struct ne_core *c, struct ne_cf *z);     /* Z of the last 0.3 s, 0 = none */

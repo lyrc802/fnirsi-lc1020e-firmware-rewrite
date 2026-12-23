@@ -120,7 +120,7 @@ static cf nc_sum(struct ne_core *c, uint32_t a, uint32_t b)
 }
 
 /* median of n values, n <= 60; v is sorted */
-static float nc_median(float *v, uint32_t n)
+float ne_median(float *v, uint32_t n)
 {
     for (uint32_t i = 1; i < n; i++) {
         float x = v[i];
@@ -147,7 +147,7 @@ static cf nc_sigma(struct ne_core *c)
             q[j] = x * x * 0.5f;
             sum += q[j];
         }
-        x = c->hn >= 20 ? nc_median(q, c->hn) / 0.455f : (6.0f * c->s0 * c->s0 + sum) / (6.0f + (float)c->hn);
+        x = c->hn >= 20 ? ne_median(q, c->hn) / 0.455f : (6.0f * c->s0 * c->s0 + sum) / (6.0f + (float)c->hn);
         s[g] = nc_max(NC_MIN_S, __builtin_sqrtf(x));
     }
     return (cf){ s[0], s[1] };
