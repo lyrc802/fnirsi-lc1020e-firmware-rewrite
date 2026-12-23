@@ -45,7 +45,7 @@ uint32_t ne_a_lead(uint32_t a, uint32_t b, uint32_t level, float *x, float w, fl
 float meas_deg(float y, float x);
 uint32_t fn_0800a030(void);             /* above this / 10 ohm nothing is connected */
 void own_cmp_judge(void);
-void fn_0800f854(void);                 /* the display */
+void own_ah_tail(void);                 /* the display */
 void ds_hold(uint32_t on);
 void fn_0800b164(void);                 /* the V gain from its byte, */
 void fn_0800af58(void);                 /*   the I gain, */
@@ -352,7 +352,7 @@ static void nm_out(struct ne_meas *m)
         NE_F(V_CMP_VALUE) = NE_F(nm_at(V_R) + 4U * (type - 1U));
     NE_W(OWN_FUNC + MF_PSEQ) = NE_W(OWN_FUNC + MF_PSEQ) + 1U;
     own_cmp_judge();
-    fn_0800f854();
+    own_ah_tail();
     NE_W(V_NO_READING) = 0;
     NE_W(V_NO_READ_CNT) = 0;
     NE_W(0x20001200U) = 1;

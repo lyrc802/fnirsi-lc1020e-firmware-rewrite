@@ -62,7 +62,7 @@ static inline uint32_t ne_a_lead(uint32_t a, uint32_t b, uint32_t level, float *
 static inline float meas_deg(float y, float x) { return __builtin_atan2f(y, x) * 57.29578f; }
 static inline uint32_t fn_0800a030(void) { return 110000000U; }
 static inline void own_cmp_judge(void) { }
-static inline void fn_0800f854(void) { nh_shows++; }
+static inline void own_ah_tail(void) { nh_shows++; }
 static inline void ds_hold(uint32_t on) { NE_W(V_HOLD) = on; NE_B(0x200011C4U) = 1; }
 static inline void nh_setters(void)
 {
