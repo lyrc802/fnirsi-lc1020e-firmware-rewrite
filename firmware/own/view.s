@@ -972,22 +972,31 @@ vw_bred:
 	b	vw_lbg
 
 @ vw_lred - the LEVEL value white on amber while the meter holds the level below the one set, because the
-@   part is a capacitor (lvl_step, owner 2026-12-22).
+@   part is a capacitor (lvl_step, owner 2026-12-22); it blinks for the first 2 s.
 	.equ	V_LVLVAL,	0x200059FC	@ the LEVEL field's value label (0x200059F8[1])
 	.thumb_func
 	.type	vw_lred, %function
 vw_lred:
 	push	{r4, lr}
 	bl	lvl_shown
-	ldr	r1, =OWN_LVL
-	ldr	r1, [r1, #LV_SET]
+	ldr	r4, =OWN_LVL
+	ldr	r1, [r4, #LV_SET]
 	subs	r1, r1, r0		@ not 0: held
-	ldr	r0, =V_LVLVAL
+	ldr	r3, =V_TICK
+	ldr	r3, [r3]
+	ldr	r2, [r4, #LV_CLS]	@ (bits 3..: since when)
+	subs	r2, r3, r2
+	lsrs	r3, r2, #11		@ the first 2 s: 1/4 s amber, 1/4 s plain
+	bne	1f
+	lsls	r2, r2, #23
+	it	mi
+	movmi	r1, #0
+1:	ldr	r0, =V_LVLVAL
 	ldr	r0, [r0]
 	movw	r2, #O_FUNC + MF_LPIC - O_MAN
 	ldr	r3, =0xB06000		@ amber
-	pop	{r4, lr}
-	b	vw_lbg
+	bl	vw_lbg
+	pop	{r4, pc}
 
 @ vw_rblue - the RANGE value label (RL_OBJ) on a darker blue while a part type picked by hand stays
 @   (EN_PNAME, Func C; owner 2026-12-17, v1.02.45; shade between the upper row's blue and the
@@ -4923,16 +4932,13 @@ vw_lvl100:
 vw_lclamp:
 	push	{r0, lr}
 	bl	lvl_ulim
-	ldr	r2, =F_LVL02
-	ldr	r1, =V_BIAS
-	ldr	r1, [r1]
-	cmp	r1, #0
-	ite	eq
-	moveq	r1, #LVL_MAX
-	movne	r1, #LVL_MAXO
+	ldr	r2, =F_LVL035
+	movs	r1, #LVL_MAX
 	cmp	r0, r2
 	it	eq
-	moveq	r1, #LVL_MAXC
+	moveq	r1, #LVL_MAXO
+	it	lo
+	movlo	r1, #LVL_MAXC
 	pop	{r0, lr}
 	cmp	r0, r1
 	it	gt
@@ -5736,12 +5742,12 @@ vw_utoa:
 @ The level by the part (owner 2026-12-22): a capacitor from about 0.1 uF up counts as an ELCO / TANTAL in every Func:
 @   at most 0.2 V, 0.35 V once the 0.5 V offset has settled, so it never gets more reverse voltage than that. Until
 @   two readings say the part is something else (or nothing is clipped in), 0.2 V too. FILM / CERAMIC in Func C chosen by
-@   hand (not by the finder): no limit. OWN_LVL: LV_SET the level set, LV_EFF the one put out last (0: a setter ran),
+@   hand (not by the finder): no limit; ELCO / TANTAL there: a higher level cannot be set at all. OWN_LVL: LV_SET the level set, LV_EFF the one put out last (0: a setter ran),
 @   LV_CLS bits 0-1 the part: 0 not known, 1 capacitor, 2 capacitor and the offset settled, 3 other; bit 2 one
-@   reading of another part; bits 3.. its frequency (a lower one: not known again, a large ELCO looks like a resistor high up).
+@   reading of another part; bits 3.. for 1, 2 since when (V_TICK), for 3 its frequency (a lower one: not known again, a large ELCO looks like a resistor high up).
 @   V_LEVEL is always the level in force.
 @ ----------------------------------------------------------------------------
-	.section .text.own.lvlA,"ax",%progbits
+	.section .text.own.lvlE,"ax",%progbits
 @ lvl_off - r0 not 0 while a calibration runs or the codes are locked: the level is theirs. Changes r1.
 	.thumb_func
 	.type	lvl_off, %function
@@ -5756,6 +5762,7 @@ lvl_off:
 	orrs	r0, r0, r1
 	pop	{r2, pc}
 
+	.section .text.own.lvlA,"ax",%progbits
 @ lvl_apply - own_dac_setup (every restart, so no path goes round it): V_LEVEL within the limit, s0 = it.
 @   Changes r0..r3, r12.
 	.global	lvl_apply
@@ -5774,14 +5781,16 @@ lvl_apply:
 	str	r1, [r4, #LV_SET]	@ set since
 1:	ldr	r1, [r4, #LV_SET]
 	ldr	r0, [r3, #V_BIAS - V_LEVEL]
-	cbnz	r0, 2f
+	cbnz	r0, 4f
 	ldr	r0, [r4, #LV_CLS]	@ the offset off: no longer settled
-	cmp	r0, #2
+	and	r2, r0, #3
+	cmp	r2, #2
 	itt	eq
-	moveq	r0, #1
+	eoreq	r0, r0, #3
 	streq	r0, [r4, #LV_CLS]
-	b	4f
-2:	ldr	r0, =F_LVL035
+	bl	lvl_pol
+	bhs	4f
+	ldr	r0, =F_LVL02
 	cmp	r1, r0
 	it	hi
 	movhi	r1, r0
@@ -5797,12 +5806,18 @@ lvl_apply:
 	pop	{r4, pc}
 
 	.section .text.own.lvlB,"ax",%progbits
-@ lvl_ulim - r0 = the limit while the part is a capacitor, else none. lvl_lim - r0 = the limit now (float bits).
-@   Both keep r1, change r2, r3.
+@ lvl_ulim - r0 = the highest level that can be set (float bits, unsigned; 0xFFFFFFFF: any). lvl_lim - r0 = the highest to put out now.
+@   lvl_lim keeps r1. Both change r2, r3.
 	.global	lvl_ulim
 	.thumb_func
 	.type	lvl_ulim, %function
 lvl_ulim:
+	mov	r1, lr
+	bl	lvl_pol			@ (r1 kept)
+	mov	lr, r1
+	ldr	r1, [r2, #V_BIAS - V_FUNC]
+	cbnz	r1, .Lll_o		@ the offset on
+	blo	.Lll_c			@ ELCO / TANTAL
 	ldr	r3, =OWN_LVL
 	ldr	r3, [r3, #LV_CLS]
 	adds	r3, r3, #1
@@ -5832,32 +5847,50 @@ lvl_lim:
 2:	cmp	r0, #2
 	it	eq
 	ldreq	r0, [r2, #V_BIAS - V_FUNC]
-	cmp	r0, #F_B5
-	ite	eq
-	ldreq	r0, =F_LVL035
-	ldrne	r0, =F_LVL02
+	lsrs	r0, r0, #8		@ not 0: the offset on
+	bne	.Lll_o
+.Lll_c:
+	ldr	r0, =F_LVL02
 	bx	lr
 .Lll_free:
-	mov	r0, #0x7F800000
+	ldr	r0, [r2, #V_BIAS - V_FUNC]
+	cbnz	r0, .Lll_o
+	mvns	r0, r0			@ (unsigned: above any level)
+	bx	lr
+.Lll_o:
+	ldr	r0, =F_LVL035
+	bx	lr
+
+	.section .text.own.lvlF,"ax",%progbits
+@ lvl_pol - lo: Func C with ELCO / TANTAL. r2 = V_FUNC. Changes r0, r3.
+	.thumb_func
+	.type	lvl_pol, %function
+lvl_pol:
+	ldr	r2, =V_FUNC
+	ldr	r0, [r2]
+	ldr	r3, =OWN_PICK
+	cmp	r0, #2
+	ite	eq
+	ldreq	r0, [r3, #VW_CH]
+	movne	r0, #IDX_CERAMIC
+	cmp	r0, #IDX_CERAMIC
 	bx	lr
 
 	.section .text.own.lvlC,"ax",%progbits
-@ lvl_shown - r0 = the level for the screen (float bits): the one in force for a capacitor, else the one set
-@   (the 0.2 V while waiting is not shown). Changes r1.
+@ lvl_shown - r0 = the level for the screen (float bits): the one set, held down to lvl_ulim (the 0.2 V while waiting for
+@   a part or for the offset to settle is not shown). Changes r1..r3.
 	.global	lvl_shown
 	.thumb_func
 	.type	lvl_shown, %function
 lvl_shown:
-	ldr	r0, =OWN_LVL
-	ldr	r1, [r0, #LV_CLS]
-	adds	r1, r1, #1
-	tst	r1, #2
-	ite	eq
-	ldreq	r0, [r0, #LV_SET]
-	ldrne	r0, =V_LEVEL
-	it	ne
-	ldrne	r0, [r0]
-	bx	lr
+	push	{lr}
+	bl	lvl_ulim
+	ldr	r1, =OWN_LVL
+	ldr	r1, [r1, #LV_SET]
+	cmp	r1, r0
+	it	lo
+	movlo	r0, r1
+	pop	{pc}
 
 	.section .text.own.view,"ax",%progbits
 @ lvl_step - every main-loop pass: the part of a new publish; another level due: the restart with it.
@@ -5866,7 +5899,9 @@ lvl_shown:
 	.thumb_func
 	.type	lvl_step, %function
 lvl_step:
-	push	{r4, r5, r6, lr}
+	push	{r4, r5, r6, r7, r8, lr}
+	bl	lvl_shown
+	mov	r7, r0			@ r7 = the level shown
 	ldr	r4, =OWN_LVL
 	ldr	r6, =OWN_FUNC
 	ldr	r0, [r6, #MF_PSEQ]
@@ -5896,13 +5931,19 @@ lvl_step:
 	ldr	r2, =0xC3800000		@ -256: theta -400 is no reading
 	cmp	r0, r2
 	bhs	.Lls_noc
-	movs	r5, #1
+	adds	r2, r5, #1
+	tst	r2, #2
+	itt	eq			@ new: since now
+	ldreq	r0, =V_TICK
+	ldreq	r5, [r0]
+	bic	r5, r5, #7
+	adds	r5, r5, #1
 	ldr	r0, =V_BIAS
 	ldr	r0, [r0]
 	cbz	r0, .Lls_put
 	ldr	r0, [r6, #MF_BIASP]
 	cbnz	r0, .Lls_put
-	movs	r5, #2
+	adds	r5, r5, #1
 	b	.Lls_put
 .Lls_noc:
 	bl	vw_is_open
@@ -5936,19 +5977,22 @@ lvl_step:
 	ldr	r0, =V_LEVEL
 	ldr	r0, [r0]
 	cmp	r0, r1
-	beq	.Lls_out
+	beq	1f
 	ldr	r0, =V_TICK
 	ldr	r0, [r0]
 	ldr	r1, =OWN_PICK
 	str	r0, [r1, #VW_LCT]
 	bl	fn_08009f10		@ the measurement restart (lvl_apply)
+1:	bl	lvl_shown
+	cmp	r0, r7
+	beq	.Lls_out
 	ldr	r0, =V_SCREEN
 	ldr	r0, [r0]
 	cmp	r0, #1
 	bne	.Lls_out
 	bl	fn_0800da6c		@ the values redrawn
 .Lls_out:
-	pop	{r4, r5, r6, pc}
+	pop	{r4, r5, r6, r7, r8, pc}
 	.ltorg
 
 	.section .rodata.own.view,"a",%progbits
@@ -6186,7 +6230,6 @@ vt_ohm1:	.asciz	"\316\251"
 vt_nf:		.asciz	"nF"
 vt_pf:		.asciz	"pF"
 vt_wt0:		.asciz	"Health check for electrolytics"
-vt_wt1:		.asciz	"Health check for tantalums"
 vt_wt2:		.asciz	"Health check for X7R/X5R ceramics"
 vt_wt3:		.asciz	"Health check for C0G/NP0 ceramics"
 vt_wt4:		.asciz	"Health check for PP film, MKP"
@@ -7177,3 +7220,5 @@ vt_llimo:	.asciz	"0.05 to 0.35 V (offset on)"
 vt_llimc:	.asciz	"0.05 to 0.20 V (capacitor)"
 	.section .rodata.own.viewG,"a",%progbits
 vt_fhint2:	.asciz	"CAPACITOR - RANGE sets type"
+	.section .rodata.own.viewH,"a",%progbits
+vt_wt1:		.asciz	"Health check for tantalums"

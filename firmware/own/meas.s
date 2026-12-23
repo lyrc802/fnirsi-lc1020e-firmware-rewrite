@@ -4990,12 +4990,7 @@ own_level_step:
 	str	r0, [r5, #LV_EFF]	@ a level set (lvl_apply)
 	bl	lvl_ulim		@ r0 = the limit
 	ldr	r1, =F_LVL035
-	ldr	r2, [r4, #VB_BIAS - VB_LEVEL]
-	cbz	r2, 1f
-	cmp	r0, r1
-	it	hi
-	movhi	r0, r1
-1:	ldr	r3, =level_cycle
+	ldr	r3, =level_cycle
 	cmp	r0, r1
 	it	eq
 	addeq	r3, r3, #level_cycleo - level_cycle

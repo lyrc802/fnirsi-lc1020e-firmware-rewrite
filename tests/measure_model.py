@@ -1322,6 +1322,8 @@ class DutSource:
     kind 'R' (value ohm), 'C' (farad, optional series esr ohm), 'L' (henry, optional series esr),
     or z=callable(f) -> complex ohm."""
 
+    RS = 0.0        # the source's series resistance, ohm (the meter: about 130, measured); a test file sets DutSource.RS
+
     def __init__(self, kind='R', value=1000.0, esr=0.0, z=None, counts_per_volt=4095 / 3.3, mid=2048.0,
                  supply_v=4.0, adc3=2048, noise_lsb=0.0):
         self.kind, self.value, self.esr, self.zf = kind, float(value), float(esr), z
@@ -1354,13 +1356,15 @@ class DutSource:
         f = path.frequency()
         if adc == 1:
             scale = self.k * GAIN[c5]
-            vals = [self.mid + scale * x.real for x in g]
+            zz = self.z(f) if self.RS and f > 0 else 1.0
+            div = zz / (zz + self.RS)
+            vals = [self.mid + scale * (x * div).real for x in g]
         elif adc == 2:
             if f <= 0:
                 return int(self.mid)
             zz = self.z(f)
             scale = self.k * GAIN[c6] * RANGE_OHM[c8]
-            vals = [self.mid + scale * (x / zz).real for x in g]
+            vals = [self.mid + scale * (x / (zz + self.RS)).real for x in g]
         else:
             return int(self.mid)
         if self.noise:

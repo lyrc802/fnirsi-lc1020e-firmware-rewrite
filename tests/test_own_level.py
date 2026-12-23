@@ -18,6 +18,8 @@ import sys
 import test_own_measure as M
 from measure_model import DutSource
 
+DutSource.RS = 130.0            # as the meter
+
 V_SBEEP, V_LEVEL, V_BIAS, V_FUNC, V_FREQ = 0x20001180, 0x20001138, 0x2000113C, 0x20001148, 0x20001144
 V_SCREEN, V_MENU = 0x20001168, 0x200011A8
 V_RANGE = 0x2000114C
@@ -371,6 +373,10 @@ def amber(rig):
     return rd(rig, 0x20018000 + 0x5DE0 + 0xF4) != 0
 
 
+def field(rig):
+    return text(rig, rd(rig, 0x200059FC))
+
+
 def watch(rig, secs, step=0.1):
     """Runs and returns the highest level put out (V_LEVEL, volts)."""
     top = 0.0
@@ -392,6 +398,7 @@ def c10_capacitor_held_at_02v():
         check(rd(rig, OWN_LVL + 8) & 3 == 1, 'Func %d, 1 uF: class %#x, want 1' % (func, rd(rig, OWN_LVL + 8)))
         if func != 0:                             # (Func AUTO: the finder sets the item's own 0.2 V)
             check(rd(rig, OWN_LVL) == LV6 and amber(rig), 'Func %d: set %#x amber %d' % (func, rd(rig, OWN_LVL), amber(rig)))
+            check(field(rig) == '0.2V', 'Func %d: the field says %r' % (func, field(rig)))
         rig = M.own_rig(DutSource('R', 1000.0), block=blk)
         rig.run(4.0)
         check(rd(rig, V_LEVEL) == LV6 and not amber(rig), 'Func %d, 1 kohm: level %#x amber %d, want 0.6 V' % (func, rd(rig, V_LEVEL), amber(rig)))
@@ -412,10 +419,57 @@ def c11_swap_part():
     src.opn[:] = [rig.m.now(), 1e9]
     rig.run(4.0)
     check(rd(rig, V_LEVEL) == LV2, 'taken off: %#x' % rd(rig, V_LEVEL))
+    rig.press(KEY_LEVEL)                           # by hand, nothing clipped in
+    rig.run(1.0)
+    check((field(rig), rd(rig, V_LEVEL)) == ('0.6V', LV2), 'open, LEVEL: the field says %r, in force %#x' % (field(rig), rd(rig, V_LEVEL)))
     src.part = DutSource('C', 1e-5)
     src.opn[1] = rig.m.now()
-    top = watch(rig, 5.0)
+    top, seen = 0.0, []
+    for _ in range(100):                          # 5 s: held, the value blinks on amber, then stays amber
+        rig.run(0.05)
+        top = max(top, f32(rd(rig, V_LEVEL)))
+        if field(rig) == '0.2V' and (not seen or seen[-1] != amber(rig)):
+            seen.append(amber(rig))
     check(top < 0.21, '10 uF clipped in: %.2f V' % top)
+    check(3 <= sum(seen) <= 6 and seen[-1], 'blinking: %r' % seen)
+    check(field(rig) == '0.2V', '10 uF: the field says %r' % field(rig))
+    src.opn[:] = [rig.m.now(), 1e9]                 # unclipped: the level set by hand again, no amber
+    rig.run(4.0)
+    check((field(rig), amber(rig), rd(rig, V_LEVEL)) == ('0.6V', False, LV2), 'unclipped: %r amber %d in force %#x' % (field(rig), amber(rig), rd(rig, V_LEVEL)))
+    src.part = DutSource('R', 1000.0)
+    src.opn[1] = rig.m.now()
+    rig.run(4.0)
+    check((field(rig), amber(rig), rd(rig, V_LEVEL)) == ('0.6V', False, LV6), 'then a resistor: %r amber %d in force %#x' % (field(rig), amber(rig), rd(rig, V_LEVEL)))
+
+
+@case
+def c16_offset_holds_the_level():
+    """Func R, 1 V set by hand: OFFSET holds it at 0.35 V (amber) and it comes back with the offset off; a capacitor with the offset: 0.35 V
+    can be chosen at once, LEVEL goes on to 0.1 V before the offset has settled."""
+    F1 = 0x3F800000
+    rig = M.own_rig(DutSource('R', 1000.0), block=M.block_with(**{'0x%08x' % V_FUNC: 1, '0x%08x' % V_LEVEL: LV6}))
+    rig.run(3.0)
+    rig.press(KEY_LEVEL)
+    rig.run(1.0)
+    check((field(rig), rd(rig, V_LEVEL)) == ('1.0V', F1), 'LEVEL: %r' % field(rig))
+    rig.press(KEY_OFFSET)
+    rig.run(3.0)
+    check((field(rig), rd(rig, V_LEVEL), amber(rig)) == ('0.35V', LV35, True), 'offset on: %r %#x amber %d' % (field(rig), rd(rig, V_LEVEL), amber(rig)))
+    rig.press(KEY_OFFSET)
+    rig.run(3.0)
+    check((field(rig), rd(rig, V_LEVEL), amber(rig)) == ('1.0V', F1, False), 'offset off: %r %#x amber %d' % (field(rig), rd(rig, V_LEVEL), amber(rig)))
+    for func in (1, 2):
+        rig = M.own_rig(DutSource('C', 1e-6), block=M.block_with(**{'0x%08x' % V_FUNC: func, '0x%08x' % V_LEVEL: LV2}))
+        rig.run(3.0)
+        rig.press(KEY_OFFSET)
+        rig.run(0.2)
+        got = []
+        for _ in range(3):
+            rig.press(KEY_LEVEL)
+            rig.run(0.2)
+            got.append(field(rig))
+            check(rd(rig, M.OWN_FUNC + 0x80) == 0 or f32(rd(rig, V_LEVEL)) < 0.21, 'Func %d: %#x before the offset settled' % (func, rd(rig, V_LEVEL)))
+        check(got == ['0.35V', '0.1V', '0.2V'], 'Func %d, offset on: LEVEL %r' % (func, got))
     return True
 
 
@@ -448,6 +502,35 @@ def c12_offset_order():
 @case
 def c13_func_c_types():
     """Func C: ELCO / TANTAL held at 0.2 V, FILM / CERAMIC chosen by hand get every level."""
+    for part in (M.OpenGauss(80.0), DutSource('C', 1e-6), DutSource('R', 1000.0)):     # ELCO, TANTAL: nothing higher can be set
+        for ch in (0, 1):
+            rig = rig_for(2, 0, part)
+            rig.run(2.0)
+            wr(rig, VW_CH, ch)
+            for off, most in ((0, 0.2), (1, 0.35)):
+                if off:
+                    rig.press(KEY_OFFSET)
+                    rig.run(2.0)
+                    if rd(rig, V_BIAS) == 0:
+                        continue                  # (open probes end the offset)
+                seen = set()
+                for _ in range(4):
+                    rig.press(KEY_LEVEL)
+                    rig.run(0.5)
+                    seen.add(round(f32(rd(rig, OWN_LVL)), 2))
+                check(max(seen) == most and (off == 1 or not amber(rig)), 'type %d offset %d: LEVEL key %r' % (ch, off, sorted(seen)))
+                rig.press(KEY_LEVEL, 2500)
+                rig.run(0.3)
+                for _ in range(4):
+                    rig.press(K_UP)
+                    rig.run(0.2)
+                check(rd(rig, OWN_PICK + VW_FVAL) == round(most * 100), 'type %d offset %d: window %d' % (ch, off, rd(rig, OWN_PICK + VW_FVAL)))
+                rig.press(K_OK, 1500)
+                rig.run(0.3)
+            if rd(rig, V_BIAS):
+                rig.press(KEY_OFFSET)
+                rig.run(0.2)
+            check(rd(rig, OWN_LVL) in (0x3DCCCCCD, LV2), 'type %d, offset off again: set %#x' % (ch, rd(rig, OWN_LVL)))
     for ch, want in ((0, LV2), (1, LV2), (2, LV6), (3, LV6)):
         rig = rig_for(2, 0, DutSource('C', 1e-6))
         rig.run(2.0)
