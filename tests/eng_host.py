@@ -16,7 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OWN = os.path.join(ROOT, 'firmware', 'own')
 TXC, HTX = 0x20000, 0x40000
 F_CLIP, F_LOST, F_BIAS = 1, 2, 4
-SLICES, BURST = 128, 200
+SLICES, KEEP = 96, 600
 O_K16, O_SPIKES = 1, 2
 
 
@@ -40,6 +40,26 @@ class Acc(C.Structure):
                 ('min', C.c_uint16), ('max', C.c_uint16)]
 
 
+class Cf(C.Structure):
+    _fields_ = [('r', C.c_float), ('i', C.c_float)]
+
+    def __complex__(self):
+        return complex(self.r, self.i)
+
+
+class Frame(C.Structure):
+    _fields_ = [('v', Cf), ('i', Cf), ('vdc', C.c_float), ('idc', C.c_float), ('noise', C.c_float), ('tick', C.c_uint32)]
+
+
+class Core(C.Structure):
+    _fields_ = [(n, C.c_uint32) for n in 'seq frames resets starts strays drifts wilds'.split()] + [('sv', Cf), ('si', Cf)] + \
+               [(n, C.c_float) for n in 'sdv sdi svn sin vlo vhi ilo ihi'.split()] + \
+               [('n', C.c_uint16), ('ns', C.c_uint16), ('state', C.c_uint16), ('codes', C.c_uint8), ('ready', C.c_uint8),
+                ('k', C.c_float), ('hz', C.c_float), ('nl', C.c_uint16), ('wait', C.c_uint16), ('last', Frame * 9), ('z0', Cf)] + \
+               [(n, C.c_uint16) for n in 'w0 wn since h0 hn hs has_odd pad'.split()] + \
+               [('odd', Cf), ('he', Cf), ('s0', C.c_float), ('h', Cf * 60), ('w', Cf * KEEP)]
+
+
 class Eng(C.Structure):
     _fields_ = [('magic', C.c_uint32), ('opt', C.c_uint32), ('want', C.c_uint32), ('state', C.c_uint32), ('k', C.c_uint32), ('hz', C.c_float),
                 ('head', C.c_uint32), ('batches', C.c_uint32), ('lost', C.c_uint32), ('spikes', C.c_uint32), ('vu', C.c_int64), ('iu', C.c_int64)] + \
@@ -47,7 +67,7 @@ class Eng(C.Structure):
                [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias'.split()] + \
                [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc),
                 ('tab', C.c_int16 * 160), ('ring', Slice * SLICES),
-                ('again', C.c_uint32), ('bn', C.c_uint32), ('bw', C.c_uint32), ('bhz', C.c_float), ('bk', C.c_uint32), ('burst', C.c_int32 * 5 * BURST)]
+                ('again', C.c_uint32), ('core', Core)]
 
 
 HEAD = struct.Struct('<7IfHHBBBB')
@@ -66,12 +86,16 @@ def slices_of(d):
     return h, [Slice.from_buffer_copy(d, at + j * h['size']) for j in range(h['n'])]
 
 
-def burst_of(d):
-    """The answer of C_ENG 2: batches there, wanted, k, hz, [(V, I as complex sums / 4, noise power of V, of I in counts^2)]."""
-    n, want, k, hz = struct.unpack_from('<HHIf', d)
-    b = [struct.unpack_from('<4iHH', d, o) for o in range(12, len(d), 20)]
-    power = lambda x: struct.unpack('<f', struct.pack('<I', x << 16))[0] / 128 ** 2
-    return n, want, k, hz, [(complex(x[0], -x[1]), complex(x[2], -x[3]), power(x[4]), power(x[5])) for x in b]
+NOW = struct.Struct('<9I7f4B')
+NOW_NAMES = 'frames resets starts strays drifts wilds state tick n zr zi ser sei fr fi hz codes ready dc pad'.split()
+
+
+def now_of(d):
+    """The answer of C_ENG 1: the estimate as it stands (eng_usb.c ne_now)."""
+    h = dict(zip(NOW_NAMES, NOW.unpack(d)))
+    h['z'], h['fast'] = complex(h.pop('zr'), h.pop('zi')), complex(h.pop('fr'), h.pop('fi'))
+    h['se'] = (h.pop('ser'), h.pop('sei'))
+    return h
 
 
 def load():
@@ -83,6 +107,10 @@ def load():
     lib.ne_plan.argtypes, lib.ne_plan.restype = [C.c_float, C.c_uint32], C.c_float
     lib.ne_get.argtypes = [C.c_uint32, C.POINTER(Slice)]
     lib.ne_cmd.argtypes, lib.ne_cmd.restype = [C.c_char_p, C.c_uint32, C.c_char_p], C.c_uint64
+    lib.ne_factor.argtypes, lib.ne_factor.restype = [C.c_uint32], C.c_float
+    lib.ne_core_add.argtypes = [C.POINTER(Core), C.POINTER(Slice), C.c_uint32]
+    lib.ne_core_est.argtypes = [C.POINTER(Core), C.POINTER(Cf), C.POINTER(Cf)]
+    lib.ne_core_fast.argtypes = [C.POINTER(Core), C.POINTER(Cf)]
     lib.eng = Eng.in_dll(lib, 'ne_host')
     lib.buf = ((C.c_uint16 * 256) * 3).in_dll(lib, 'nh_buf')
     lib.reg = {n: C.c_uint32.in_dll(lib, 'nh_' + n) for n in 'sts sts_late ch txnum ar tick codes level bias dc cal irq again'.split()}

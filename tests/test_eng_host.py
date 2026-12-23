@@ -8,8 +8,10 @@
   h03 every whole frequency 20 Hz..100 kHz: any fs slices in a row are one frame of fm batches
   h04 hum of 60 / 120 Hz (50 / 100 Hz at 120 Hz) gone from a frame with equal weights
   h05 lost, torn and clipped batches, changes, the ring
-  h06 the USB command: slices, a number already gone, settings of a slice, a burst
+  h06 the USB command: slices, a number already gone, settings of a slice, the estimate, rest, restart
   h07 100 kHz: overtones 7 and 9 do not touch the reading with k 20, wherever the signal starts (they do with k 16)
+  h09 the estimate: a made-up part with noise, DC settling, a stray frame, another part, a drift, a contact lost,
+      slips of the generator at 100 kHz; the error it claims
   h08 batches with a mains spike are left out from 9 kHz on, all of them and hardly any other; not below
 
 Run: python3 -I tests/test_eng_host.py   (after `make -C firmware eng`; a few seconds)
@@ -24,7 +26,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from eng_host import BURST, F_BIAS, F_CLIP, F_LOST, HTX, O_K16, O_SPIKES, OWN, SLICES, TXC, Slice, burst_of, load, slices_of      # noqa: E402
+from eng_host import F_BIAS, F_CLIP, F_LOST, HTX, O_K16, O_SPIKES, OWN, SLICES, TXC, Cf, Core, Slice, load, now_of, slices_of      # noqa: E402
 
 LIB = load()
 E, REG = LIB.eng, LIB.reg
@@ -262,41 +264,13 @@ def h06():
         feed(pool[0], pool[1])
     h, sl = slices_of(usb(b'\0' + struct.pack('<I', first)))
     check(h['first'] == E.head - SLICES + 8 and h['n'] == 7 and bytes(sl[0]) == bytes(get(h['first'])), 'h06: a number already gone')
-    # a burst: gapless, starts over after a lost batch and after a change
-    usb(b'\1' + struct.pack('<H', 1000))
-    check((E.bn, E.bw) == (0, BURST), 'h06: burst asked')
-    for _ in range(40):
-        feed(pool[0], pool[1])
-    check(E.bn == 40 and burst_of(usb(b'\2\0\0'))[4] == [], 'h06: not done, nothing sent')
-    feed(pool[0], pool[1], both=True)
-    check(E.bn == 1, 'h06: a gap: it starts over with this batch')
-    feed(pool[0], pool[1], torn=True)
-    check(E.bn == 0, 'h06: a torn batch')
-    feed(pool[0], pool[1])
-    LIB.ne_change(5)
-    check(E.bn == 0, 'h06: a change')
-    settle()
-    fed = []
-    while E.bn < BURST:
-        fed.append((pool[rnd.randrange(16)], pool[rnd.randrange(16)]))
-        feed(*fed[-1])
-    feed(pool[0], pool[1])
-    LIB.ne_change(5)
-    got = []
-    while len(got) < BURST:
-        n, want, bk, bhz, b = burst_of(usb(b'\2' + struct.pack('<H', len(got))))
-        check((n, want, bk, bhz) == (BURST, BURST, 20, 100000.0) and b, 'h06: burst head')
-        got += b
-    g = 4 * float(re.findall(r'\{ ([\d.e-]+)f, \d+U \}', open(os.path.join(OWN, 'eng_isr.c')).read())[2])
-    for x, z in zip(fed, got):
-        for y, v in zip(x, z):
-            w = sum(a * cmath.exp(-2j * math.pi * k * n / 128) for n, a in enumerate(y)) / 64
-            check(abs(v * g / w - 1) < 1e-6, 'h06: a batch of the burst: %r, not %r' % (v * g, w))
-        for y, p in zip(x, z[2:]):
-            w = sum(a * cmath.exp(-2j * math.pi * k * n / 128) for n, a in enumerate(y)) / 64
-            w = sum(a * a for a in y) / 128 - (sum(y) / 128) ** 2 - abs(w) ** 2 / 2
-            check(abs(p / w - 1) < 0.02, 'h06: noise power %.4f, not %.4f' % (p, w))
-    check(burst_of(usb(b'\2' + struct.pack('<H', BURST)))[4] == [], 'h06: past the end')
+    # the estimate as it stands
+    n = LIB.ne_core_run()
+    h = now_of(usb(b'\1\0\0'))
+    z = [s.v / s.i for s in (get(E.head - 30 + j) for j in range(30))]
+    want = LIB.ne_factor(s.codes) * sum(z) / 30
+    check(n >= 8 and h['frames'] == E.core.frames and h['ready'] == (h['n'] > 0) and h['codes'] == s.codes, 'h06: %r' % h)
+    check(abs(h['fast'] / want - 1) < 1e-5, 'h06: the last 0.3 s: %r, not %r' % (h['fast'], want))
     # rest and go on; the generator's restart
     st = E.state
     usb(b'\3\0\0')
@@ -376,8 +350,67 @@ def h08():
     option(0)
 
 
+def h09():
+    rnd = random.Random(6)
+    c, z, se, state = Core(), Cf(), Cf(), [0]
+
+    def run(zt, frames, hz=1000.0, noise=1.0, dc=lambda t: 0.0, bump=None, turn=lambda j: 0.0):
+        """frames x 10 slices of a part of zt ohm (codes 0 0 1: K 1000) -> [n in the window]"""
+        out, sg = [], noise / math.sqrt(640)
+        for j in range(frames * 10):
+            i = 1000 * cmath.exp(1j * (0.3 + turn(j)))
+            v = zt(j / 100) / 1000 * i * (1 + (bump(j) if bump else 0))
+            v, i = (x + complex(rnd.gauss(0, sg), rnd.gauss(0, sg)) for x in (v, i))
+            run.tick += 10
+            s = Slice(vr=v.real, vi=v.imag, ir=i.real, ii=i.imag, vdc=2048 + dc(j / 100), idc=2048, vn=noise ** 2, in_=noise ** 2,
+                      tick=run.tick, state=state[0], n=10, codes=1 << 6, hz=hz, k=1)
+            LIB.ne_core_add(C.byref(c), C.byref(s), 10)
+            if j % 10 == 9:
+                out.append(LIB.ne_core_est(C.byref(c), C.byref(z), C.byref(se)))
+        return out
+    run.tick = 0
+    A, B = lambda t: 700 + 300j, lambda t: 703 + 300j
+    off = lambda want: complex(z) / want - 1
+    n = run(A, 60)
+    check(n.index(3) == 8 and n[-1] == 54 and c.starts == 1, 'h09: ready after %r' % n[:12])
+    e = off(A(0))
+    check(max(abs(e.real) / se.r, abs(e.imag) / se.i) < 4 and se.r < 2e-5, 'h09: %r off, claimed %r %r' % (e, se.r, se.i))
+    n = run(A, 1, bump=lambda j: 0.01)
+    check(n == [54] and c.strays == 1, 'h09: a stray frame counts')
+    n = run(A, 20)
+    check(n[-1] == 74 and c.starts == 1, 'h09: after the stray %r' % n)
+    n = run(B, 10)
+    check(n[:3] == [74, 2, 3] and c.starts == 2 and abs(off(B(0))) < 6 * abs(complex(se)), 'h09: another part: %r' % n)
+    n = run(lambda t: B(0) * (1 + 1e-4 * t), 100)
+    check(c.drifts > 1 and n[-1] < 60 and c.starts == 2 and abs(off(B(0) * 1.001)) < 3e-4, 'h09: drift %r, off %r' % (n[-1], off(B(0) * 1.001)))
+    k = c.wilds
+    n = run(A, 1, bump=lambda j: -1 if j > 4 else 0)
+    check(c.wilds == k + 1, 'h09: a contact lost inside a frame')
+    state[0] += 1
+    n = run(A, 60, dc=lambda t: 3000 * math.exp(-t / 0.8))
+    want = 0.8 * math.log(3000 / 50)
+    first = next(j for j, x in enumerate(n) if x) / 10
+    check(want - 0.3 < first < want + 1.2, 'h09: ready %.1f s after the offset, 50 counts are left at %.1f' % (first, want))
+    state[0] += 1
+    n = run(A, 40, hz=100000.0, turn=lambda j: math.radians(10) * (j // 7 * 17 % 36))
+    check(n[-1] == 34 and abs(off(A(0))) < 6 * abs(complex(se)), 'h09: 100 kHz with slips: n %d, off %r' % (n[-1], off(A(0))))
+    state[0] += 1                                       # the error it claims, over many starts
+    r = []
+    for _ in range(150):
+        state[0] += 1
+        run(A, 30, noise=5.0)
+        e = off(A(0))
+        r += [abs(e.real) / se.r, abs(e.imag) / se.i]
+    r.sort()
+    print('  error / claimed error over 300 readings: median %.2f (0.67 = right), %d over 3' % (r[150], sum(x > 3 for x in r)))
+    check(0.4 < r[150] < 0.8 and sum(x > 3 for x in r) <= 6, 'h09: the claimed error')
+    state[0] += 1
+    n = run(A, 650)
+    check(n[-1] == 600 and abs(off(A(0))) < 5 * abs(complex(se)), 'h09: the window holds 60 s: %d' % n[-1])
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

@@ -12,8 +12,10 @@
 #include "own_inc.h"
 
 #define NE_BATCH        128U            /* samples of one half buffer = one batch, k whole periods */
-#define NE_SLICES       128U            /* slices kept, about 10 ms each (a power of two) */
-#define NE_BURST        200U            /* single batches a burst holds */
+#define NE_SLICES       96U             /* slices kept, about 10 ms each */
+#define NE_KEEP         600U            /* frames in the estimate at most: 60 s */
+#define NE_LAST         9U              /* the last frames, whole */
+#define NE_HIST         60U             /* steps from frame to frame that tell the scatter */
 #define NE_SPIKE        4               /* a batch with this many times the usual noise power is not used, */
 #define NE_QUIET        1365            /*   the usual at least the noise of the converter's steps, 1/12 count^2 x 128^2; */
 #define NE_SPIKE_K      4U              /*   from this k on (9 kHz): below, mains hum is in every batch */
@@ -51,6 +53,46 @@ struct ne_acc {
     uint16_t min, max;
 };
 
+struct ne_cf {
+    float r, i;
+};
+
+/* 0.1 s of slices, equal weights */
+struct ne_frame {
+    struct ne_cf v, i;                  /* counts */
+    float    vdc, idc;
+    float    noise;                     /* the scatter of its Z, relative, that the noise outside the bin lets expect */
+    uint32_t tick;
+};
+
+/* the estimate (eng_core.c) */
+struct ne_core {
+    uint32_t seq;                       /* the slice wanted next */
+    uint32_t frames, resets, starts, strays, drifts, wilds;     /* counted since the start */
+    /* the frame being filled */
+    struct ne_cf sv, si;                /* sums of V n and I n */
+    float    sdv, sdi, svn, sin;
+    float    vlo, vhi, ilo, ihi;        /* extremes of |V|, |I| */
+    uint16_t n, ns;                     /* batches, slices in it */
+    /* what it is taken with */
+    uint16_t state;
+    uint8_t  codes, ready;              /* ready: the DC has arrived, the window runs */
+    float    k, hz;                     /* K of the codes; the frequency */
+    uint16_t nl, wait;                  /* frames in last[]; frames since the change while not ready */
+    struct ne_frame last[NE_LAST];
+    /* the window: e = Z / z0 - 1 of each frame, a ring */
+    struct ne_cf z0;
+    uint16_t w0, wn;                    /* the oldest; how many */
+    uint16_t since;                     /* frames of this part in last[] */
+    uint16_t h0, hn, hs;                /* h: the next one, how many; frames that made s0 */
+    uint16_t has_odd, pad;
+    struct ne_cf odd;                   /* e of a frame that was off, waiting for the next */
+    struct ne_cf he;                    /* e of the last frame */
+    float    s0;                        /* the largest noise of the first frames */
+    struct ne_cf h[NE_HIST];
+    struct ne_cf w[NE_KEEP];
+};
+
 struct ne_eng {
     uint32_t magic;                     /* NE_MAGIC once ne_init has run */
     uint32_t opt;                       /* NE_O_..: at NE_OPT, read by meas.s; 0 after a start */
@@ -76,12 +118,7 @@ struct ne_eng {
     int16_t  tab[NE_BATCH + 32U] __attribute__((aligned(4)));   /* sine of k periods; cosine from 32 / k on */
     struct ne_slice ring[NE_SLICES];
     uint32_t again;                     /* tick at which the generator starts again, 0 = not asked (ne_step) */
-    /* a burst: batches one by one, without a gap and of one state (it starts over until it has that) */
-    uint32_t bn, bw;                    /* batches in it, batches wanted (bn = bw: done) */
-    float    bhz;                       /* its frequency; */
-    uint32_t bk;                        /* its k */
-    int32_t  burst[NE_BURST][5];        /* the sums V cos, V sin, I cos, I sin / 4; the noise power outside the
-                                         * bin, counts^2 x 128^2: the upper halves of two floats, V | I << 16 */
+    struct ne_core core;
 };
 
 #define NE_MAGIC        0x31454E45U     /* "ENE1" */
@@ -114,7 +151,11 @@ void ne_irq(void);                      /* DMA2 channel 5, half and full (src/ve
 int ne_get(uint32_t seq, struct ne_slice *out);     /* 1 = copied, 0 = not there yet, -1 = already gone */
 void ne_run(uint32_t on);               /* 0: the interrupt stays off, 1: on again */
 void ne_step(void);                     /* ctl.s, once per main-loop pass */
-void ne_burst(uint32_t n);              /* record the next n batches one by one */
+float ne_factor(uint32_t codes);        /* K: Z = K V / I */
+void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per);    /* one slice; per = slices in a frame */
+uint32_t ne_core_run(void);             /* all slices made since; returns the frames completed */
+int ne_core_fast(const struct ne_core *c, struct ne_cf *z);     /* Z of the last 0.3 s, 0 = none */
+uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se);     /* Z of the window; frames in it, 0 = none */
 uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out);    /* the USB command C_ENG: status | bytes << 32 */
 
 #endif

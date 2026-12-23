@@ -4,10 +4,7 @@
  *   request                 answer
  *   0, seq u32              ne_head, then the slices from number seq on, as many as fit and are there (a
  *                           number already gone: from the oldest one still safe; ne_head.first tells)
- *   1, n u16                nothing: the next n batches (at most 256) are recorded one by one
- *   2, from u16             batches recorded u16, wanted u16, k u32, hz f32; once they are all there, the
- *                           batches from number `from` on (4 x i32: V cos, V sin, I cos, I sin, / 4; the noise
- *                           power of V and I: the upper halves of two floats)
+ *   1, 0 u16                ne_now: the estimate as it stands (eng_core.c)
  *   3, on u16              nothing: the engine rests (0: its interrupt off) or goes on (1)
  *   4, ms u16              nothing: the generator starts again after ms (the answer is gone by then: at 100 kHz
  *                           USB makes it slip); status 3 while a calibration runs
@@ -32,7 +29,6 @@ struct ne_head {
 };
 
 #define NE_FIT          ((NE_OUT - sizeof(struct ne_head)) / sizeof(struct ne_slice))
-#define NE_BFIT         ((NE_OUT - 12U) / sizeof NE->burst[0])
 
 /* ne_put - whole words to any address; returns the end. */
 static uint8_t *ne_put(uint8_t *o, const void *x, uint32_t bytes)
@@ -88,27 +84,36 @@ static uint32_t ne_send(uint32_t seq, uint8_t *out)
     return (uint32_t)(o - out);
 }
 
-static uint32_t ne_send_burst(uint32_t from, uint8_t *out)
-{
-    const struct ne_eng *e = NE;
-    const volatile uint32_t *bn = &e->bn;
-    uint32_t n = *bn, w[3] = { n | e->bw << 16, e->bk, 0 };
-    uint8_t *o = out + 12;
+/* the estimate as it stands */
+struct ne_now {
+    uint32_t frames, resets, starts, strays, drifts, wilds;     /* counted since the start */
+    uint32_t state, tick;               /* of the last slice; now */
+    uint32_t n;                         /* frames in the window, 0 = not ready */
+    struct ne_cf z, se;                 /* its Z in ohm, nothing corrected; the standard error, relative (size, angle) */
+    struct ne_cf fast;                  /* Z of the last 0.3 s, 0 0 = none */
+    float    hz;
+    uint8_t  codes, ready, dc, pad;     /* dc: the old engine waits for the DC */
+};
 
-    __asm__ volatile ("" : : : "memory");       /* the number before the batches */
-    ne_put((uint8_t *)&w[2], &e->bhz, 4);
-    ne_put(out, w, 12);
-    if (n == e->bw)
-        for (uint32_t j = 0; j < NE_BFIT && from + j < n; j++)
-            o = ne_put(o, e->burst[from + j], sizeof e->burst[0]);
-    return (uint32_t)(o - out);
+static uint32_t ne_send_now(uint8_t *out)
+{
+    struct ne_core *c = &NE->core;
+    struct ne_now o = { c->frames, c->resets, c->starts, c->strays, c->drifts, c->wilds, c->state, NE_TICK, 0,
+                        { 0.0f, 0.0f }, { 0.0f, 0.0f }, { 0.0f, 0.0f }, c->hz, c->codes, c->ready,
+                        NE_WORD(OWN_FUNC + MF_BIASP) != 0U, 0 };
+
+    o.n = ne_core_est(c, &o.z, &o.se);
+    ne_core_fast(c, &o.fast);
+    ne_put(out, &o, sizeof o);
+    return sizeof o;
 }
 
-/* ne_step - once per main-loop pass: the restart asked for by request 4 or 5. */
+/* ne_step - once per main-loop pass: the estimate, and the restart asked for by request 4 or 5. */
 void ne_step(void)
 {
     struct ne_eng *e = NE;
 
+    ne_core_run();
     if (e->magic != NE_MAGIC || NE_WORD(V_CAL_RUN))
         return;
     if (e->want != e->opt) {
@@ -137,10 +142,7 @@ uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
             break;
         return ne_ans(S_OK, ne_send(a | (uint32_t)req[3] << 16 | (uint32_t)req[4] << 24, out));
     case 1:
-        ne_burst(a);
-        return ne_ans(S_OK, 0);
-    case 2:
-        return ne_ans(S_OK, ne_send_burst(a, out));
+        return ne_ans(S_OK, ne_send_now(out));
     case 3:
         ne_run(a);
         return ne_ans(S_OK, 0);

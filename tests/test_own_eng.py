@@ -5,10 +5,10 @@
   e01 the meter starts with the 36 KiB GUI heap and measures 1 k; only the engine writes its RAM
   e02 C and assembly agree on the call: ne_plan (float in s0, k in r0, float result in s0)
   e03 the slices of a real run give the part's Z, batches without a gap, at 100 Hz .. 100 kHz
-  e04 the ARM code does bit for bit what the same source does on this computer (eng_host.py)
+  e04 the ARM code does bit for bit what the same source does on this computer (eng_host.py), the estimate too
   e05 100 kHz: no batch lost while the screens are redrawn and USB is busy; interrupt load
   e06 level, offset, gain: no slice mixes the time before and after a change
-  e07 the USB command at 100 kHz while results are asked for too: every slice, bit for bit; a burst
+  e07 the USB command at 100 kHz while results are asked for too: every slice, bit for bit; the estimate
   e08 rest: no interrupt, the old engine measures on; go on; the generator restart asked for over USB
   e09 100 kHz, 16 or 20 periods in a batch, changed over USB: timers, both engines' reading, the gains
 
@@ -56,8 +56,8 @@ def slices(rig, seconds):
     while rig.m.now() < t_end:
         rig.run(0.5)
         e = eng(rig)
-        check(e.head - first - len(out) < 128, 'ring overrun in the test')
-        out += [e.ring[j % 128] for j in range(first + len(out), e.head)]
+        check(e.head - first - len(out) < eng_host.SLICES, 'ring overrun in the test')
+        out += [e.ring[j % eng_host.SLICES] for j in range(first + len(out), e.head)]
     return out
 
 
@@ -87,7 +87,7 @@ def one_state(sl, what):
 
 
 def e01_start(rig):
-    ours = [v & ~1 for k, v in rig.m.app_sym.items() if k.startswith('ne_') and k not in ('ne_cos', 'ne_cal')]
+    ours = [v & ~1 for k, v in rig.m.app_sym.items() if k.startswith(('ne_', 'nc_')) and k not in ('ne_cos', 'ne_cal')]
     lo, hi = min(ours), min(v & ~1 for v in rig.m.app_sym.values() if v & ~1 > max(ours))
     bad = []
 
@@ -149,7 +149,25 @@ def e04_same(rig):
             lib.ne_irq()
             want = eng_host.Eng.from_buffer_copy(nxt[0])
             lib.eng.late = want.late
-            check(bytes(lib.eng) == bytes(want), 'e04: %d Hz: the ARM code and the host differ' % f)
+            core = eng_host.Eng.core.offset             # (the main loop works on the estimate meanwhile)
+            check(bytes(lib.eng)[:core] == bytes(want)[:core], 'e04: %d Hz: the ARM code and the host differ' % f)
+        rec = []                                        # the estimate: the same slices give the same bits
+
+        def step(uc_, a, n, u):
+            e = eng(rig)
+            if not rec or e.core.seq - rec[-1].core.seq >= 40:
+                rec.append(e)
+        h = uc.hook_add(UC_HOOK_CODE, step, begin=rig.m.app_sym['ne_step'] & ~1, end=rig.m.app_sym['ne_step'] & ~1)
+        rig.run(2.2)
+        uc.hook_del(h)
+        c = eng_host.Core.from_buffer_copy(rec[0].core)
+        for e in rec[1:]:
+            for j in range(c.seq, e.core.seq):
+                c.seq += 1
+                lib.ne_core_add(ctypes.byref(c), ctypes.byref(e.ring[j % eng_host.SLICES]), e.fs)
+            check(bytes(c) == bytes(e.core), 'e04: %d Hz: the estimate differs after slice %d' % (f, c.seq))
+        check(len(rec) >= 4 and c.wn > 5 and c.ready, 'e04: %d looks, %d frames' % (len(rec), c.wn))
+        print('  %6d Hz: estimate the same bits after %d slices, %d frames in it' % (f, c.seq - rec[0].core.seq, c.wn))
 
 
 def e05_busy(rig):
@@ -179,7 +197,7 @@ def e05_busy(rig):
     rig.ask_ok('SET_SAVE', OK2, timeout=5.0)
     rig.run(0.3)
     e = eng(rig)
-    sl = [e.ring[j % 128] for j in range(max(first, e.head - 127), e.head)]
+    sl = [e.ring[j % eng_host.SLICES] for j in range(max(first, e.head - 127), e.head)]
     marked = [s for s in sl if s.flags]
     print('  a save: lost %d times, %d of %d slices marked' % (e.lost, len(marked), len(sl)))
     check(all(s.flags == eng_host.F_LOST for s in marked) and (len(marked) > 0) == (e.lost > 0), 'e05: marks after a save')
@@ -209,13 +227,12 @@ def e07_usb(rig):
     set_freq(rig, 100000)
     host, want = [], []
     seq = eng(rig).head
-    rig.ask_ok('ENG', b'\1' + struct.pack('<H', eng_host.BURST))
     t_end, polls = rig.m.now() + 2.0, 0
     while rig.m.now() < t_end:
         h, sl = eng_host.slices_of(rig.ask_ok('ENG', b'\0' + struct.pack('<I', seq)))
         check(h['first'] == seq and h['lost'] == 0, 'e07: %r' % h)
         e = eng(rig)
-        want += [bytes(e.ring[j % 128]) for j in range(seq, seq + h['n'])]
+        want += [bytes(e.ring[j % eng_host.SLICES]) for j in range(seq, seq + h['n'])]
         host += [bytes(s) for s in sl]
         seq += h['n']
         polls += 1
@@ -223,15 +240,9 @@ def e07_usb(rig):
             rig.ask_ok('MEASURE')
             rig.ask_ok('OCAL_RAW')
     check(host == want and len(host) > 180, 'e07: %d slices in 2 s, the same: %s' % (len(host), host == want))
-    b = []
-    while len(b) < eng_host.BURST:
-        n, bw, k, hz, x = eng_host.burst_of(rig.ask_ok('ENG', b'\2' + struct.pack('<H', len(b))))
-        check((n, bw, k, hz) == (eng_host.BURST, eng_host.BURST, 20, 100000.0) and x, 'e07: burst head')
-        b += x
-    z = sum(x[0] / x[1] for x in b) / len(b)
-    s = eng_host.Slice.from_buffer_copy(host[-1])
-    check(abs(z / (s.v / s.i) - 1) < 1e-3, 'e07: the burst has V / I %r, the slices %r' % (z, s.v / s.i))
-    print('  %d slices in %d answers, burst V / I off by %.1e' % (len(host), polls, abs(z / (s.v / s.i) - 1)))
+    h = eng_host.now_of(rig.ask_ok('ENG', b'\1\0\0'))
+    check(h['ready'] == 1 and h['n'] >= 5 and abs(h['z'] / 1000 - 1) < 1e-3 and abs(h['fast'] / 1000 - 1) < 1e-3, 'e07: the estimate %r' % h)
+    print('  %d slices in %d answers; estimate %.4f ohm +- %.1f ppm from %d frames' % (len(host), polls, abs(h['z']), h['se'][0] * 1e6, h['n']))
 
 
 def e08_turns(rig):

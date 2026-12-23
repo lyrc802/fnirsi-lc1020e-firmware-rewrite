@@ -159,14 +159,6 @@ static inline float ne_flt(uint32_t x)
     return b.f;
 }
 
-/* ne_bits - the bits of the float x. */
-static inline uint32_t ne_bits(float x)
-{
-    union { float f; uint32_t u; } b = { x };
-
-    return b.u;
-}
-
 /* ne_f - a 64-bit sum as a float (libgcc's own is refused by the link). */
 static float ne_f(int64_t x)
 {
@@ -213,13 +205,6 @@ static void ne_empty(struct ne_eng *e)
     ne_clear(&e->i);
 }
 
-/* ne_gap - the next batch does not follow the last one: a burst not yet done starts over. */
-static void ne_gap(struct ne_eng *e)
-{
-    if (e->bn < e->bw)
-        e->bn = 0;
-}
-
 /* ne_init - the engine's state as after a start, and its interrupt on. */
 void ne_init(void)
 {
@@ -232,7 +217,6 @@ void ne_init(void)
     e->batches = e->lost = e->spikes = 0;
     e->fm = e->fs = 1;
     e->ph = e->skip = e->late = 0;
-    e->bn = e->bw = 0;
     e->again = 0;
     ne_empty(e);
     e->magic = NE_MAGIC;
@@ -257,18 +241,6 @@ void ne_change(uint32_t ms)
     e->vu = e->iu = 0;
     e->ph = 0;
     ne_empty(e);
-    ne_gap(e);
-    ne_unmask(m);
-}
-
-/* ne_burst - the next n batches (at most NE_BURST) one by one into the burst; 0 = none. */
-void ne_burst(uint32_t n)
-{
-    struct ne_eng *e = NE;
-    uint32_t m = ne_mask();
-
-    e->bn = 0;
-    e->bw = n < NE_BURST ? n : NE_BURST;
     ne_unmask(m);
 }
 
@@ -428,8 +400,7 @@ void ne_irq(void)
     if (f == (NE_TXC | NE_HTX)) {       /* both: at least one half went by unseen */
         e->lost++;
         e->flags |= NE_F_LOST;
-        ne_gap(e);
-    }
+        }
     half = (256U - NE_TXNUM) & 128U ? 0U : 128U;        /* the one not being written */
     cs += ne_quarter(e->k) / 2U;
     ne_bin(NE_HALF(CAP_V, half), sn, cs, &v);
@@ -442,8 +413,7 @@ void ne_irq(void)
     if (NE_STS & (NE_TXC | NE_HTX)) {   /* the DMA came round into this half meanwhile */
         e->lost++;
         e->flags |= NE_F_LOST;
-        ne_gap(e);
-    } else {
+        } else {
         if (at > e->late)
             e->late = (uint16_t)at;
         m = ne_cal[__builtin_ctz(e->k)].m;
@@ -463,19 +433,6 @@ void ne_irq(void)
             e->amin = (uint16_t)a.min;
         if (a.max > e->amax)
             e->amax = (uint16_t)a.max;
-        if (e->bn < e->bw) {
-            int32_t *b = e->burst[e->bn];
-
-            b[0] = ne_q(v.c);
-            b[1] = ne_q(v.s);
-            b[2] = ne_q(i.c);
-            b[3] = ne_q(i.s);
-            b[4] = (int32_t)(ne_bits(ne_f(pv)) >> 16 | (ne_bits(ne_f(pi)) & 0xFFFF0000U));
-            e->bhz = e->hz;
-            e->bk = e->k;
-            __asm__ volatile ("" : : : "memory");
-            e->bn++;
-        }
     }
     /* fs slices share fm batches as evenly as they can, so any fs in a row hold exactly fm */
     e->ph += e->fs;
