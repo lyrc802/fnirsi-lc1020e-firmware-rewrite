@@ -345,6 +345,25 @@ def q05_apply():
         d = abs(got / want - 1)
         worst = max(worst, d)
         check(d < 3e-6, 'q05: %d Hz bias 0x%x: F %r, expected %r (flags 0x%x)' % (freq, bias, got, want, fl))
+    def Z(func, x=0j):                              # the quotient ocal_gain gets in s5 / s6
+        rig.wr(0x20001148, func)
+        call = rig.call
+
+        def with_z(fn, *b):
+            m.uc.reg_write(A.UC_ARM_REG_S5, f2u(x.real))
+            m.uc.reg_write(A.UC_ARM_REG_S6, f2u(x.imag))
+            return call(fn, *b)
+        rig.call = with_z
+        try:
+            return F(1000, 0x3F000000)[0]
+        finally:
+            rig.call = call
+            rig.wr(0x20001148, 0)
+    on = f1k * cmath.exp(-o(1000))                  # not for a capacitor (owner 2026-12-22): Func C, or below -45 deg in Func Z
+    for func, x, want in ((2, 1 + 0j, f1k), (2, 0.1 - 1j, f1k), (1, 1 + 0j, on), (1, 0.1 - 1j, on), (3, 0.1 + 1j, on), (4, 1 + 0j, on),
+                          (4, 0.1 + 1j, on), (4, 1 - 0.9j, on), (4, 0.9 - 1j, f1k), (4, -0.1 - 1j, f1k)):
+        got = Z(func, x)
+        check(abs(got / want - 1) < 3e-6, 'q05: Func %d Z %r: F %r, expected %r' % (func, x, got, want))
     check(abs(lf - l1) > 1e-6, 'q05: the level term is 0 (test does not test it)')
     print('q05: PASS (level term %.2e, worst %.1e)' % (abs(lf - l1), worst))
 

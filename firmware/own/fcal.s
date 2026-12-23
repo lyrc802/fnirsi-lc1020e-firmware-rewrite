@@ -285,7 +285,7 @@ h_fcal_write:
 @ ----------------------------------------------------------------------------
 @ fcal_ofs - r0 = c5, r1 = c8, r2 = c6 -> r0 = 1 and s0 / s1 = O of the cell at V_FREQ when the record
 @   has the offset trailer (own.inc OF_*, written by fq.s) and it knows the cell; else r0 = 0.
-@   ocal_gain applies exp(-O) while the offset is on. Changes r1..r3, r12, s0..s3, s8..s13.
+@   ocal_gain applies exp(-O) while the offset is on, not to a capacitor. Changes r1..r3, r12, s0..s3, s8..s13.
 @ ----------------------------------------------------------------------------
 	.global	fcal_ofs
 	.thumb_func

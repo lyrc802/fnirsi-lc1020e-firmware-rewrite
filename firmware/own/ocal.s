@@ -1904,7 +1904,18 @@ ocal_gain:
 	ldr	r0, [r0]
 	lsls	r0, r0, #1
 	beq	2f			@ offset 0 V: bit-identical
-	vstr	s0, [sp]
+	ldr	r0, =V_FUNC		@ O comes from the DC through the part: not for a capacitor (owner
+	ldr	r0, [r0]		@   2026-12-22): Func C, or a phase below -45 deg in Func Z
+	cmp	r0, #2
+	beq	2f
+	lsls	r0, r0, #31		@ R, L: applied
+	bne	3f
+	vabs.f32	s2, s5
+	vadd.f32	s2, s2, s6
+	vcmp.f32	s2, #0
+	vmrs	APSR_nzcv, fpscr
+	bmi	2f
+3:	vstr	s0, [sp]
 	vstr	s1, [sp, #4]
 	ldr	r3, [r4, #OCS_RAW + RW_C5]
 	uxtb	r0, r3			@ c5

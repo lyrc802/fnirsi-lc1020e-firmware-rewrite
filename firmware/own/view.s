@@ -760,6 +760,7 @@ own_vw_step:
 					@ another way): its first item, C: ELCO (owner, 2026-12-01)
 	bl	vw_bauto		@ the offset: off when the part comes off; the health check's (v1.02.17)
 	bl	vw_bred			@ the OFFSET value white on red while an offset is on
+	bl	vw_lred			@ the LEVEL value too when it drives an ELCO / TANTAL too far backwards
 	bl	vw_rblue		@ the RANGE value on darker blue while a hand-picked type stays
 	bl	vw_mains		@ the Mains setting changed: 100 <-> 120 Hz (v1.02.18)
 	bl	vw_finder		@ Func AUTO: R / C / L by the part (owner 2026-12-02)
@@ -967,6 +968,53 @@ vw_bred:
 	movs	r2, #MN_CPIC
 	ldr	r3, =0xD82020		@ red
 	b	vw_lbg
+
+@ vw_lred - the LEVEL value white on red while the level is unsafe for the part type (owner 2026-12-22).
+@ vw_lunsafe - r0 = a level in 1/100 V -> r1 = 1 when 1.414 x level - offset (the peak below zero) is above 0.5 V
+@   for ELCO, 0.3 V for TANTAL (a warning, nothing is blocked); other parts 0. Keeps r0. Changes r2, r3.
+@ vw_lmark - r0 = a label, r1 = wanted, r2 = its word (from OWN_MAN): vw_lbg in red.
+	.equ	V_LVLVAL,	0x200059FC	@ the LEVEL field's value label (0x200059F8[1])
+	.equ	LVL_REVE,	35		@ 0.36 V x 1.414 = 0.51 V
+	.equ	LVL_REVT,	21		@ 0.22 V x 1.414 = 0.31 V
+	.equ	LVL_REVO,	35		@ what 0.5 V of offset adds
+	.thumb_func
+	.type	vw_lred, %function
+vw_lred:
+	push	{r4, lr}
+	bl	vw_lvl100
+	bl	vw_lunsafe
+	ldr	r0, =V_LVLVAL
+	ldr	r0, [r0]
+	movw	r2, #O_FUNC + MF_LPIC - O_MAN
+	pop	{r4, lr}
+vw_lmark:
+	ldr	r3, =0xD82020		@ red
+	b	vw_lbg
+
+	.thumb_func
+	.type	vw_lunsafe, %function
+vw_lunsafe:
+	movs	r1, #0
+	ldr	r2, =V_FUNC
+	ldr	r2, [r2]
+	cmp	r2, #2
+	bne	1f
+	ldr	r2, =OWN_PICK
+	ldr	r2, [r2, #VW_CH]	@ every C list: 0 ELCO, 1 TANTAL
+	cmp	r2, #1
+	bhi	1f
+	ite	eq
+	moveq	r3, #LVL_REVT
+	movne	r3, #LVL_REVE
+	ldr	r2, =V_BIAS
+	ldr	r2, [r2]
+	cmp	r2, #0
+	it	ne
+	addne	r3, r3, #LVL_REVO
+	cmp	r0, r3
+	it	hi
+	movhi	r1, #1
+1:	bx	lr
 
 @ vw_rblue - the RANGE value label (RL_OBJ) on a darker blue while a part type picked by hand stays
 @   (EN_PNAME, Func C; owner 2026-12-17, v1.02.45; shade between the upper row's blue and the
@@ -3241,7 +3289,7 @@ vw_labels_hide:
 	pop	{r4, pc}
 	.p2align 2
 vw_lbls:	.hword	VW_PG1, VW_PG2, VW_PGL, VW_INFO1, VW_INFO2, VW_HSET, VW_HINT, VW_BUSY, VW_MPIC, VW_CPIC
-	.hword	VW_RPIC			@ (11th: vw_labels_hide's counts stop before it)
+	.hword	VW_RPIC, O_FUNC + MF_LPIC - O_PICK	@ (from the 11th: vw_labels_hide's counts stop before)
 vw_lbls_end:
 
 @ own_vw_root - in place of fn_0800ca2c's fn_08023678 (ui_41.s 0x0800CA66, the measure screen's new
@@ -4545,6 +4593,9 @@ vw_wbase:
 	movs	r2, #34
 	bl	vw_wlabel
 	str	r0, [r4, #VW_WL1]
+	ldr	r1, =OWN_FUNC
+	movs	r2, #0
+	str	r2, [r1, #MF_WPIC]	@ a new label: not red
 	mov	r0, r5
 	ldr	r1, =vt_empty
 	movs	r2, #60
@@ -4894,6 +4945,7 @@ vw_lvl100:
 	vcvtr.u32.f32	s0, s0
 	vmov	r0, s0
 	bx	lr
+	.ltorg
 
 @ vw_lclamp - r0 = hundredths of a volt (signed) -> r0 within the limits, r1 = the upper one.
 	.thumb_func
@@ -5146,6 +5198,11 @@ vw_fed_draw:
 	ldr	r0, [r4, #VW_WL1]
 	add	r1, r4, #VW_TXT1
 	bl	vw_set_text
+	mov	r0, r8
+	bl	vw_lunsafe
+	ldr	r0, [r4, #VW_WL1]
+	movw	r2, #O_FUNC + MF_WPIC - O_MAN
+	bl	vw_lmark
 	movs	r0, #0
 	bl	vw_lclamp		@ r1 = the upper limit
 	cmp	r1, #LVL_MAX

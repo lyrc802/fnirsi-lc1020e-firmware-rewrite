@@ -1073,7 +1073,9 @@
         .equ    MF_C8R,         0xF0            @ meas.s: ranges (c8) taken off the top while the DC offset is
                                                 @   on: 3 = only the lowest, until Z is known, then those its
                                                 @   current would overdrive (meas_c8lim); 0 none
-        .equ    MF_END,         0xF4
+        .equ    MF_LPIC,        0xF4            @ view.s vw_lred: the LEVEL value label made red (0: none)
+        .equ    MF_WPIC,        0xF8            @ the same in the long-LEVEL window
+        .equ    MF_END,         0xFC
         .if     MF_END > FUNC_SIZE
         .error  "own.inc: the OWN_FUNC words do not fit O_FUNC"
         .endif

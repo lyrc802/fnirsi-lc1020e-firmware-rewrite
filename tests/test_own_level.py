@@ -363,6 +363,32 @@ def c09_level_and_offset_measure_again():
 
 
 @case
+def c10_unsafe_level_red():
+    """1.02.81 (owner 2026-12-22): the LEVEL value is white on red when 1.414 x level - offset is above 0.5 V for ELCO, 0.3 V for TANTAL;
+    never for CERAMIC / FILM or Func R; the custom level window while the value is being set."""
+    rig = rig_for(2, 0, DutSource('C', 1e-6))
+    rig.run(2.0)
+    red = lambda off: rd(rig, 0x20018000 + 0x5DE0 + off)
+    for ch, lv, off, want in ((0, 0.2, 0, 0), (0, 0.35, 0, 0), (0, 0.36, 0, 1), (0, 0.6, 0, 1), (0, 0.35, 1, 0), (1, 0.2, 0, 0), (1, 0.21, 0, 0),
+                              (1, 0.22, 0, 1), (1, 0.35, 0, 1), (1, 0.35, 1, 0), (2, 1.1, 0, 0), (3, 0.6, 0, 0), (0, 1.0, 0, 1)):
+        wr(rig, OWN_PICK + 4, ch)
+        wr(rig, V_BIAS, B5 if off else 0)
+        wr(rig, V_LEVEL, struct.unpack('<I', struct.pack('<f', lv))[0])
+        rig.run(0.15)
+        check(rd(rig, OWN_PICK + 4) == ch and (rd(rig, V_BIAS) != 0) == bool(off), 'type %d offset %d not kept' % (ch, off))
+        check(red(0xF4) == (rd(rig, 0x200059FC) if want else 0), 'type %d %.2f V offset %d: red %#x, want %d' % (ch, lv, off, red(0xF4), want))
+    wr(rig, V_LEVEL, LV2)
+    rig.press(KEY_LEVEL, 2500)
+    rig.run(0.3)
+    check(rd(rig, OWN_PICK + VW_FED) == 2 and red(0xF8) == 0, 'window at 0.20 V: red %#x' % red(0xF8))
+    for want in (0, 1, 1):                         # 0.30, 0.40, 0.50 V
+        rig.press(K_UP)
+        rig.run(0.2)
+        check(red(0xF8) == (rd(rig, OWN_PICK + VW_WL1) if want else 0), 'window %d: red %#x, want %d' % (rd(rig, OWN_PICK + VW_FVAL), red(0xF8), want))
+    return True
+
+
+@case
 def c07_z_auto_is_range_only():
     """Func Z (v1.02.25): a hand OFFSET, LEVEL or FREQ keeps AUTO (MANUAL 0) and survives a lift of the part
     (level and frequency kept; the offset goes to 0 by vw_bauto); a hand RANGE is MANUAL, and long RANGE back to AUTO
