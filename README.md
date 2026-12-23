@@ -34,13 +34,14 @@ update, and full control over USB. This version stands on that work. Thank you, 
 Every feature says where it comes from:
 
 - **`NEW`** means it isn't in zombu4's version.
+- **`SUBSTANTIALLY MODIFIED`** means zombu4's version has it too, but most of how it works here is different. Some of their code still runs.
 - **`MODIFIED`** means it's in zombu4's version and still uses their code. The text says what is different here.
 
 | Feature | | In one line |
 |---|---|---|
 | **[Calibration](#calibration)** | | |
 | [Whole-meter calibration](#whole-meter-calibration) | `NEW` | Makes every range, level and frequency agree, with 7 ordinary resistors and no computer |
-| [Clips and probes calibration](#clips-and-probes-calibration) | `MODIFIED` | Removes the error of the leads; Kelvin clips and pointy probes each keep their own |
+| [Clips and probes calibration](#clips-and-probes-calibration) | `SUBSTANTIALLY MODIFIED` | Removes the error of the leads; Kelvin clips and pointy probes each keep their own |
 | **[The screen and the keys](#the-screen-and-the-keys)** | | |
 | [What each key does](#what-each-key-does) | `MODIFIED` | Short and long press of every key, also shown on the meter |
 | [One big reading](#one-big-reading) | `NEW` | One large value; a key steps through the others |
@@ -49,7 +50,7 @@ Every feature says where it comes from:
 | **[Measuring](#measuring)** | | |
 | [AUTO finds the part](#auto-finds-the-part) | `MODIFIED` | Clip on any part and the meter switches to the right function |
 | [Part types and ranges](#part-types-and-ranges) | `NEW` | Pick the kind of part and the meter sets itself up |
-| [FAST and PREC](#fast-and-prec) | `MODIFIED` | A quick look, or an average that keeps getting steadier |
+| [FAST and PREC](#fast-and-prec) | PREC is `NEW` | A quick look, or an average that keeps getting steadier |
 | [Safe test level](#safe-test-level) | `NEW` | 0.2 V for everything; capacitors can't get too much by accident |
 | [DC offset](#dc-offset) | `MODIFIED` | A steady 0.5 V for big electrolytics; switches itself off |
 | [Custom frequency](#custom-frequency) | `NEW` | Any test frequency from 20 Hz to 100 kHz |
@@ -148,13 +149,17 @@ on your precision resistor.
 
 **Whose code.** The measuring run, the math and the screens are new (`amp.s`, `recs.s`, `fit.s`, `fq.s`, `fcal.s`,
 `ampui.s`). The results are saved and applied through zombu4's gain correction (`ocal.s`), which I extended. zombu4 has
-a separate calibration tool that runs on a computer; this version doesn't use it.
+a calibration tool for the same job that runs on a computer. This version doesn't use it, but the 15 test levels it steps
+through (0.05 to 1.1 V) come from there.
 
 </details>
 
 ### Clips and probes calibration
 
-**`MODIFIED`** From zombu4: the short and open measurement and its math. Different here: separate calibrations for clips and probes, a checklist with live progress, and corrections between the standard frequencies.
+**`SUBSTANTIALLY MODIFIED`** New here: averaging until each point is steady, a fixed range for Short and for Open, a check at
+31.6 kHz, a correction at any frequency, separate calibrations for clips and probes (zombu4's version has no probe
+calibration), and all the screens. From zombu4: the order of the steps, the Open math, and keeping the old calibration if
+the new one fails. The idea of 15 points at three levels comes from FNIRSI.
 
 Clips, probes and their cables add a little resistance and capacitance of their own to every reading. This calibration
 measures them and takes them out. There are two steps: **Short** (both clips on one piece of bare wire) and **Open** (clips
@@ -188,7 +193,8 @@ The Kelvin clips and the pointy probes **each keep their own calibration**. Sett
 
 ### What each key does
 
-**`MODIFIED`** From zombu4: the key handling. Different here: most long presses, some short ones, and the help pages on the meter.
+**`MODIFIED`** Already there: the short presses, and holding OK, HOLD, SPEED, OFFSET and power. Different here: holding FREQ,
+LEVEL and RANGE, what some short presses step through, and the help pages on the meter.
 
 Most keys do one thing on a short press and another on a long press (hold about a second). You don't have to remember it:
 Settings → **Keys** shows this list on the meter.
@@ -343,7 +349,7 @@ R, C or L. Take the part off and it goes back to AUTO.
 
 ### Part types and ranges
 
-**`NEW`** Not in zombu4's version.
+**`NEW`** Not in zombu4's version. The four resistor ranges were already there; the capacitor types and coil sizes are new.
 
 Tell the meter what kind of part you have and it picks the right test frequency and circuit. **RANGE** steps through the
 choices:
@@ -379,7 +385,8 @@ choices:
 
 ### FAST and PREC
 
-**`MODIFIED`** From zombu4: the measuring engine: how the signal is sampled and turned into a reading. Different here: the PREC averaging, continuous sampling, and how many digits are shown.
+**`NEW`** PREC: zombu4's version has three fixed speeds instead. **`MODIFIED`** FAST: their quickest speed. Both run on zombu4's
+measuring engine, with my changes: sampling without gaps, more time per sample, and how many digits are shown.
 
 **SPEED** switches between the two:
 
@@ -737,12 +744,14 @@ in this README were drawn by the firmware itself, in the same emulator, with sim
 
 ## License
 
-Non-commercial, © 2026 zombu4. The full text is in [LICENSE](LICENSE), kept unchanged. This version, including the parts I added, is
-shared under the same license:
+- **zombu4's work:** © 2026 zombu4. Their [LICENSE](LICENSE) is kept unchanged.
+- **My additions and changes:** © 2026 lyrc802, shared under the same terms. [NOTICE.md](NOTICE.md) says what they are.
+
+What that means for you:
 
 - **For individuals, for personal and hobby use.** You may use it, change it and share it for free. Businesses and paid use
-  need zombu4's written permission.
-- If you share it, keep the license and zombu4's copyright notice, mark what you changed, and share the source.
+  need written permission from zombu4, and from me for my parts.
+- If you share it, keep the license and both copyright notices (zombu4's and mine), credit both, mark what you changed, and share the source.
 - Every file I changed or added says so in its first lines ("Modified by lyrc802" or "Added by lyrc802"). Files
   without such a line are zombu4's.
 - FNIRSI's own data isn't covered by the license and isn't in this repository.
