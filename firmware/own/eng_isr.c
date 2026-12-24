@@ -339,52 +339,97 @@ static int ne_spike(int64_t p, int64_t *u)
     return r;
 }
 
-/* ne_clean - the samples at x that lie more than NE_SIGMA sigma off the sine of their batch are left out: they are put on
- * it, and the sums with them (three rounds: as if fitted without them). sigma = 1.4826 x the median distance, so the spike
- * itself does not widen it. x stays as it is: the old engine reads it too. Returns how many. */
-static uint32_t ne_clean(struct ne_eng *e, const uint16_t *x, const int16_t *sn, const int16_t *cs, struct ne_sum *r)
+/* a sine of k periods and what is too far from it, in 1/8 count: y = m + (c cos + s sin) / 2^16, tables 32767 = 1 */
+struct ne_fit {
+    int32_t m, c, s, lim;
+};
+
+static void ne_fit(const struct ne_sum *r, struct ne_fit *f)
 {
-    const float g = 1.0f / (64.0f * 32767.0f * 32767.0f);
+    const float g = 8.0f * 65536.0f / (64.0f * 32767.0f * 32767.0f);
+
+    f->m = (int32_t)((r->sum + 8U) >> 4);
+    f->c = (int32_t)(ne_f(r->c) * g);
+    f->s = (int32_t)(ne_f(r->s) * g);
+}
+
+/* ne_far - the places of the samples further than f->lim from f, at most NE_OUT_MAX; one more = there are more. */
+static NE_LOOP uint32_t ne_far(const uint16_t *x, const int16_t *sn, const int16_t *cs, const struct ne_fit *f, uint8_t *at)
+{
+    const int32_t c = f->c, s = f->s, a = f->m - f->lim;
+    const uint32_t w = 2U * (uint32_t)f->lim;
+    uint32_t n = 0;
+
+    for (uint32_t j = 0; j < NE_BATCH; j++) {
+        const int32_t y = (c * cs[j] + s * sn[j]) >> 16;
+
+        if ((uint32_t)(8 * (int32_t)x[j] - y - a) > w) {
+            if (n == NE_OUT_MAX)
+                return n + 1U;
+            at[n++] = (uint8_t)j;
+        }
+    }
+    return n;
+}
+
+/* ne_median8 - the median distance of the samples from f, 1/8 count; 0 = too large to tell. */
+static NE_LOOP uint32_t ne_median8(const uint16_t *x, const int16_t *sn, const int16_t *cs, const struct ne_fit *f, uint8_t *hist)
+{
+    for (uint32_t wide = 3; wide <= 5U; wide += 2U) {   /* steps of 1 count, in much noise of 4 */
+        uint32_t j, h;
+
+        for (j = 0; j < NE_BATCH; j++)
+            hist[j] = 0;
+        for (j = 0; j < NE_BATCH; j++) {
+            const int32_t d = 8 * (int32_t)x[j] - f->m - ((f->c * cs[j] + f->s * sn[j]) >> 16);
+            const uint32_t b = (uint32_t)(d < 0 ? -d : d) >> wide;
+
+            hist[b < NE_BATCH ? b : NE_BATCH - 1U]++;
+        }
+        for (j = h = 0; j < NE_BATCH - 1U && h + hist[j] < NE_BATCH / 2U; j++)
+            h += hist[j];
+        if (j < NE_BATCH - 1U)
+            return (j << wide) + ((NE_BATCH / 2U - h) << wide) / hist[j];
+    }
+    return 0;
+}
+
+/* ne_clean - the samples at x that lie more than NE_SIGMA sigma off the sine of their batch are left out: they are put on
+ * it, and the sums with them (three rounds: as if fitted without them). sigma: usual = 0: 1.4826 x the median distance in
+ * this batch, so the spike itself does not widen it; else from the usual noise, no time for more at high frequencies. x
+ * stays as it is: the old engine reads it too. Returns how many. */
+static uint32_t ne_clean(struct ne_eng *e, const uint16_t *x, const int16_t *sn, const int16_t *cs, struct ne_sum *r, int64_t usual)
+{
     uint8_t at[NE_OUT_MAX];
     int32_t now[NE_OUT_MAX];
-    float m = (float)r->sum * (1.0f / 128.0f), c = ne_f(r->c) * g, s = ne_f(r->s) * g, lim;
-    uint32_t n = 0, j, h, min = 0xFFFFU, max = 0;
+    struct ne_fit f;
+    uint32_t n, j, min = 0xFFFFU, max = 0;
+    float lim;
 
-    for (uint32_t wide = 0;; wide += 2U) {              /* the median: steps of 1 count, in much noise of 4 */
-        for (j = 0; j < NE_BATCH; j++)
-            e->hist[j] = 0;
-        for (j = 0; j < NE_BATCH; j++) {
-            const uint32_t d = (uint32_t)__builtin_fabsf((float)x[j] - m - c * (float)cs[j] - s * (float)sn[j]) >> wide;
+    ne_fit(r, &f);
+    if (usual)
+        lim = 8.0f * NE_SIGMA / 128.0f * __builtin_sqrtf(ne_f(usual));
+    else {
+        const uint32_t d = ne_median8(x, sn, cs, &f, e->hist);
 
-            e->hist[d < NE_BATCH ? d : NE_BATCH - 1U]++;
-        }
-        for (j = h = 0; j < NE_BATCH - 1U && h + e->hist[j] < NE_BATCH / 2U; j++)
-            h += e->hist[j];
-        if (j < NE_BATCH - 1U) {
-            lim = NE_SIGMA * 1.4826f * ((float)j + (float)(NE_BATCH / 2U - h) / (float)e->hist[j]) * (float)(1U << wide);
-            break;
-        }
-        if (wide)
+        if (!d)
             return 0;
+        lim = NE_SIGMA * 1.4826f * (float)d;
     }
-    if (lim < NE_SIGMA_MIN)
-        lim = NE_SIGMA_MIN;
-    for (j = 0; j < NE_BATCH; j++) {
-        const float y = m + c * (float)cs[j] + s * (float)sn[j];
+    f.lim = (int32_t)(lim < 8.0f * NE_SIGMA_MIN ? 8.0f * NE_SIGMA_MIN : lim > 32000.0f ? 32000.0f : lim);
+    n = ne_far(x, sn, cs, &f, at);
+    if (!n || n > NE_OUT_MAX)
+        return 0;
+    for (j = 0; j < n; j++) {
+        const int32_t y = (f.m + ((f.c * cs[at[j]] + f.s * sn[at[j]]) >> 16)) >> 3;
 
-        if (__builtin_fabsf((float)x[j] - y) > lim) {
-            if (n == NE_OUT_MAX || y < (float)NE_ROOM || y > (float)(4095 - NE_ROOM))
-                return 0;
-            now[n] = x[j];
-            at[n++] = (uint8_t)j;
-        } else {
-            min = x[j] < min ? x[j] : min;
-            max = x[j] > max ? x[j] : max;
-        }
+        if (y < NE_ROOM || y > 4095 - NE_ROOM)
+            return 0;
+        now[j] = x[at[j]];
     }
-    for (h = 0; h < 3U && n; h++) {
+    for (uint32_t h = 0; h < 3U; h++) {
         for (j = 0; j < n; j++) {
-            const int32_t y = (int32_t)(m + c * (float)cs[at[j]] + s * (float)sn[at[j]] + 0.5f), d = y - now[j];
+            const int32_t y = (f.m + ((f.c * cs[at[j]] + f.s * sn[at[j]]) >> 16) + 4) >> 3, d = y - now[j];
 
             r->c += (int64_t)d * cs[at[j]];
             r->s += (int64_t)d * sn[at[j]];
@@ -392,14 +437,18 @@ static uint32_t ne_clean(struct ne_eng *e, const uint16_t *x, const int16_t *sn,
             r->sq += (uint32_t)(d * (y + now[j]));
             now[j] = y;
         }
-        m = (float)r->sum * (1.0f / 128.0f);
-        c = ne_f(r->c) * g;
-        s = ne_f(r->s) * g;
+        ne_fit(r, &f);
     }
-    if (n) {
-        r->min = min;
-        r->max = max;
+    for (uint32_t a = j = 0; j < NE_BATCH; j++) {       /* the extremes without them (at is in order) */
+        if (a < n && at[a] == j) {
+            a++;
+            continue;
+        }
+        min = x[j] < min ? x[j] : min;
+        max = x[j] > max ? x[j] : max;
     }
+    r->min = min;
+    r->max = max;
     return n;
 }
 
@@ -510,9 +559,9 @@ void ne_irq(void)
             uint32_t nv = 0, ni = 0;
 
             if (slow || (e->vu && pv > e->vu + (e->vu >> 2)))
-                nv = ne_clean(e, (const uint16_t *)(const void *)NE_HALF(CAP_V, half), (const int16_t *)(const void *)sn, (const int16_t *)(const void *)cs, &v);
+                nv = ne_clean(e, (const uint16_t *)(const void *)NE_HALF(CAP_V, half), (const int16_t *)(const void *)sn, (const int16_t *)(const void *)cs, &v, slow ? 0 : e->vu);
             if (slow || (e->iu && pi > e->iu + (e->iu >> 2)))
-                ni = ne_clean(e, (const uint16_t *)(const void *)NE_HALF(CAP_I, half), (const int16_t *)(const void *)sn, (const int16_t *)(const void *)cs, &i);
+                ni = ne_clean(e, (const uint16_t *)(const void *)NE_HALF(CAP_I, half), (const int16_t *)(const void *)sn, (const int16_t *)(const void *)cs, &i, slow ? 0 : e->iu);
             if (nv)
                 pv = ne_rest(&v, m);
             if (ni)
