@@ -178,13 +178,16 @@ The Kelvin clips and the pointy probes **each keep their own calibration**. Sett
 You don't need this for everyday measuring. It helps with very small resistances and inductances, and with small capacitors.
 
 <p align="center">
-  <img src=".github/assets/fork/leads-twisted.jpg" alt="Kelvin clips with their wires twisted together" width="520">
+  <img src=".github/assets/fork/leads-twisted.svg" alt="Twist the two wires of each clip, then the two pairs around each other, and leave only as much loose as the part needs" width="760">
 </p>
 
 1. Twist the two wires of each Kelvin clip around each other.
 2. Twist the two pairs together, leaving just enough loose at the ends to reach the part.
 3. Lay the leads the way they'll be when you measure.
 4. **Short:** clip both clips onto the same very short piece of bare wire, close together.
+   - Don't clip the clips to each other. That gives a false reading, which can even be negative.
+   - Don't plug FNIRSI's U-shaped shorting plate into the meter's slots for this. The clips have to be part of the Short. You
+     can clip both clips onto the plate instead of a wire.
 5. **Open:** close each clip on itself, with the clips as far apart as they'll be on the part.
 6. If you move the clips or change how the leads lie, do the Short and Open again.
 
