@@ -35,7 +35,7 @@
 
 /* At a multiple of the mains frequency hum cannot be told from the signal, so the signal is turned round (its table) in the
  * middle of every slice and counted the other way: it stays, hum goes (+ - | - + | + -: hum drifting along goes too). */
-#define NE_MAINS        60.0f
+#define NE_MAINS50()    (NE_WORD(V_SBEEP) & SB_MAINS50)         /* the Mains setting: 50 Hz, else 60 */
 #define NE_TURN_HZ      500.0f          /* up to here; from here on each batch counts by 1 / its noise power (ne_weigh): below, the hum cancels only if all count the same */
 #define NE_TURN_S       0.05f           /* s between two turns that count, and what is dropped after one */
 #define NE_TURN_SET     0.025f
@@ -141,7 +141,8 @@ struct ne_meas {
     uint8_t  sweep;                     /* 1 = for the calibration sweep (amp.s) */
     uint8_t  clamped;                   /* entries of the generator's table at the end of the DAC's scale */
     uint32_t drive;                     /* the sweep's test level it was made with, 0 = the level */
-    uint16_t hot, pad;                  /* p-p of ADC3 in the slice before (locked cell) */
+    uint16_t hot;                       /* p-p of ADC3 in the slice before (locked cell) */
+    uint16_t mains;                     /* the Mains setting the capture was started with (NE_MAINS50) */
 };
 
 struct ne_eng {

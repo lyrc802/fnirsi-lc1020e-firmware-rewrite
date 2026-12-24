@@ -25,6 +25,7 @@
   h17 single samples thrown off by the mains are left out at every frequency (6 sigma), none of a clean or a clipped signal
   h18 the calibration sweep: a locked cell keeps its codes, records and N as amp.s wants them, overload, lock released
   h19 many samples a period at low frequencies: echoes of the generator do not fold, a lost half, the option
+  h20 hum on the test frequency itself cancels at multiples of the Mains setting, 50 or 60 Hz, and only there
 
 Run: python3 -I tests/test_eng_host.py   (after `make -C firmware eng`; a few seconds)
 """
@@ -1036,8 +1037,37 @@ def h19():
     E.opt = keep
 
 
+def h20():
+    """The signal turned round at multiples of the mains: 50 or 60 Hz by the setting (V_SBEEP bit 5)."""
+    mains = C.c_uint32.in_dll(LIB, 'nh_sbeep')
+    keep = E.opt, E.tn, E.m.own
+    E.opt |= 0x20
+    try:
+        for bit, base in ((0, 60), (0x20, 50), (0x5F, 60)):
+            mains.value = bit
+            for f in (50, 60, 100, 120, 150, 180, 240, 250, 300, 450, 480, 1000):
+                hz, k = arm(f)
+                E.tn, E.m.own = 1, 1
+                LIB.ne_arm(k, round(72e6 / hz))         # (tn is the generator's: set before it)
+                turns = f % base == 0 and f < 500
+                check(bool(E.half) == turns, 'h20: mains %d, %d Hz: half %d' % (base, f, E.half))
+                seq, zs = E.head, []
+                for _ in range(4000):
+                    if E.head >= seq + 6:
+                        break
+                    sg = -1 if E.neg else 1
+                    x = [round(2048 + sg * 900 * math.cos(2 * math.pi * k * n / 128) + 50 * math.cos(2 * math.pi * k * n / 128 + 2)) for n in range(128)]
+                    feed(x, x)
+                zs = [complex(get(seq + j).vr, get(seq + j).vi) for j in range(1, 6)]
+                off = max(abs(abs(z) / 900 - 1) for z in zs) * 1e6
+                check(len(zs) == 5 and (off < 200 if turns else off > 10000), 'h20: mains %d, %d Hz: off by %.0f ppm' % (base, f, off))
+    finally:
+        mains.value = 0
+        E.opt, E.tn, E.m.own = keep
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

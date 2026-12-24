@@ -12,7 +12,7 @@
 NH struct ne_eng ne_host;
 NH uint32_t nh_sts, nh_sts_late;           /* INTSTS; what it reads once the flags were cleared (a torn batch) */
 NH uint32_t nh_dacnum, nh_ch, nh_txnum, nh_ar, nh_tick, nh_codes, nh_level, nh_bias, nh_dc, nh_cal;
-NH uint32_t nh_freq, nh_speed, nh_screen, nh_lock, nh_parts;
+NH uint32_t nh_freq, nh_speed, nh_sbeep, nh_screen, nh_lock, nh_parts;
 NH float nh_ser, nh_sep;                   /* PR_SER, EN_SEP */
 NH uint32_t nh_irq, nh_again;             /* the interrupt is on; restarts of the generator */
 NH uint16_t nh_buf[3][256] __attribute__((aligned(4)));    /* V, I, ADC3 */
@@ -76,7 +76,7 @@ static inline void nh_setters(void)
 
 static inline uint32_t nh_word(uint32_t a)
 {
-    return a == V_LEVEL ? nh_level : a == V_BIAS ? nh_bias : a == V_FREQ ? nh_freq : a == V_SPEED ? nh_speed :
+    return a == V_LEVEL ? nh_level : a == V_BIAS ? nh_bias : a == V_FREQ ? nh_freq : a == V_SPEED ? nh_speed : a == V_SBEEP ? nh_sbeep :
            a == V_SCREEN ? nh_screen : a == OWN_OCAL + OCS_LOCK ? nh_lock : a == OWN_FUNC + MF_PCHG ? nh_parts :
            a == OWN_FUNC + MF_BIASP ? nh_dc : nh_cal;
 }

@@ -328,7 +328,7 @@ void ne_arm(uint32_t k, uint32_t p)
         e->da[c] = e->rem[c] = 0;
     e->half = 0;
     if (e->tn && k == 1U && e->hz < NE_TURN_HZ) {
-        const float x = e->hz / NE_MAINS, d = x - (float)(uint32_t)(x + 0.5f);
+        const float x = e->hz / (NE_MAINS50() ? 50.0f : 60.0f), d = x - (float)(uint32_t)(x + 0.5f);
 
         if (x > 0.5f && d > -0.01f && d < 0.01f) {
             e->half = (uint16_t)(NE_TURN_S * e->hz + 0.5f);

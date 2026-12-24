@@ -752,8 +752,9 @@ uint32_t ne_measure(void)
         }
         return m->own;                                  /* (on other screens nobody measures) */
     }
-    if (!m->own || NE_B(NM_REQ) || NE_W(OWN_MEAS + MO_G) != m->mo_g) {
-        m->own = 1;                                     /* taken over, or somebody else has touched the capture */
+    if (!m->own || NE_B(NM_REQ) || NE_W(OWN_MEAS + MO_G) != m->mo_g || NE_MAINS50() != m->mains) {
+        m->own = 1;                                     /* taken over, somebody else has touched the capture, or other mains */
+        m->mains = (uint16_t)NE_MAINS50();
         NE_B(NM_REQ) = 0;
         meas_restart_dac();
         m->mo_g = NE_W(OWN_MEAS + MO_G);
