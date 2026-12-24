@@ -2998,14 +2998,18 @@ ln_pmeas:	LINE	s_meas1, CEN, 40
 ln_moved:	LINE	s_moved1, CEN | ORANGE, 106
 		LINE	s_moved2, CEN, 130
 		.word	0
-ln_clip:	LINE	s_dontmv, CEN, 173
+ln_clip:	LINE	s_still, CEN, 173
 .else
 ln_clip:	LINE	s_handsc, CEN, 173
 .endif
 		.word	0
 ln_reads:	LINE	s_reads, CEN | MUTED, 5
 		.word	0
+.ifdef NEWENG
+ln_run:		LINE	s_still, CEN, 173
+.else
 ln_run:		LINE	s_hands, CEN, 173
+.endif
 		.word	0
 ln_askp:	LINE	s_qpause, CEN, 48 | BIG
 		LINE	s_qp2, CEN | ORANGE, 108
@@ -3229,7 +3233,7 @@ s_bcont:	.asciz	"Continue"
 s_blater:	.asciz	"Later"
 .ifdef NEWENG
 s_bkeepit:	.asciz	"Keep"
-s_dontmv:	.asciz	"Don't move the leads until it's done."
+s_still:	.asciz	"Please keep the leads still"
 s_moved1:	.asciz	"The leads moved during this run."
 s_moved2:	.asciz	"Redo this resistor for best accuracy."
 .endif

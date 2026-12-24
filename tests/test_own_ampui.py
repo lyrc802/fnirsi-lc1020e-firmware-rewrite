@@ -316,7 +316,7 @@ def u05_whole_meter_start_pause():
     check(rig.rd(OWN_AMP + AM_ST) != 0 and rig.rd(OWN_AMP + AM_KNOWN) == 0 and rig.rd(OWN_AMP + AM_KOPT) == 0
           and rig.rd(OWN_AUI + AU_NEW) == 0, 'RUN: AM_ST %d' % rig.rd(OWN_AMP + AM_ST))
     rig.run(1.0)
-    want(tx.take(), 'Good, starting by itself', 'Warming up', 'Hands off until it is done', 'Pause')
+    want(tx.take(), 'Good, starting by itself', 'Warming up', 'Please keep the leads still' if ENG else 'Hands off until it is done', 'Pause')
     go(rig, M_RUN, KEY_LEFT, KEY_DOWN)            # other keys: nothing
     go(rig, M_ASKP, KEY_OK)
     want(tx.take(), 'Pause now?', 'will have to start over.')
@@ -417,14 +417,14 @@ def u11_leads_moved():
             go(rig, M_PASK, KEY_RIGHT, KEY_OK)
         tx.take()
         go(rig, M_CLIP, KEY_OK)
-        want(tx.take(), "Don't move the leads until it's done.")
+        want(tx.take(), 'Please keep the leads still')
         rig.wr(OWN_AUI + 0x70, f2u(900.0))
         rig.wr(OWN_AUI + 0x74, f2u(1100.0))
         for again in (1, 0):
             wait_mode(rig, M_RUN, 8.0)
             rig.run(0.1)
             check(not rig.rd(OWN_AMP + 0x7C) & 8, 'the flag stays from the last run')
-            tx.take()
+            want(tx.take(), 'Please keep the leads still')
             rig.wr(OWN_AMP + 0x7C, 8)
             rig.wr(OWN_AMP + AM_WHY, 1)
             rig.wr(OWN_AMP + AM_ST, 0)
