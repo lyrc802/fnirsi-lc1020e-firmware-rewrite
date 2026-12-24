@@ -24,6 +24,8 @@
 @ 0.1 / 0.05 / 0.02 / 0.01 % part, 0.02 % for a measured one; end record flags bits 4..6; 1.02.71:
 @ u^2 + e^2, e = 2 mOhm / R + R x 0.1 nS: what the short / open leave at the ends); else the factory readings (word 2) of parts with |Z| 100 Ohm..100 kOhm -> the
 @ median of ln reading - P; else the mean of ln |Z| (first 1 kHz point) - P.
+@ make eng (owner, 2026-12-24): without a known value the scale is FNIRSI's own at 10 kOhm, 1 kHz, 0.3 V (fit_anchor, gauge kind 4);
+@ the median only when that point is missing.
 @ Fixture (1.02.36, owner 2026-12-17): each row's y has the Kelvin clips taken out first, the term
 @   meas_comp will add back (fit_fix): q = Zm / R for a true R through the stored short / open of
 @   the point's frequency at 0.2 V; magnitude y - ln |q|, phase y - arg q. A fit saved before
@@ -77,7 +79,7 @@
 	.equ	FT_C6M,		0x28		@ pass: c6 codes with rows
 	.equ	FT_REF,		0x30		@ pass: nu gauge code
 	.equ	FT_G,		0x34		@ gauge shift (f32)
-	.equ	FT_GK,		0x38		@ gauge kind: 1 nominal, 2 factory readings, 3 known values
+	.equ	FT_GK,		0x38		@ gauge kind: 1 nominal, 2 factory readings, 3 known values, 4 FNIRSI's 10 kOhm
 	.equ	FT_RES,		0x3C		@ detail of the end: validate r1 | r2 << 16, commit status | result << 8, n
 	.equ	FT_ZP,		0x40		@ address of z (after R)
 	.equ	FT_LEN,		0x44		@ body length
@@ -106,13 +108,20 @@
 .ifdef NEWENG
 	.equ	FT_RND,		FT_LK + 4	@ the pass's round, 0 = every point as it is
 	.equ	FT_LIM,		FT_LK + 8	@ further off than this is weighed down (f32)
-	.equ	FT_END,		FT_LK + 12
+	.equ	FT_AR,		FT_LK + 12	@ the anchor: the 10 k part's record (4 words; word 0 = 0: none)
+	.equ	FT_END,		FT_LK + 28
 .else
 	.equ	FT_END,		FT_LK + 4
 .endif
 	.if	FT_END > FIT_SIZE
 	.error	"fit.s: the state does not fit FIT_SIZE"
 	.endif
+@ the anchor's point (fit_anchor)
+	.equ	AR_CELL,	1 | 1 << 3 | 2 << 6	@ byte 0 of its record: c5 1, c6 1, c8 2
+	.equ	AR_LAD,		8		@ 0.3174802 V
+	.equ	AR_PT,		AR_CELL | AR_LAD << 24
+	.equ	AR_TAB,		V_BLOCK + 4 + 2 * 0x90 + 0x30 + 6 * 4	@ 1 kHz, 0.3 V: the 1 k, 10 k, 100 k references
+	.equ	F_AK,		0x3F71E7A4	@ 0.3 V / 0.3174802 V
 @ coefficient set
 	.equ	CS_NU,		0
 	.equ	CS_Z,		32
@@ -635,6 +644,21 @@ fit_r_scan0:
 	ubfx	r3, r1, #16, #8
 	cmp	r3, #2
 	bne	.Lr0_out
+.ifdef NEWENG
+	ldr	r3, =0xF0000FF		@ cell and ladder index (bits 28.. = the phase)
+	ands	r3, r3, r1
+	ldr	r0, =AR_PT
+	cmp	r3, r0
+	bne	1f
+	ldr	r12, =FIT_RAM + FT_AR
+	ldr	r3, [r12]
+	cbnz	r3, 1f			@ the first one
+	ldmia	r5, {r0, r1, r2, r3}
+	stmia	r12, {r0, r1, r2, r3}
+	movs	r2, #1
+	lsls	r2, r2, r6
+1:
+.endif
 	ldr	r3, [r4, #FT_HAVE]
 	tst	r3, r2
 	bne	.Lr0_out
@@ -1971,6 +1995,141 @@ fit_store_curves:
 
 	.ltorg
 
+.ifdef NEWENG
+@ ----------------------------------------------------------------------------
+@ fit_anchor - the scale (owner, 2026-12-24): our curve meets FNIRSI's exactly at 10 kOhm, 1 kHz. The sweep's point of the 10 k part in
+@   the cell FNIRSI measured it in (1 1 2), ladder 0.3175 V, brought to FNIRSI's 0.3 V with the fit's own level curves; its value there by
+@   FNIRSI's untouched table (0.3 V column, the line between the two references around it) against the fit's value of the same point.
+@   r0 = 1 and s0 = g, or r0 = 0: no such point, its gains unknown, or a table or a value that cannot be. Keeps r4..r11, s16..s31.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	fit_anchor, %function
+fit_anchor:
+	push	{r4, r5, r6, r7, r8, lr}
+	vpush	{s16, s17, s18, s19, s20, s21}
+	ldr	r5, =FIT_RAM + FT_AR
+	ldr	r6, [r5]
+	cmp	r6, #0
+	beq	.Lar_no
+	ldr	r4, =FIT_RAM
+	bl	fit_set_ptr
+	mov	r7, r0			@ the 1 kHz magnitude set
+	ldr	r0, [r7, #CS_ZOK]
+	tst	r0, #1 << 17
+	beq	.Lar_no
+	ldrb	r0, [r7, #CS_NUOK]
+	tst	r0, #1 << 1
+	beq	.Lar_no
+	bl	fit_amps
+	bl	.Lar_lvl
+	vmov.f32	s20, s0		@ the curves at the point
+	ldr	r0, =F_AK
+	vmov	s4, r0
+	ldr	r0, =F_A0
+	vmov	s5, r0
+	vadd.f32	s16, s16, s5
+	vmul.f32	s16, s16, s4
+	vsub.f32	s16, s16, s5
+	vadd.f32	s17, s17, s5
+	vmul.f32	s17, s17, s4
+	vsub.f32	s17, s17, s5
+	bl	.Lar_lvl
+	vsub.f32	s21, s0, s20	@ from the point to 0.3 V, ln
+	vldr	s0, [r5, #8]
+	vldr	s1, [r5, #12]
+	vmul.f32	s0, s0, s0
+	vmla.f32	s0, s1, s1
+	vsqrt.f32	s0, s0
+	vmla.f32	s0, s0, s21	@ what the meter reads at 0.3 V
+	ldr	r0, =AR_TAB
+	vldr	s1, [r0]		@ how the 1 k, 10 k, 100 k references read
+	vldr	s2, [r0, #4]
+	vldr	s3, [r0, #8]
+	ldr	r1, =0x461C4000		@ 1e4
+	vmov	s4, r1
+	ldr	r1, =0x3D4CCCCD		@ 0.05
+	vmov	s7, r1
+	vmov.f32	s8, #10.0
+	vdiv.f32	s5, s4, s8	@ 1e3
+	vmul.f32	s6, s4, s8	@ 1e5
+	vmov.f32	s9, s1
+	vmov.f32	s10, s5
+	bl	.Lar_near
+	beq	.Lar_no
+	vmov.f32	s9, s2
+	vmov.f32	s10, s4
+	bl	.Lar_near
+	beq	.Lar_no
+	vmov.f32	s9, s3
+	vmov.f32	s10, s6
+	bl	.Lar_near
+	beq	.Lar_no
+	vcmp.f32	s0, s2
+	vmrs	APSR_nzcv, fpscr
+	itt	lt
+	vmovlt.f32	s3, s1		@ below the 10 k reference: the line to the 1 k one
+	vmovlt.f32	s6, s5
+	vsub.f32	s0, s0, s2
+	vsub.f32	s3, s3, s2
+	vsub.f32	s6, s6, s4
+	vdiv.f32	s0, s0, s3
+	vmul.f32	s0, s0, s6
+	vadd.f32	s18, s0, s4	@ FNIRSI's value
+	vadd.f32	s7, s7, s7	@ within 10 %: the 10 k part
+	vmov.f32	s9, s18
+	vmov.f32	s10, s4
+	bl	.Lar_near
+	beq	.Lar_no
+	mov	r0, r5
+	bl	fit_ymag
+	mov	r0, r5
+	movs	r1, #0
+	bl	fit_fix			@ the clips out, as in every row
+	vldr	s1, [r7, #CS_NU + 4 * 1]
+	vsub.f32	s0, s0, s1
+	vldr	s1, [r7, #CS_Z + 4 * 17]
+	vsub.f32	s0, s0, s1
+	vsub.f32	s19, s0, s20	@ the fit's value of the point, ln
+	vmov.f32	s0, s18
+	bl	fit_ln
+	vsub.f32	s0, s0, s19
+	movs	r0, #1
+	b	.Lar_out
+.Lar_no:
+	movs	r0, #0
+.Lar_out:
+	vpop	{s16, s17, s18, s19, s20, s21}
+	pop	{r4, r5, r6, r7, r8, pc}
+@ s0 = c_V(s16) - c_I(s17) of the anchor's gains. Changes s1..s3.
+.Lar_lvl:
+	push	{lr}
+	vldr	s0, [r7, #CS_CI + 8 * 1]
+	vldr	s1, [r7, #CS_CI + 8 * 1 + 4]
+	vmov.f32	s2, s17
+	bl	fit_curve
+	vmov.f32	s3, s0
+	vldr	s0, [r7, #CS_CV + 8 * 1]
+	vldr	s1, [r7, #CS_CV + 8 * 1 + 4]
+	vmov.f32	s2, s16
+	bl	fit_curve
+	vsub.f32	s0, s0, s3
+	pop	{pc}
+@ Z clear when |s9 - s10| <= s7 s10, Z set otherwise (NaN too). Changes r0, s11, s12.
+.Lar_near:
+	vsub.f32	s11, s9, s10
+	vabs.f32	s11, s11
+	vmul.f32	s12, s7, s10
+	vcmp.f32	s11, s12
+	vmrs	APSR_nzcv, fpscr
+	ite	ls
+	movls	r0, #1
+	movhi	r0, #0
+	cmp	r0, #0
+	bx	lr
+
+	.ltorg
+.endif
+
 @ ----------------------------------------------------------------------------
 @ fit_gauge - after the free pass (1 kHz magnitude): g by the known values, else the median of
 @   the factory readings, else the nominal mean (see the header); P[part] + g, every identified
@@ -2027,10 +2186,18 @@ fit_gauge:
 2:	adds	r7, r7, #1
 	cmp	r7, #32
 	blo	1b
-	cbz	r6, .Lga_fac
+	cbz	r6, .Lga_fac0
 	vdiv.f32	s16, s16, s17
 	movs	r0, #3
 	b	.Lga_set
+.Lga_fac0:
+.ifdef NEWENG
+	bl	fit_anchor
+	cbz	r0, .Lga_fac
+	vmov.f32	s16, s0
+	movs	r0, #4
+	b	.Lga_set
+.endif
 .Lga_fac:
 	@ G2: factory readings of parts with ln |Z| in [ln 100, ln 1e5] -> sorted into FT_X
 	add	r6, r4, #FT_X		@ end of the sorted list
