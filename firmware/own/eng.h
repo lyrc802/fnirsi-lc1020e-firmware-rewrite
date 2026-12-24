@@ -217,6 +217,12 @@ struct ne_clip {
     float    av, ai;                    /* amplitudes, counts */
     uint16_t n, ms10;                   /* frames; how long the point took, 10 ms */
 };
+/* a gain step, 1 kHz, the same drive at both: Short = current gains c6, Open = voltage gains c5. Entry 3 g + j: from g to
+ * g + 1, the higher one filled to 1700, 1100, 700 counts (j) */
+struct ne_gstep {
+    float    lo, hi;                    /* amplitudes, counts; 0 = not measured */
+};
+#define NE_CLIP_STEPS   21U
 struct ne_clips {
     uint32_t magic, open;               /* 1 = the Open */
     uint32_t n;                         /* points done */
@@ -225,6 +231,9 @@ struct ne_clips {
     float    full;                      /* Short: V at which gain 0 is filled */
     uint32_t save;                      /* 1 = goes into the flash when done; then 2 = there, 0x100 + FL_.. = failed */
     struct ne_clip p[33];
+    uint32_t sn, sub;                   /* the gain steps: how many are done; of the next one: 0 low, 1 high, 2 low again */
+    float    sa, sh;                    /* of the next one: the amplitude at the low gain, at the high one */
+    struct ne_gstep st[21];
 };
 /* and what the flash keeps of a set of leads (clips.s: 2 pages a set, written in turn), all points as measured */
 #define NE_CLIP_NS      32U             /* Short: 100 Hz, 1 kHz at gain 0; 10, 20, 30, 50, 70, 100 kHz at gains 0..4 each */
@@ -233,8 +242,10 @@ struct ne_cliprec {
     uint32_t magic, crc, seq;           /* crc: of what follows it */
     uint16_t ns, no;                    /* points there: all or 0 */
     struct ne_clip s[NE_CLIP_NS], o[NE_CLIP_NO];
+    struct ne_gstep st[2][NE_CLIP_STEPS];       /* measured with the Short: I; with the Open: V. "CLP2" ends before them */
 };
-#define NE_CLIPREC_MAGIC 0x32504C43U    /* "CLP2" */
+#define NE_CLIPREC_MAGIC 0x33504C43U    /* "CLP3" */
+#define NE_CLIPREC_OLD  0x32504C43U     /* "CLP2" */
 #define NE_CLIPREC      ((struct ne_cliprec *)(PSRAM_FIT + 0x800U))
 #define NE_CLIPS        ((struct ne_clips *)PSRAM_FIT)
 #define NE_CLIPS_MAGIC  0x31504C43U     /* "CLP1" */

@@ -4,6 +4,8 @@
  *   Open:  one point a frequency, 1.1 V, range 100 kohm, the largest current gain the spikes of the generator's steps allow
  *   Short: one point a gain c6 0..4 from 10 kHz on, below that the gain does not matter; range 100 ohm; each gain filled as
  *          far as autorange would (1750 counts), at 1.1 V at most
+ *   Both, last: the gain steps at 1 kHz (eng.h ne_gstep): the clips shorted set the current, open the voltage, so two gains
+ *          at the same drive tell the step between them without any part; low - high - low takes a drift out
  * What is kept is V / I as measured, with its cell and amplitudes: nothing corrected, so new gains do not make it stale. */
 #include "eng.h"
 
@@ -18,6 +20,8 @@
 #define NK_GAINS        5U
 #define NK_LEVEL        1.1f            /* V */
 #define NK_FILL         1750.0f         /* counts */
+#define NK_STEP_N       5U              /* a gain step: frames a turn, */
+#define NK_STEP_MS      3000U           /*   and so long at most, then it counts as not measured */
 
 void amp_clip_start(void);              /* amp.s: settings recorded, AM_ST = AS_CLIP */
 void amp_clip_end(uint32_t why);
@@ -32,6 +36,7 @@ static const uint32_t nk_short[8] = { 100, 1000, 10000, 20000, 30000, 50000, 700
 
 _Static_assert(sizeof(struct ne_clip) == 40 && sizeof(struct ne_clips) <= 0x800 && sizeof(struct ne_cliprec) <= 0x800, "ne_clips");
 _Static_assert(sizeof nk_open / 4U == NE_CLIP_NO && NK_LOW + (sizeof nk_short / 4U - NK_LOW) * NK_GAINS == NE_CLIP_NS, "points");
+_Static_assert(sizeof ((struct ne_clips *)0)->st / sizeof(struct ne_gstep) == NE_CLIP_STEPS, "steps");
 
 /* nk_go - the point as it stands: cell and level locked, everything of before dropped. */
 static void nk_go(struct ne_clips *k)
@@ -83,6 +88,73 @@ static int nk_next(struct ne_clips *k)
     return 1;
 }
 
+/* ---- the gain steps ---- */
+
+/* nk_step_put - the next turn of the gain steps goes to p[n]; 0 = all done. */
+static int nk_step_put(struct ne_clips *k)
+{
+    static const float full[3] = { 1700.0f, 1100.0f, 700.0f };
+    const struct ne_clip *b = &k->p[k->open ? 3U : 1U];         /* the 1 kHz point tells how many counts a volt gives */
+    const float a = k->open ? b->av / (float)(1U << b->c5) : b->ai / (float)(1U << b->c6);
+    uint32_t g = k->sn / 3U;
+    float level;
+
+    if (k->sn >= NE_CLIP_STEPS || !(a > 0.0f))
+        return 0;
+    level = full[k->sn % 3U] * b->level / (a * (float)(2U << g));
+    g += k->sub == 1U;
+    nk_put(&k->p[k->n], 1000, k->open ? g : 0U, k->open ? 0U : g, k->open ? 3U : 0U, level < NK_LEVEL ? level : NK_LEVEL);
+    return 1;
+}
+
+/* nk_amp - the amplitude of V (Open) or I (Short) over the last NK_STEP_N frames of the point as set; 0 = not there yet. */
+static float nk_amp(const struct ne_clips *k)
+{
+    const struct ne_clip *p = &k->p[k->n];
+    const struct ne_eng *e = NE;
+    const struct ne_core *c = &e->core;
+    const union { float f; uint32_t u; } l = { p->level };
+    float a = 0.0f;
+
+    if (!e->m.own || c->state != (uint16_t)e->state || c->codes != (p->c5 | p->c6 << 3 | p->c8 << 6) || e->m.drive != l.u ||
+        !c->ready || c->nl < NK_STEP_N || (int32_t)(c->last[c->nl - NK_STEP_N].tick - 100U - c->gate) < 0)
+        return 0.0f;
+    for (uint32_t j = c->nl - NK_STEP_N; j < c->nl; j++) {
+        const struct ne_cf x = k->open ? c->last[j].v : c->last[j].i;
+
+        a += __builtin_sqrtf(x.r * x.r + x.i * x.i);
+    }
+    return a / (float)NK_STEP_N;
+}
+
+/* nk_step - once per pass while the gain steps run; 0 = they are done. */
+static int nk_step(struct ne_clips *k)
+{
+    const float a = nk_amp(k);
+
+    if (!(a > 0.0f)) {
+        if (NE_TICK - k->t < NK_STEP_MS)
+            return 1;
+        k->sub = 0;
+        k->sn++;                                        /* (stays 0, 0) */
+    } else if (!k->sub) {
+        k->sa = a;
+        k->sub = 1;
+    } else if (k->sub == 1U) {
+        k->sh = a;
+        k->sub = 2;
+    } else {
+        k->st[k->sn].lo = 0.5f * (k->sa + a);
+        k->st[k->sn].hi = k->sh;
+        k->sub = 0;
+        k->sn++;
+    }
+    if (!nk_step_put(k))
+        return 0;
+    nk_go(k);
+    return 1;
+}
+
 /* ---- the record ---- */
 
 /* nk_good - page holds a record. */
@@ -90,7 +162,8 @@ static int nk_good(uint32_t page)
 {
     const struct ne_cliprec *r = clip_page(page);
 
-    return r->magic == NE_CLIPREC_MAGIC && r->crc == clip_crc(&r->seq, sizeof *r - 8U);
+    return (r->magic == NE_CLIPREC_MAGIC && r->crc == clip_crc(&r->seq, sizeof *r - 8U)) ||
+           (r->magic == NE_CLIPREC_OLD && r->crc == clip_crc(&r->seq, __builtin_offsetof(struct ne_cliprec, st) - 8U));
 }
 
 /* nk_rec - the record in use of a set of leads (0 = Kelvin clips, 1 = probes), 0 = none. Looked for once. */
@@ -122,6 +195,9 @@ static uint32_t nk_keep(const struct ne_clips *k)
 
     for (uint32_t j = 0; j < sizeof *r / 4U; j++)
         ((uint32_t *)r)[j] = old ? w[j] : 0U;
+    if (r->magic != NE_CLIPREC_MAGIC)
+        for (uint32_t j = 0; j < NE_CLIP_STEPS; j++)
+            r->st[0][j] = r->st[1][j] = (struct ne_gstep){ 0.0f, 0.0f };
     r->magic = NE_CLIPREC_MAGIC;
     r->seq++;
     if (k->open)
@@ -130,6 +206,8 @@ static uint32_t nk_keep(const struct ne_clips *k)
         r->ns = NE_CLIP_NS;
     for (uint32_t j = 0; j < k->n; j++)
         (k->open ? r->o : r->s)[j] = k->p[j];
+    for (uint32_t j = 0; j < NE_CLIP_STEPS; j++)
+        r->st[k->open][j] = k->st[j];
     r->crc = clip_crc(&r->seq, sizeof *r - 8U);
     n = clip_write(page, r, sizeof *r);
     NE->clip[set] = 0;
@@ -200,10 +278,22 @@ int ne_clip_begin(uint32_t what)
     k->n = 0;
     k->why = 0;
     k->full = 0.0f;
+    k->sn = k->sub = 0;
+    for (uint32_t j = 0; j < NE_CLIP_STEPS; j++)
+        k->st[j] = (struct ne_gstep){ 0.0f, 0.0f };
     k->t0 = NE_TICK;
     nk_next(k);
     nk_go(k);
     return 1;
+}
+
+/* nk_done - everything is measured. */
+static void nk_done(struct ne_clips *k)
+{
+    k->took = NE_TICK - k->t0;
+    if (k->save)
+        k->save = nk_keep(k);
+    amp_clip_end(k->why = 1);
 }
 
 /* ne_clip_step - amp.s amp_step, once per main-loop pass while AM_ST = AS_CLIP. */
@@ -220,6 +310,11 @@ void ne_clip_step(void)
     float size, lim;
     uint32_t n;
 
+    if (k->n >= (k->open ? NE_CLIP_NO : NE_CLIP_NS)) {
+        if (!nk_step(k))
+            nk_done(k);
+        return;
+    }
     if (!e->m.own || c->state != (uint16_t)e->state || NE_F(OWN_OCAL + OCS_RAW + RW_TAMP) != p->level) {
         if (ms > NK_MS)
             amp_clip_end(k->why = 2);
@@ -266,13 +361,10 @@ void ne_clip_step(void)
     p->ms10 = (uint16_t)(ms / 10U);
     k->n++;
     k->took = NE_TICK - k->t0;
-    if (nk_next(k)) {
+    if (nk_next(k) || nk_step_put(k))
         nk_go(k);
-        return;
-    }
-    if (k->save)
-        k->save = nk_keep(k);
-    amp_clip_end(k->why = 1);
+    else
+        nk_done(k);
 }
 #else
 int ne_clip_begin(uint32_t what) { (void)what; return 0; }
