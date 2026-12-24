@@ -221,7 +221,7 @@ fn_08022c68:
 fn_08022c94:
 	push	{r4, lr}
 .ifdef NEWENG				@ lyrc802, make eng: the end of the heap is the new engine's (own.inc NE_HEAP)
-	mov.w	r1, #0x8B00		@ size
+	mov.w	r1, #0x8300		@ size
 .else
 	mov.w	r1, #0xc000		@ size
 .endif

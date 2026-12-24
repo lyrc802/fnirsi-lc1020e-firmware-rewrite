@@ -424,7 +424,7 @@ for f in (1000, 120, 100, 60, 10000, 100000, 33333, 70000, 25000, 50000):
         call('own_dac_setup', f)
         t_max = max(t_max, rig.m.now() - t0)
         N = mp * n
-        t = list(struct.unpack('<%dH' % N, bytes(uc.mem_read(0x20010D50 if K20 else 0x20005120, 2 * N))))
+        t = list(struct.unpack('<%dH' % N, bytes(uc.mem_read(0x20010648 if K20 else 0x20005120, 2 * N))))
         cnt = uc.mem_read(0x40020430 + 4, 4)
         cnt = struct.unpack('<I', bytes(cnt))[0]
         check(cnt in (N, N - 1), '%d Hz %.2f V: DMA count %d, expected N %d (N - 1 once the first item is in)'

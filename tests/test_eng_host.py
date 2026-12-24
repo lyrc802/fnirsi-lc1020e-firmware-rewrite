@@ -24,6 +24,7 @@
 
   h17 single samples thrown off by the mains are left out at every frequency (6 sigma), none of a clean or a clipped signal
   h18 the calibration sweep: a locked cell keeps its codes, records and N as amp.s wants them, overload, lock released
+  h19 many samples a period at low frequencies: echoes of the generator do not fold, a lost half, the option
 
 Run: python3 -I tests/test_eng_host.py   (after `make -C firmware eng`; a few seconds)
 """
@@ -977,8 +978,66 @@ def h18():
         check(E.m.own == 0, 'h18: while the fit runs')
 
 
+def h19():
+    """Many samples a period (ne_many, ne_thin): lines next to 128 times the frequency do not fold; phase, size, lost halves, the option."""
+    rnd = random.Random(19)
+    LIB.ne_many.argtypes, LIB.ne_many.restype = [C.c_uint32, C.c_uint32], C.c_uint32
+    keep = E.opt
+    E.opt &= ~0x20
+    for f, p, many in ((60, 1200000, 75), (100, 720000, 50), (120, 600000, 25), (1000, 72000, 5)):
+        t = p // 64
+        check(LIB.ne_many(1, t) == many, 'h19: %d Hz: %d samples in one' % (f, LIB.ne_many(1, t)))
+        out = {}
+        for m in (1, many):
+            REG['ar'].value = t // m - 1
+            LIB.ne_arm(1, p)
+            arm.half = 0
+            check((E.k, E.many) == (1, m), 'h19: armed with k %d, many %d' % (E.k, E.many))
+            at, s, seq = 0, None, E.head
+            for _ in range(m * (12 + int(.6 * f))):
+                x = [], []
+                for n in range(128):
+                    a = 2 * math.pi * (at + n) / (128 * m)
+                    x[0].append(round(2048 + 900 * math.cos(a) + rnd.gauss(0, 2)))
+                    x[1].append(round(2100 + 700 * math.cos(a + 1.2) + 40 * math.cos(127 * a) + 40 * math.cos(257 * a + 1) + rnd.gauss(0, 2)))
+                at += 128
+                feed(*x)
+                if E.head - seq >= 3:
+                    s = get(E.head - 1)
+                    break
+            check(s and not s.flags and E.lost == 0, 'h19: no clean slice')
+            out[m] = complex(s.ir, s.ii) / complex(s.vr, s.vi)
+            check(abs(s.vdc - 2048) < .5 and abs(s.idc - 2100) < 2, 'h19: DC %.2f %.2f' % (s.vdc, s.idc))
+        want = 700 / 900 * cmath.exp(1.2j)
+        e = {m: 1e6 * abs(z / want - 1) for m, z in out.items()}
+        print('  %5d Hz: echoes of 6 %% of I: off by %.0f ppm with 128 samples, %.0f with %d' % (f, e[1], e[many], 128 * many))
+        check(e[1] > 20000 and e[many] < 1200, 'h19: %r' % e)
+    # a half missed (the last armed: 1 kHz, 5 halves a period, table of 180): the place is found again, one slice is marked
+    E.dn = 180
+    seq, at, marked, zs = E.head, 0, 0, []
+    for j in range(200):
+        gone = j == 60
+        x = [round(2048 + 900 * math.cos(2 * math.pi * (at + 128 * gone + n) / 640)) for n in range(128)]
+        at = (at + 128 + 128 * gone) % 640
+        arm.half ^= gone
+        REG['dacnum'].value = 180 - at * 180 // 640
+        feed(x, x, both=gone)
+    lost = E.lost
+    while seq < E.head:
+        s = get(seq)
+        seq += 1
+        marked += bool(s.flags & F_LOST)
+        if not s.flags & F_LOST:
+            zs.append(complex(s.vr, s.vi))
+    check(E.k == 1 and lost == 1 and marked == 1 and len(zs) >= 2 and all(abs(z - zs[0]) < .1 and abs(abs(z) - 900) < 1 for z in zs), 'h19: after a lost half: lost %d, marked %d, V %r' % (lost, marked, zs))
+    E.lost = 0
+    E.opt |= 0x20
+    check(LIB.ne_many(1, 9375) == 1, 'h19: the option')
+    E.opt = keep
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17, h18):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

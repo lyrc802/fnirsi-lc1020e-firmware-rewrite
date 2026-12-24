@@ -25,6 +25,8 @@ def plan(f):
             P, pa = pa, pa - q
         else:
             P, pb = pb, pb + q
+        if k == 1 and P // 64 >= 450 and all(P // 64 % a for a in range(225, 451)):
+            continue                                        # no sampling at 320 .. 640 kS/s (ne_many)
         for lo, hi in ((12, 180), (181, 625 if k == 1 else 0)):
             for n in range(min(hi, P // 20), lo - 1, -1):
                 if P % n or P // n > 65536:

@@ -11,7 +11,7 @@
 
 NH struct ne_eng ne_host;
 NH uint32_t nh_sts, nh_sts_late;           /* INTSTS; what it reads once the flags were cleared (a torn batch) */
-NH uint32_t nh_ch, nh_txnum, nh_ar, nh_tick, nh_codes, nh_level, nh_bias, nh_dc, nh_cal;
+NH uint32_t nh_dacnum, nh_ch, nh_txnum, nh_ar, nh_tick, nh_codes, nh_level, nh_bias, nh_dc, nh_cal;
 NH uint32_t nh_freq, nh_speed, nh_screen, nh_lock, nh_parts;
 NH float nh_ser, nh_sep;                   /* PR_SER, EN_SEP */
 NH uint32_t nh_irq, nh_again;             /* the interrupt is on; restarts of the generator */
@@ -20,7 +20,9 @@ NH uint16_t nh_buf[3][256] __attribute__((aligned(4)));    /* V, I, ADC3 */
 #define NE_STS          nh_sts
 #define NE_CLEAR(f)     ((void)(f), nh_sts = nh_sts_late)
 #define NE_CH           nh_ch
+#define NE_RAISE()      ne_irq2()
 #define NE_TXNUM        nh_txnum
+#define NE_DACNUM       nh_dacnum
 #define NE_AR           nh_ar
 #define NE_HALF(b, o)   ((const ne_word *)&nh_buf[((b) - CAP_V) / 0x200U][o])
 #define NE_TICK         nh_tick

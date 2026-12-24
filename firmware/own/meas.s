@@ -4246,6 +4246,21 @@ fp_n:
 @   down (the plans that were good stay), at k 1 then from FP_NMAX down to 181.
 .Lfm_new:
 	push	{r4, r5, lr}
+	cmp	r5, #1			@ k 1: P / 64 (ticks of 144 MHz for one of 128 samples a period) must have a
+	bne	.Lfm_begin		@   divisor in 225 .. 450, the ticks of a sample at 640 .. 320 kS/s, of which
+	lsrs	r2, r3, #6		@   eng_isr.c ne_many averages so many into one; under 450 it is one itself
+	cmp	r2, #450
+	blo	.Lfm_begin
+	movs	r0, #225
+.Lfm_many:
+	udiv	r1, r2, r0
+	mls	r1, r1, r0, r2
+	cbz	r1, .Lfm_begin
+	adds	r0, r0, #1
+	cmp	r0, #450
+	bls	.Lfm_many
+	b	.Lfm_none
+.Lfm_begin:
 	movs	r4, #12			@ r4 = the smallest n of this pass
 	movs	r1, #20
 	udiv	r0, r3, r1

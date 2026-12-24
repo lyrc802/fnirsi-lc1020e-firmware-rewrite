@@ -118,7 +118,7 @@ void ne_start_table(uint32_t freq, float level)
     NE->m.clamped = clamped != 0U;
     all = own_dac_null(tab, n, NE_H(OWN_FUNC + MF_FPNK + 2U));
     NE->td = (uint16_t)(2.0f * mid + 0.5f);
-    NE->tn = (uint16_t)all;
+    NE->tn = NE->dn = (uint16_t)all;
     for (uint32_t j = 0; j < all; j++)
         if (tab[j] > NE->td || (uint32_t)NE->td - tab[j] > 4095U)
             NE->tn = 0;                         /* no room the other way round */
@@ -140,7 +140,7 @@ void ne_start_run(void)
         fn_08007bdc();
         return;
     }
-    hw_timer(HW_TIM1, 1U << 11, 0, k * p / 64U - 1U);
+    hw_timer(HW_TIM1, 1U << 11, 0, k * p / 64U / ne_many(k, k * p / 64U) - 1U);
     REG(HW_TIM1 + 0x1CU) = 0x70;                /* channel 3 marks the sample */
     REG(HW_TIM1 + 0x3CU) = 1;
     REG(HW_TIM1 + 0x20U) = 0x100;

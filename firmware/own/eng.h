@@ -30,6 +30,7 @@
 #define NE_O_READ       0x04U           /* the new engine makes the reading (eng_out.c) */
 #define NE_O_ALL        0x08U           /* the new engine ranges, measures and publishes by itself (eng_meas.c) */
 #define NE_O_RAW        0x10U           /* no sample is left out */
+#define NE_O_PLAIN      0x20U           /* 128 samples a period at low frequencies, none averaged (ne_many) */
 #define NE_ONE          1024.0f         /* the weight of the first batch after a change */
 
 /* At a multiple of the mains frequency hum cannot be told from the signal, so the signal is turned round (its table) in the
@@ -180,6 +181,15 @@ struct ne_eng {
     uint32_t ws;                        /* sum of the weights in the slice being filled */
     float    wv, wi, wq;                /* |V|^2, |I|^2 and the relative noise of the first batch after a change; wq 0 = none yet */
     uint8_t  hist[NE_BATCH];            /* ne_clean: samples by their distance from the sine */
+    /* many samples averaged into one (ne_many, ne_thin) */
+    uint16_t many, need;                /* how many, 1 = none; still wanted for the one being made */
+    uint32_t fill;                      /* made of the batch being filled */
+    uint32_t dw, dr;                    /* batches made; the one ne_irq2 expects */
+    uint32_t da[3];                     /* the sums so far */
+    uint16_t rem[3];                    /* what the last divisions left */
+    uint16_t dn;                        /* entries of the generator's table */
+    uint8_t  hurt[2], torn, pad3;       /* 1 = halves are missing in the batch: made, being filled */
+    uint16_t dec[2][3][NE_BATCH] __attribute__((aligned(4)));   /* V, I, ADC3 */
 };
 
 /* What the meter publishes, by whichever engine, for tests: no USB while it measures. In the work area of the calibration's
@@ -232,6 +242,8 @@ float ne_plan(float hz, uint32_t k);    /* the length of a batch, s */
 void ne_arm(uint32_t k, uint32_t p);    /* meas.s cap_setup: the capture starts again */
 void ne_change(uint32_t ms);            /* a setting or a gain is about to change */
 void ne_irq(void);                      /* DMA2 channel 5, half and full (src/vectors.s) */
+void ne_irq2(void);                     /* interrupt 52, raised by ne_irq (src/vectors.s) */
+uint32_t ne_many(uint32_t k, uint32_t t);
 int ne_get(uint32_t seq, struct ne_slice *out);     /* 1 = copied, 0 = not there yet, -1 = already gone */
 void ne_run(uint32_t on);               /* 0: the interrupt stays off, 1: on again */
 void ne_step(void);                     /* ctl.s, once per main-loop pass */

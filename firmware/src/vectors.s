@@ -87,7 +87,11 @@ vectors:
 	.word branch_to_self_0800628a @ 65 external interrupt 49 (SDIO)
 	.word branch_to_self_0800628a @ 66 external interrupt 50 (TIM5)
 	.word branch_to_self_0800628a @ 67 external interrupt 51 (SPI3_I2S3)
+.ifdef NEWENG
+	.word ne_irq2                 @ 68 external interrupt 52 (UART4), raised by ne_irq: own/eng_isr.c
+.else
 	.word branch_to_self_0800628a @ 68 external interrupt 52 (UART4)
+.endif
 	.word branch_to_self_0800628a @ 69 external interrupt 53 (UART5)
 	.word branch_to_self_0800628a @ 70 external interrupt 54 (TIM6)
 	.word branch_to_self_0800628a @ 71 external interrupt 55 (TIM7)
