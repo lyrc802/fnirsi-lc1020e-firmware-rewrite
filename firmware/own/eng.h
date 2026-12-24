@@ -290,7 +290,7 @@ float ne_factor(uint32_t codes);        /* K: Z = K V / I */
 float ne_median(float *v, uint32_t n);  /* sorts v */
 void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per);    /* one slice; per = slices in a frame */
 uint32_t ne_core_run(void);             /* all slices made since; returns the frames completed */
-int ne_core_fast(const struct ne_core *c, struct ne_cf *z);     /* Z of the last 0.3 s, 0 = none */
+int ne_core_fast(const struct ne_core *c, uint32_t n, struct ne_cf *z);         /* Z of the last n frames (0.1 s each), 0 = none */
 int ne_core_last(struct ne_core *c, uint32_t n, struct ne_cf *z);       /* Z of the last n frames of the window, 0 = not so many yet */
 uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se);     /* Z of the window; frames in it, 0 = none */
 void ne_log(void);                      /* a reading published since the last call: into the log */

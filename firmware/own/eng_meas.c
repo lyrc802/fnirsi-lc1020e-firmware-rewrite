@@ -19,6 +19,7 @@
 #define NM_BUCKET_MS    100U
 #define NM_CALM_MS      1000U           /* after a step down no small step up for so long */
 #define NM_PUB_MS       250U
+#define NM_FAST_N       2U              /* FAST: frames (0.1 s) in a reading: at one every 0.25 s none is in two of them */
 #define NM_SWEEP_MS     90U             /* the sweep in a locked cell: every frame (0.1 s), so its 8 blocks take 0.8 s, not 2 */
 #define NM_OLD_MS       300U            /* the last frame must be younger */
 #define NM_NONE_MS      2000U           /* so long without a reading: the no-reading set */
@@ -681,8 +682,8 @@ static void nm_publish(struct ne_eng *e)
         se.r = __builtin_sqrtf(se.r * se.r + NM_WANDER * NM_WANDER);
         se.i = __builtin_sqrtf(se.i * se.i + NM_WANDER * NM_WANDER);
     } else {
-        ne_core_fast(c, &z);
-        n = 3;
+        n = prec ? 3U : NM_FAST_N;
+        ne_core_fast(c, n, &z);
         e->from = NE_BY_FAST;
         if (prec) {
             se = nm_error(c, z);
@@ -699,7 +700,7 @@ static void nm_publish(struct ne_eng *e)
                                                                                                 /* slice, USB scrambles some */
     m->pub = 1;
     nm_put(e, z, av, ai, in, n * (!m->sweep ? e->fm : e->hz < NE_TURN_HZ ? NM_SWEEP_LOW : NM_SWEEP_N));
-    if (NE_W(OWN_AMP + AM_ST) == AS_SETTLE && ne_core_fast(c, &z)) {    /* has the resistor settled? The window lags behind; what */
+    if (NE_W(OWN_AMP + AM_ST) == AS_SETTLE && ne_core_fast(c, 3, &z)) {    /* has the resistor settled? The window lags behind; what */
         NE_F(OWN_OCAL + OCS_RAW + RW_ZR) = z.r;                         /*   is shown (the factory's reading) is the window's */
         NE_F(OWN_OCAL + OCS_RAW + RW_ZI) = z.i;
     }

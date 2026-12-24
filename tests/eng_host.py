@@ -119,7 +119,7 @@ def load():
     lib.ne_factor.argtypes, lib.ne_factor.restype = [C.c_uint32], C.c_float
     lib.ne_core_add.argtypes = [C.POINTER(Core), C.POINTER(Slice), C.c_uint32]
     lib.ne_core_est.argtypes = [C.POINTER(Core), C.POINTER(Cf), C.POINTER(Cf)]
-    lib.ne_core_fast.argtypes = [C.POINTER(Core), C.POINTER(Cf)]
+    lib.ne_core_fast.argtypes = [C.POINTER(Core), C.c_uint32, C.POINTER(Cf)]
     lib.ne_reading.argtypes, lib.ne_reading.restype = [Cf, C.c_float], Cf
     lib.ne_error.restype = None
     lib.err = [C.c_float.in_dll(lib, 'nh_' + n) for n in ('ser', 'sep')]

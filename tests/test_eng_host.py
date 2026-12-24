@@ -29,6 +29,7 @@
 
 Run: python3 -I tests/test_eng_host.py   (after `make -C firmware own`; a few seconds)
   h21 the calibration screen (cal.s, speed 0): a reading a second, each of its own frames
+  h22 FAST: four readings a second, no two share a frame, a jump of the part is whole in the second reading after it
 """
 import cmath
 import ctypes as C
@@ -1004,6 +1005,24 @@ def h21():
         check(0.5 < s2 / s1 < 1.8 and abs(m) < 5 * math.sqrt(s1 / len(d)) + 2e-4 * abs(z), '%s: scatter %g / %g, off %r' % (what, s2, s1, m))
 
 
+def h22():
+    for z, hz in ((1000 + 0j, 1000), (1000 + 0j, 100000), (-1591j, 1000)):
+        b = Bench(z, 0.2, hz=hz, noise=2.0)
+        b.set(speed=2)
+        b.run(60)
+        what = 'h22 %r %d Hz' % (z, hz)
+        t = [p[0] for p in b.pubs]
+        check(len(t) > 210 and all(240 <= q - p <= 270 for p, q in zip(t[2:], t[3:])), '%s: %d readings at %r' % (what, len(t), t[:8]))
+        d = [p[1] - z for p in b.pubs[2:]]
+        m = sum(d) / len(d)
+        s1 = sum(abs(x - m) ** 2 for x in d) / (len(d) - 1)
+        s2 = sum(abs(q - p) ** 2 for p, q in zip(d, d[1:])) / 2 / (len(d) - 1)
+        check(0.75 < s2 / s1 < 1.3, '%s: neighbors differ by %g of the scatter: not independent' % (what, s2 / s1))
+        n, b.z = len(b.pubs), z * 1.01                  # turned by hand
+        b.run(1.5)
+        check(all(abs(p[1] / (z * 1.01) - 1) < 2e-3 for p in b.pubs[n + 1:]), '%s: after a jump %r' % (what, [p[1] for p in b.pubs[n:n + 4]]))
+
+
 def h19():
     """Many samples a period (ne_many, ne_thin): lines next to 128 times the frequency do not fold; phase, size, lost halves, the option."""
     rnd = random.Random(19)
@@ -1092,7 +1111,7 @@ def h20():
 
 
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

@@ -88,7 +88,7 @@ struct ne_cf ne_reading(struct ne_cf q, float k)
         e->se.r = __builtin_sqrtf(se.r * se.r + NO_WANDER * NO_WANDER);
         e->se.i = __builtin_sqrtf(se.i * se.i + NO_WANDER * NO_WANDER);
     } else if (c->nl >= 3U && (!c->ready || c->since >= 3U) && no_after(e, c->last[c->nl - 3U].tick - NO_FRAME_MS) &&
-               ne_core_fast(c, &z))
+               ne_core_fast(c, 3, &z))
         e->from = NE_BY_FAST;
     else
         return q;

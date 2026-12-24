@@ -405,14 +405,14 @@ void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per)
     nc_frame(c, &f);
 }
 
-/* ne_core_fast - Z of the last 3 frames, ohm, nothing corrected; 0 = there are not so many yet. */
-int ne_core_fast(const struct ne_core *c, struct ne_cf *z)
+/* ne_core_fast - Z of the last n (<= NE_LAST) frames, ohm, nothing corrected; 0 = there are not so many yet. */
+int ne_core_fast(const struct ne_core *c, uint32_t n, struct ne_cf *z)
 {
     cf v = { 0.0f, 0.0f }, i = v;
 
-    if (c->nl < 3)
+    if (c->nl < n)
         return 0;
-    for (uint32_t j = c->nl - 3U; j < c->nl; j++) {
+    for (uint32_t j = c->nl - n; j < c->nl; j++) {
         v = nc_add(v, c->last[j].v);
         i = nc_add(i, c->last[j].i);
     }

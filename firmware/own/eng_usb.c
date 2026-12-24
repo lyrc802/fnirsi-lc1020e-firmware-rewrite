@@ -107,7 +107,7 @@ static uint32_t ne_send_now(uint8_t *out)
                         NE_WORD(OWN_FUNC + MF_BIASP) != 0U, (uint8_t)NE->from };
 
     o.n = ne_core_est(c, &o.z, &o.se);
-    ne_core_fast(c, &o.fast);
+    ne_core_fast(c, 3, &o.fast);
     ne_put(out, &o, sizeof o);
     return sizeof o;
 }
