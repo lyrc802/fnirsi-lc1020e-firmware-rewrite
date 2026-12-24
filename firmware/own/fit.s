@@ -711,6 +711,15 @@ fit_keep:
 	lsrs	r4, r4, r3
 	tst	r4, #1
 	beq	.Lkp_no4
+.ifdef NEWENG
+	movw	r3, #A_FULL16		@ too near full scale: bent at 100 kHz (amp.s amp_full)
+	ldrh	r4, [r0, #4]
+	cmp	r4, r3
+	bhi	.Lkp_no4
+	ldrh	r4, [r0, #6]
+	cmp	r4, r3
+	bhi	.Lkp_no4
+.endif
 	ldr	r4, [r12, #FT_MODE]
 	ubfx	r2, r2, #16, #8		@ fi
 	and	r12, r4, #7

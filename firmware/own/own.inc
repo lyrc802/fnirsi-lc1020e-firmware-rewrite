@@ -901,6 +901,8 @@
         .equ    OWN_CAL,        OWN_RAM + O_CAL
         .equ    OWN_OCAL,       OWN_RAM + O_OCAL
         .equ    OWN_AMP,        OWN_RAM + O_AMP
+        .equ    A_FULL16,       1900 * 16       @ make eng: a point's largest V or I amplitude (counts x 16): above it the sweep (amp.s)
+                                                @   takes the point again at a lower level, the fits leave it out (fit.s, fq.s)
 @ Area checks (revision 17, 17.6): every area ends at or below the start of the next, in the
 @ order of the offsets above; the staging buffer's size is BLK_SIZE (the settings block it
 @ holds, save.s header line 37: 0xC14 bytes). Our RAM lies above the vendor's RAM and stack

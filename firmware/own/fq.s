@@ -329,6 +329,18 @@ fq_head:
 	ldr	r1, =FIT_RAM
 	ldr	r1, [r1, #FT_U]
 	lsrs	r1, r1, r7
+.ifdef NEWENG
+	movw	r0, #A_FULL16		@ too near full scale: left out (fit.s fit_keep)
+	push	{r2}
+	ldrh	r2, [r5, #4]
+	cmp	r2, r0
+	it	ls
+	ldrhls	r2, [r5, #6]
+	cmp	r2, r0
+	it	hi
+	movhi	r1, #0
+	pop	{r2}
+.endif
 1:	ands	r1, r1, #1
 	bx	lr
 

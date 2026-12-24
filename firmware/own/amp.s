@@ -188,7 +188,9 @@
 						@   bit 4 a link part (end record flags bit 2)
 	.equ	AM_COVEND,	0x1E8		@ amp_cover clears AM_CNTP..here
 	.equ	AM_LI,		0x1E8		@ auto search: level index 0..5 (amp_levels)
-						@ 0x1EC..0x1FF unused
+	.equ	AM_TRIM,	0x1EC		@ make eng: the point's drive is the ladder's x this (f32; 0 = the ladder's own)
+	.equ	AM_TRN,		0x1F0		@   how often lowered in this point
+						@ 0x1F4..0x1FF unused
 	.equ	AM_PZR,		0x200		@ recheck reference: step 0's first probe, Z re, im (f32; re 0 none)
 	.equ	AM_PZI,		0x204
 	.equ	AM_RETRY,	0x208		@ reference readings in a row that were off
@@ -1374,6 +1376,10 @@ amp_cell_start:
 	ldr	r1, =OWN_AMP
 	str	r0, [r1, #AM_TOF]
 	movs	r0, #0
+.ifdef NEWENG
+	str	r0, [r1, #AM_TRIM]
+	str	r0, [r1, #AM_TRN]
+.endif
 	str	r0, [r1, #AM_PH]
 	str	r0, [r1, #AM_PRB]
 	str	r0, [r1, #AM_LOW]
@@ -1404,6 +1410,15 @@ amp_go_k:
 	ldr	r1, [r2, #AM_K]
 	ldr	r3, =amp_ladder
 	ldr	r1, [r3, r1, lsl #2]
+.ifdef NEWENG
+	ldr	r3, [r2, #AM_TRIM]
+	cbz	r3, 1f
+	vmov	s0, r1
+	vmov	s1, r3
+	vmul.f32	s0, s0, s1
+	vmov	r1, s0
+1:
+.endif
 	@ fall through to amp_go
 
 	.thumb_func
@@ -1586,6 +1601,12 @@ amp_point:
 .ifdef NEWENG
 .Lpt_a3:
 .endif
+.ifdef NEWENG
+	bl	amp_full		@ too near full scale: the same cell again at a lower level
+	cmp	r0, #1
+	beq	.Lpt_out
+	bhi	.Lpt_clip
+.endif
 	ldr	r1, .Lpt_fs		@ (f32 >= 0 compare as integers)
 	ldr	r0, [r4, #AM_RAV]
 	cmp	r0, r1
@@ -1611,6 +1632,69 @@ amp_point:
 	.p2align 2
 .Lpt_fs:
 	.word	F_FS
+
+.ifdef NEWENG
+@ ----------------------------------------------------------------------------
+@ amp_full - the last window's larger amplitude above A_FULL16 (1900 counts; at 100 kHz readings bend from about 2000 on, the ADC not
+@   yet at its rails): the point started again in its cell with the level lowered to land on 1800, the most a normal reading uses.
+@   r0 = 0 fine, 1 started again, 2 a clip (the probe: it predicts the other drives; or lowered TRIM_MAX times already). Reference
+@   readings and the offset pass stay in the auto cell at its own drive: 0. Keep r4..r11.
+@ ----------------------------------------------------------------------------
+	.equ	TRIM_MAX,	3
+	.thumb_func
+	.type	amp_full, %function
+amp_full:
+	ldr	r3, =OWN_AMP
+	vldr	s0, [r3, #AM_RAV]
+	vldr	s1, [r3, #AM_RAI]
+	vcmp.f32	s1, s0
+	vmrs	APSR_nzcv, fpscr
+	it	gt
+	vmovgt.f32	s0, s1
+	vldr	s1, .Lfu_max
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	ble	.Lfu_ok
+	ldr	r0, [r3, #AM_REF]
+	cbnz	r0, .Lfu_ok
+	ldr	r1, [r3, #AM_FSTEP]
+	cmp	r1, #FSTEP_OFS
+	bhs	.Lfu_ok
+	cmp	r1, #FSTEP_100
+	bhs	1f			@ one point per entry
+	ldr	r0, [r3, #AM_PH]
+	cbz	r0, .Lfu_clip
+1:	ldr	r0, [r3, #AM_TRN]
+	cmp	r0, #TRIM_MAX
+	bhs	.Lfu_clip
+	adds	r0, r0, #1
+	str	r0, [r3, #AM_TRN]
+	vldr	s1, .Lfu_aim
+	vdiv.f32	s0, s1, s0
+	ldr	r0, [r3, #AM_TRIM]
+	cbz	r0, 1f
+	vmov	s1, r0
+	vmul.f32	s0, s0, s1
+1:	vstr	s0, [r3, #AM_TRIM]
+	push	{r3, lr}
+	bl	amp_go_k
+	movs	r0, #1
+	pop	{r3, pc}
+.Lfu_ok:
+	movs	r0, #0
+	bx	lr
+.Lfu_clip:
+	movs	r0, #2
+	bx	lr
+	.p2align 2
+.Lfu_max:
+	.float	1900.0			@ A_FULL16 / 16
+.Lfu_aim:
+	.float	1800.0
+	.if	A_FULL16 != 1900 * 16
+	.error	"amp.s: .Lfu_max is not A_FULL16"
+	.endif
+.endif
 
 @ ----------------------------------------------------------------------------
 @ amp_done - r0 = the point's result (P_*): LOST_MAX lost in a row end the sweep; an ok point with both amplitudes
@@ -1760,6 +1844,12 @@ amp_next:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_AMP
 	mov	r6, r0			@ r6 = result
+.ifdef NEWENG
+	ldr	r5, [r4, #AM_TRIM]	@ r5 = not 0: this point's level was lowered (amp_full)
+	movs	r0, #0
+	str	r0, [r4, #AM_TRIM]
+	str	r0, [r4, #AM_TRN]
+.endif
 	ldr	r0, [r4, #AM_FSTEP]
 	cmp	r0, #FSTEP_100
 	bhs	.Lnx_single		@ one point per entry
@@ -1815,6 +1905,10 @@ amp_next:
 	bne	.Lnx_turn		@ overload / clip: the top is reached
 	ldr	r0, [r4, #AM_K]
 	str	r0, [r4, #AM_TOP]
+.ifdef NEWENG
+	cmp	r5, #0
+	bne	.Lnx_turn		@ lowered: that is the top
+.endif
 	adds	r0, r0, #1
 	cmp	r0, #K_PROBE
 	bne	1f
