@@ -1573,10 +1573,19 @@ amp_point:
 	ldrh	r0, [r5, #RW_MIN2]
 	cmp	r0, #1
 	bls	.Lpt_clip
+.ifdef NEWENG				@ make eng: measured by the new engine, whose ranging works out the volts (nm_volts); its longer
+	ldr	r0, =NE_RAM + NE_OPT	@   pieces make this p-p mostly noise
+	ldr	r0, [r0]
+	tst	r0, #8			@ eng.h NE_O_ALL
+	bne	.Lpt_a3
+.endif
 	ldr	r0, =V_PP3
 	ldrh	r0, [r0]
 	cmp	r0, #A3_OV
 	bhi	.Lpt_clip		@ the current amplifier overdriven, seen at its input only (meas.s rule 7)
+.ifdef NEWENG
+.Lpt_a3:
+.endif
 	ldr	r1, .Lpt_fs		@ (f32 >= 0 compare as integers)
 	ldr	r0, [r4, #AM_RAV]
 	cmp	r0, r1

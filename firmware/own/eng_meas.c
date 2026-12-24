@@ -19,9 +19,12 @@
 #define NM_BUCKET_MS    100U
 #define NM_CALM_MS      1000U           /* after a step down no small step up for so long */
 #define NM_PUB_MS       250U
+#define NM_SWEEP_MS     90U             /* the sweep in a locked cell: every frame (0.1 s), so its 8 blocks take 0.8 s, not 2 */
 #define NM_OLD_MS       300U            /* the last frame must be younger */
 #define NM_NONE_MS      2000U           /* so long without a reading: the no-reading set */
 #define NM_A3           250U            /* p-p of ADC3 without the offset: the current amplifier is overdriven */
+#define NM_A3_OFF       100U            /* with it: how far the middle of ADC3 (the amplifier's input) may lie from its rest: a good
+                                         * range stays within 20 at any frequency and level, an overdriven one is 280 and more away */
 #define NM_V_UP         1.4f            /* volts at the range resistor with the offset: a range is taken below this, */
 #define NM_V_DN         1.5f            /*   left above this (it distorts from 1.7 V) */
 #define NM_RS           130.0f          /* ohm, the source */
@@ -185,7 +188,7 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
 {
     struct ne_meas *m = &e->m;
     const uint32_t now = e->w_codes, t = NE_TICK, forced = NE_W(V_RANGE), bias = m->bias;
-    const uint32_t hot = s->amax > s->amin ? (uint32_t)s->amax - s->amin : 0U;
+    const uint32_t hot = s->amax > s->amin ? (uint32_t)s->amax - s->amin : 0U, mid = ((uint32_t)s->amax + s->amin) / 2U;
     const int c8 = (int)(now >> 16);
     /* few samples a period miss the peaks */
     const float pk = s->k == 16U ? 17734.0f / 16384.0f : s->k == 8U ? 16705.0f / 16384.0f : 1.0f;
@@ -207,7 +210,7 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
         top = (int)forced - 1;
         bot = top;
     }
-    a3 = c8 > 0 && (bias ? hot > (s->hz >= 50e3f ? A3_OVH : A3_OV) : !forced && hot > NM_A3);
+    a3 = c8 > 0 && !bias && !forced && hot > NM_A3;
     if (bias) {
         const float k = ne_factor(s->codes), err = 0.05f + 3.0f * __builtin_sqrtf(s->in / (64.0f * (float)s->n));
         union { uint32_t u; float f; } l = { m->level };
@@ -224,6 +227,10 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
         if (most < top)
             top = most;
         bot = top < bot ? top : bot;                    /* by hand too: a lower range than an overdriven one */
+        /* the volts decide; this is for a part swapped meanwhile, whose current tells nothing any more */
+        if (!m->rest && (!c8 || (known && most >= c8)))
+            m->rest = (uint16_t)mid;
+        a3 = c8 > 0 && m->rest && (mid > m->rest ? mid - m->rest : m->rest - mid) > NM_A3_OFF;
     }
     if (a3) {                                           /* nothing measured here counts: down, then anew */
         m->cap = (uint8_t)(c8 - 1);
@@ -625,7 +632,7 @@ static void nm_publish(struct ne_eng *e)
         m->tpub = t;                                    /* once; nothing more while it lasts */
         return;
     }
-    if (m->pub && t - m->tpub < NM_PUB_MS)
+    if (m->pub && t - m->tpub < (locked ? NM_SWEEP_MS : NM_PUB_MS))
         return;
     if (!same || m->fresh || c->nl < 3U || (c->ready && c->since < 2U) || t - c->last[c->nl - 1U].tick >= NM_OLD_MS ||
         (NE_W(OWN_FUNC + MF_BIASP) && m->screen != 1U)) {
@@ -636,6 +643,9 @@ static void nm_publish(struct ne_eng *e)
     n = prec ? ne_core_est(c, &z, &se) : 0U;
     if (m->sweep && !n)                                 /* only settled readings */
         return;
+    if (locked && m->pub && n == m->frames)             /* no frame since */
+        return;
+    m->frames = (uint16_t)n;
     if (n) {
         e->from = NE_BY_EST;
         se.r = __builtin_sqrtf(se.r * se.r + NM_WANDER * NM_WANDER);
@@ -730,6 +740,7 @@ static void nm_begin(struct ne_meas *m)
     m->pub = m->over = m->said = 0;
     m->cap = 3;
     m->trips = 0;
+    m->rest = 0;
     m->tcap = m->tset = 0;
     m->tpub = NE_TICK;
     nm_new(m);

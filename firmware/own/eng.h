@@ -144,6 +144,8 @@ struct ne_meas {
     uint32_t drive;                     /* the sweep's test level it was made with, 0 = the level */
     uint16_t hot;                       /* p-p of ADC3 in the slice before (locked cell) */
     uint16_t mains;                     /* the Mains setting the capture was started with (NE_MAINS50) */
+    uint16_t rest;                      /* the middle of ADC3 in a good range at these settings, 0 = not seen yet */
+    uint16_t frames;                    /* in the reading published last */
 };
 
 struct ne_eng {

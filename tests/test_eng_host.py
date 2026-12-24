@@ -569,9 +569,9 @@ class Bench:
             drive, t = self.level * 1753, self.z + 130
             v = drive * 2 ** c5 * self.z / t
             i = self.level * 1.753e5 * 10 ** c8 * 2 ** c6 / t
-            a3 = 10
+            a3, mid3 = self.rnd.choice((19, 25, 25, 26, 33, 45, 52)), 1864 if E.hz > 7e4 else 2032      # as on the meter, 2026-12-24
             if self.bias and self.volts(c8) > 1.65:
-                i, a3 = i * 0.01, 200
+                i, a3, mid3 = i * 0.01, 25 + int(1000 * self.level), mid3 + 290
             f, x = [], []
             for a, gain, dc in ((v, 2 ** c5, self.dc[0]), (i, 2 ** c6, self.dc[1])):
                 sg = math.hypot(0.3, self.noise * gain / 30)
@@ -584,7 +584,7 @@ class Bench:
                 x += [int(round(lo)), int(round(hi)), min(4095, max(0, mid)), sg * sg]
             E.ring[E.head % SLICES] = Slice(level=1024,
                 vr=f[0].real, vi=f[0].imag, ir=f[1].real, ii=f[1].imag, vmin=x[0], vmax=x[1], vdc=x[2], vn=x[3],
-                imin=x[4], imax=x[5], idc=x[6], in_=x[7], amin=2000, amax=2000 + a3, tick=REG['tick'].value, state=E.state & 0xFFFF,
+                imin=x[4], imax=x[5], idc=x[6], in_=x[7], amin=mid3 - a3 // 2, amax=mid3 + a3 - a3 // 2, tick=REG['tick'].value, state=E.state & 0xFFFF,
                 n=10, codes=c5 | c6 << 3 | c8 << 6, hz=E.hz, k=1,
                 flags=(F_CLIP if min(x[0], x[4]) <= 0 or max(x[1], x[5]) >= 4095 else 0) | (F_BIAS if REG['bias'].value else 0))
             E.head += 1
@@ -618,13 +618,13 @@ class Bench:
 def h11():
     parts = [0.02, 1, 10, 47, 130, 330, 1000, 3300, 5100, 10e3, 15e3, 31.55e3, 47e3, 120e3, 470e3, 1e6, 2.2e6, -1591j, -20j, 5 - 3j, -159e3j, 63j, 6283j, 0.4 + 0.1j]
     worst = {}
-    for bias in (0.0, 0.5):
+    for bias, hz in ((0.0, 1000), (0.5, 1000), (0.5, 100000)):
         for level in (0.05, 0.1, 0.2, 0.35) if bias else (0.05, 0.1, 0.2, 0.6, 1.1):
             for z in parts:
                 z = complex(z)
-                b = Bench(z, level, bias=bias, seed=int(abs(z)) + int(level * 100))
+                b = Bench(z, level, hz=hz, bias=bias, seed=int(abs(z)) + int(level * 100))
                 b.run(1.6)
-                what = 'h11 %r %g V offset %g' % (z, level, bias)
+                what = 'h11 %r %g V offset %g, %d Hz' % (z, level, bias, hz)
                 check(b.codes() in b.cells(), '%s: cell %r, allowed %r' % (what, b.codes(), b.cells()))
                 check(E.m.moves <= 5, '%s: %d changes' % (what, E.m.moves))
                 check(b.pubs and all(abs(p[1] / z - 1) < 0.01 + 1.0 / max(abs(z), 1) for p in b.pubs), '%s: readings %r' % (what, b.pubs[:3]))
@@ -632,6 +632,9 @@ def h11():
                 worst[bias] = max(worst.get(bias, (0,)), (first, what, E.m.moves))
                 # another part, from here and back: the cell does not depend on where it came from
                 for z2 in (complex(b.rnd.choice(parts)), z):
+                    if hz > 1000:                       # off, then on, as by hand: a swap within one slice may linger 2 s
+                        b.z = complex(1e9)
+                        b.run(0.1)
                     m0, n0, b.z = E.m.moves, len(b.pubs), z2
                     b.run(1.6)
                     check(b.codes() in b.cells(), '%s: then %r: cell %r, allowed %r' % (what, z2, b.codes(), b.cells()))
@@ -952,8 +955,8 @@ def h18():
             what = 'h18 %d Hz %r %g V' % (hz, cell, level)
             check(r, '%s: no record; ready %d nl %d state %d / %d fs %d over %d head %d' % (what, E.core.ready, E.core.nl, E.core.state, E.state, E.fs, E.m.over, E.head))
             check(b.codes() == cell and all(x[4] == cell[0] | cell[1] << 8 | cell[2] << 16 and x[5] == 1 and x[3] == 0 for x in r), '%s: %r' % (what, r[:2]))
-            check(r[0][0] < 800 and r[0][2] in (3 * per, 4 * per) and len(r) >= 9, '%s: first after %d ms, N %d; %d records' % (what, r[0][0], r[0][2], len(r)))
-            check(all(q[2] >= p[2] + 64 for p, q in zip(r, r[1:])), '%s: N %r' % (what, [x[2] for x in r]))
+            check(r[0][0] < 800 and r[0][2] in (3 * per, 4 * per) and len(r) >= 1700 // (100 if per == 64 else 200), '%s: first after %d ms, N %d; %d records' % (what, r[0][0], r[0][2], len(r)))
+            check(all(q[2] >= p[2] + per for p, q in zip(r, r[1:])), '%s: N %r' % (what, [x[2] for x in r]))
             check(abs(r[-1][6] / 1000 - 1) < 2e-4, '%s: %r' % (what, r[-1][6]))
         # too large for the cell: an overload record every 0.25 s, the cell stays; then a good point again
         r = point(b, (7, auto[1], auto[2]), 0.2, 2.0)
