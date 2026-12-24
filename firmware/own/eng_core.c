@@ -363,12 +363,14 @@ void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per)
     }
     if (!c->ns) {
         c->sv = c->si = (cf){ 0.0f, 0.0f };
-        c->sdv = c->sdi = c->svn = c->sin = 0.0f;
+        c->sdv = c->sdi = c->svn = c->sin = c->sw = 0.0f;
         c->vlo = c->vhi = av;
         c->ilo = c->ihi = ai;
     }
-    c->sv = nc_add(c->sv, nc_x(v, n));
-    c->si = nc_add(c->si, nc_x(i, n));
+    k = NE->opt & NE_O_WEIGHT ? n * (float)s->level : n;
+    c->sv = nc_add(c->sv, nc_x(v, k));
+    c->si = nc_add(c->si, nc_x(i, k));
+    c->sw += k;
     c->sdv += s->vdc;
     c->sdi += s->idc;
     c->svn += s->vn;
@@ -381,8 +383,8 @@ void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per)
     if (++c->ns < per)
         return;
     k = 1.0f / (float)c->ns;
-    f.v = nc_x(c->sv, 1.0f / (float)c->n);
-    f.i = nc_x(c->si, 1.0f / (float)c->n);
+    f.v = nc_x(c->sv, 1.0f / c->sw);
+    f.i = nc_x(c->si, 1.0f / c->sw);
     f.vdc = c->sdv * k;
     f.idc = c->sdi * k;
     f.tick = s->tick;

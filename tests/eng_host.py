@@ -59,7 +59,7 @@ class Core(C.Structure):
                 ('k', C.c_float), ('hz', C.c_float), ('nl', C.c_uint16), ('wait', C.c_uint16), ('last', Frame * 9), ('z0', Cf)] + \
                [(n, C.c_uint16) for n in 'w0 wn since h0 hn hs has_odd'.split()] + [('open', C.c_uint8), ('none', C.c_uint8), ('bias', C.c_uint8), ('dc', C.c_uint8), ('pad', C.c_uint8 * 2)] + \
                [(n, C.c_uint32) for n in 'parts gate begun'.split()] + [('ion', C.c_float)] + \
-               [('t0', C.c_uint32), ('odd', Cf), ('he', Cf), ('s0', C.c_float), ('h', Cf * 60), ('w', Cf * KEEP)]
+               [('t0', C.c_uint32), ('odd', Cf), ('he', Cf), ('s0', C.c_float), ('h', Cf * 60), ('w', Cf * KEEP), ('sw', C.c_float)]
 
 
 class Meas(C.Structure):
@@ -75,7 +75,7 @@ class Eng(C.Structure):
                [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias'.split()] + \
                [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc),
                 ('tab', C.c_int16 * 160), ('ring', Slice * SLICES),
-                ('again', C.c_uint32), ('parts', C.c_uint32), ('tpart', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core), ('m', Meas), ('log', C.c_uint32), ('lseq', C.c_uint32), ('outs', C.c_uint32), ('tn', C.c_uint16), ('td', C.c_uint16), ('half', C.c_uint16), ('neg', C.c_uint16), ('hist', C.c_uint8 * 128)]
+                ('again', C.c_uint32), ('parts', C.c_uint32), ('tpart', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core), ('m', Meas), ('log', C.c_uint32), ('lseq', C.c_uint32), ('outs', C.c_uint32), ('tn', C.c_uint16), ('td', C.c_uint16), ('half', C.c_uint16), ('neg', C.c_uint16), ('ws', C.c_uint32), ('wv', C.c_float), ('wi', C.c_float), ('wq', C.c_float), ('hist', C.c_uint8 * 128)]
 
 
 HEAD = struct.Struct('<7IfHHBBBB')

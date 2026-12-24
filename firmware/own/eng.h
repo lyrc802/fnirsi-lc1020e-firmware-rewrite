@@ -31,6 +31,8 @@
 #define NE_O_ALL        0x08U           /* the new engine ranges, measures and publishes by itself (eng_meas.c) */
 #define NE_O_RAW        0x10U           /* no sample is left out */
 #define NE_O_FLAT       0x20U           /* the test signal is never turned round (ne_turn) */
+#define NE_O_WEIGHT     0x40U           /* each batch counts by 1 / its noise power, as in the old engine (meas.s meas_weight) */
+#define NE_ONE          1024.0f         /* the weight of the first batch after a change */
 
 /* At a multiple of the mains frequency hum cannot be told from the signal, so the signal is turned round (its table) in the
  * middle of every slice and counted the other way: it stays, hum goes (+ - | - + | + -: hum drifting along goes too). */
@@ -56,7 +58,7 @@ struct ne_slice {
     uint8_t  n;                         /* batches in it */
     uint8_t  flags;
     float    hz;                        /* what it was taken with: the frequency made, */
-    uint16_t level;                     /*   the level word in 0.1 mV, */
+    uint16_t level;                     /*   the level word in 0.1 mV (NE_O_WEIGHT: the mean weight of its batches), */
     uint8_t  codes;                     /*   c5 | c6 << 3 | c8 << 6, */
     uint8_t  k;                         /*   periods in a batch */
 };
@@ -113,6 +115,7 @@ struct ne_core {
     float    s0;                        /* the largest noise of the first frames */
     struct ne_cf h[NE_HIST];
     struct ne_cf w[NE_KEEP];
+    float    sw;                        /* of the frame being filled: the sum of the weights */
 };
 
 /* measuring by itself (eng_meas.c) */
@@ -172,6 +175,8 @@ struct ne_eng {
     uint32_t outs;                      /* samples left out since the start */
     uint16_t tn, td;                    /* the generator's table: entries, 0 = not ours to turn; an entry and its opposite add up to td */
     uint16_t half, neg;                 /* batches from turn to turn, 0 = none; 1 = it stands turned round */
+    uint32_t ws;                        /* sum of the weights in the slice being filled */
+    float    wv, wi, wq;                /* |V|^2, |I|^2 and the relative noise of the first batch after a change; wq 0 = none yet */
     uint8_t  hist[NE_BATCH];            /* ne_clean: samples by their distance from the sine */
 };
 

@@ -197,6 +197,7 @@ static void ne_clear(struct ne_acc *a)
 static void ne_empty(struct ne_eng *e)
 {
     e->n = 0;
+    e->ws = 0;
     e->flags = 0;
     e->amin = 0xFFFFU;
     e->amax = 0;
@@ -238,6 +239,7 @@ void ne_change(uint32_t ms)
     if (skip > e->skip)
         e->skip = (uint16_t)skip;
     e->vu = e->iu = 0;
+    e->wq = 0.0f;
     e->ph = 0;
     ne_empty(e);
     ne_unmask(m);
@@ -465,10 +467,28 @@ static void ne_turn(struct ne_eng *e)
     e->skip = (uint16_t)(2.0f + NE_TURN_SET * e->hz);
 }
 
-static void ne_add(struct ne_acc *a, const struct ne_sum *r, int64_t p, uint32_t neg)
+/* ne_weigh - what this batch counts: 1 / (its noise power in V and I, relative to the signal the state began with, so not to
+ * its own noisy size), NE_ONE = as the first one. */
+static int32_t ne_weigh(struct ne_eng *e, const struct ne_sum *v, const struct ne_sum *i, int64_t pv, int64_t pi)
 {
-    a->c += neg ? -r->c : r->c;
-    a->s += neg ? -r->s : r->s;
+    const float nv = ne_f(pv < NE_QUIET ? NE_QUIET : pv), ni = ne_f(pi < NE_QUIET ? NE_QUIET : pi);
+    float q;
+
+    if (e->wq == 0.0f) {
+        const float vc = ne_f(v->c), vs = ne_f(v->s), ic = ne_f(i->c), is = ne_f(i->s);
+
+        e->wv = vc * vc + vs * vs + 1.0f;
+        e->wi = ic * ic + is * is + 1.0f;
+        e->wq = nv / e->wv + ni / e->wi;
+    }
+    q = NE_ONE * e->wq / (nv / e->wv + ni / e->wi);
+    return q < 1.0f ? 1 : q > 65535.0f ? 65535 : (int32_t)q;
+}
+
+static void ne_add(struct ne_acc *a, const struct ne_sum *r, int64_t p, int32_t w)
+{
+    a->c += w * r->c;
+    a->s += w * r->s;
     a->p += p;
     a->sum += r->sum;
     if (r->min < a->min)
@@ -481,7 +501,7 @@ static void ne_add(struct ne_acc *a, const struct ne_sum *r, int64_t p, uint32_t
 static void ne_close(struct ne_eng *e)
 {
     struct ne_slice *o = &e->ring[e->head % NE_SLICES];
-    float n = 1.0f / (float)e->n, g = ne_cal[__builtin_ctz(e->k)].g * n, d = n / 128.0f, w = d / 128.0f;
+    float n = 1.0f / (float)e->n, g = ne_cal[__builtin_ctz(e->k)].g / (float)e->ws, d = n / 128.0f, w = d / 128.0f;
 
     o->vr = ne_f(e->v.c) * g;
     o->vi = ne_f(-e->v.s) * g;
@@ -504,7 +524,7 @@ static void ne_close(struct ne_eng *e)
     o->n = (uint8_t)e->n;
     o->flags = (uint8_t)(e->flags | (e->w_bias ? NE_F_BIAS : 0U));
     o->hz = e->hz;
-    o->level = (uint16_t)(ne_flt(e->w_level) * 1.0e4f + 0.5f);
+    o->level = (uint16_t)(e->opt & NE_O_WEIGHT ? (float)e->ws * n : ne_flt(e->w_level) * 1.0e4f + 0.5f);
     o->codes = (uint8_t)((e->w_codes & 7U) | (e->w_codes >> 8 & 7U) << 3 | (e->w_codes >> 16 & 3U) << 6);
     o->k = (uint8_t)e->k;
     __asm__ volatile ("" : : : "memory");       /* the slice before its number */
@@ -573,8 +593,11 @@ void ne_irq(void)
         if (spike)
             e->spikes++;
         if (!spike || (e->opt & NE_O_SPIKES)) {
-            ne_add(&e->v, &v, pv, e->neg);
-            ne_add(&e->i, &i, pi, e->neg);
+            const int32_t w = e->opt & NE_O_WEIGHT ? ne_weigh(e, &v, &i, pv, pi) : 1;
+
+            ne_add(&e->v, &v, pv, e->neg ? -w : w);
+            ne_add(&e->i, &i, pi, e->neg ? -w : w);
+            e->ws += (uint32_t)w;
             e->n++;
             e->batches++;
         }
