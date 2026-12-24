@@ -985,6 +985,12 @@ vw_lred:
 	ldr	r3, =V_TICK
 	ldr	r3, [r3]
 .ifdef NEWENG
+	ldr	r2, [r4, #LV_CLS]	@ only for a capacitor (1, 2): the offset's 0.35 V with open probes or
+	adds	r2, r2, #1		@   another part is no warning (owner 2026-12-23)
+	lsls	r2, r2, #30
+	it	pl
+	movpl	r1, #0
+	cmp	r1, #0
 	it	eq
 	moveq	r0, #0
 	ldr	r4, =OWN_ENG
