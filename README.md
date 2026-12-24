@@ -183,7 +183,7 @@ You don't need this for everyday measuring. It helps with very small resistances
 
 1. Twist the two wires of each Kelvin clip around each other.
 2. Twist the two pairs together, leaving just enough loose at the ends to reach the part.
-3. Lay the leads the way they'll be when you measure.
+3. Lay the leads the way they'll be when you measure. Hold the two clips together with a rubber band, so they can't move.
 4. **Short:** clip both clips onto the same very short piece of bare wire, close together.
    - Don't clip the clips to each other. That gives a false reading, which can even be negative.
    - Don't plug FNIRSI's U-shaped shorting plate into the meter's slots for this. The clips have to be part of the Short. You
