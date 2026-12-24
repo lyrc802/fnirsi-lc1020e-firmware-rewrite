@@ -173,6 +173,27 @@ The Kelvin clips and the pointy probes **each keep their own calibration**. Sett
 </p>
 
 <details>
+<summary><b>Leads for the most accurate readings</b></summary>
+
+You don't need this for everyday measuring. It helps with very small resistances and inductances, and with small capacitors.
+
+<p align="center">
+  <img src=".github/assets/fork/leads-twisted.jpg" alt="Kelvin clips with their wires twisted together" width="520">
+</p>
+
+1. Twist the two wires of each Kelvin clip around each other.
+2. Twist the two pairs together, leaving just enough loose at the ends to reach the part.
+3. Lay the leads the way they'll be when you measure.
+4. **Short:** clip both clips onto the same very short piece of bare wire, close together.
+5. **Open:** close each clip on itself, with the clips as far apart as they'll be on the part.
+6. If you move the clips or change how the leads lie, do the Short and Open again.
+
+On our meter, moving the twisted leads changed the shorted inductance by only 2.5 nH. Different untwisted setups differed by
+about 26 nH. The open still changed by up to 0.4 pF, so for a few pF keep the clips at a fixed distance.
+
+</details>
+
+<details>
 <summary><b>More details</b></summary>
 
 - **Time:** about 15 minutes for Kelvin clips and about 5 minutes for probes, Short and Open together. Hands off while it
