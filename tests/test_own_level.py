@@ -19,7 +19,7 @@ import sys
 import test_own_measure as M
 from measure_model import DutSource
 
-DutSource.RS = 130.0            # as the meter
+DutSource.RS = 136.0            # as the meter
 
 V_SBEEP, V_LEVEL, V_BIAS, V_FUNC, V_FREQ = 0x20001180, 0x20001138, 0x2000113C, 0x20001148, 0x20001144
 V_SCREEN, V_MENU = 0x20001168, 0x200011A8
@@ -478,7 +478,7 @@ def c16_offset_holds_the_level():
 def c17_overload_in_the_locked_range():
     """1.02.88: Func Z on AUTO, 4.7 kohm, 1 V: too much for the range the meter had locked at 0.2 V: it ranges again (a reading, not ----).
     Then a capacitor swapped in quickly reads too (it overloaded the resistor's range for good: 0L)."""
-    DutSource.RS = 130.0
+    DutSource.RS = 136.0
     try:
         src = Phases(DutSource('R', 4683.0))
         rig = rig_for(4, 0, src)

@@ -335,7 +335,7 @@ def e10_reading(rig):
 def e11_alone(rig):
     """Its own rig per case would take long: one, with everything in a row."""
     dut = DutSource('R', 1000.0, noise_lsb=1.0)
-    rs, DutSource.RS = DutSource.RS, 130.0
+    rs, DutSource.RS = DutSource.RS, 136.0
     rig = own_rig(dut, usb=True, freq=1000)
     codes = lambda: tuple(rig.rd8(a) for a in (0x200011C5, 0x200011C6, 0x200011C8))
     z = lambda: (flt(rig.rd(V_Z)), flt(rig.rd(0x200050CC)))
@@ -374,7 +374,7 @@ def e11_alone(rig):
 
 def e12_start(rig):
     """The same end state of the hardware after the old start and after ours."""
-    rs, DutSource.RS = DutSource.RS, 130.0      # without it 1.1 V at 100 kHz overloads, with either engine
+    rs, DutSource.RS = DutSource.RS, 136.0      # without it 1.1 V at 100 kHz overloads, with either engine
     rig = own_rig(DutSource('R', 1000.0, noise_lsb=1.0), usb=True, freq=1000)
     rig.run(1.5)
     regs = [('TIM8', 0x40013400, (0x04, 0x08, 0x0C, 0x18, 0x1C, 0x20, 0x28, 0x2C, 0x30, 0x44)), ('TIM1', 0x40012C00, (0x04, 0x08, 0x0C, 0x18, 0x1C, 0x20, 0x28, 0x2C, 0x30, 0x3C, 0x44)),

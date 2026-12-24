@@ -1322,7 +1322,7 @@ class DutSource:
     kind 'R' (value ohm), 'C' (farad, optional series esr ohm), 'L' (henry, optional series esr),
     or z=callable(f) -> complex ohm."""
 
-    RS = 0.0        # the source's series resistance, ohm (the meter: about 130, measured); a test file sets DutSource.RS
+    RS = 0.0        # the source's series resistance, ohm (the meter: 136, measured); a test file sets DutSource.RS
 
     def __init__(self, kind='R', value=1000.0, esr=0.0, z=None, counts_per_volt=4095 / 3.3, mid=2048.0,
                  supply_v=4.0, adc3=2048, noise_lsb=0.0):

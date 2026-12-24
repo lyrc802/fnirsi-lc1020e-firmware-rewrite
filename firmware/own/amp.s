@@ -231,6 +231,7 @@
 	.equ	AW_NOPART,	7		@ no usable reading in 5 min of settling
 	.equ	AW_FLASH,	8		@ an erase or a program failed
 	.equ	AW_FULL,	9		@ no room for another point
+	.equ	AW_CLIP,	32		@ + 1..3: ne_clips.why
 	.equ	AW_MOVED,	17		@ the reference reading moved > 1000 ppm (10..16: fit.s)
 	.equ	AR_OK,		0
 	.equ	AR_BUSY,	1
@@ -599,6 +600,13 @@ amp_step:
 	bhi	.Lsp_stall
 .Lsp_run:
 	ldr	r0, [r4, #AM_ST]
+	.ifdef NEWENG
+	cmp	r0, #AS_CLIP
+	bne	1f
+	bl	ne_clip_step
+	b	.Lsp_ret
+1:
+	.endif
 	cmp	r0, #AS_SETTLE
 	bne	1f
 	bl	amp_settle
@@ -2199,6 +2207,35 @@ amp_seok:
 	.word	F_SE2
 
 	.ltorg
+
+	.ifdef NEWENG
+@ amp_clip_start - eng_clips.c begins: the settings recorded, AM_ST = AS_CLIP. amp_clip_end - r0 = 1..3: it is over.
+	.global	amp_clip_start
+	.thumb_func
+	.type	amp_clip_start, %function
+amp_clip_start:
+	push	{r4, lr}
+	ldr	r4, =OWN_AMP
+	bl	amp_record
+	movs	r0, #0
+	str	r0, [r4, #AM_KEY]
+	str	r0, [r4, #AM_DRV]
+	ldr	r0, =OWN_MEAS
+	ldr	r0, [r0, #MO_TARM]
+	str	r0, [r4, #AM_TG]
+	bl	now
+	str	r0, [r4, #AM_TGT]
+	movs	r0, #AS_CLIP
+	str	r0, [r4, #AM_ST]
+	pop	{r4, pc}
+
+	.global	amp_clip_end
+	.thumb_func
+	.type	amp_clip_end, %function
+amp_clip_end:
+	adds	r0, r0, #AW_CLIP
+	b	amp_end
+	.endif
 
 @ ----------------------------------------------------------------------------
 @ amp_end - r0 = why (AW_*): the lock and the test amplitude released, idle, the copy closed and

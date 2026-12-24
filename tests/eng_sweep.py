@@ -28,7 +28,7 @@ WHAT = ('ok', 'overload', 'clip', 'lost')
 
 
 def run(ohm, new, most=12, steps=(0, 1, 2, 3, 10), out=print, cpi=5):
-    DutSource.RS = 130.0
+    DutSource.RS = 136.0
     rig = T.own_rig(DutSource('R', ohm, noise_lsb=1.0), usb=True, freq=1000, cpi=cpi)
     m, uc = rig.m, rig.m.uc
     m.app_pages = m.app_pages | AMP_PAGES_SET | OCAL_PAGES

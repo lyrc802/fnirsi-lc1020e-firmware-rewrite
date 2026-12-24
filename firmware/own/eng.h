@@ -205,6 +205,26 @@ struct ne_logged {
 #define NE_LOG          PSRAM_FIT
 #define NE_LOGS         511U
 
+/* The clips' Short or Open being measured, or measured last (eng_clips.c); same place, so gone with the next fit or log. */
+struct ne_clip {
+    uint32_t f;                         /* Hz */
+    uint8_t  c5, c6, c8, pad;
+    float    level;                     /* V */
+    struct ne_cf z, se;                 /* K V / I as measured, ohm; its standard error, relative (size, angle) */
+    float    av, ai;                    /* amplitudes, counts */
+    uint16_t n, ms10;                   /* frames; how long the point took, 10 ms */
+};
+struct ne_clips {
+    uint32_t magic, open;               /* 1 = the Open */
+    uint32_t n;                         /* points done */
+    uint32_t why;                       /* 0 = runs (or stopped by amp.s), 1 = done, 2 = no reading, 3 = overload whatever the gain and level */
+    uint32_t t, t0, took;               /* ticks: this point, the run; ms up to the last point done */
+    float    full;                      /* Short: V at which gain 0 is filled */
+    struct ne_clip p[33];
+};
+#define NE_CLIPS        ((struct ne_clips *)PSRAM_FIT)
+#define NE_CLIPS_MAGIC  0x31504C43U     /* "CLP1" */
+
 #define NE_BY_OLD       0U
 #define NE_BY_FAST      1U              /* the last 0.3 s */
 #define NE_BY_EST       2U              /* the window */
@@ -262,6 +282,7 @@ void ne_error(void);                    /* and its standard errors, after prec_s
 uint32_t ne_measure(void);              /* meas.s own_measure: 1 = done, 0 = the old engine's turn */
 int ne_mine(const struct ne_eng *e);    /* may the new engine measure now? */
 void ne_point(void);                    /* amp.s: a point of the calibration sweep begins, its lock and test level set */
+int ne_clip_begin(uint32_t open);        /* the clips' Short (0) or Open (1); 0 = not now */
 void ne_start_table(uint32_t freq, float level);        /* measure_32.s fn_08009f10: the generator, */
 void ne_start_run(void);                /* then the capture and the timers (eng_hw.c) */
 uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out);    /* the USB command C_ENG: status | bytes << 32 */
