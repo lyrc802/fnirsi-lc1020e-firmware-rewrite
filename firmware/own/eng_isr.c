@@ -296,7 +296,7 @@ void ne_arm(uint32_t k, uint32_t p)
     if (NE_AR + 1U != k * p / 64U)
         e->k = 0;
     e->half = 0;
-    if (e->tn && k == 1U && e->hz < NE_TURN_HZ && !(e->opt & NE_O_FLAT)) {
+    if (e->tn && k == 1U && e->hz < NE_TURN_HZ) {
         const float x = e->hz / NE_MAINS, d = x - (float)(uint32_t)(x + 0.5f);
 
         if (x > 0.5f && d > -0.01f && d < 0.01f) {
@@ -524,7 +524,7 @@ static void ne_close(struct ne_eng *e)
     o->n = (uint8_t)e->n;
     o->flags = (uint8_t)(e->flags | (e->w_bias ? NE_F_BIAS : 0U));
     o->hz = e->hz;
-    o->level = (uint16_t)(e->opt & NE_O_WEIGHT ? (float)e->ws * n : ne_flt(e->w_level) * 1.0e4f + 0.5f);
+    o->level = (uint16_t)((float)e->ws * n + 0.5f);
     o->codes = (uint8_t)((e->w_codes & 7U) | (e->w_codes >> 8 & 7U) << 3 | (e->w_codes >> 16 & 3U) << 6);
     o->k = (uint8_t)e->k;
     __asm__ volatile ("" : : : "memory");       /* the slice before its number */
@@ -593,7 +593,7 @@ void ne_irq(void)
         if (spike)
             e->spikes++;
         if (!spike || (e->opt & NE_O_SPIKES)) {
-            const int32_t w = e->opt & NE_O_WEIGHT ? ne_weigh(e, &v, &i, pv, pi) : 1;
+            const int32_t w = e->hz > NE_TURN_HZ ? ne_weigh(e, &v, &i, pv, pi) : 1;
 
             ne_add(&e->v, &v, pv, e->neg ? -w : w);
             ne_add(&e->i, &i, pi, e->neg ? -w : w);

@@ -30,14 +30,12 @@
 #define NE_O_READ       0x04U           /* the new engine makes the reading (eng_out.c) */
 #define NE_O_ALL        0x08U           /* the new engine ranges, measures and publishes by itself (eng_meas.c) */
 #define NE_O_RAW        0x10U           /* no sample is left out */
-#define NE_O_FLAT       0x20U           /* the test signal is never turned round (ne_turn) */
-#define NE_O_WEIGHT     0x40U           /* each batch counts by 1 / its noise power, as in the old engine (meas.s meas_weight) */
 #define NE_ONE          1024.0f         /* the weight of the first batch after a change */
 
 /* At a multiple of the mains frequency hum cannot be told from the signal, so the signal is turned round (its table) in the
  * middle of every slice and counted the other way: it stays, hum goes (+ - | - + | + -: hum drifting along goes too). */
 #define NE_MAINS        60.0f
-#define NE_TURN_HZ      500.0f          /* up to here */
+#define NE_TURN_HZ      500.0f          /* up to here; from here on each batch counts by 1 / its noise power (ne_weigh): below, the hum cancels only if all count the same */
 #define NE_TURN_S       0.05f           /* s between two turns that count, and what is dropped after one */
 #define NE_TURN_SET     0.025f
 #define NE_DAC          0x20005120U     /* the generator's table, halfwords (eng_hw.c) */
@@ -58,7 +56,7 @@ struct ne_slice {
     uint8_t  n;                         /* batches in it */
     uint8_t  flags;
     float    hz;                        /* what it was taken with: the frequency made, */
-    uint16_t level;                     /*   the level word in 0.1 mV (NE_O_WEIGHT: the mean weight of its batches), */
+    uint16_t level;                     /*   the mean weight of its batches, */
     uint8_t  codes;                     /*   c5 | c6 << 3 | c8 << 6, */
     uint8_t  k;                         /*   periods in a batch */
 };

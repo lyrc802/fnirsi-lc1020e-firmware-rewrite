@@ -367,7 +367,7 @@ void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per)
         c->vlo = c->vhi = av;
         c->ilo = c->ihi = ai;
     }
-    k = NE->opt & NE_O_WEIGHT ? n * (float)s->level : n;
+    k = n * (float)s->level;
     c->sv = nc_add(c->sv, nc_x(v, k));
     c->si = nc_add(c->si, nc_x(i, k));
     c->sw += k;
