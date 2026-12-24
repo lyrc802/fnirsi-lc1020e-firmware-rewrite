@@ -2031,7 +2031,15 @@ x_done:
 	mov	r0, r5
 	ldr	r1, =ln_drift
 	bl	au_lines
-1:	mov	r0, r5
+1:
+.ifdef NEWENG
+	ldr	r0, =OWN_AUI
+	ldr	r0, [r0, #AU_MODE]
+	cmp	r0, #M_MOVED		@ (its own lines are where "Next: ..." would be)
+	it	eq
+	popeq	{r4, r5, r6, pc}
+.endif
+	mov	r0, r5
 	pop	{r4, r5, r6, lr}
 	.thumb_func
 	.type	x_resume, %function

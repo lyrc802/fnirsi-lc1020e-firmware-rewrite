@@ -430,7 +430,9 @@ def u11_leads_moved():
             rig.wr(OWN_AMP + AM_ST, 0)
             wait_mode(rig, M_MOVED, 2.0)
             rig.run(0.2)
-            want(tx.take(), 'The leads moved during this run.', 'Redo this resistor for best accuracy.', 'Redo', 'Keep')
+            got = tx.take()
+            want(got, 'The leads moved during this run.', 'Redo this resistor for best accuracy.', 'Redo', 'Keep')
+            check(not any(t.startswith('Next') or 'saved' in t for t in got), 'other lines under it: %r' % got)
             if again:
                 go(rig, M_CLIP, KEY_OK)
                 rig.wr(OWN_AUI + 0x70, f2u(900.0))
