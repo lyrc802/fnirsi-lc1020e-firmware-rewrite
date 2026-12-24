@@ -191,8 +191,7 @@ You don't need this for everyday measuring. It helps with very small resistances
 5. **Open:** close each clip on itself, with the clips as far apart as they'll be on the part.
 6. If you move the clips or change how the leads lie, do the Short and Open again.
 
-On our meter, moving the twisted leads changed the shorted inductance by only 2.5 nH. Different untwisted setups differed by
-about 26 nH. The open still changed by up to 0.4 pF, so for a few pF keep the clips at a fixed distance.
+Twisted leads give steadier readings, because moving them changes less. How much it helps depends on your leads and your meter.
 
 </details>
 
