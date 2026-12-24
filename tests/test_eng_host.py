@@ -28,7 +28,7 @@
 
 Run: python3 -I tests/test_eng_host.py   (after `make -C firmware own`; a few seconds)
   h21 the calibration screen (cal.s, speed 0): a reading a second, each of its own frames
-  h22 FAST: four readings a second, no two share a frame, a jump of the part is whole in the second reading after it
+  h22 FAST: an accurate first reading, steadier with time (2 s), four a second; a change of the part and a drift are followed
 """
 import cmath
 import ctypes as C
@@ -925,21 +925,33 @@ def h21():
 
 
 def h22():
-    for z, hz in ((1000 + 0j, 1000), (1000 + 0j, 100000), (-1591j, 1000)):
-        b = Bench(z, 0.2, hz=hz, noise=2.0)
-        b.set(speed=2)
-        b.run(60)
+    for z, hz in ((947 + 0j, 1000), (947 + 0j, 100000), (-1591j, 1000)):
         what = 'h22 %r %d Hz' % (z, hz)
-        t = [p[0] for p in b.pubs]
-        check(len(t) > 210 and all(240 <= q - p <= 270 for p, q in zip(t[2:], t[3:])), '%s: %d readings at %r' % (what, len(t), t[:8]))
-        d = [p[1] - z for p in b.pubs[2:]]
-        m = sum(d) / len(d)
-        s1 = sum(abs(x - m) ** 2 for x in d) / (len(d) - 1)
-        s2 = sum(abs(q - p) ** 2 for p, q in zip(d, d[1:])) / 2 / (len(d) - 1)
-        check(0.75 < s2 / s1 < 1.3, '%s: neighbors differ by %g of the scatter: not independent' % (what, s2 / s1))
-        n, b.z = len(b.pubs), z * 1.01                  # turned by hand
-        b.run(1.5)
-        check(all(abs(p[1] / (z * 1.01) - 1) < 2e-3 for p in b.pubs[n + 1:]), '%s: after a jump %r' % (what, [p[1] for p in b.pubs[n:n + 4]]))
+        first, late = [], []
+        for seed in range(40):
+            b = Bench(1e9 + 0j, 0.2, hz=hz, noise=2.0, seed=seed)
+            b.set(speed=2)
+            b.run(2)
+            n, t0, b.z = len(b.pubs), REG['tick'].value, z
+            b.run(6)
+            p = [x for x in b.pubs[n:] if abs(x[1]) < 1e6]
+            check(p[0][0] - t0 <= 800 and abs(p[0][1] / z - 1) < 2e-3, '%s: first reading %r after %d ms' % (what, p[0][1], p[0][0] - t0))
+            t = [x[0] for x in p]
+            check(all(240 <= y - x <= 270 for x, y in zip(t[2:], t[3:])), '%s: readings at %r' % (what, t[:8]))
+            first.append(abs(p[0][1] / z - 1))
+            late += [abs(x[1] / z - 1) for x in p if x[0] - t0 > 3500]
+        r1, r2 = (math.sqrt(sum(x * x for x in v) / len(v)) for v in (first, late))
+        check(r2 < 0.55 * r1, '%s: not steadier with time: %g, then %g' % (what, r1, r2))
+        for step in (1.05, 1.01, 1.003, 1.0005):                # turned by hand, then drifting slowly
+            m, b.z, t0 = len(b.pubs), b.z * step, REG['tick'].value
+            b.run(3)
+            slow = [x[0] - t0 for x in b.pubs[m:] if abs(x[1] / b.z - 1) > 0.15 * (step - 1)]
+            check(not slow or max(slow) <= 600, '%s: %g: the old value stays for %r ms' % (what, step, slow))
+        for _ in range(100):
+            b.z *= 1 + 1e-4
+            b.run(0.1)
+        check(abs(b.pubs[-1][1] / b.z - 1) < 1e-3, '%s: 1 s behind a drift at most: %r' % (what, abs(b.pubs[-1][1] / b.z - 1)))
+        print('  %s: scatter of the first reading %.0f ppm, after 3.5 s %.0f ppm' % (what, 1e6 * r1, 1e6 * r2))
 
 
 def h19():

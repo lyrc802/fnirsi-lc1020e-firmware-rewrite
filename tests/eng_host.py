@@ -65,7 +65,7 @@ class Core(C.Structure):
 class Meas(C.Structure):
     _fields_ = [(n, C.c_uint32) for n in 'own seq freq level bias speed screen range tset tpub parts tb tdown tcap moves'.split()] + \
                [('pv', C.c_uint16 * 2), ('pi', C.c_uint16 * 2)] + \
-               [(n, C.c_uint8) for n in 'fresh over out up pub cap trips said tries held sweep clamped'.split()] + [('drive', C.c_uint32), ('hot', C.c_uint16), ('mains', C.c_uint16), ('rest', C.c_uint16), ('frames', C.c_uint16), ('lock', C.c_uint32), ('cal', C.c_uint32)]
+               [(n, C.c_uint8) for n in 'fresh over out up pub cap trips said tries held sweep clamped'.split()] + [('drive', C.c_uint32), ('hot', C.c_uint16), ('mains', C.c_uint16), ('rest', C.c_uint16), ('frames', C.c_uint16), ('lock', C.c_uint32), ('cal', C.c_uint32), ('cut', C.c_uint32)]
 
 
 class Eng(C.Structure):

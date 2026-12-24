@@ -19,7 +19,8 @@
 #define NM_BUCKET_MS    100U
 #define NM_CALM_MS      1000U           /* after a step down no small step up for so long */
 #define NM_PUB_MS       250U
-#define NM_FAST_N       2U              /* FAST: frames (0.1 s) in a reading: at one every 0.25 s none is in two of them */
+#define NM_FAST_N       20U             /* FAST: the average grows with the part on, up to so many frames (2 s) */
+#define NM_FAST_OFF     5.0f            /*   the last 0.3 s so many standard errors off it: it begins anew */
 #define NM_SWEEP_MS     90U             /* the sweep in a locked cell: every frame (0.1 s), so its 8 blocks take 0.8 s, not 2 */
 #define NM_OLD_MS       300U            /* the last frame must be younger */
 #define NM_NONE_MS      2000U           /* so long without a reading: the no-reading set */
@@ -592,6 +593,29 @@ static void nm_amp(const struct ne_eng *e, float *av, float *ai)
     }
 }
 
+/* nm_fast - FAST: the average of what came since the part was clipped in or its value moved, NM_FAST_N frames at most
+ * -> how many frames, z; 3 = the last three alone (z not written). The window itself (eng_core.c) starts over only when
+ * the value is 1 % off: here also when the last three are off by clearly more than their noise. */
+static uint32_t nm_fast(struct ne_meas *m, struct ne_core *c, cf *z)
+{
+    uint32_t n = c->frames - m->cut;
+    cf now, e, d;
+    float a;
+
+    n = n < c->wn ? n : c->wn;
+    n = n < NM_FAST_N ? n : NM_FAST_N;
+    if (n <= 3U || !ne_core_last(c, n, z))
+        return 3;
+    ne_core_fast(c, 3, &now);
+    e = nm_error(c, now);
+    d = (cf){ now.r - z->r, now.i - z->i };
+    a = NM_FAST_OFF * nm_max(nm_max(e.r, e.i), NM_WANDER);
+    if (nm_p(d) <= a * a * nm_p(*z))
+        return n;
+    m->cut = c->frames - 3U;
+    return 3;
+}
+
 /* nm_window - speed 0 (cal.s: Short, Open, FNIRSI's references): every reading is a second of its own, none shares a frame
  * with the one before: cal.s judges a point by how far they scatter. */
 static void nm_window(struct ne_eng *e)
@@ -682,8 +706,9 @@ static void nm_publish(struct ne_eng *e)
         se.r = __builtin_sqrtf(se.r * se.r + NM_WANDER * NM_WANDER);
         se.i = __builtin_sqrtf(se.i * se.i + NM_WANDER * NM_WANDER);
     } else {
-        n = prec ? 3U : NM_FAST_N;
-        ne_core_fast(c, n, &z);
+        n = prec ? 3U : nm_fast(m, c, &z);
+        if (n == 3U)
+            ne_core_fast(c, 3, &z);
         e->from = NE_BY_FAST;
         if (prec) {
             se = nm_error(c, z);

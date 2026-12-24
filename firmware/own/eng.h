@@ -145,6 +145,7 @@ struct ne_meas {
     uint16_t frames;                    /* in the reading published last */
     uint32_t lock;                      /* 1 = the cell was locked in the pass before */
     uint32_t cal;                       /* frames when the last reading of a calibration ended */
+    uint32_t cut;                       /* frames when the average of FAST began */
 };
 
 struct ne_eng {
