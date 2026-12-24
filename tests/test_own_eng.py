@@ -393,8 +393,11 @@ def e12_start(rig):
             check(eng(rig).m.own == (o != 0), 'e12: owner with option %d' % o)
             d = dict(('%s +%02X' % (n, x), rig.rd(b + x)) for n, b, off in regs for x in off)
             d['level'], d['clamped'] = rig.rd(V_LEVEL), rig.rd(_H['OWN_OCAL'] + 0x18)
-            d['table'] = rig.rd(0x20005120, 360)[:2 * rig.meas.dma[1][2].init]
+            d['table'] = rig.rd(_H['NE_DAC'], 1250)[:2 * rig.meas.dma[1][2].init]
             d['length'] = rig.meas.dma[1][2].init
+            if o and eng(rig).neg:      # at a multiple of the mains it may stand turned round just now
+                t = struct.unpack('<%dH' % d['length'], d['table'])
+                d['table'] = struct.pack('<%dH' % d['length'], *(eng(rig).td - x for x in t))
             got.append(d)
         diff = dict((n, (got[0][n], got[1][n])) for n in got[0] if got[0][n] != got[1][n])
         print('  %6d Hz %.2f V offset %g: %d entries, %s' % (f, level, bias, got[1]['length'],

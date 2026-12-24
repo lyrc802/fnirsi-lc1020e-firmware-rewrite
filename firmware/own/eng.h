@@ -38,7 +38,6 @@
 #define NE_TURN_HZ      500.0f          /* up to here; from here on each batch counts by 1 / its noise power (ne_weigh): below, the hum cancels only if all count the same */
 #define NE_TURN_S       0.05f           /* s between two turns that count, and what is dropped after one */
 #define NE_TURN_SET     0.025f
-#define NE_DAC          0x20005120U     /* the generator's table, halfwords (eng_hw.c) */
 
 /* ne_slice.flags */
 #define NE_F_CLIP       0x01U           /* a sample of V or I at a rail */

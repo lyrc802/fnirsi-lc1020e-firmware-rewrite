@@ -93,15 +93,17 @@ def plan(f):
     return None
 
 
+if K20:
+    from eng_plan import plan
 worst = 0
-for f in range(20, 100001):
+for f in range(20, 100001, 13 if K20 else 1):
     r = plan(f)
     if r is None:
         check(False, 'plan(%d): none' % f)
         continue
     n, k, p = r
     d = p // n
-    ok = (p % n == 0 and 12 <= n <= 180 and 20 <= d <= 65536 and (k * p) % 64 == 0 and k * p // 64 <= 65535
+    ok = (p % n == 0 and 12 <= n <= (625 if K20 and k == 1 else 180) and 20 <= d <= 65536 and (k * p) % 64 == 0 and k * p // 64 <= 65535
           and 128 * 72e6 / p / k <= 800000 * 1.0001 and k in (1, 2, 4, 8, K_TOP))
     s_ = 32 if k == 20 else 128 // k
     if any((j * n) % s_ in (0, 2, s_ - 2) for j in range(1, 5) if not (s_ <= 8 and j % 2 == 0)):
@@ -142,7 +144,7 @@ def cstr(a, n=40):
     return bytes(uc.mem_read(a, n)).split(b'\0')[0].decode('latin-1')
 
 
-for f, nk in ((60, (150, 1)), (100, (180, 1)), (120, (150, 1)), (1000, (180, 1)), (10000, (180, 4)),
+for f, nk in ((60, (625 if K20 else 150, 1)), (100, (625 if K20 else 180, 1)), (120, (625 if K20 else 150, 1)), (1000, (180, 1)), (10000, (180, 4)),
               (100000, (36, K_TOP))):
     n, k, p, _ = call('own_fplan', f)
     check((n, k, p) == nk + (72000000 // f,), 'own_fplan(%d) = %r' % (f, (n, k, p)))
@@ -325,6 +327,8 @@ def null_plan(n, k):
     tg = sorted(set(hs) | set(im))[:32]
     if not tg:
         return 1, [], {}, []
+    if n > 180:                         # make eng: steps this fine, nothing cancelled
+        return 1, [], {}, []
     mp = next(m for m in (4, 2, 1) if k % m == 0 and m * n <= 180)
     return mp, hs, im, tg
 
@@ -408,7 +412,7 @@ iw = rig.m.tm['iw']
 t_dog = (iw['rl'] + 1) * iw['div'] / rig.m.timing['lsi']    # the watchdog period
 t_max = 0.0
 for f in (1000, 120, 100, 60, 10000, 100000, 33333, 70000, 25000, 50000):
-    n, k, p = plan(f) if f not in (1000, 120, 60, 10000, 100000) else \
+    n, k, p = plan(f) if K20 or f not in (1000, 120, 60, 10000, 100000) else \
         {1000: (180, 1, 72000), 120: (150, 1, 600000), 60: (150, 1, 1200000), 10000: (180, 4, 7200),
          100000: (36, K_TOP, 720)}[f]                                   # 60 / 120 Hz: own_dac_setup's mains plan
     div = 2.1 if f >= 100000 else 2.34
@@ -420,7 +424,7 @@ for f in (1000, 120, 100, 60, 10000, 100000, 33333, 70000, 25000, 50000):
         call('own_dac_setup', f)
         t_max = max(t_max, rig.m.now() - t0)
         N = mp * n
-        t = list(struct.unpack('<%dH' % N, bytes(uc.mem_read(0x20005120, 2 * N))))
+        t = list(struct.unpack('<%dH' % N, bytes(uc.mem_read(0x20010D50 if K20 else 0x20005120, 2 * N))))
         cnt = uc.mem_read(0x40020430 + 4, 4)
         cnt = struct.unpack('<I', bytes(cnt))[0]
         check(cnt in (N, N - 1), '%d Hz %.2f V: DMA count %d, expected N %d (N - 1 once the first item is in)'

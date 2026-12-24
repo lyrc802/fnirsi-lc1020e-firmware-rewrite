@@ -4087,7 +4087,11 @@ own_fplan:
 	.thumb_func
 	.type	fp_calc, %function
 fp_calc:
+.ifdef NEWENG
+	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
+.else
 	push	{r4, r5, r6, r7, r8, r9, r10, lr}
+.endif
 	cmp	r0, #20
 	it	lo
 	movlo	r0, #20
@@ -4095,6 +4099,9 @@ fp_calc:
 	cmp	r0, r1
 	it	hi
 	movhi	r0, r1
+.ifdef NEWENG
+	mov	r11, r0
+.endif
 	ldr	r4, =72000000
 	add	r4, r4, r0, lsr #1
 	udiv	r4, r4, r0		@ r4 = P0 = 72 MHz / f, rounded
@@ -4126,6 +4133,19 @@ fp_calc:
 	movs	r6, #16
 	mov	r10, #32
 .Lfc_k20:
+	movs	r1, #0			@ r1 = what j n of the first image that lands must be at least:
+	cmp	r5, #16			@   FP_IMG / f, FP_JN at most; 0 (s 16 and less, k 20): only the
+	bhs	.Lfc_need		@   orders 1 .. 4 count
+	cmp	r10, #32
+	blo	.Lfc_need
+	ldr	r1, =FP_IMG
+	udiv	r1, r1, r11
+	movw	r0, #FP_JN
+	cmp	r1, r0
+	it	hi
+	movhi	r1, r0
+.Lfc_need:
+	mov	r11, r1
 .endif
 	udiv	r7, r4, r6
 	mul	r7, r7, r6		@ r7 = Pa, the multiple of q at or below P0
@@ -4154,7 +4174,12 @@ fp_calc:
 	ldr	r3, =72000
 .Lfc_ok:
 	mov	r1, r5
+.ifdef NEWENG
+	add	sp, sp, #4
+	pop	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
+.else
 	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
+.endif
 
 @ fp_n - r3 = P, r10 = s (samples of one period) -> r0 = the largest n in 12 .. 180 dividing P with
 @   d = P / n in 20 .. 65536 whose DAC step images do not alias onto the measured bin, 0 when there
@@ -4169,6 +4194,10 @@ fp_calc:
 fp_n:
 	cmp	r3, #240
 	blo	.Lfn_none		@ (also a Pa gone below 0)
+.ifdef NEWENG
+	cmp	r11, #0
+	bne	.Lfm_new
+.endif
 	movs	r1, #20
 	udiv	r0, r3, r1
 	cmp	r0, #180
@@ -4210,6 +4239,64 @@ fp_n:
 	movs	r0, #0
 .Lfn_out:
 	bx	lr
+.ifdef NEWENG
+@ The rule of k 1, 2 and 4 (2026-12-23): a capacitor's current does not shrink with the order of an image, only
+@   the analog filter takes it (1 uF: the first at 15 kHz -23 %, 99 kHz -2.5 %, 260..650 kHz up to 0.3 %, over
+@   700 kHz within 0.03 %). So the FIRST order that lands counts: at least 5 and j n >= r11. n from 180
+@   down (the plans that were good stay), at k 1 then from FP_NMAX down to 181.
+.Lfm_new:
+	push	{r4, r5, lr}
+	movs	r4, #12			@ r4 = the smallest n of this pass
+	movs	r1, #20
+	udiv	r0, r3, r1
+	cmp	r0, #180
+	it	hi
+	movhi	r0, #180
+.Lfm_loop:
+	cmp	r0, r4
+	blo	.Lfm_pass
+	udiv	r1, r3, r0
+	mls	r2, r1, r0, r3
+	cbnz	r2, .Lfm_down
+	cmp	r1, #65536
+	bhi	.Lfm_pass
+	movs	r1, #0			@ r1 = j, r12 = j n
+	movs	r12, #0
+	sub	lr, r10, #1
+.Lfm_j:
+	adds	r1, r1, #1
+	add	r12, r12, r0
+	add	r2, r12, #2
+	and	r2, r2, lr		@ 0, 2 or 4: it lands
+	cmp	r2, #4
+	bhi	.Lfm_j
+	tst	r2, #1
+	bne	.Lfm_j			@ (ends at j = s at the latest)
+	cmp	r1, #5
+	blo	.Lfm_down
+	cmp	r12, r11
+	bhs	.Lfm_out
+.Lfm_down:
+	subs	r0, r0, #1
+	b	.Lfm_loop
+.Lfm_pass:
+	cmp	r5, #1
+	bne	.Lfm_none
+	cmp	r4, #12
+	bne	.Lfm_none		@ the second pass is through
+	movs	r4, #181
+	movs	r1, #20
+	udiv	r0, r3, r1
+	movw	r1, #FP_NMAX
+	cmp	r0, r1
+	it	hi
+	movhi	r0, r1
+	b	.Lfm_loop
+.Lfm_none:
+	movs	r0, #0
+.Lfm_out:
+	pop	{r4, r5, pc}
+.endif
 
 @ ----------------------------------------------------------------------------
 @ own_fact - r0 = frequency word -> s0 = the frequency the DAC makes, 72 MHz / P (own_fplan;
@@ -4763,7 +4850,11 @@ own_dac_setup:
 .Lds_620:
 	.word	0x441B0000		@ 620.0
 .Lds_tab:
+.ifdef NEWENG
+	.word	NE_DAC
+.else
 	.word	0x20005120
+.endif
 .Lds_ch3:
 	.word	0x40020430
 .Lds_dac:
@@ -4805,6 +4896,12 @@ own_dac_setup:
 	.thumb_func
 	.type	own_dac_null, %function
 own_dac_null:
+.ifdef NEWENG
+	cmp	r1, #180		@ a longer table: steps this fine need no cancelling (and the frame holds 192)
+	itt	hi
+	movhi	r0, r1
+	bxhi	lr
+.endif
 	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
 	vpush	{s16-s23}
 	sub	sp, sp, #DN_FRAME

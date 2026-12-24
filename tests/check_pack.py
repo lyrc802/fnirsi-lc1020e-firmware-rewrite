@@ -813,8 +813,8 @@ def use_eng():
     global OWN_BIN, OWN_ELF, OWN_MAP
     OWN_BIN, OWN_ELF, OWN_MAP = (p.replace('%sown%s' % (os.sep, os.sep), '%seng%s' % (os.sep, os.sep))
                                  for p in (OWN_BIN, OWN_ELF, OWN_MAP))
-    PATCHES.append((0x08022C96, 4, 'GUI heap 36 KiB instead of 48: mov.w r1, #0x9000 (make eng, own.inc NE_RAM)'))
-    PATCH_BYTES[0x08022C96] = bytes.fromhex('4ff41041')
+    PATCHES.append((0x08022C96, 4, 'GUI heap 0x8B00 bytes instead of 0xC000: mov.w r1, #0x8B00 (make eng, own.inc NE_HEAP)'))
+    PATCH_BYTES[0x08022C96] = bytes.fromhex('4ff40b41')
     PATCHES.append((0x08009F24, 4, 'bl ne_start_run for bl fn_08007bdc (make eng, own/eng_hw.c)'))
     PATCHES.append((0x08006130, 4, 'vector of DMA2 channel 5: ne_irq (make eng, own/eng_isr.c)'))
 

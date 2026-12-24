@@ -982,11 +982,15 @@
 @ (src/guilib_30.s fn_08022c94). Zeroed at every start by the scatter-load.
         .equ    V_HEAP,         0x2000824C
         .equ    V_HEAP_END,     0x2001424C
-        .equ    NE_HEAP,        0x9000          @ the heap's size in `make eng`
+        .equ    NE_HEAP,        0x8B00          @ the heap's size in `make eng`
+        .equ    NE_DAC,         0x20010D50      @ the generator's table of `make eng`: FP_NMAX halfwords
+        .equ    FP_NMAX,        625             @ meas.s fp_n: most steps a period
+        .equ    FP_IMG,         900000          @ Hz: the first DAC image that lands on the reading, at least
+        .equ    FP_JN,          20000           @ asked of j n at most (below 45 Hz)
         .equ    NE_RAM,         0x20011250      @ 8-aligned
         .equ    NE_RAM_SIZE,    0x2FF8
         .equ    NE_OPT,         4               @ eng.h ne_eng.opt (meas.s fp_calc)
-        .if     V_HEAP + NE_HEAP > NE_RAM || NE_RAM + NE_RAM_SIZE > V_HEAP_END
+        .if     V_HEAP + NE_HEAP > NE_DAC || NE_DAC + 2 * FP_NMAX > NE_RAM || NE_RAM + NE_RAM_SIZE > V_HEAP_END
         .error  "own.inc: NE_RAM is not inside the freed end of the GUI heap"
         .endif
 
