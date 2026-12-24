@@ -11,8 +11,8 @@
  *   5, opt u16             nothing: NE_O_.. from now on, the generator starts again; status 3 as above
  *   6, on u16              nothing: the log of the readings (eng.h NE_LOG) starts empty (1) or stops (0); status 3 as above
  *   7, first u16           u32: readings in the log; then those from number first on, 16 bytes each, as many as fit
- *   8, open u16            nothing: measure the clips' Short (0) or Open (1); status 3 = not now
- *   9, first u16           32 bytes of ne_clips, then its points from number first on, as many as fit
+ *   8, open u16            nothing: measure the clips' Short (0) or Open (1), + 2 = and keep it; status 3 = not now
+ *   9, first u16           36 bytes of ne_clips, then its points from number first on, as many as fit
  * tools: tests/eng_host.py has the records, lc1020e/tools/ppm/e3_rec.py reads them.
  */
 #include "eng.h"
@@ -188,7 +188,7 @@ uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
         return ne_ans(ne_clip_begin(a) ? S_OK : S_NOT_NOW, 0);
     case 9: {
         const struct ne_clips *c = NE_CLIPS;
-        uint8_t *o = ne_put(out, c, 32);
+        uint8_t *o = ne_put(out, c, 36);
 
         if (c->magic != NE_CLIPS_MAGIC)
             return ne_ans(S_NOT_NOW, 0);

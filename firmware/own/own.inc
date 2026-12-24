@@ -455,6 +455,10 @@
 @ record pool (below) uses them with the AMP pages (the OCAL slots are not in the pool).
 @ Size: the 7 resistors need at most 25 pages (lyrc802's tools/ppm/pool_bound.py), 26 are there.
         .equ    SPARE_BASE,     0x08059000
+@ The clips' Short and Open of the new engine (eng_clips.c, clips.s; `make eng` only): 4 pages below the pool, set (Kelvin,
+@ probes) x 2, written in turn. Kept by an update as the pool is (link_own.ld ASSERT).
+        .equ    CLIP_BASE,      0x08057000      @ also the only value that opens the gate
+        .equ    CLIP_END,       0x08059000      @ = SPARE_BASE
         .equ    SPARE_END,      0x08062000      @ = OCAL_BASE
         .if     SPARE_END != OCAL_BASE
         .error  "own.inc: the spare pages must end at the OCAL area"
@@ -1243,6 +1247,8 @@
         .equ    SVO_FCTOT,      0x2C            @ FCAL_WRITE: body length of the transfer
         .equ    SVO_FCCRC,      0x30            @ FCAL_WRITE: CRC-32 of the body
         .equ    own_fcal_gate,   OWN_SAVE + SVO_FCAL
+        .equ    SVO_CLIP,       0x34            @ own_clip_gate: CLIP_BASE while clips.s may write (NEWENG)
+        .equ    own_clip_gate,   OWN_SAVE + SVO_CLIP
 
 @ ctl.s words read by other modules (offsets in its area)
         .equ    CTO_INJECTED,   0x00            @ own_injected: != 0 while 0x08009400 handles an

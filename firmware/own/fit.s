@@ -1151,6 +1151,12 @@ fit_fix:
 	mov	r5, r1
 	vmov.f32	s16, s0		@ y
 	ldrb	r0, [r4, #2]		@ fi
+	.ifdef NEWENG
+	ldrb	r1, [r4]		@ its cell
+	bl	clip_fix		@ the clips as the new engine measured them
+	cbnz	r0, .Lfx_q
+	ldrb	r0, [r4, #2]
+	.endif
 	movs	r1, #0x90
 	ldr	r7, =V_CAL_COPY + 0x30	@ level index 1 = 0.2 V
 	mla	r7, r0, r1, r7
@@ -1162,6 +1168,9 @@ fit_fix:
 	beq	.Lfx_out		@ no usable short
 1:	mov	r0, r9
 	bl	co_cap			@ the open as the corrected readings see it (1.02.38, 1.02.55)
+	.ifdef NEWENG
+.Lfx_q:
+	.endif
 	vldr	s0, [r4, #8]
 	vldr	s1, [r4, #12]
 	vmul.f32	s0, s0, s0

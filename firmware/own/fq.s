@@ -678,6 +678,11 @@ fq_lnq:
 	vpush	{s22-s29}
 	vmov.f32	s29, s0		@ R
 	mov	r4, r0
+	.ifdef NEWENG
+	bl	clip_fq			@ the clips as the new engine measured them, gain 0 (a row's own: clip_dz)
+	cbnz	r0, .Lql_q
+	mov	r0, r4
+	.endif
 	bl	own_fcal		@ r0 / r1 = A / B, s0 = w, r2 = 1: an entry of its own, s3 = f made
 	vmov.f32	s1, s3
 	cbz	r2, 1f
@@ -686,6 +691,9 @@ fq_lnq:
 1:	ldr	r2, =F_LVL02
 	bl	co_lead			@ s24 / s25 = Zs, r8 = 1: s26 / s27 = Yo
 	cbz	r0, .Lql_zero
+	.ifdef NEWENG
+.Lql_q:
+	.endif
 	vmov.f32	s2, #1.0	@ den = 1 + R Yo
 	movs	r1, #0
 	vmov	s3, r1
@@ -799,6 +807,17 @@ fq_solve:
 	vldr	s1, [r0, #QS_DQ + 4]
 	vsub.f32	s17, s17, s0
 	vsub.f32	s18, s18, s1	@ y - dq
+	.ifdef NEWENG
+	add	r0, r4, r10, lsl #2
+	vldr	s0, [r0, #QS_R]
+	ldr	r0, [r4, #QS_NODE]
+	ldr	r1, =fq_hz
+	ldr	r0, [r1, r0, lsl #2]
+	uxtb	r1, r9
+	bl	clip_dz			@ what the row's own Short differs from gain 0's, over R (0 without)
+	vsub.f32	s17, s17, s0
+	vsub.f32	s18, s18, s1
+	.endif
 	and	r0, r9, #7
 	add	r0, r4, r0, lsl #2
 	vldr	s0, [r0, #QS_VR]

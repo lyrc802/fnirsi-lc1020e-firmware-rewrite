@@ -13,9 +13,9 @@ rig.ask_ok('ENG', b'\x08' + struct.pack('<H', op))
 seen = 0
 for _ in range(400):
     rig.run(0.5)
-    d = rig.ask_ok('ENG', b'\x09' + struct.pack('<H', seen)); h = struct.unpack('<7If', d[:32])
-    for j in range((len(d) - 32) // 40):
-        f, c5, c6, c8, _p, lv, zr, zi, sr, si, av, ai, n, t = struct.unpack_from('<I4B7f2H', d, 32 + 40 * j)
+    d = rig.ask_ok('ENG', b'\x09' + struct.pack('<H', seen)); h = struct.unpack('<7If', d[:32]); H = 32 + (len(d) - 32) % 40    # 32 bytes up to E5y, 36 since
+    for j in range((len(d) - H) // 40):
+        f, c5, c6, c8, _p, lv, zr, zi, sr, si, av, ai, n, t = struct.unpack_from('<I4B7f2H', d, H + 40 * j)
         print('%6d Hz %d %d %d %.3f V: %.5g %+.5gj se %.1e %.1e  %4.0f %4.0f n %d %.2f s' % (f, c5, c6, c8, lv, zr, zi, sr, si, av, ai, n, t / 100), flush=True); seen += 1
     if h[3]:
         break

@@ -41,6 +41,14 @@
 	.thumb_func
 	.type	fcal_term, %function
 fcal_term:
+	.ifdef NEWENG
+	ldr	r2, =V_FREQ
+	ldr	r2, [r2]
+	.global	fcal_term_f
+	.thumb_func
+	.type	fcal_term_f, %function
+fcal_term_f:				@ the same, r2 = the frequency
+	.endif
 	push	{r4, r5, r6, r7, r8, lr}
 	mov	r6, r0			@ r6 = c5
 	mov	r7, r1			@ r7 = 8 c8 + c6
@@ -54,8 +62,12 @@ fcal_term:
 	cmp	r0, #FN_MAX
 	bhs	.Lft_no			@ N 0 or above FN_MAX
 	adds	r4, r4, #FH_SIZE	@ r4 = node 0
+	.ifdef NEWENG
+	mov	r8, r2
+	.else
 	ldr	r8, =V_FREQ
 	ldr	r8, [r8]		@ r8 = f
+	.endif
 	mov	r0, r4
 	ldr	r1, [r4, #FN_F]
 	cmp	r8, r1

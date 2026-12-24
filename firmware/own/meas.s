@@ -5370,6 +5370,14 @@ meas_bias_wait:
 meas_comp:
 	push	{r6, r8, r9, r10, r11, lr}
 	sub	sp, #48			@ b'_k at sp + 4 k, k = 1..10 (the layout meas_interp reads)
+	.ifdef NEWENG
+	bl	ocal_gain_on
+	cbz	r0, 1f
+	bl	clip_act		@ the clips as the new engine measured them
+	cmp	r0, #0
+	bne	.Lco_zdut
+1:
+	.endif
 	bl	co_act			@ the set in use: s23..s27, r8
 	cmp	r0, #0
 	beq	.Lco_none		@ its short unusable
@@ -5504,6 +5512,15 @@ meas_comp:
 meas_compl:
 	push	{r6, r8, r9, r10, r11, lr}
 	sub	sp, #48
+	.ifdef NEWENG
+	vpush	{s0, s1}
+	push	{r0, r1, r2, r3}
+	bl	clip_act		@ the clips as the new engine measured them
+	cmp	r0, #0
+	pop	{r0, r1, r2, r3}
+	vpop	{s0, s1}
+	bne	.Lco_zdut
+	.endif
 	bl	co_lead
 	cmp	r0, #0
 	beq	.Lco_none

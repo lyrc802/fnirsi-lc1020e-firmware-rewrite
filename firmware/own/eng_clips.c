@@ -10,8 +10,9 @@
 #ifndef NE_HOST
 #define NK_FRAMES       8U              /* 0.1 s each: at least so many */
 #define NK_MS           15000U          /* a point takes at most so long */
-#define NK_SE_OPEN      1.5e-4f         /* steady enough: relative (0.0005 pF of 3.5) */
-#define NK_SE_SHORT     2.0e-5f         /* ohm */
+#define NK_LONG         5000U           /* and is kept after so long, however steady */
+#define NK_SE_OPEN      1.5e-4f         /* steady enough: relative (0.0005 pF of 3.5); */
+#define NK_SE_OLOW      1.0e-3f         /*   below 1 kHz */
 #define NK_CUT          64U             /* counts from a rail: the amplifier cuts off (eng_isr.c NE_CUT) */
 #define NK_LOW          2U              /* Short: the first so many frequencies at gain 0 only */
 #define NK_GAINS        5U
@@ -20,11 +21,17 @@
 
 void amp_clip_start(void);              /* amp.s: settings recorded, AM_ST = AS_CLIP */
 void amp_clip_end(uint32_t why);
+struct ne_cf clip_gain(uint32_t c5, uint32_t c, uint32_t f);    /* clips.s: the correction of a cell; 0 0 = none */
+const void *clip_page(uint32_t page);
+uint32_t clip_write(uint32_t page, const void *x, uint32_t bytes);
+uint32_t clip_crc(const void *x, uint32_t bytes);
 
 static const uint32_t nk_open[10] = { 20, 50, 100, 1000, 10000, 20000, 30000, 50000, 70000, 100000 };
+static const float nk_se[NK_GAINS] = { 2e-5f, 2e-5f, 3e-5f, 5e-5f, 8e-5f };     /* Short, by gain, ohm: the leads move more */
 static const uint32_t nk_short[8] = { 100, 1000, 10000, 20000, 30000, 50000, 70000, 100000 };
 
-_Static_assert(sizeof(struct ne_clip) == 40 && sizeof(struct ne_clips) <= 0x2000, "ne_clips");
+_Static_assert(sizeof(struct ne_clip) == 40 && sizeof(struct ne_clips) <= 0x800 && sizeof(struct ne_cliprec) <= 0x800, "ne_clips");
+_Static_assert(sizeof nk_open / 4U == NE_CLIP_NO && NK_LOW + (sizeof nk_short / 4U - NK_LOW) * NK_GAINS == NE_CLIP_NS, "points");
 
 /* nk_go - the point as it stands: cell and level locked, everything of before dropped. */
 static void nk_go(struct ne_clips *k)
@@ -76,8 +83,110 @@ static int nk_next(struct ne_clips *k)
     return 1;
 }
 
+/* ---- the record ---- */
+
+/* nk_good - page holds a record. */
+static int nk_good(uint32_t page)
+{
+    const struct ne_cliprec *r = clip_page(page);
+
+    return r->magic == NE_CLIPREC_MAGIC && r->crc == clip_crc(&r->seq, sizeof *r - 8U);
+}
+
+/* nk_rec - the record in use of a set of leads (0 = Kelvin clips, 1 = probes), 0 = none. Looked for once. */
+static const struct ne_cliprec *nk_rec(uint32_t set)
+{
+    struct ne_eng *e = NE;
+    const uint32_t a = 2U * set;
+    const struct ne_cliprec *r = clip_page(a), *q = clip_page(a + 1U);
+
+    if (e->magic != NE_MAGIC)
+        return 0;
+    if (!e->clip[set]) {
+        const int i = nk_good(a), j = nk_good(a + 1U);
+
+        e->clip[set] = (uint8_t)(!i && !j ? 0xFFU : j && (!i || (int32_t)(q->seq - r->seq) > 0) ? a + 2U : a + 1U);
+    }
+    return e->clip[set] == 0xFFU ? 0 : clip_page(e->clip[set] - 1U);
+}
+
+/* nk_keep - the run just done into the flash, with the other half of the record in use. Returns ne_clips.save. */
+static uint32_t nk_keep(const struct ne_clips *k)
+{
+    const uint32_t set = NE_W(V_PROBES) == 1U;
+    const struct ne_cliprec *old = nk_rec(set);
+    struct ne_cliprec *r = NE_CLIPREC;
+    const uint32_t page = old && old == clip_page(2U * set) ? 2U * set + 1U : 2U * set;
+    const uint32_t *w = (const uint32_t *)old;
+    uint32_t n;
+
+    for (uint32_t j = 0; j < sizeof *r / 4U; j++)
+        ((uint32_t *)r)[j] = old ? w[j] : 0U;
+    r->magic = NE_CLIPREC_MAGIC;
+    r->seq++;
+    if (k->open)
+        r->no = NE_CLIP_NO;
+    else
+        r->ns = NE_CLIP_NS;
+    for (uint32_t j = 0; j < k->n; j++)
+        (k->open ? r->o : r->s)[j] = k->p[j];
+    r->crc = clip_crc(&r->seq, sizeof *r - 8U);
+    n = clip_write(page, r, sizeof *r);
+    NE->clip[set] = 0;
+    return n ? 0x100U + n : 2U;
+}
+
+/* nk_true - a point with the correction its cell has now (none yet: as measured). */
+static struct ne_cf nk_true(const struct ne_clip *p)
+{
+    const struct ne_cf g = clip_gain(p->c5, (uint32_t)p->c8 << 3 | p->c6, p->f), z = p->z;
+
+    if (g.r == 0.0f && g.i == 0.0f)
+        return z;
+    return (struct ne_cf){ z.r * g.r - z.i * g.i, z.r * g.i + z.i * g.r };
+}
+
+/* ne_clip_zy - the clips at f for the current gain c = 8 c8 + c6: o = Zs, Yo. Between two frequencies the Short's R and L
+ * and the Open's C and loss are blended evenly in f, beyond the last ones they stay. */
+int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o)
+{
+    const struct ne_cliprec *r = nk_rec(set);
+    const uint32_t g = c >= 8U ? 0U : c < NK_GAINS ? c : NK_GAINS - 1U;
+    struct ne_cf a, b;
+    float w, x, fa, fb;
+    uint32_t j;
+
+    if (!r || r->ns != NE_CLIP_NS || r->no != NE_CLIP_NO || NE->opt & NE_O_OLDCLIPS)
+        return 0;
+    for (j = 0; j < NE_CLIP_NO - 2U && f > (float)nk_open[j + 1U]; j++)
+        ;
+    fa = (float)nk_open[j];
+    fb = (float)nk_open[j + 1U];
+    w = f <= fa ? 0.0f : f >= fb ? 1.0f : (f - fa) / (fb - fa);
+    a = nk_true(&r->o[j]);
+    b = nk_true(&r->o[j + 1U]);
+    x = (1.0f - w) / (fa * (a.r * a.r + a.i * a.i));    /* 1 / Z per Hz */
+    o[2] = a.r * x;
+    o[3] = -a.i * x;
+    x = w / (fb * (b.r * b.r + b.i * b.i));
+    o[2] = (o[2] + b.r * x) * f;
+    o[3] = (o[3] - b.i * x) * f;
+
+    for (j = 0; j < sizeof nk_short / 4U - 2U && f > (float)nk_short[j + 1U]; j++)
+        ;
+    fa = (float)nk_short[j];
+    fb = (float)nk_short[j + 1U];
+    w = f <= fa ? 0.0f : f >= fb ? 1.0f : (f - fa) / (fb - fa);
+    a = nk_true(&r->s[j < NK_LOW ? j : NK_LOW + (j - NK_LOW) * NK_GAINS + g]);
+    j++;
+    b = nk_true(&r->s[j < NK_LOW ? j : NK_LOW + (j - NK_LOW) * NK_GAINS + g]);
+    o[0] = a.r + w * (b.r - a.r);
+    o[1] = (j == 1U ? b.i / fb : a.i / fa + w * (b.i / fb - a.i / fa)) * f;     /* (100 Hz's own X is noise) */
+    return 1;
+}
+
 /* ne_clip_begin - over USB for now: 0 = the Short, 1 = the Open. Returns 0 = not now. */
-int ne_clip_begin(uint32_t open)
+int ne_clip_begin(uint32_t what)
 {
     struct ne_clips *k = NE_CLIPS;
 
@@ -86,7 +195,8 @@ int ne_clip_begin(uint32_t open)
     NE->log = 0;
     amp_clip_start();
     k->magic = NE_CLIPS_MAGIC;
-    k->open = open != 0U;
+    k->open = what & 1U;
+    k->save = what >> 1 & 1U;
     k->n = 0;
     k->why = 0;
     k->full = 0.0f;
@@ -107,7 +217,7 @@ void ne_clip_step(void)
     const struct ne_frame *l;
     struct ne_slice s;
     struct ne_cf z, se;
-    float size;
+    float size, lim;
     uint32_t n;
 
     if (!e->m.own || c->state != (uint16_t)e->state || NE_F(OWN_OCAL + OCS_RAW + RW_TAMP) != p->level) {
@@ -144,7 +254,8 @@ void ne_clip_step(void)
         return;
     }
     size = k->open ? 1.0f : __builtin_sqrtf(z.r * z.r + z.i * z.i);
-    if (ms < NK_MS && (se.r * size > (k->open ? NK_SE_OPEN : NK_SE_SHORT) || se.i * size > (k->open ? NK_SE_OPEN : NK_SE_SHORT)))
+    lim = !k->open ? nk_se[p->c6] : p->f < 1000U ? NK_SE_OLOW : NK_SE_OPEN;
+    if (ms < NK_LONG && (se.r * size > lim || se.i * size > lim))
         return;
     l = &c->last[c->nl - 1U];
     p->z = z;
@@ -155,9 +266,14 @@ void ne_clip_step(void)
     p->ms10 = (uint16_t)(ms / 10U);
     k->n++;
     k->took = NE_TICK - k->t0;
-    if (nk_next(k))
+    if (nk_next(k)) {
         nk_go(k);
-    else
-        amp_clip_end(k->why = 1);
+        return;
+    }
+    if (k->save)
+        k->save = nk_keep(k);
+    amp_clip_end(k->why = 1);
 }
+#else
+int ne_clip_begin(uint32_t what) { (void)what; return 0; }
 #endif

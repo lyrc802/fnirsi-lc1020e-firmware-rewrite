@@ -30,6 +30,7 @@
 #define NE_O_READ       0x04U           /* the new engine makes the reading (eng_out.c) */
 #define NE_O_ALL        0x08U           /* the new engine ranges, measures and publishes by itself (eng_meas.c) */
 #define NE_O_RAW        0x10U           /* no sample is left out */
+#define NE_O_OLDCLIPS   0x80U           /* readings and fits with the old Short / Open (ne_clip_zy) */
 #define NE_O_PLAIN      0x20U           /* 128 samples a period at low frequencies, none averaged (ne_many) */
 #define NE_ONE          1024.0f         /* the weight of the first batch after a change */
 
@@ -192,6 +193,7 @@ struct ne_eng {
     uint16_t ext[2][2][2];              /* of the samples of a batch: V, I; min, max (ne_peaks) */
     uint8_t  hurt[2], torn, pad3;       /* 1 = halves are missing in the batch: made, being filled */
     uint16_t dec[2][3][NE_BATCH] __attribute__((aligned(4)));   /* V, I, ADC3 */
+    uint8_t  clip[4];                   /* the clips' page in use, + 1, of the Kelvin set and the probes; 0 = look, 0xFF = none */
 };
 
 /* What the meter publishes, by whichever engine, for tests: no USB while it measures. In the work area of the calibration's
@@ -220,8 +222,19 @@ struct ne_clips {
     uint32_t why;                       /* 0 = runs (or stopped by amp.s), 1 = done, 2 = no reading, 3 = overload whatever the gain and level */
     uint32_t t, t0, took;               /* ticks: this point, the run; ms up to the last point done */
     float    full;                      /* Short: V at which gain 0 is filled */
+    uint32_t save;                      /* 1 = goes into the flash when done; then 2 = there, 0x100 + FL_.. = failed */
     struct ne_clip p[33];
 };
+/* and what the flash keeps of a set of leads (clips.s: 2 pages a set, written in turn), all points as measured */
+#define NE_CLIP_NS      32U             /* Short: 100 Hz, 1 kHz at gain 0; 10, 20, 30, 50, 70, 100 kHz at gains 0..4 each */
+#define NE_CLIP_NO      10U             /* Open: 20, 50, 100 Hz, 1, 10, 20, 30, 50, 70, 100 kHz */
+struct ne_cliprec {
+    uint32_t magic, crc, seq;           /* crc: of what follows it */
+    uint16_t ns, no;                    /* points there: all or 0 */
+    struct ne_clip s[NE_CLIP_NS], o[NE_CLIP_NO];
+};
+#define NE_CLIPREC_MAGIC 0x32504C43U    /* "CLP2" */
+#define NE_CLIPREC      ((struct ne_cliprec *)(PSRAM_FIT + 0x800U))
 #define NE_CLIPS        ((struct ne_clips *)PSRAM_FIT)
 #define NE_CLIPS_MAGIC  0x31504C43U     /* "CLP1" */
 
@@ -282,7 +295,8 @@ void ne_error(void);                    /* and its standard errors, after prec_s
 uint32_t ne_measure(void);              /* meas.s own_measure: 1 = done, 0 = the old engine's turn */
 int ne_mine(const struct ne_eng *e);    /* may the new engine measure now? */
 void ne_point(void);                    /* amp.s: a point of the calibration sweep begins, its lock and test level set */
-int ne_clip_begin(uint32_t open);        /* the clips' Short (0) or Open (1); 0 = not now */
+int ne_clip_begin(uint32_t what);        /* the clips' Short (0) or Open (1), + 2 = keep it; 0 = not now */
+int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o);    /* the clips at f for 8 c8 + c6: Zs, Yo; 0 = not measured */
 void ne_start_table(uint32_t freq, float level);        /* measure_32.s fn_08009f10: the generator, */
 void ne_start_run(void);                /* then the capture and the timers (eng_hw.c) */
 uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out);    /* the USB command C_ENG: status | bytes << 32 */
