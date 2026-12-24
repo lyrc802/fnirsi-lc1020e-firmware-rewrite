@@ -341,7 +341,11 @@ fit_step:
 	beq	.Lfp_out
 	bl	fit_cover_done
 	b	.Lfp_out
-4:	bl	fit_solve
+4:
+.ifdef NEWENG
+	bl	fit_ties
+.endif
+	bl	fit_solve
 	bl	fit_store
 	ldr	r0, [r4, #FT_MODE]
 	tst	r0, #PM_FREE
@@ -894,6 +898,23 @@ fit_cols:
 	ldr	r6, [r4, #FT_PM]
 	tst	r5, #PM_FREE
 	beq	9f
+.ifdef NEWENG
+	movs	r7, #31			@ a factory reading to hold on to (fit_ties): every part a column
+16:	lsr	r12, r6, r7
+	tst	r12, #1
+	beq	17f
+	mov	r2, r0
+	mov	r0, r7
+	bl	fit_tie
+	ldr	r1, [r4, #FT_REF]
+	cmp	r0, #0
+	mov	r0, r2
+	it	ne
+	movne	r7, #32
+	bne	10f
+17:	subs	r7, r7, #1
+	bpl	16b
+.endif
 	rbit	r7, r6
 	clz	r7, r7			@ the lowest part
 	b	10f
@@ -1493,6 +1514,84 @@ fit_givens:
 	b	.Lgv_i
 .Lgv_out:
 	pop	{r4, r5, r6, r7, pc}
+
+.ifdef NEWENG
+@ ----------------------------------------------------------------------------
+@ fit_tie - r0 = part -> r0 = 1 when the free pass holds it at its factory 1 kHz reading (FT_FAC,
+@   9 Ohm .. 1 MOhm: FNIRSI's 0.2 / 0.3 % range), s0 = the reading. Changes r1, s1.
+@ fit_ties - PM_FREE: after the last point one row per such part, P = ln reading, weight
+@   (110 ppm)^2 / (u^2 + e^2), u = 0.02 %, e = 2 mOhm / R + R x 0.1 nS (the leads). Without them the
+@   points say almost nothing about the ratio of the parts: a gain step doubles the signal, so the level
+@   curves can take any power of |Z| (2.2M / 10 Ohm moved by several % with the shape of the curves;
+@   0.05 % with the rows, owner 2026-12-23). Keeps r4..r11.
+@ ----------------------------------------------------------------------------
+	.equ	F_TW,		0x324FE05D	@ (110e-6)^2
+	.equ	F_TU2,		0x332BCC77	@ (2e-4)^2
+	.thumb_func
+	.type	fit_tie, %function
+fit_tie:
+	ldr	r1, =FIT_RAM
+	add	r1, r1, r0, lsl #2
+	ldr	r0, [r1, #FT_FAC]
+	ldr	r1, =F_1E6
+	cmp	r0, r1
+	blt.w	fit_inrange
+	movs	r0, #0
+	bx	lr
+
+	.thumb_func
+	.type	fit_ties, %function
+fit_ties:
+	push	{r4, r5, r6, r7, r8, lr}
+	vpush	{s16, s17}
+	ldr	r4, =FIT_RAM
+	ldr	r0, [r4, #FT_MODE]
+	tst	r0, #PM_FREE
+	beq	3f
+	ldr	r5, [r4, #FT_PM]
+	add	r8, r4, #FT_X
+	movs	r6, #31
+1:	lsr	r0, r5, r6
+	tst	r0, #1
+	beq	2f
+	mov	r0, r6
+	bl	fit_tie
+	cbz	r0, 2f
+	ldr	r0, =F_2M
+	vmov	s1, r0
+	vdiv.f32	s1, s1, s0
+	ldr	r0, =F_1EM10
+	vmov	s2, r0
+	vmul.f32	s2, s2, s0
+	vadd.f32	s1, s1, s2	@ e
+	vmul.f32	s1, s1, s1
+	ldr	r0, =F_TU2
+	vmov	s2, r0
+	vadd.f32	s1, s1, s2
+	ldr	r0, =F_TW
+	vmov	s2, r0
+	vdiv.f32	s1, s2, s1
+	vsqrt.f32	s16, s1		@ s
+	vmov	r0, s0
+	bl	fit_ln
+	ldr	r0, [r4, #FT_N]
+	movs	r1, #0
+4:	subs	r0, r0, #1
+	str	r1, [r8, r0, lsl #2]
+	bne	4b
+	add	r0, r4, r6
+	ldrb	r0, [r0, #FT_COLP]
+	add	r0, r8, r0, lsl #2
+	vstr	s16, [r0]
+	vmul.f32	s0, s0, s16
+	bl	fit_givens
+2:	subs	r6, r6, #1
+	bpl	1b
+3:	vpop	{s16, s17}
+	pop	{r4, r5, r6, r7, r8, pc}
+
+	.ltorg
+.endif
 
 @ ----------------------------------------------------------------------------
 @ fit_solve - back substitution into FT_B / FT_OK (a column with |R_ii| < 1e-6 max |R_jj|, or

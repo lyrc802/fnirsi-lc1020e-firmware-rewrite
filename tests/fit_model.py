@@ -5,6 +5,7 @@ float32 step for step as the firmware computes it (double results rounded once t
 GAIN, sections copied, OFFS) and the fitted values. Used by test_own_fit.py.
 """
 import math
+import os
 import struct
 
 _F = struct.Struct('<f')
@@ -117,6 +118,18 @@ def yph(p):
     return atanf(f32(im / re))
 
 
+ENG = os.environ.get('OWN_BUILD', 'own') == 'eng'       # make eng: no 0 / 0 in QR.add, the parts held at their factory readings
+
+
+def tie(end):
+    """fit.s fit_tie / fit_ties: (s, ln reading) of a part held at its factory 1 kHz reading, or None."""
+    if not ENG or not finite(end[0]) or not 9.0 <= u2f(end[0]) < 1e6:
+        return None
+    v = u2f(end[0])
+    e = f32(f32(f32(2e-3) / v) + f32(f32(1e-10) * v))
+    return f32(math.sqrt(f32(f32(1.21e-8) / f32(f32(e * e) + f32(4e-8))))), lnf(v)
+
+
 class QR:
     def __init__(self, n):
         self.n = n
@@ -132,6 +145,8 @@ class QR:
             Ri = R[i]
             r = Ri[i]
             h = f32(math.sqrt(f32(f32(r * r) + f32(xi * xi))))
+            if ENG and h == 0.0:                # the square of a tiny x_i on an empty row: skipped
+                continue
             c, s = f32(r / h), f32(xi / h)
             for j in range(i, n):
                 a, b = Ri[j], x[j]
@@ -320,7 +335,7 @@ def fit(recs, sections=None, table=None, cs=None):
         ref = max(range(8), key=lambda c: (cnt5[c], -c))
         cols = {}
         if free:
-            for q in pm[1:]:
+            for q in pm if any(tie(ends[q]) for q in pm) else pm[1:]:
                 cols[('P', q)] = len(cols)
         elif fi == 2 and comp == 1:             # 1 kHz phase: each link part's own constant (fit.s FT_LK)
             for q in pm:
@@ -381,6 +396,12 @@ def fit(recs, sections=None, table=None, cs=None):
                 y = f32(y - f32(dv - di))
             sw = f32(math.sqrt(weight(p)))
             q.add([f32(v * sw) for v in x], f32(y * sw))
+        for p in reversed(pm if free else ()):          # fit_ties
+            t = tie(ends[p])
+            if t:
+                x = [0.0] * n
+                x[cols[('P', p)]] = t[0]
+                q.add(x, f32(t[1] * t[0]))
         b, ok = q.solve()
         g = lambda key: (b[cols[key]], ok[cols[key]]) if key in cols else (0.0, 0)
         s = dict(nu=[0.0] * 8, z=[0.0] * 32, cv=[(0.0, 0.0)] * 8, ci=[(0.0, 0.0)] * 8, nuok=0, zok=0, cvok=0, ciok=0)
@@ -404,7 +425,7 @@ def fit(recs, sections=None, table=None, cs=None):
         sets[(SLOT[fi], comp)] = s
         if free:
             for qn in pm:
-                P[qn] = g(('P', qn))[0] if qn != pm[0] else 0.0
+                P[qn] = g(('P', qn))[0]         # (no column: 0)
             # gauge (owner D1 = G3: known values, else G2 factory readings, else G1)
             kv = [(lnf(u2f(ends[p][1])), p) for p in pm if finite(ends[p][1]) and 9.0 <= u2f(ends[p][1]) <= 2.42e6]
             fv = [(lnf(u2f(ends[p][0])), p) for p in pm if finite(ends[p][0]) and u2f(ends[p][0]) > 0.0
