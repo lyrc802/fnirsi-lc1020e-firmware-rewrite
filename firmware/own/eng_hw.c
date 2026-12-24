@@ -27,6 +27,7 @@
 float lvl_apply(void);                          /* view.s: the level, within the limit of the part */
 float sine_radians(float x);
 uint32_t own_dac_null(uint16_t *table, uint32_t n, uint32_t k);        /* meas.s: folding overtones out -> entries */
+uint32_t ocal_damp_now(void);                   /* ocal.s: the sweep's test level in a locked cell, 0 = none */
 void ocal_dac_note(uint32_t level, uint32_t clamped);
 void own_dac_setup(uint32_t freq, float level);
 void fn_08007bdc(void);
@@ -90,6 +91,7 @@ void ne_start_table(uint32_t freq, float level)
 {
     uint16_t *const tab = (uint16_t *)HW_TABLE;
     uint32_t n, all, clamped = 0;
+    union { uint32_t u; float f; } test;
     float a, mid;
 
     NE->tn = NE->neg = 0;
@@ -100,7 +102,9 @@ void ne_start_table(uint32_t freq, float level)
     hw_reset(HW_APB2PRST, 1U << 13);
     REG(DMA2_CH3) &= ~DMA_CHEN;
     n = own_fplan(freq);
-    a = 2047.5f * lvl_apply() / (freq < 100000U ? 2.34f : 2.1f);
+    a = lvl_apply();
+    test.u = ocal_damp_now();
+    a = 2047.5f * (test.u ? test.f : a) / (freq < 100000U ? 2.34f : 2.1f);
     mid = NE_F(V_BIAS) * 620.0f + 2047.5f;
     for (uint32_t j = 0; j < n; j++) {
         const int32_t x = (int32_t)(sine_radians(6.2831855f * (float)j / (float)n) * a + mid);
@@ -109,7 +113,9 @@ void ne_start_table(uint32_t freq, float level)
         clamped += x != y;
         tab[j] = (uint16_t)y;
     }
-    ocal_dac_note(0, clamped);
+    ocal_dac_note(test.u, clamped);
+    NE->m.drive = test.u;
+    NE->m.clamped = clamped != 0U;
     all = own_dac_null(tab, n, NE_H(OWN_FUNC + MF_FPNK + 2U));
     NE->td = (uint16_t)(2.0f * mid + 0.5f);
     NE->tn = (uint16_t)all;

@@ -150,14 +150,6 @@ static int64_t ne_rest(const struct ne_sum *r, uint32_t m)
     return (int64_t)((uint64_t)r->sq << 7) - (int64_t)((uint64_t)r->sum * r->sum) - (int64_t)(((uint64_t)u * m) >> 27);
 }
 
-/* ne_flt - the float whose bits are x. */
-static inline float ne_flt(uint32_t x)
-{
-    union { uint32_t u; float f; } b = { x };
-
-    return b.f;
-}
-
 /* ne_f - a 64-bit sum as a float (libgcc's own is refused by the link). */
 static float ne_f(int64_t x)
 {

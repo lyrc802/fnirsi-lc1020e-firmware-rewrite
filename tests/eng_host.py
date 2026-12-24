@@ -57,7 +57,7 @@ class Core(C.Structure):
                [(n, C.c_float) for n in 'sdv sdi svn sin vlo vhi ilo ihi'.split()] + \
                [('n', C.c_uint16), ('ns', C.c_uint16), ('state', C.c_uint16), ('codes', C.c_uint8), ('ready', C.c_uint8),
                 ('k', C.c_float), ('hz', C.c_float), ('nl', C.c_uint16), ('wait', C.c_uint16), ('last', Frame * 9), ('z0', Cf)] + \
-               [(n, C.c_uint16) for n in 'w0 wn since h0 hn hs has_odd'.split()] + [('open', C.c_uint8), ('none', C.c_uint8), ('bias', C.c_uint8), ('dc', C.c_uint8), ('pad', C.c_uint8 * 2)] + \
+               [(n, C.c_uint16) for n in 'w0 wn since h0 hn hs has_odd'.split()] + [('open', C.c_uint8), ('none', C.c_uint8), ('bias', C.c_uint8), ('dc', C.c_uint8), ('still', C.c_uint8), ('pad', C.c_uint8)] + \
                [(n, C.c_uint32) for n in 'parts gate begun'.split()] + [('ion', C.c_float)] + \
                [('t0', C.c_uint32), ('odd', Cf), ('he', Cf), ('s0', C.c_float), ('h', Cf * 60), ('w', Cf * KEEP), ('sw', C.c_float)]
 
@@ -65,7 +65,7 @@ class Core(C.Structure):
 class Meas(C.Structure):
     _fields_ = [(n, C.c_uint32) for n in 'own seq mo_g freq level bias speed screen range tset tpub parts tb tdown tcap moves'.split()] + \
                [('pv', C.c_uint16 * 2), ('pi', C.c_uint16 * 2)] + \
-               [(n, C.c_uint8) for n in 'fresh over out up pub cap trips said tries held'.split()] + [('pad', C.c_uint8 * 2)]
+               [(n, C.c_uint8) for n in 'fresh over out up pub cap trips said tries held sweep clamped'.split()] + [('drive', C.c_uint32), ('hot', C.c_uint16), ('pad', C.c_uint16)]
 
 
 class Eng(C.Structure):

@@ -103,7 +103,8 @@ struct ne_core {
     uint16_t h0, hn, hs;                /* h: the next one, how many; frames that made s0 */
     uint16_t has_odd;                   /* frames in a row that are off and agree */
     uint8_t  open, none;                /* 1 = nothing is clipped in; slices in a row that say otherwise */
-    uint8_t  bias, dc, pad[2];          /* the DC offset is on; 1 = it was switched and may still be settling */
+    uint8_t  bias, dc;                  /* the DC offset is on; 1 = it was switched and may still be settling */
+    uint8_t  still, pad;                /* 1 = the calibration sweep runs: the part stays, do not look for another */
     uint32_t parts;                     /* parts clipped in since the start: only ever after an open */
     uint32_t gate, begun;               /* ticks: the window may begin; the last change of part or settings */
     float    ion;                       /* |I| of the part when the window began, counts; 0 = not known */
@@ -136,7 +137,11 @@ struct ne_meas {
     uint8_t  cap, trips;                /* highest range allowed after the amplifier was overdriven; how often */
     uint8_t  said;                      /* the overload set is out */
     uint8_t  tries;                     /* jumps since the part is new */
-    uint8_t  held, pad[2];              /* times this part has got too large for its cell (hum): how willing to step up again */
+    uint8_t  held;                      /* times this part has got too large for its cell (hum): how willing to step up again */
+    uint8_t  sweep;                     /* 1 = for the calibration sweep (amp.s) */
+    uint8_t  clamped;                   /* entries of the generator's table at the end of the DAC's scale */
+    uint32_t drive;                     /* the sweep's test level it was made with, 0 = the level */
+    uint16_t hot, pad;                  /* p-p of ADC3 in the slice before (locked cell) */
 };
 
 struct ne_eng {
@@ -243,6 +248,7 @@ struct ne_cf ne_reading(struct ne_cf q, float k);       /* meas.s meas_publish: 
 void ne_error(void);                    /* and its standard errors, after prec_se */
 uint32_t ne_measure(void);              /* meas.s own_measure: 1 = done, 0 = the old engine's turn */
 int ne_mine(const struct ne_eng *e);    /* may the new engine measure now? */
+void ne_point(void);                    /* amp.s: a point of the calibration sweep begins, its lock and test level set */
 void ne_start_table(uint32_t freq, float level);        /* measure_32.s fn_08009f10: the generator, */
 void ne_start_run(void);                /* then the capture and the timers (eng_hw.c) */
 uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out);    /* the USB command C_ENG: status | bytes << 32 */

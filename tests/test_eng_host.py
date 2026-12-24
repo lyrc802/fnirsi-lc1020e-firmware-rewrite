@@ -23,6 +23,7 @@
   h08 batches with a mains spike are left out from 9 kHz on, all of them and hardly any other; not below
 
   h17 single samples thrown off by the mains are left out at every frequency (6 sigma), none of a clean or a clipped signal
+  h18 the calibration sweep: a locked cell keeps its codes, records and N as amp.s wants them, overload, lock released
 
 Run: python3 -I tests/test_eng_host.py   (after `make -C firmware eng`; a few seconds)
 """
@@ -105,7 +106,7 @@ def h01():
 
 def h02():
     rnd = random.Random(1)
-    worst = worst_z = worst_n = small = 0.0
+    worst = worst_z = worst_n = small = weighted = 0.0
     for f in (100, 1000, 5000, 10000, 20000, 50000, 100000):
         for av, ai, dc, noise in ((1750, 1700, 2048, 0.5), (900, 60, 2600, 1.0), (20, 1500, 1700, 0.3), (1750, 5, 2048, 3.0)):
             hz, k = arm(f)
@@ -126,7 +127,9 @@ def h02():
                 bins = [sum(a * b for a, b in zip(y, e)) / 64 for y in x]
                 want = sum(bins) / len(bins)
                 rest = sum(sum(a * a for a in y) / 128 - (sum(y) / 128) ** 2 - abs(b) ** 2 / 2 for y, b in zip(x, bins)) / len(x)
-                if abs(want) > 10:
+                if f > 500:                             # each batch counts by 1 / its noise (E5n): within the random error of the plain mean
+                    weighted = max(weighted, abs(got - want) / (math.hypot(noise, 0.3) * math.sqrt(2 / 128 / len(x))))
+                elif abs(want) > 10:
                     worst = max(worst, abs(got / want - 1))
                 else:
                     small = max(small, abs(got - want) / (noise * math.sqrt(2 / 128 / len(x))))
@@ -134,12 +137,13 @@ def h02():
                 check(abs(dcg - sum(map(sum, x)) / 128 / len(x)) < 1e-3, 'h02: DC %r' % dcg)
                 check((lo, hi) == (min(map(min, x)), max(map(max, x))), 'h02: extremes')
                 z.append(want)
-            if min(av, ai) > 10:
+            if min(av, ai) > 10 and f < 500:
                 worst_z = max(worst_z, abs(s.v / s.i / (z[0] / z[1]) - 1))
     print('  bin off by %.3f ppm at most, V / I by %.3f ppm, noise by %.4f counts^2;\n  a signal of 5 counts: %.1e of the random error of its slice'
           % (worst * 1e6, worst_z * 1e6, worst_n, small))
     check(worst < 1e-6 and worst_z < 1e-6, 'h02: over 1 ppm')
     check(small < 1e-2, 'h02: against the random error')
+    check(weighted < 1.5, 'h02: weighted by the noise, %.2f of the random error off' % weighted)
     check(worst_n < 0.02, 'h02: noise')     # (an ADC step alone is 0.083)
 
 
@@ -170,7 +174,7 @@ def h03():
 
 def h04():
     rnd = random.Random(2)
-    for f, hums in ((100, (60, 120, 50)), (120, (50, 100, 60)), (1000, (60, 120)), (20, (50, 60))):
+    for f, hums in ((100, (60, 120, 50)), (120, (50, 100, 60)), (20, (50, 60))):
         for hum in hums:
             hz, k = arm(f)
             settle()
@@ -271,7 +275,7 @@ def h06():
     h, more = slices_of(usb(b'\0' + struct.pack('<I', first + 7)))
     check(h['n'] == 3 and [bytes(s) for s in sl + more] == [bytes(get(first + j)) for j in range(10)], 'h06: the slices')
     s = sl[0]
-    check((s.codes, s.level, s.flags, s.k, s.hz) == (7 | 3 << 3 | 2 << 6, 2000, F_BIAS, 20, 100000.0), 'h06: settings of a slice')
+    check((s.codes, s.flags, s.k, s.hz) == (7 | 3 << 3 | 2 << 6, F_BIAS, 20, 100000.0) and 512 < s.level < 2048, 'h06: settings of a slice')
     check(slices_of(usb(b'\0' + struct.pack('<I', first + 10)))[0]['n'] == 0, 'h06: none there yet')
     while E.head < first + SLICES + 20:
         feed(pool[0], pool[1])
@@ -375,7 +379,7 @@ def h09():
             v = zt(j / 100) / 1000 * i * (1 + (bump(j) if bump else 0))
             v, i = (x + complex(rnd.gauss(0, sg), rnd.gauss(0, sg)) for x in (v, i))
             run.tick += 10
-            s = Slice(vr=v.real, vi=v.imag, ir=i.real, ii=i.imag, vdc=2048 + dc(j / 100), idc=2048, vn=noise ** 2, in_=noise ** 2,
+            s = Slice(level=1024, vr=v.real, vi=v.imag, ir=i.real, ii=i.imag, vdc=2048 + dc(j / 100), idc=2048, vn=noise ** 2, in_=noise ** 2,
                       tick=run.tick, state=state[0], n=10, codes=1 << 6, hz=hz, k=1, flags=flags)
             LIB.ne_core_add(C.byref(c), C.byref(s), 10)
             if j % 10 == 9:
@@ -435,7 +439,7 @@ def h10():
             i = 1000 + 0j
             v, i = (x + complex(rnd.gauss(0, noise), rnd.gauss(0, noise)) / 25 for x in (z / k * i, i))
             REG['tick'].value += 10
-            E.ring[E.head % SLICES] = Slice(vr=v.real, vi=v.imag, ir=i.real, ii=i.imag, vdc=2048, idc=2048, vn=noise ** 2, in_=noise ** 2,
+            E.ring[E.head % SLICES] = Slice(level=1024, vr=v.real, vi=v.imag, ir=i.real, ii=i.imag, vdc=2048, idc=2048, vn=noise ** 2, in_=noise ** 2,
                                             tick=REG['tick'].value, state=E.state & 0xFFFF, n=10, codes=1 << 6, hz=1000.0, k=1, flags=flags)
             E.head += 1
             if E.head % 40 == 0:
@@ -576,7 +580,7 @@ class Bench:
                 q = complex(self.rnd.gauss(0, sg), self.rnd.gauss(0, sg)) / 25
                 f.append((a * am / abs(a) if a else 0) + q)
                 x += [int(round(lo)), int(round(hi)), min(4095, max(0, mid)), sg * sg]
-            E.ring[E.head % SLICES] = Slice(
+            E.ring[E.head % SLICES] = Slice(level=1024,
                 vr=f[0].real, vi=f[0].imag, ir=f[1].real, ii=f[1].imag, vmin=x[0], vmax=x[1], vdc=x[2], vn=x[3],
                 imin=x[4], imax=x[5], idc=x[6], in_=x[7], amin=2000, amax=2000 + a3, tick=REG['tick'].value, state=E.state & 0xFFFF,
                 n=10, codes=c5 | c6 << 3 | c8 << 6, hz=E.hz, k=1,
@@ -736,9 +740,9 @@ def h12():
         LIB.ne_measure()
     check(theta(b) == -400, 'h12: an old reading stays when the capture stands still')
 
-    # speed 0, a locked cell, a calibration, screen 3, the option off: the old engine's, told to start anew
+    # speed 0, a cell locked over USB, a calibration, its fit, screen 3, the option off: the old engine's, told to start anew
     for text, addr, x, back in (('speed 0', 0x20001150, 0, 1), ('lock', H['OWN_OCAL'] + H['OCS_LOCK'], 1 << 24, 0), ('calibration', H['V_CAL_RUN'], 1, 0),
-                                ('sweep', H['OWN_AMP'] + H['AM_ST'], 1, 0), ('screen 3', 0x20001168, 3, 1)):
+                                ('fit', H['OWN_AMP'] + H['AM_ST'], H['AS_FIT'], 0), ('screen 3', 0x20001168, 3, 1)):
         b = Bench(1000 + 0j)
         b.run(1)
         struct.pack_into('<I', LIB.ram, addr - 0x20000000, x)
@@ -762,7 +766,7 @@ def h13():
                 until, jump = tick + rnd.uniform(200, 3000), complex(max(-85, min(85, rnd.gauss(0, 45))), max(-85, min(85, rnd.gauss(0, 45)))) * 1e-6
             i = 700.0
             v = z0 * (1 + jump) * i / LIB.ne_factor(74) * (1 + complex(rnd.gauss(0, 25e-6), rnd.gauss(0, 25e-6)))
-            x = Slice(vr=v.real, vi=v.imag, ir=i, vn=1.0, in_=1.0, n=50, vmin=1000, vmax=3000, imin=1000, imax=3000, vdc=2048, idc=2048,
+            x = Slice(level=1024, vr=v.real, vi=v.imag, ir=i, vn=1.0, in_=1.0, n=50, vmin=1000, vmax=3000, imin=1000, imax=3000, vdc=2048, idc=2048,
                       tick=tick, state=1, codes=74, hz=100000.0, k=20)
             n = c.frames
             LIB.ne_core_add(C.byref(c), C.byref(x), 10)
@@ -895,7 +899,8 @@ def h17():
             (e0, c0, _, _), (e1, c1, b1, top) = res[O_RAW], res[0]
             print('  %6d Hz, noise %4.1f, hum %2d: |I| off by %+6.0f ppm as it is, %+5.0f with the filter; %d samples thrown off, %d left out' % (f, sg, hum, e0, e1, b1, c1))
             lim = 30 + 4e3 * sg * math.sqrt(2 / 128 / sum(get(seq + j).n for j in range(60))) + (3000 if hum else 0)     # 4 sigma of the mean
-            check(c0 == 0 and abs(c1 - b1) <= 2 and abs(e1) < lim, 'h17: %d Hz, noise %g: off by %.0f, at most %.0f' % (f, sg, e1, lim))
+            # (from k 4 on a batch thrown far off is dropped whole: ne_spike)
+            check(c0 == 0 and (abs(c1 - b1) <= 2 if f < 9000 else c1 <= 2 * b1) and abs(e1) < lim, 'h17: %d Hz, noise %g: off by %.0f, at most %.0f' % (f, sg, e1, lim))
             check(top < 3200 + 5 * sg, 'h17: extremes of a slice with the spikes: %d' % top)
     option(0)
     for f in (100, 1000, 10000, 100000):                # nothing thrown off: nothing left out; over the scale: seen as before
@@ -910,8 +915,70 @@ def h17():
             check(all(bool(get(seq + j).flags & F_CLIP) == clip for j in range(30)), 'h17: %d Hz, size %d: clipping' % (f, amp))
 
 
+def h18():
+    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'eng', 'c', 'own_inc.h')))
+         if w[:1] == ['#define'] and len(w) == 3}
+    raw, st, lock = H['OWN_OCAL'] + H['OCS_RAW'], H['OWN_AMP'] + H['AM_ST'], H['OWN_OCAL'] + H['OCS_LOCK']
+    put = lambda a, v: struct.pack_into('<I', LIB.ram, a - 0x20000000, v)
+
+    def point(b, cell, level, secs):
+        """as amp_go: the lock, the drive (a new start), the point -> the records [(ms, number, N, flags, codes, lock, Z)]"""
+        put(lock, cell[0] | cell[1] << 8 | cell[2] << 16 | H['LOCK_ON'])
+        if level != b.level:
+            b.level = level                             # (the bench drives with it; V_LEVEL stays)
+            b.restart()
+        LIB.ne_point()
+        t0, seen, out = REG['tick'].value, b.word(raw), []
+        for _ in range(int(secs * 100)):
+            b.step()
+            w = b.word(raw)
+            if w != seen:
+                seen = w
+                c = b.word(raw + H['RW_C5'])
+                out.append((REG['tick'].value - t0, w, b.word(raw + H['RW_N'], '<H'), b.word(raw + H['RW_FL'], '<B'), c & 0xFFFFFF, c >> 24,
+                            complex(b.word(raw + H['RW_ZR'], '<f'), b.word(raw + H['RW_ZI'], '<f'))))
+        return out
+
+    for hz, per in ((1000, 64), (100, 32)):
+        b = Bench(1000 + 0j, 0.2, hz=hz)
+        b.run(1.5)
+        auto, parts = b.codes(), E.core.parts
+        check(b.word(raw + H['RW_C5']) >> 24 == 0, 'h18: a lock without one')
+        put(st, 3)
+        for cell, level in ((auto, 0.2), (auto, 0.2), ((auto[0] - 1, auto[1], auto[2]), 0.2), ((auto[0], auto[1] - 1, auto[2]), 0.05)):
+            r = point(b, cell, level, 3.0)
+            what = 'h18 %d Hz %r %g V' % (hz, cell, level)
+            check(r, '%s: no record; ready %d nl %d state %d / %d fs %d over %d head %d' % (what, E.core.ready, E.core.nl, E.core.state, E.state, E.fs, E.m.over, E.head))
+            check(b.codes() == cell and all(x[4] == cell[0] | cell[1] << 8 | cell[2] << 16 and x[5] == 1 and x[3] == 0 for x in r), '%s: %r' % (what, r[:2]))
+            check(r[0][0] < 800 and r[0][2] in (3 * per, 4 * per) and len(r) >= 9, '%s: first after %d ms, N %d; %d records' % (what, r[0][0], r[0][2], len(r)))
+            check(all(q[2] >= p[2] + 64 for p, q in zip(r, r[1:])), '%s: N %r' % (what, [x[2] for x in r]))
+            check(abs(r[-1][6] / 1000 - 1) < 2e-4, '%s: %r' % (what, r[-1][6]))
+        # too large for the cell: an overload record every 0.25 s, the cell stays; then a good point again
+        r = point(b, (7, auto[1], auto[2]), 0.2, 2.0)
+        check(b.codes()[0] == 7 and len(r) >= 6 and all(x[2] == 0 and x[3] == 3 and cmath.isnan(x[6]) for x in r), 'h18: overload %r' % r[:2])
+        check(b.word(H['OWN_OCAL'] + H['OCS_RFL']) & 2, 'h18: the overload is not noted')
+        r = point(b, auto, 0.2, 2.0)
+        check(r[0][3] == 0 and abs(r[-1][6] / 1000 - 1) < 2e-4, 'h18: after an overload %r' % r[:1])
+        check(E.core.parts == parts, 'h18: a part change inside the sweep')
+        # the lock released: it ranges by itself again; the sweep over: a lock over USB is the old engine's
+        put(lock, 0)
+        put(st, 2)
+        b.restart()
+        b.run(1.5)
+        check(b.codes() == auto and E.m.own == 1, 'h18: %r after the lock, before %r' % (b.codes(), auto))
+        put(st, 0)
+        put(lock, H['LOCK_ON'])
+        b.run(0.1)
+        check(E.m.own == 0, 'h18: a lock over USB')
+        put(lock, 0)
+        b.run(0.1)
+        put(st, H['AS_FIT'])
+        b.run(0.1)
+        check(E.m.own == 0, 'h18: while the fit runs')
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17, h18):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

@@ -356,7 +356,8 @@ void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per)
         nc_empty(c);
         return;
     }
-    nc_contact(c, s, av, ai);
+    if (!c->still)
+        nc_contact(c, s, av, ai);
     if (s->hz > NC_SLIP_HZ && ai > 0.0f) {              /* turned until I points along the real axis */
         v = nc_x(nc_mul(v, (cf){ i.r, -i.i }), 1.0f / ai);
         i = (cf){ ai, 0.0f };

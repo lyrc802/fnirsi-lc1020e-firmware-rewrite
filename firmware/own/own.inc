@@ -801,6 +801,7 @@
         .equ    AM_KEY,         0x00            @ 1: a key / USB release since amp_start (ocal_unlock): Stop
         .equ    AM_ST,          0x04            @ state: 0 idle, else running (amp.s AS_*)
         .equ    AM_WHY,         0x08            @ why the last sweep / fit ended (amp.s AW_*, fit.s AW_FIT*)
+        .equ    AS_SETTLE,      1               @ AM_ST while the sweep waits for the resistor to settle
         .equ    AS_FIT,         0x10            @ AM_ST while the fit of fit.s runs (amp_step calls fit_step)
 @ The amplitude fit's state (fit.s, idea 2 step 5): no-init RAM after the capture buffers, set up by
 @ amp_fit_start (nothing else uses 0x2001E600..0x2001FFE7).

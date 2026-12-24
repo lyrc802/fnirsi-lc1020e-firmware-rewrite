@@ -1,7 +1,8 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
 /* eng_meas.c - the new measurement engine measures by itself (engine-plan.md G and H; notes engine-measure.md):
  * ranging, changes of settings and parts, hold, corrections, publishing. With the option NE_O_ALL, on screens
- * 1 and 2; the old engine keeps the calibrations, locked cells, speed 0 and screen 3.
+ * 1 and 2, the calibration sweep of the resistors too (amp.s: it locks the cell and sets a test level); the old
+ * engine keeps the short / open calibration, cells locked over USB, speed 0 and screen 3.
  *
  * Ranging: a slice (10 ms) tells how large V and I would be at every gain, so the codes are worked out and set
  * at once, not walked to. The cell is the one the calibration has measured: the highest range whose lowest I gain
@@ -33,6 +34,8 @@
 #define NM_RES          0x20005098U     /* Xs Xp Rs Rp Cs Cp Ls Lp, then R C L |Z| X angle Q D */
 #define NM_BIG          1e10f           /* overload, no reading */
 #define NM_AMP_N        30U             /* slices the signal's size is taken from above 50 kHz */
+#define NM_SWEEP_N      64U             /* the sweep counts each frame as so many samples (amp.s N_BLK, N_NEED: a point ends after */
+#define NM_SWEEP_LOW    32U             /*   4.7 s at most), below NE_TURN_HZ as so many (9.4 s) */
 #define NM_MO_SEQ       0x2CU           /* OWN_MEAS words others read (engine-spec.md 5) */
 #define NM_MO_OVL       0x34U
 #define NM_MO_BIAS      0x1CU
@@ -332,6 +335,25 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
         m->over++;
 }
 
+/* nm_locked - one slice in a cell that amp.s has locked: nothing ranges. A slice at a rail is not used anyway, so its extremes
+ * do not count against the point; ADC3 only when two in a row say so (a spike comes near the limit, an overdriven amplifier
+ * stays far above it). */
+static void nm_locked(struct ne_meas *m, const struct ne_slice *s)
+{
+    const uint32_t hot = s->amax > s->amin ? (uint32_t)s->amax - s->amin : 0U;
+
+    nm_peaks(NM_PEAKS + 16U, s->amin + (hot < m->hot ? hot : m->hot), s->amin, 1.0f);
+    m->hot = (uint16_t)hot;
+    m->fresh = 0;                                       /* (nothing to find: a reading may go out) */
+    if (s->flags & NE_F_CLIP) {
+        m->over += m->over < 3U;
+        return;
+    }
+    m->over = 0;
+    nm_peaks(NM_PEAKS, s->vmax, s->vmin, 1.0f);
+    nm_peaks(NM_PEAKS + 8U, s->imax, s->imin, 1.0f);
+}
+
 /* ---- publishing ---- */
 
 /* nm_at - an address the compiler may not take apart: (base / 4 + j) * 4 would hold a constant that looks like flash
@@ -388,13 +410,14 @@ static void nm_raw(const struct ne_eng *e, cf z, float av, float ai, float in, u
 
     NE_W(OWN_MEAS + NM_MO_SEQ) = w;
     NE_W(r + RW_WIN) = w;
-    NE_W(r + RW_C5) = e->w_codes;                       /* the lock byte 0 */
+    NE_W(r + RW_C5) = e->w_codes | (NE_W(OWN_OCAL + OCS_LOCK) & LOCK_ON);
     NE_W(r + RW_FREQ) = e->m.freq;
     NE_W(r + RW_LEVEL) = e->m.level;
     NE_W(r + RW_BIAS) = e->m.bias;
     NE_H(r + RW_N) = (uint16_t)(n < 0xFFFFU ? n : 0xFFFFU);
     NE_B(r + RW_CLS) = 3;                               /* resolved; the reference is I */
-    NE_B(r + RW_FL) = 0;
+    NE_B(r + RW_FL) = (uint8_t)((n ? 0U : 3U) | (e->m.clamped ? RFL_DCLAMP : 0U));     /* n 0: overloaded */
+    NE_W(OWN_OCAL + OCS_RFL) = 0;
     NE_F(r + RW_ZR) = z.r;
     NE_F(r + RW_ZI) = z.i;
     NE_F(r + RW_AV) = av;
@@ -407,7 +430,7 @@ static void nm_raw(const struct ne_eng *e, cf z, float av, float ai, float in, u
         NE_H(r + RW_MIN1 + 6U * j) = NE_H(NM_PEAKS + 8U * j + 2U);
         NE_H(r + RW_MID1 + 6U * j) = NE_H(NM_PEAKS + 8U * j + 6U);
     }
-    NE_W(r + RW_TAMP) = 0;
+    NE_W(r + RW_TAMP) = e->m.drive;
 }
 
 /* nm_polar - what the corrections start from: Re, Im, size, angle in degrees, cos, sin. */
@@ -567,6 +590,7 @@ static void nm_publish(struct ne_eng *e)
     struct ne_core *c = &e->core;
     const uint32_t t = NE_TICK, prec = m->speed == SPEED_PREC;
     const int same = c->state == (uint16_t)e->state;
+    const uint32_t locked = m->sweep && NE_W(OWN_OCAL + OCS_LOCK);
     cf z, se = { 0.0f, 0.0f };
     float av = 0.0f, ai = 0.0f, in = 0.0f;
     uint32_t n;
@@ -583,6 +607,14 @@ static void nm_publish(struct ne_eng *e)
         m->tpub = t;
         return;
     }
+    if (m->over >= 3U && locked) {                      /* amp.s wants to hear it again and again */
+        if (t - m->tpub >= NM_PUB_MS) {
+            m->tpub = t;
+            nm_raw(e, (cf){ __builtin_nanf(""), __builtin_nanf("") }, __builtin_nanf(""), __builtin_nanf(""), 0.0f, 0);
+        }
+        NE_W(OWN_OCAL + OCS_RFL) |= 2U;
+        return;
+    }
     if (m->over >= 3U) {
         if (!m->said) {
             m->said = 1;
@@ -597,11 +629,13 @@ static void nm_publish(struct ne_eng *e)
         return;
     if (!same || m->fresh || c->nl < 3U || (c->ready && c->since < 2U) || t - c->last[c->nl - 1U].tick >= NM_OLD_MS ||
         (NE_W(OWN_FUNC + MF_BIASP) && m->screen != 1U)) {
-        if (t - m->tpub >= NM_NONE_MS)
+        if (t - m->tpub >= NM_NONE_MS && !locked)
             nm_none(m);
         return;
     }
     n = prec ? ne_core_est(c, &z, &se) : 0U;
+    if (m->sweep && !n)                                 /* only settled readings */
+        return;
     if (n) {
         e->from = NE_BY_EST;
         se.r = __builtin_sqrtf(se.r * se.r + NM_WANDER * NM_WANDER);
@@ -624,7 +658,11 @@ static void nm_publish(struct ne_eng *e)
         in = (float)(uint32_t)(e->iu >> 10) * (1.0f / 16.0f) * (float)e->fs / (float)e->fm;     /* together: not that of one */
                                                                                                 /* slice, USB scrambles some */
     m->pub = 1;
-    nm_put(e, z, av, ai, in, n * e->fm);
+    nm_put(e, z, av, ai, in, n * (!m->sweep ? e->fm : e->hz < NE_TURN_HZ ? NM_SWEEP_LOW : NM_SWEEP_N));
+    if (NE_W(OWN_AMP + AM_ST) == AS_SETTLE && ne_core_fast(c, &z)) {    /* has the resistor settled? The window lags behind; what */
+        NE_F(OWN_OCAL + OCS_RAW + RW_ZR) = z.r;                         /*   is shown (the factory's reading) is the window's */
+        NE_F(OWN_OCAL + OCS_RAW + RW_ZI) = z.i;
+    }
 }
 
 /* ---- once per main-loop pass ---- */
@@ -632,10 +670,28 @@ static void nm_publish(struct ne_eng *e)
 /* ne_mine - may the new engine measure now? */
 int ne_mine(const struct ne_eng *e)
 {
-    const uint32_t s = NE_W(V_SCREEN);
+    const uint32_t s = NE_W(V_SCREEN), a = NE_W(OWN_AMP + AM_ST);
 
     return e->magic == NE_MAGIC && (e->opt & NE_O_ALL) && (s == 1U || s == 2U) && NE_W(V_SPEED) && !NE_W(V_CAL_RUN) &&
-           !NE_W(OWN_OCAL + OCS_LOCK) && !NE_W(OWN_AMP + AM_ST);
+           a < AS_FIT && (a || !NE_W(OWN_OCAL + OCS_LOCK));
+}
+
+/* ne_point - see eng.h. Even in the same cell at the same level nothing of before counts. With the offset on a gain step moves
+ * the DC: the point waits until that has settled. */
+void ne_point(void)
+{
+    struct ne_eng *e = NE;
+    struct ne_meas *m = &e->m;
+
+    if (!m->own || !ne_mine(e))
+        return;
+    ne_core_run();
+    ne_change(0);
+    m->pub = m->over = m->said = 0;
+    m->hot = 0;
+    m->tpub = NE_TICK;
+    if (NE_W(V_BIAS))
+        e->core.dc = 1;
 }
 
 /* nm_hold - a hold ends when frequency, level, offset, range, speed or circuit changes. */
@@ -685,9 +741,11 @@ uint32_t ne_measure(void)
     struct ne_meas *m = &e->m;
     struct ne_slice s;
     const uint32_t screen = NE_W(V_SCREEN);
+    uint32_t lock;
     int r;
 
     if (!ne_mine(e)) {
+        e->core.still = m->sweep = 0;
         if (m->own && screen >= 1U && screen <= 3U) {   /* back to the old engine: as after a restart */
             m->own = 0;
             NE_W(NM_MARK) = 0;
@@ -725,6 +783,10 @@ uint32_t ne_measure(void)
         return 1;
     }
     m->tset = 0;
+    e->core.still = m->sweep = NE_W(OWN_AMP + AM_ST) != 0U;
+    lock = m->sweep ? NE_W(OWN_OCAL + OCS_LOCK) : 0U;
+    if (lock && (lock & 0xFFFFFFU) != e->w_codes)
+        nm_set(e, e->w_codes, lock & 0xFFFFFFU);
     while ((r = ne_get(m->seq, &s)) != 0) {
         if (r < 0) {
             m->seq = e->head - NE_SLICES + 8U;
@@ -732,8 +794,12 @@ uint32_t ne_measure(void)
         }
         m->seq++;
         NE_W(OWN_MEAS + MO_TARM) = s.tick;
-        if (s.state == (uint16_t)e->state && !(s.flags & NE_F_LOST))
-            nm_range(e, &s);
+        if (s.state == (uint16_t)e->state && !(s.flags & NE_F_LOST)) {
+            if (lock)
+                nm_locked(m, &s);
+            else
+                nm_range(e, &s);
+        }
     }
     ne_core_run();
     nm_publish(e);

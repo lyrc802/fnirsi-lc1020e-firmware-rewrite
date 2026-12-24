@@ -23,9 +23,9 @@ static const struct {
     uint32_t    n;                      /* steps, the last one open-ended */
     const char *name[9];
 } nr_tab[3] = {
-    { 1.0f, 9, { "1\xCE\xA9", "10\xCE\xA9", "100\xCE\xA9", "1K\xCE\xA9", "10K\xCE\xA9", "100K\xCE\xA9", "1M\xCE\xA9", "10M\xCE\xA9", "10M+" } },
-    { 0.1f, 9, { "100p", "1n", "10n", "100n", "1u", "10u", "100u", "1m", "1m+" } },
-    { 10.0f, 8, { "10u", "100u", "1m", "10m", "100m", "1", "10", "10+" } },
+    { 1.0f, 9, { "1\xCE\xA9", "10\xCE\xA9", "100\xCE\xA9", "1K\xCE\xA9", "10K\xCE\xA9", "100K\xCE\xA9", "1M\xCE\xA9", "10M\xCE\xA9", "10M\xCE\xA9+" } },
+    { 0.1f, 9, { "100pF", "1nF", "10nF", "100nF", "1uF", "10uF", "100uF", "1mF", "1mF+" } },
+    { 10.0f, 8, { "10uH", "100uH", "1mH", "10mH", "100mH", "1H", "10H", "10H+" } },
 };
 
 static uint32_t nr_kind(void)

@@ -216,7 +216,6 @@
 	.endif
 
 @ states, reasons, answers, point results
-	.equ	AS_SETTLE,	1
 	.equ	AS_AUTO,	2
 	.equ	AS_POINT,	3
 	.equ	AS_DC,		4		@ the DC wait after an offset change (amp_dcw)
@@ -1415,6 +1414,9 @@ amp_go:
 	str	r1, [r5, #OCS_DAMP]
 	bl	meas_restart_dac	@ the test table now
 .Lgo_same:
+.ifdef NEWENG				@ make eng: the new engine (when it measures) begins the point anew
+	bl	ne_point
+.endif
 	add	r5, r5, #OCS_RAW
 	ldr	r0, [r5, #RW_WIN]
 	str	r0, [r4, #AM_REFW]
