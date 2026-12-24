@@ -43,6 +43,13 @@ own_range_ptr:
 	mov	r1, r0
 	pop	{r3, lr}
 	cbnz	r1, .Lrp_store
+.ifdef NEWENG				@ make eng: steps up to a value (eng_range.c)
+	push	{r3, lr}
+	bl	ne_range_text
+	mov	r1, r0
+	pop	{r3, lr}
+	b	.Lrp_store
+.else
 	ldr	r3, =V_RANGE
 	ldr	r2, [r3]		@ r2 = range 0..4
 	cbnz	r2, .Lrp_rng
@@ -87,6 +94,7 @@ own_range_ptr:
 	ldr	r1, =rl_tab
 	ldr	r1, [r1, r2, lsl #2]
 	pop	{r4}
+.endif
 .Lrp_store:
 	ldr	r0, =OWN_FUNC
 	str	r1, [r0, #MF_RLBL]
@@ -94,8 +102,10 @@ own_range_ptr:
 	.ltorg
 
 	.p2align 2
+.ifndef NEWENG
 rl_freqs:
 	.word	60, 100, 120, 1000, 10000, 100000
+.endif
 
 @ own_range_lbl - fn_0800f854 (screens 1 and 2): writes the RANGE field when its text changed
 @   since it was drawn last (fn_080228d0 with the text as its format: no '%' in any text).
@@ -117,6 +127,7 @@ own_range_lbl:
 	pop	{r4, pc}
 	.ltorg
 
+.ifndef NEWENG
 	.section .rodata.own.rlbl,"a",%progbits
 	.p2align 2
 @ rl_tab: kind C then L; per kind the frequencies 60, 100, 120, 1000, 10000, 100000 Hz; per
@@ -183,3 +194,4 @@ l100k_1: .asciz	"0-500u"
 l100k_2: .asciz	"0.5-5m"
 l100k_3: .asciz	"5-50m"
 l100k_4: .asciz	"50m+"
+.endif

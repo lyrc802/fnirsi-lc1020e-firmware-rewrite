@@ -1339,6 +1339,23 @@ vw_same:
 	.type	vw_rnext, %function
 vw_rnext:
 	push	{r4, lr}
+.ifdef NEWENG				@ make eng: steps up to a value (eng_range.c)
+	bl	ne_range_key
+	mov	r4, r0			@ r4 = 1: a forced range resistor given up
+	ldr	r3, =OWN_MAN
+	movs	r1, #1
+	str	r1, [r3, #MN_ON]
+	movs	r1, #0
+	ldr	r2, =OWN_PICK
+	str	r1, [r2, #VW_FIND]	@ (as below)
+	ldr	r2, =V_DISP_A8
+	movs	r1, #3
+	str	r1, [r2]
+	cbz	r4, 1f
+	bl	fn_08009f10
+1:	bl	fn_0800da6c
+	b	.Lga_snap
+.endif
 	ldr	r3, =V_RANGE
 	ldr	r2, [r3]
 	ldr	r4, =OWN_MAN
@@ -1611,7 +1628,11 @@ vw_lfind:
 	blt	.Llf_have
 	adds	r1, r1, #4
 	adds	r5, r5, #1
+.ifdef NEWENG
+	cmp	r5, #8
+.else
 	cmp	r5, #4
+.endif
 	blo	.Llf_band
 .Llf_have:
 	str	r5, [r4, #VW_CH]
@@ -2127,6 +2148,16 @@ vw_step:
 	movs	r1, #0
 	str	r1, [r2, #EN_PMAT]
 	cbz	r6, .Lsp_apply		@ the item again (long RANGE): no hand pick
+.ifdef NEWENG
+	ldr	r1, [r4, #VW_LIST]
+	ldr	r3, =vl_l
+	cmp	r1, r3
+	bne	1f
+	ldr	r0, [r4, #VW_CH]
+	bl	ne_range_item		@ the L step by hand
+	b	.Lsp_apply
+1:	ldr	r2, =OWN_ENG
+.endif
 	ldr	r1, [r4, #VW_LIST]
 	ldr	r3, =vl_l
 	cmp	r1, r3
@@ -6065,12 +6096,25 @@ vl_d:	.word	4
 	item	vn_tant, 120, CS, 0
 	item	vn_ceramic, 1000, CA, F_AUTOF	@ as [C]: frequency from the value (v1.02.45; a
 	item	vn_film, 1000, CA, F_AUTOF	@   220 pF C0G read D at 1 kHz, 723 kohm)
+.ifdef NEWENG				@ make eng: steps up to a value (eng_range.c, nr_tab the same)
+vl_l:	.word	9
+	item	vt_auto, 10000, CA, 0
+	item	vn_s1, 100000, CA, 0
+	item	vn_s2, 100000, CA, 0
+	item	vn_s3, 10000, CA, 0
+	item	vn_s4, 10000, CA, 0
+	item	vn_s5, 1000, CA, 0
+	item	vn_s6, 1000, CA, 0
+	item	vn_s7, 100, CA, 0
+	item	vn_s8, 100, CA, 0
+.else
 vl_l:	.word	5			@ AUTO: a rough reading at 10 kHz, then the band (vw_lfind)
 	item	vt_auto, 10000, CA, 0
 	item	vn_l1, 100000, CA, 0
 	item	vn_l2, 10000, CA, 0
 	item	vn_l3, 1000, CA, 0
 	item	vn_l4, 100, CA, 0
+.endif
 @ vw_fams: part type name, its family (vw_fam; vw_pmatch: a type picked by hand stays, v1.02.45)
 vw_fams:	.word	vn_elco, 0, vn_tant, 1, vn_ceramic, 2, vn_x7r, 2, vn_c0g, 2
 	.word	vn_film, 3, vn_pp, 3, vn_pet, 3, 0
@@ -6129,7 +6173,11 @@ vt_words:	.word	vt_empty, vt_wok, vt_whigh, vt_bad	@ by class
 vw_ccmd:	.word	vt_empty, vt_cc1, vt_cc2, vt_cc3
 vt_vlab:	.word	vt_empty, vt_esr_, vt_d_, vt_vl3, vt_vl4
 vt_xpl:		.word	vt_xclo, vt_xesr, vt_xd, vt_xleak, vt_xhf
+.ifdef NEWENG
+vw_lbands:	.float	11.0, 110.0, 1100.0, 11000.0, 1.1e5, 1.1e6, 1.1e7	@ uH: a step and 10 % (eng_range.c NR_OVER)
+.else
 vw_lbands:	.float	100.0, 10000.0, 1.0e6	@ uH: upper ends of the bands vl_l 1..3
+.endif
 vw_kropen:	.float	-45.0		@ vw_is_open, Func R: -|theta| below this is no resistor
 vw_kcopen:	.float	-100.0		@ (right after vw_kropen) Func C: no passive part
 vw_fup:		.word	1000, 10000, 100000	@ vw_autofreq: the parallel-R steps up
@@ -6273,10 +6321,21 @@ vt_wt2:		.asciz	"Health check for X7R/X5R ceramics"
 vt_wt3:		.asciz	"Health check for C0G/NP0 ceramics"
 vt_wt4:		.asciz	"Health check for PP film, MKP"
 vt_wt5:		.asciz	"Health check for PET film, MKT"
+.ifdef NEWENG
+vn_s1:		.asciz	"10u"
+vn_s2:		.asciz	"100u"
+vn_s3:		.asciz	"1m"
+vn_s4:		.asciz	"10m"
+vn_s5:		.asciz	"100m"
+vn_s6:		.asciz	"1"
+vn_s7:		.asciz	"10"
+vn_s8:		.asciz	"10+"
+.else
 vn_l1:		.asciz	"0-100u"
 vn_l2:		.asciz	"0.1-10m"
 vn_l3:		.asciz	"10m-1"
 vn_l4:		.asciz	"1+"
+.endif
 vt_good:	.asciz	"GOOD"
 vt_check:	.asciz	"CHECK"
 vt_bad:		.asciz	"BAD"

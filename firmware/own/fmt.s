@@ -1288,6 +1288,18 @@ row_ol_word:
 	ldr	r3, =OWN_FUNC
 	str	r12, [r3, #MF_DASH]
 .Low_row:
+.ifdef NEWENG				@ make eng: above the RANGE step picked by hand (eng_range.c)
+	cbnz	r0, .Low_word
+	cmp	r12, #0
+	bne	.Low_word
+	push	{r1, r3}
+	bl	ne_range_over
+	pop	{r1, r3}
+	cbz	r0, .Low_out
+	ldr	r1, =ow_over
+	b	.Low_out
+.Low_word:
+.endif
 	cmp	r12, #0
 	beq	.Low_out		@ not "0L": the text stays
 	ldr	r0, =V_FUNC
@@ -1362,6 +1374,9 @@ row_letters:
 	.p2align 2
 ow_none:	.ascii	"----\0\0\0\0"		@ fn_0800d14c reads 7 bytes
 ow_short:	.ascii	"SHORT\0\0\0"
+.ifdef NEWENG
+ow_over:	.ascii	"0L  \0\0\0\0"
+.endif
 own_letters:	.asciz	"ORSHT"
 	.p2align 2
 own_let_imgs:				@ packed cf 9 (own/pics.s), 28 x 47, as own_letters (tools/redraw/gen_letters.py)

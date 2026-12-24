@@ -768,6 +768,9 @@
         .equ    EN_WP,          0x4C            @ meas.s: the previous kept window's sums (4 floats)
         .equ    EN_NV,          0x5C            @ meas.s (v1.02.74): differences in the spread EN_VR / EN_VP
         .equ    EN_WQ,          0x60            @ meas.s (v1.02.74): the kept window before EN_WP (4 floats)
+        .equ    EN_STEP,        0x70            @ eng_range.c (make eng): the RANGE step picked by hand (0 none), what for,
+        .equ    EN_STEPK,       0x74            @   and the step AUTO showed last
+        .equ    EN_STEPA,       0x78
         .equ    ENG_NMAX,       240             @ meas.s: the slow memory, 240 windows of 250 ms = 60 s
         .equ    PR_Z,           0x00            @ ring of the last 9 accepted Zm (re, im) of meas.s
         .equ    PR_C,           0x50            @ ring of the last 9 accepted window samples of cal.s
