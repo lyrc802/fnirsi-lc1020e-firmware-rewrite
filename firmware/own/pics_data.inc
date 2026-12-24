@@ -275,6 +275,10 @@ pk_0804fa98:	.incbin	"assets/own/rle/0804fa98.bin"
 	.p2align 2
 pk_0804fce0:	.incbin	"assets/own/rle/0804fce0.bin"
 	.set	pk_0804fce0_n, 520
+	.global	pk_cal_leads, pk_cal_leads_n
+	.p2align 2
+pk_cal_leads:	.incbin	"assets/own/rle/cal_leads.bin"
+	.set	pk_cal_leads_n, 4078
 	.global	pk_let_H, pk_let_H_n
 	.p2align 2
 pk_let_H:	.incbin	"assets/own/rle/let_H.bin"

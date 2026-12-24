@@ -44,7 +44,7 @@ AM_ST, AM_WHY, AM_REC, AM_KNOWN, AM_KOPT = 0x04, 0x08, 0x98, 0x1CC, 0x1E4
 AU_MODE, AU_SEL, AU_NEW, AU_DONE, AU_IDX, AU_TAB, AU_KDONE = 0x00, 0x10, 0x18, 0x24, 0x6C, 0xC0, 0xC3
 (M_MENU, M_LIST, M_KCHK, M_KCHKS, M_KALL, M_KALLN, M_KRUN, M_KASK, M_KFAIL, M_RESUME, M_ASKN, M_PASK, M_PVAL,
  M_CLIP, M_RUN, M_ASKP, M_PAUSED, M_DONE, M_FAIL, M_FIT, M_SAVING, M_END, M_ENDF, M_SAVED, M_NOSAVE,
- M_REDO, M_MOVED) = range(1, 28)
+ M_REDO, M_MOVED, M_LEADS) = range(1, 29)
 V_CAL_TYPE, V_CAL_RUN, V_CAL_STATUS, V_DIALOG = 0x200050E0, 0x200050E4, 0x200050EC, 0x200011AC
 V_PROBES, V_FACTORY = 0x2000117C, 0x200011C0
 
@@ -158,7 +158,9 @@ def go(rig, m, *keys):
     for k in keys:
         tap(rig, k)
     if mode(rig) != m:
-        rig.m.run_for(seconds=3.0, until=lambda mm: mode(rig) == m)   # (the probe set's save)
+        rig.m.run_for(seconds=3.0, until=lambda mm: mode(rig) in (m, M_LEADS))   # (the probe set's save)
+    if mode(rig) == M_LEADS and m in (M_KCHK, M_KCHKS):               # the twisted leads come before the Kelvin checklist
+        tap(rig, KEY_OK)
     rig.run(0.2)
     check(mode(rig) == m, 'mode %d after %r, expected %d' % (mode(rig), keys, m))
 
@@ -204,6 +206,8 @@ def u02_kelvin_short_stop():
     tx = Texts(rig)
     open_screen(rig, tx)
     freq0 = rig.rd(V_FREQ)
+    go(rig, M_LEADS, KEY_OK)
+    want(tx.take(), 'Calibrate Kelvin clips', 'Twist the leads, tape them down', 'only the ends by the clips stay loose', 'Next', 'Exit')
     go(rig, M_KCHK, KEY_OK)
     seen = tx.take()
     want(seen, 'Calibrate Kelvin clips', 'Both clips on one bare wire')

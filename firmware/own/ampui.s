@@ -11,7 +11,8 @@
 @
 @ MENU: one selection: the calibrations (Kelvin clips, Probes, Whole meter; LEFT / RIGHT, OK opens it), DOWN
 @   Start, RIGHT Exit, UP back. Below, the calibration stays marked by white text only.
-@ Kelvin clips / Probes (screen 3 with item 5's dialog open under the panel, as cal.s wants it): KCHK,
+@ Kelvin clips / Probes (screen 3 with item 5's dialog open under the panel, as cal.s wants it): LEADS (Kelvin only,
+@   not after Save): the picture of the twisted leads -> KCHK,
 @   the checklist (UP / DOWN the step) -> KRUN, the sweep of cal.s (short: type 0, open: 11) ->
 @   the checklist with the step done; KFAIL why; KASK Stop? Kelvin clips always run Full, the
 @   probes Quick (CAO_QUICK).
@@ -118,6 +119,7 @@
 	.equ	M_NOSAVE,	25
 	.equ	M_REDO,		26
 	.equ	M_MOVED,	27		@ DONE, but the leads moved: Redo / Keep
+	.equ	M_LEADS,	28		@ before the Kelvin checklist: twist the leads (Next / Exit)
 	.equ	MT_SIZE,	20		@ mode table entry
 	.equ	A_EXIT,		0		@ button actions (.Lpr_tab)
 	.equ	A_MENU,		1
@@ -846,7 +848,14 @@ ck_open:
 	ldr	r4, =OWN_AUI
 	movs	r0, #0
 	strh	r0, [r4, #AU_KSTEP]	@ and AU_KDONE
+	bl	ck_kind
+	ldrb	r1, [r4, #AU_FLOW]
 	pop	{r4, lr}
+	cbnz	r0, ck_list		@ the probes; after Save the leads are as they were
+	cmp	r1, #2
+	beq	ck_list
+	movs	r0, #M_LEADS
+	b	au_mode
 	.thumb_func
 	.type	ck_list, %function
 ck_list:
@@ -1856,6 +1865,22 @@ x_list:
 	add	sp, #8
 	pop	{r4, r5, r6, pc}
 
+@ LEADS: the picture of the twisted leads.
+	.thumb_func
+	.type	x_leads, %function
+x_leads:
+	push	{r4, lr}
+	bl	fn_0802122c
+	mov	r4, r0
+	movs	r1, #1
+	movs	r2, #10
+	movs	r3, #44
+	bl	fn_08023170
+	mov	r0, r4
+	ldr	r1, =leads_img
+	pop	{r4, lr}
+	b.w	fn_08021c14
+
 @ The checklist: a card per step (chosen: blue edge), what it still lacks below.
 	.thumb_func
 	.type	x_kchk, %function
@@ -2835,6 +2860,7 @@ au_modes:
 	MODE	s_whole, ln_nosave, x_endf, b_again, A_FIT, A_MENU			@ NOSAVE
 	MODE	s_redot, ln_redo, x_redo, b_redo, A_REDO, A_RESUME			@ REDO
 	MODE	0, ln_moved, x_done, b_moved, A_AGAIN, A_NEXT				@ MOVED
+	MODE	s_ckelv, ln_leads, x_leads, b_next, A_KBACK, A_MENU			@ LEADS
 b_start:	.word	2, s_bstart, s_bexit
 b_next:		.word	2, s_bnext, s_bexit
 b_skip:		.word	3, s_bstart, s_bskip, s_bexit
@@ -2871,6 +2897,8 @@ st_card:	.byte	0x12, 0x22, 0x3A, 0x21, 0x38, 0x5A, 8, 1
 st_csel:	.byte	0x12, 0x22, 0x3A, 0x5C, 0xB8, 0xFF, 8, 2
 st_dot:		.byte	0x21, 0x38, 0x5A, 0x21, 0x38, 0x5A, 13, 0
 st_dots:	.byte	0x5C, 0xB8, 0xFF, 0x5C, 0xB8, 0xFF, 13, 0
+@ LEADS: the twisted leads (lc1020e/tools/readme/cal_pics.py; packed cf 10: own/pics.s)
+leads_img:	.word	10 | 0x100 | 300 << 10 | 104 << 21, pk_cal_leads_n, pk_cal_leads
 @ the ring's picture (indexed, 16 colors) and its colors (b g r a)
 ring_img:	.word	9 | RING_W << 10 | RING_W << 21
 		.word	RING_SIZE
@@ -2937,6 +2965,9 @@ ln_menu:	LINE	s_left, 2 | MUTED, 46
 		LINE	s_up, 153 | MUTED, 199
 		LINE	s_down, 153 | MUTED, 217
 		LINE	s_usb, CEN | GREEN, 177
+		.word	0
+ln_leads:	LINE	s_leads1, CEN, 154
+		LINE	s_leads2, CEN | MUTED, 173
 		.word	0
 ln_tkelv:	LINE	s_dk1, 12, 78
 		LINE	s_dk2, 12, 96
@@ -3073,6 +3104,8 @@ s_li2:		.asciz	"up to 10 % off its value."
 s_li3:		.asciz	"Got a precision one? Use it."
 s_ckelv:	.asciz	"Calibrate Kelvin clips"
 s_cprob:	.asciz	"Calibrate probes"
+s_leads1:	.asciz	"Twist the leads, tape them down"
+s_leads2:	.asciz	"only the ends by the clips stay loose"
 s_one:		.asciz	"1"			@ (x_kchk: the "2" follows)
 		.asciz	"2"
 s_short:	.asciz	"Short"

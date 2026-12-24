@@ -46,7 +46,7 @@ def main():
         assert all(b[3 * i + 1] == 0xA5 and b[3 * i + 2] == 255 - b[3 * i] for i in range(n))
         return [b[3 * i] for i in range(n)]
 
-    pks = {v: k for k, v in sym.items() if re.fullmatch(r'pk_(let_.|[0-9a-f]{8})', k)}
+    pks = {v: k for k, v in sym.items() if re.fullmatch(r'pk_(let_.|cal_[a-z]+|[0-9a-f]{8})', k)}
     seen, checked, px, ins = set(), 0, 0, 0
     for off in range(0, len(img) - 11, 4):                       # every descriptor with bit 8 and our data
         hdr, size, data = struct.unpack_from('<III', img, off)

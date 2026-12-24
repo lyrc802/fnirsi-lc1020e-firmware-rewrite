@@ -11,7 +11,8 @@ A packed picture (header bit 8 = PK_FLAG, read by own/pics.s own_img_row):
 """
 import glob, os, re, struct
 
-DIMS = {'let': (28, 47), '0803a114': (80, 46)}     # ours only: the letters (fmt.s), the selected field (colors.s)
+DIMS = {'let': (28, 47), '0803a114': (80, 46), 'cal': (300, 104)}      # ours only: the letters (fmt.s), the selected field (colors.s),
+                                                                        # the calibration screens' (ampui.s)
 
 
 def dims():
