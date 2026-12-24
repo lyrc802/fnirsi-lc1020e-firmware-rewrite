@@ -11,7 +11,8 @@
 #   make check    build/APP.bin, then its size and SHA-256 compared with the vendor update file
 #                 V1.1 (the byte proof of the port)
 #   make uf2      build/APP.uf2 for the update drive of the slot bootloader (../tools/bin2uf2.py)
-#   make own      our application build: src/*.s and own/*.s assembled with --defsym OWN=1 (the
+#   make own      our application build: src/*.s, own/*.s and the measurement engine in C
+#                 (own/eng_*.c), assembled with --defsym OWN=1 (the
 #                 .ifdef OWN hooks in src/ and our modules), linked with link_own.ld (the port's
 #                 code at its fixed addresses up to 0x0802AE94, then the packed data with the
 #                 typed initial RAM image, then own/, end at or below 0x08062000, no RAM
@@ -19,12 +20,9 @@
 #                 python3 -I ../tests/check_pack.py. Never-brick: own/
 #                 reaches the flash controller only through own/save.s (flash_word,
 #                 flash_erase_page and their gate); no other file of own/ addresses it.
-#   make eng      the same build with the new measurement engine in C (own/eng_*.c, --defsym NEWENG=1),
-#                 in build/eng/; check it with check_pack.py --eng and
-#                 check_never_brick.py --app build/eng/APP_OWN.bin build/eng/app_own.elf
 #   make clean    remove build/
 #
-# Needs the GNU Arm Embedded binutils (arm-none-eabi-as, -ld, -objcopy), shasum and python3; make eng
+# Needs the GNU Arm Embedded binutils (arm-none-eabi-as, -ld, -objcopy), shasum and python3; make own
 # arm-none-eabi-gcc too.
 
 CROSS   ?= arm-none-eabi-
@@ -35,14 +33,9 @@ ASFLAGS := -march=armv7e-m -mthumb -I .
 SRC     := $(wildcard src/*.s)
 OBJ     := $(patsubst src/%.s,build/%.o,$(SRC))
 STAMP   := assets/vendor/.ok
-ifeq ($(NEWENG),1)
-OUT     := build/eng
-OWNDEF  := --defsym OWN=1 --defsym NEWENG=1
-ENG_OBJ := $(patsubst own/%.c,build/eng/c/%.o,$(wildcard own/eng_*.c))
-else
 OUT     := build/own
 OWNDEF  := --defsym OWN=1
-endif
+ENG_OBJ := $(patsubst own/%.c,$(OUT)/c/%.o,$(wildcard own/eng_*.c))
 CC      := $(CROSS)gcc
 CFLAGS  := -std=c11 -O2 -mthumb -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard -ffreestanding \
            -fno-math-errno -ffp-contract=off -fno-common -fno-unwind-tables -fno-asynchronous-unwind-tables \
@@ -73,11 +66,11 @@ $(OUT)/src/%.o: src/%.s $(STAMP) $(OWN_ASSETS) | $(OUT)/src
 $(OUT)/mod/%.o: own/%.s $(OWN_INC) $(OWN_ASSETS) | $(OUT)/mod
 	$(AS) $(ASFLAGS) $(OWNDEF) -o $@ $<
 
-build/eng/c/own_inc.h: $(OWN_INC) ../tools/inc2h.py | build/eng/c
+$(OUT)/c/own_inc.h: $(OWN_INC) ../tools/inc2h.py | $(OUT)/c
 	python3 -I ../tools/inc2h.py own/own.inc $@ $(OWNDEF)
 
-build/eng/c/%.o: own/%.c own/eng.h build/eng/c/own_inc.h | build/eng/c
-	$(CC) $(CFLAGS) -I build/eng/c -c -o $@ $<
+$(OUT)/c/%.o: own/%.c own/eng.h $(OUT)/c/own_inc.h | $(OUT)/c
+	$(CC) $(CFLAGS) -I $(OUT)/c -c -o $@ $<
 
 build/%.o: src/%.s $(STAMP) | build
 	$(AS) $(ASFLAGS) -o $@ $<
@@ -98,9 +91,6 @@ uf2: build/APP.bin
 
 own: $(OUT)/APP_OWN.bin $(OUT)/APP_OWN.uf2
 
-eng:
-	$(MAKE) NEWENG=1 own
-
 $(OUT)/app_own.elf: $(OWN_OBJ) $(ENG_OBJ) link_own.ld link_units.ld link_rodata.ld
 	@test -n "$(OWN_SRC)" || { echo "own/ holds no .s file"; exit 1; }
 	$(LD) --no-warn-rwx-segments -T link_own.ld -Map $(OUT)/app_own.map -o $@ $(OWN_OBJ) $(ENG_OBJ)
@@ -114,10 +104,10 @@ $(OUT)/APP_OWN.uf2: $(OUT)/APP_OWN.bin
 build:
 	mkdir -p build
 
-$(OUT)/src $(OUT)/mod build/eng/c:
+$(OUT)/src $(OUT)/mod $(OUT)/c:
 	mkdir -p $@
 
 clean:
 	rm -rf build
 
-.PHONY: all vendor-data check uf2 own eng clean
+.PHONY: all vendor-data check uf2 own clean

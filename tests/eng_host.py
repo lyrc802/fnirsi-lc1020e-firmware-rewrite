@@ -3,7 +3,7 @@
 """eng_host.py - the new engine's C sources (firmware/own/eng_*.c) as a library on this computer.
 
 load() compiles them with -DNE_HOST (own/eng_host.h stands in for the registers) and returns the ctypes
-library; Slice / Eng mirror eng.h. Needs build/eng/c/own_inc.h (`make -C firmware eng`).
+library; Slice / Eng mirror eng.h. Needs build/own/c/own_inc.h (`make -C firmware own`).
 """
 import ctypes as C
 import glob
@@ -65,7 +65,7 @@ class Core(C.Structure):
 class Meas(C.Structure):
     _fields_ = [(n, C.c_uint32) for n in 'own seq mo_g freq level bias speed screen range tset tpub parts tb tdown tcap moves'.split()] + \
                [('pv', C.c_uint16 * 2), ('pi', C.c_uint16 * 2)] + \
-               [(n, C.c_uint8) for n in 'fresh over out up pub cap trips said tries held sweep clamped'.split()] + [('drive', C.c_uint32), ('hot', C.c_uint16), ('mains', C.c_uint16), ('rest', C.c_uint16), ('frames', C.c_uint16)]
+               [(n, C.c_uint8) for n in 'fresh over out up pub cap trips said tries held sweep clamped'.split()] + [('drive', C.c_uint32), ('hot', C.c_uint16), ('mains', C.c_uint16), ('rest', C.c_uint16), ('frames', C.c_uint16), ('lock', C.c_uint32), ('cal', C.c_uint32)]
 
 
 class Eng(C.Structure):
@@ -110,7 +110,7 @@ def now_of(d):
 def load():
     out = os.path.join(tempfile.mkdtemp(), 'eng.dylib')
     subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-ffp-contract=off', '-shared', '-fPIC',
-                    '-DNE_HOST', '-I', os.path.join(ROOT, 'firmware', 'build', 'eng', 'c'), '-I', OWN, '-o', out]
+                    '-DNE_HOST', '-I', os.path.join(ROOT, 'firmware', 'build', 'own', 'c'), '-I', OWN, '-o', out]
                    + sorted(glob.glob(os.path.join(OWN, 'eng_*.c'))), check=True)
     lib = C.CDLL(out)
     lib.ne_plan.argtypes, lib.ne_plan.restype = [C.c_float, C.c_uint32], C.c_float

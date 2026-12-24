@@ -651,7 +651,7 @@ static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, con
     }
     /* fs slices share fm batches as evenly as they can, so any fs in a row hold exactly fm */
     e->ph += e->fs;
-    if (e->half && e->ph == e->half && e->tn && e->m.own && !NE_WORD(V_CAL_RUN))
+    if (e->half && e->ph == e->half && e->tn && e->m.own)
         ne_turn(e);
     if (e->ph >= e->fm) {
         e->ph -= e->fm;

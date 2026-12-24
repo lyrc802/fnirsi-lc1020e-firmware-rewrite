@@ -146,6 +146,8 @@ struct ne_meas {
     uint16_t mains;                     /* the Mains setting the capture was started with (NE_MAINS50) */
     uint16_t rest;                      /* the middle of ADC3 in a good range at these settings, 0 = not seen yet */
     uint16_t frames;                    /* in the reading published last */
+    uint32_t lock;                      /* 1 = the cell was locked in the pass before */
+    uint32_t cal;                       /* frames when the last reading of a calibration ended */
 };
 
 struct ne_eng {
@@ -289,6 +291,7 @@ float ne_median(float *v, uint32_t n);  /* sorts v */
 void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per);    /* one slice; per = slices in a frame */
 uint32_t ne_core_run(void);             /* all slices made since; returns the frames completed */
 int ne_core_fast(const struct ne_core *c, struct ne_cf *z);     /* Z of the last 0.3 s, 0 = none */
+int ne_core_last(struct ne_core *c, uint32_t n, struct ne_cf *z);       /* Z of the last n frames of the window, 0 = not so many yet */
 uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se);     /* Z of the window; frames in it, 0 = none */
 void ne_log(void);                      /* a reading published since the last call: into the log */
 void ne_part(void);                     /* has the old engine seen a part change? */

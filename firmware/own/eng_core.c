@@ -420,6 +420,18 @@ int ne_core_fast(const struct ne_core *c, struct ne_cf *z)
     return 1;
 }
 
+/* ne_core_last - Z of the last n frames of the window; 0 = it does not hold so many yet. */
+int ne_core_last(struct ne_core *c, uint32_t n, struct ne_cf *z)
+{
+    cf m;
+
+    if (c->wn < n)
+        return 0;
+    m = nc_x(nc_sum(c, c->wn - n, c->wn), 1.0f / (float)n);
+    *z = nc_mul(c->z0, (cf){ 1.0f + m.r, m.i });
+    return 1;
+}
+
 /* ne_core_est - Z of the window and its relative standard error (size, angle): the largest that single frames, blocks of 5
  * and blocks of 10 give (a wander is not noise). Returns the frames in it, 0 = none yet (not ready). */
 uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se)

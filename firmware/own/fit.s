@@ -105,14 +105,10 @@
 	.equ	NCK,		8
 	.equ	FT_KC,		FT_CK + 8 * NCK		@ end record flags bits 4..6 per part: tolerance code (32 bytes)
 	.equ	FT_LK,		FT_KC + 32	@ bit part: a link part (end record flags bit 2, 1.02.57)
-.ifdef NEWENG
 	.equ	FT_RND,		FT_LK + 4	@ the pass's round, 0 = every point as it is
 	.equ	FT_LIM,		FT_LK + 8	@ further off than this is weighed down (f32)
 	.equ	FT_AR,		FT_LK + 12	@ the anchor: the 10 k part's record (4 words; word 0 = 0: none)
 	.equ	FT_END,		FT_LK + 28
-.else
-	.equ	FT_END,		FT_LK + 4
-.endif
 	.if	FT_END > FIT_SIZE
 	.error	"fit.s: the state does not fit FIT_SIZE"
 	.endif
@@ -369,7 +365,6 @@ fit_step:
 	bl	fit_cover_done
 	b	.Lfp_out
 4:
-.ifdef NEWENG
 	cmp	r6, #FG_RES
 	bne	8f
 	ldr	r0, =fit_r_row
@@ -389,9 +384,6 @@ fit_step:
 	bl	fit_res0
 	b	.Lfp_out
 8:
-.else
-	bl	fit_solve
-.endif
 	bl	fit_store
 	ldr	r0, [r4, #FT_MODE]
 	tst	r0, #PM_FREE
@@ -644,7 +636,6 @@ fit_r_scan0:
 	ubfx	r3, r1, #16, #8
 	cmp	r3, #2
 	bne	.Lr0_out
-.ifdef NEWENG
 	ldr	r3, =0xF0000FF		@ cell and ladder index (bits 28.. = the phase)
 	ands	r3, r3, r1
 	ldr	r0, =AR_PT
@@ -658,7 +649,6 @@ fit_r_scan0:
 	movs	r2, #1
 	lsls	r2, r2, r6
 1:
-.endif
 	ldr	r3, [r4, #FT_HAVE]
 	tst	r3, r2
 	bne	.Lr0_out
@@ -722,10 +712,8 @@ fit_pass_begin:
 	ldrb	r0, [r1, r0]
 	str	r0, [r4, #FT_MODE]
 	movs	r1, #0
-.ifdef NEWENG
 	ldr	r0, =FIT_RAM + FT_RND
 	str	r1, [r0]
-.endif
 	str	r1, [r4, #FT_PM]
 	str	r1, [r4, #FT_ZM]
 	str	r1, [r4, #FT_C6M]
@@ -776,7 +764,6 @@ fit_keep:
 	lsrs	r4, r4, r3
 	tst	r4, #1
 	beq	.Lkp_no4
-.ifdef NEWENG
 	movw	r3, #A_FULL16		@ too near full scale: bent at 100 kHz (amp.s amp_full)
 	ldrh	r4, [r0, #4]
 	cmp	r4, r3
@@ -784,7 +771,6 @@ fit_keep:
 	ldrh	r4, [r0, #6]
 	cmp	r4, r3
 	bhi	.Lkp_no4
-.endif
 	ldr	r4, [r12, #FT_MODE]
 	ubfx	r2, r2, #16, #8		@ fi
 	and	r12, r4, #7
@@ -939,7 +925,6 @@ fit_setb_done:
 	str	r0, [r4, #FT_STG]
 	pop	{r4, r5, r6, pc}
 
-.ifdef NEWENG
 @ fit_res0 - FG_RES begins: the bins to 0, the first record. Keeps r4..r11.
 	.thumb_func
 	.type	fit_res0, %function
@@ -1042,7 +1027,6 @@ fit_huber:
 3:	vmov.f32	s0, #1.0
 	movs	r0, #0
 	bx	lr
-.endif
 
 	.ltorg
 
@@ -1079,7 +1063,6 @@ fit_cols:
 	ldr	r6, [r4, #FT_PM]
 	tst	r5, #PM_FREE
 	beq	9f
-.ifdef NEWENG
 	movs	r7, #31			@ a factory reading to hold on to (fit_ties): every part a column
 16:	lsr	r12, r6, r7
 	tst	r12, #1
@@ -1095,7 +1078,6 @@ fit_cols:
 	bne	10f
 17:	subs	r7, r7, #1
 	bpl	16b
-.endif
 	rbit	r7, r6
 	clz	r7, r7			@ the lowest part
 	b	10f
@@ -1296,16 +1278,12 @@ fit_r_row:
 8:	vsub.f32	s1, s19, s0	@ dv - di
 	vsub.f32	s0, s18, s1
 6:	vmov.f32	s16, s0		@ y
-.ifdef NEWENG
 	bl	fit_huber
 	cbnz	r0, .Lrw_out
 	vmov.f32	s18, s0
-.endif
 	mov	r0, r5
 	bl	fit_wt			@ s0 = its weight
-.ifdef NEWENG
 	vmul.f32	s0, s0, s18
-.endif
 	vsqrt.f32	s0, s0
 	ldr	r0, [r4, #FT_N]
 	add	r1, r8, r0, lsl #2
@@ -1340,12 +1318,10 @@ fit_fix:
 	mov	r5, r1
 	vmov.f32	s16, s0		@ y
 	ldrb	r0, [r4, #2]		@ fi
-	.ifdef NEWENG
 	ldrb	r1, [r4]		@ its cell
 	bl	clip_fix		@ the clips as the new engine measured them
 	cbnz	r0, .Lfx_q
 	ldrb	r0, [r4, #2]
-	.endif
 	movs	r1, #0x90
 	ldr	r7, =V_CAL_COPY + 0x30	@ level index 1 = 0.2 V
 	mla	r7, r0, r1, r7
@@ -1357,9 +1333,7 @@ fit_fix:
 	beq	.Lfx_out		@ no usable short
 1:	mov	r0, r9
 	bl	co_cap			@ the open as the corrected readings see it (1.02.38, 1.02.55)
-	.ifdef NEWENG
 .Lfx_q:
-	.endif
 	vldr	s0, [r4, #8]
 	vldr	s1, [r4, #12]
 	vmul.f32	s0, s0, s0
@@ -1670,11 +1644,10 @@ fit_givens:
 	vmul.f32	s3, s2, s2
 	vmul.f32	s4, s1, s1
 	vadd.f32	s3, s3, s4
-.ifdef NEWENG				@ make eng (make own: with its next version): x_i so small that its
+@ x_i so small that its
 	vcmp.f32	s3, #0		@ square is 0 on an empty row: 0 / 0 made this and every later column
 	vmrs	APSR_nzcv, fpscr	@ NaN, dropped as unidentified (the 1 kHz curves of c6 4..7, 2026-12-23)
 	beq	.Lgv_next
-.endif
 	vsqrt.f32	s3, s3		@ h
 	vdiv.f32	s5, s2, s3	@ c
 	vdiv.f32	s6, s1, s3	@ s
@@ -1713,7 +1686,6 @@ fit_givens:
 .Lgv_out:
 	pop	{r4, r5, r6, r7, pc}
 
-.ifdef NEWENG
 @ ----------------------------------------------------------------------------
 @ fit_tie - r0 = part -> r0 = 1 when the free pass holds it at its factory 1 kHz reading (FT_FAC,
 @   9 Ohm .. 1 MOhm: FNIRSI's 0.2 / 0.3 % range), s0 = the reading. Changes r1, s1.
@@ -1789,7 +1761,6 @@ fit_ties:
 	pop	{r4, r5, r6, r7, r8, pc}
 
 	.ltorg
-.endif
 
 @ ----------------------------------------------------------------------------
 @ fit_solve - back substitution into FT_B / FT_OK (a column with |R_ii| < 1e-6 max |R_jj|, or
@@ -1995,7 +1966,6 @@ fit_store_curves:
 
 	.ltorg
 
-.ifdef NEWENG
 @ ----------------------------------------------------------------------------
 @ fit_anchor - the scale (owner, 2026-12-24): our curve meets FNIRSI's exactly at 10 kOhm, 1 kHz. The sweep's point of the 10 k part in
 @   the cell FNIRSI measured it in (1 1 2), ladder 0.3175 V, brought to FNIRSI's 0.3 V with the fit's own level curves; its value there by
@@ -2128,7 +2098,6 @@ fit_anchor:
 	bx	lr
 
 	.ltorg
-.endif
 
 @ ----------------------------------------------------------------------------
 @ fit_gauge - after the free pass (1 kHz magnitude): g by the known values, else the median of
@@ -2191,13 +2160,11 @@ fit_gauge:
 	movs	r0, #3
 	b	.Lga_set
 .Lga_fac0:
-.ifdef NEWENG
 	bl	fit_anchor
 	cbz	r0, .Lga_fac
 	vmov.f32	s16, s0
 	movs	r0, #4
 	b	.Lga_set
-.endif
 .Lga_fac:
 	@ G2: factory readings of parts with ln |Z| in [ln 100, ln 1e5] -> sorted into FT_X
 	add	r6, r4, #FT_X		@ end of the sorted list

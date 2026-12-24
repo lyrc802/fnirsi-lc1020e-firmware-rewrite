@@ -323,11 +323,10 @@
 own_measure:
 	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
 	vpush	{d8, d9, d10, d11, d12, d13, d14, d15}
-.ifdef NEWENG				@ make eng: the new engine measures by itself (eng_meas.c), when it may
+@ the new engine measures by itself (eng_meas.c), when it may
 	bl	ne_measure
 	cmp	r0, #0
 	bne	.Lom_ret
-.endif
 	ldr	r5, =V_BLOCK
 	ldr	r4, =OWN_MEAS
 	ldr	r0, [r5, #VB_SCREEN]
@@ -723,13 +722,11 @@ cap_setup:
 	mov	r2, #256
 	str	r2, [r0, #4]
 	str	r1, [r0, #12]
-.ifdef NEWENG				@ make eng: ADC3's channel interrupts for the new engine (eng_isr.c)
+@ ADC3's channel interrupts for the new engine (eng_isr.c)
 	ldr	r2, =DMA2_CH5
 	cmp	r0, r2
 	beq	.Lcs_eng
-.endif
 	bx	lr
-.ifdef NEWENG
 .Lcs_eng:
 	push	{r0, r1, r3, r4, r12, lr}
 	vpush	{s0-s15}
@@ -741,7 +738,6 @@ cap_setup:
 	bl	ne_arm
 	vpop	{s0-s15}
 	pop	{r0, r1, r3, r4, r12, pc}
-.endif
 
 @ ----------------------------------------------------------------------------
 @ cap_take - step 1 of the continuous capture: r0 = 1 when a half completed since the last take
@@ -771,10 +767,6 @@ cap_take:
 	blo	.Lct_no			@ just past a boundary: next call
 	ldr	r1, =CAP_CLR1
 	str	r1, [r0, #4]
-.ifndef NEWENG				@ (there ch5's flags are the new engine's: eng_isr.c ne_irq)
-	mov	r1, #CAP_CLR2
-	str	r1, [r0, #0x404]
-.endif
 	and	r8, r7, #128
 	eor	r8, r8, #128
 	lsl	r8, r8, #1		@ r8 = byte offset of the complete half (0 or 256)
@@ -902,10 +894,8 @@ meas_acq:
 	bl	own_fplan		@ r1 = k (from its cache)
 	cmp	r1, #8
 	blo	.Lac_sat		@ k 1 / 2 / 4: 32 or more samples per period, p-p as sampled
-.ifdef NEWENG
 	cmp	r1, #20			@ k 20: 32 different phases, likewise
 	beq	.Lac_sat
-.endif
 	movw	r0, #PP_K8		@ k 8: 16 samples per period
 	it	ne
 	movwne	r0, #PP_K16		@ k 16: 8 samples per period (zombu4's 100 kHz)
@@ -2625,11 +2615,9 @@ meas_weight:
 @   Screens 1 and 2: meas_comp (S4.1 / S4.2); where it cannot be used and on screen 3 the
 @   magnitude chain (see meas_publish). Changes r0..r3, r6, r12, s0..s15, s22..s31.
 @ ----------------------------------------------------------------------------
-.ifdef NEWENG
 	.global	meas_cal
 	.global	meas_compl
 	.global	own_dac_null
-.endif
 	.thumb_func
 	.type	meas_cal, %function
 meas_cal:
@@ -2755,7 +2743,7 @@ meas_publish:
 	vldr	s7, [r4, #MO_K]
 	vdiv.f32	s5, s5, s4
 	vdiv.f32	s6, s6, s4
-.ifdef NEWENG				@ make eng: the new engine's V / I instead, when it has one (eng_out.c)
+@ the new engine's V / I instead, when it has one (eng_out.c)
 	vmov.f32	s0, s5
 	vmov.f32	s1, s6
 	vmov.f32	s2, s7
@@ -2763,7 +2751,6 @@ meas_publish:
 	vmov.f32	s5, s0
 	vmov.f32	s6, s1
 	vldr	s7, [r4, #MO_K]
-.endif
 	bl	ocal_gain		@ S4.3: r0 = 1, s0 / s1 = the factor F of the cell (keeps s4..s7)
 	cbz	r0, .Lpb_nom
 	vmul.f32	s2, s7, s0	@ Kr = K Re(F)
@@ -2983,9 +2970,7 @@ meas_publish:
 .Lpb_x:
 	vstr	s24, [r6, #VR_X]	@ X = Xs in both modes, as V1.1
 	bl	prec_se			@ PR_SER for fmt.s (before the display reads the values)
-.ifdef NEWENG
 	bl	ne_error		@ the new engine's own, when the reading is its window
-.endif
 	bl	meas_tail
 	ldr	r0, [r5, #VB_SPEED]
 	cmp	r0, #SPEED_PREC		@ PREC (v1.02.13, AVG before): the window's sums run on, so
@@ -4087,11 +4072,7 @@ own_fplan:
 	.thumb_func
 	.type	fp_calc, %function
 fp_calc:
-.ifdef NEWENG
 	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
-.else
-	push	{r4, r5, r6, r7, r8, r9, r10, lr}
-.endif
 	cmp	r0, #20
 	it	lo
 	movlo	r0, #20
@@ -4099,9 +4080,7 @@ fp_calc:
 	cmp	r0, r1
 	it	hi
 	movhi	r0, r1
-.ifdef NEWENG
 	mov	r11, r0
-.endif
 	ldr	r4, =72000000
 	add	r4, r4, r0, lsr #1
 	udiv	r4, r4, r0		@ r4 = P0 = 72 MHz / f, rounded
@@ -4122,7 +4101,6 @@ fp_calc:
 	movs	r6, #64
 	udiv	r6, r6, r5		@ r6 = q
 	lsl	r10, r6, #1		@ r10 = s = 128 / k, the samples of one period (fp_n)
-.ifdef NEWENG
 	cmp	r5, #16
 	bne	.Lfc_k20
 	ldr	r0, =NE_RAM + NE_OPT
@@ -4146,7 +4124,6 @@ fp_calc:
 	movhi	r1, r0
 .Lfc_need:
 	mov	r11, r1
-.endif
 	udiv	r7, r4, r6
 	mul	r7, r7, r6		@ r7 = Pa, the multiple of q at or below P0
 	add	r8, r7, r6		@ r8 = Pb, the one above
@@ -4174,12 +4151,8 @@ fp_calc:
 	ldr	r3, =72000
 .Lfc_ok:
 	mov	r1, r5
-.ifdef NEWENG
 	add	sp, sp, #4
 	pop	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
-.else
-	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
-.endif
 
 @ fp_n - r3 = P, r10 = s (samples of one period) -> r0 = the largest n in 12 .. 180 dividing P with
 @   d = P / n in 20 .. 65536 whose DAC step images do not alias onto the measured bin, 0 when there
@@ -4194,10 +4167,8 @@ fp_calc:
 fp_n:
 	cmp	r3, #240
 	blo	.Lfn_none		@ (also a Pa gone below 0)
-.ifdef NEWENG
 	cmp	r11, #0
 	bne	.Lfm_new
-.endif
 	movs	r1, #20
 	udiv	r0, r3, r1
 	cmp	r0, #180
@@ -4239,7 +4210,6 @@ fp_n:
 	movs	r0, #0
 .Lfn_out:
 	bx	lr
-.ifdef NEWENG
 @ The rule of k 1, 2 and 4 (2026-12-23): a capacitor's current does not shrink with the order of an image, only
 @   the analog filter takes it (1 uF: the first at 15 kHz -23 %, 99 kHz -2.5 %, 260..650 kHz up to 0.3 %, over
 @   700 kHz within 0.03 %). So the FIRST order that lands counts: at least 5 and j n >= r11. n from 180
@@ -4311,7 +4281,6 @@ fp_n:
 	movs	r0, #0
 .Lfm_out:
 	pop	{r4, r5, pc}
-.endif
 
 @ ----------------------------------------------------------------------------
 @ own_fact - r0 = frequency word -> s0 = the frequency the DAC makes, 72 MHz / P (own_fplan;
@@ -4713,14 +4682,13 @@ meas_restart_dac:
 	.thumb_func
 	.type	own_dac_setup, %function
 own_dac_setup:
-.ifdef NEWENG				@ make eng: the generator is about to change while the capture still runs
+@ the generator is about to change while the capture still runs
 	push	{r0-r3, r12, lr}
 	vpush	{s0-s15}
 	movs	r0, #26			@ eng.h NE_MS_SET
 	bl	ne_change
 	vpop	{s0-s15}
 	pop	{r0-r3, r12, lr}
-.endif
 	push	{r4, r5, r6, r7, r8, lr}
 	vpush	{d8, d9}
 	sub	sp, sp, #0x40
@@ -4865,11 +4833,7 @@ own_dac_setup:
 .Lds_620:
 	.word	0x441B0000		@ 620.0
 .Lds_tab:
-.ifdef NEWENG
 	.word	NE_DAC
-.else
-	.word	0x20005120
-.endif
 .Lds_ch3:
 	.word	0x40020430
 .Lds_dac:
@@ -4911,12 +4875,10 @@ own_dac_setup:
 	.thumb_func
 	.type	own_dac_null, %function
 own_dac_null:
-.ifdef NEWENG
 	cmp	r1, #180		@ a longer table: steps this fine need no cancelling (and the frame holds 192)
 	itt	hi
 	movhi	r0, r1
 	bxhi	lr
-.endif
 	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
 	vpush	{s16-s23}
 	sub	sp, sp, #DN_FRAME
@@ -4924,11 +4886,9 @@ own_dac_null:
 	mov	r5, r1			@ r5 = n (N after the targets)
 	movs	r0, #128
 	udiv	r12, r0, r2		@ r12 = q, ADC samples a period
-.ifdef NEWENG
 	cmp	r2, #20			@ k 20: bin b folds when 20 b = +-20 mod 128, b = +-1 mod 32
 	it	eq
 	moveq	r12, #32
-.endif
 	lsrs	r3, r5, #1		@ r3 = n / 2
 	movs	r0, #0
 	mov	r1, sp
@@ -5170,7 +5130,6 @@ own_level_step:
 	push	{r0, lr}
 	addw	r4, r2, #VB_LEVEL
 	bl	lvl_shown
-.ifdef NEWENG
 	ldr	r5, [sp]
 	cmp	r5, #0
 	ble	1f			@ down
@@ -5184,7 +5143,6 @@ own_level_step:
 	ldr	r0, =OWN_LVL
 	ldr	r0, [r0, #LV_SET]
 1:
-.endif
 	str	r0, [r4]		@ from the level shown
 	ldr	r5, =OWN_LVL
 	movs	r0, #0
@@ -5370,14 +5328,12 @@ meas_bias_wait:
 meas_comp:
 	push	{r6, r8, r9, r10, r11, lr}
 	sub	sp, #48			@ b'_k at sp + 4 k, k = 1..10 (the layout meas_interp reads)
-	.ifdef NEWENG
 	bl	ocal_gain_on
 	cbz	r0, 1f
 	bl	clip_act		@ the clips as the new engine measured them
 	cmp	r0, #0
 	bne	.Lco_zdut
 1:
-	.endif
 	bl	co_act			@ the set in use: s23..s27, r8
 	cmp	r0, #0
 	beq	.Lco_none		@ its short unusable
@@ -5512,7 +5468,6 @@ meas_comp:
 meas_compl:
 	push	{r6, r8, r9, r10, r11, lr}
 	sub	sp, #48
-	.ifdef NEWENG
 	vpush	{s0, s1}
 	push	{r0, r1, r2, r3}
 	bl	clip_act		@ the clips as the new engine measured them
@@ -5520,7 +5475,6 @@ meas_compl:
 	pop	{r0, r1, r2, r3}
 	vpop	{s0, s1}
 	bne	.Lco_zdut
-	.endif
 	bl	co_lead
 	cmp	r0, #0
 	beq	.Lco_none

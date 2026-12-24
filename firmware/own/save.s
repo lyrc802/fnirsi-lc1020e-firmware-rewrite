@@ -234,19 +234,12 @@ gate_ok:
 	ldr	r2, [r2]		@ r2 = FCAL_BASE while fcal.s may write the terms
 	ldr	r3, =FCAL_BASE
 	cmp	r2, r3
-	.ifdef NEWENG
 	bne	.Lg_clip
 	cmp	r0, r3
 	blo	.Lg_clip
-	.else
-	bne	.Lg_boot		@ any other value counts as closed
-	cmp	r0, r3
-	blo	.Lg_boot
-	.endif
 	ldr	r3, =FCAL_END
 	cmp	r1, r3
 	bls	.Lg_yes			@ [start, end) inside 0x08067000..0x08067FFF
-	.ifdef NEWENG
 .Lg_clip:
 	ldr	r2, =own_clip_gate
 	ldr	r2, [r2]		@ r2 = CLIP_BASE while clips.s may write
@@ -258,7 +251,6 @@ gate_ok:
 	ldr	r3, =CLIP_END
 	cmp	r1, r3
 	bls	.Lg_yes			@ [start, end) inside 0x08057000..0x08058FFF
-	.endif
 .Lg_boot:
 	ldr	r2, =own_gate_slot
 	ldr	r2, [r2]		@ r2 = slot the BOOT writer may write
@@ -406,7 +398,6 @@ flash_fcal_gate:
 	movs	r0, #FL_OK
 	bx	lr
 
-	.ifdef NEWENG
 @ flash_clip_gate - r0 = CLIP_BASE: 0x08057000..0x08058FFF becomes writable; r0 = 0 (any other value too): closed. Only
 @   clips.s calls it, closing it before it returns. Uses r1, r2.
 	.global	flash_clip_gate
@@ -420,7 +411,6 @@ flash_clip_gate:
 	movne	r0, #0
 	str	r0, [r1]
 	bx	lr
-	.endif
 
 @ ----------------------------------------------------------------------------
 @ fl_unlock - clear FLASH_CTRL.LOCK when it is set (KEY1, then KEY2 to

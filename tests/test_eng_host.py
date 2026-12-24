@@ -27,7 +27,8 @@
   h19 many samples a period at low frequencies: echoes of the generator do not fold, a lost half, the option
   h20 hum on the test frequency itself cancels at multiples of the Mains setting, 50 or 60 Hz, and only there
 
-Run: python3 -I tests/test_eng_host.py   (after `make -C firmware eng`; a few seconds)
+Run: python3 -I tests/test_eng_host.py   (after `make -C firmware own`; a few seconds)
+  h21 the calibration screen (cal.s, speed 0): a reading a second, each of its own frames
 """
 import cmath
 import ctypes as C
@@ -646,7 +647,7 @@ def h11():
 
 
 def h12():
-    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'eng', 'c', 'own_inc.h')))
+    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
          if w[:1] == ['#define'] and len(w) == 3}
     F, OVL, BIASP, PCHG = H['OWN_FUNC'], H['OWN_MEAS'] + 0x34, H['OWN_FUNC'] + H['MF_BIASP'], H['OWN_FUNC'] + H['MF_PCHG']
     theta = lambda b: b.word(0x200050CC, '<f')
@@ -745,9 +746,8 @@ def h12():
         LIB.ne_measure()
     check(theta(b) == -400, 'h12: an old reading stays when the capture stands still')
 
-    # speed 0, a cell locked over USB, a calibration, its fit, screen 3, the option off: the old engine's, told to start anew
-    for text, addr, x, back in (('speed 0', 0x20001150, 0, 1), ('lock', H['OWN_OCAL'] + H['OCS_LOCK'], 1 << 24, 0), ('calibration', H['V_CAL_RUN'], 1, 0),
-                                ('fit', H['OWN_AMP'] + H['AM_ST'], H['AS_FIT'], 0), ('screen 3', 0x20001168, 3, 1)):
+    # the fit of the resistors: nobody measures, then a new start
+    for text, addr, x, back in (('fit', H['OWN_AMP'] + H['AM_ST'], H['AS_FIT'], 0),):
         b = Bench(1000 + 0j)
         b.run(1)
         struct.pack_into('<I', LIB.ram, addr - 0x20000000, x)
@@ -798,7 +798,7 @@ def h13():
 def h14():
     """The log of the readings: what is published, once each, by either engine; off on another screen."""
     LOG, PSEQ = 0x20022000, None
-    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'eng', 'c', 'own_inc.h')))
+    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
          if w[:1] == ['#define'] and len(w) == 3}
     b, out = Bench(1000 + 0j), (C.c_uint8 * 600)()
     b.run(1)
@@ -829,7 +829,7 @@ def h14():
 
 def h15():
     """100 kHz, USB busy: every 7th slice is too small by up to a tenth, V and I alike; the size the corrections see stays."""
-    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'eng', 'c', 'own_inc.h')))
+    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
          if w[:1] == ['#define'] and len(w) == 3}
     raw, sizes = H['OWN_OCAL'] + H['OCS_RAW'], []
     b = Bench(1000 + 0j)
@@ -921,7 +921,7 @@ def h17():
 
 
 def h18():
-    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'eng', 'c', 'own_inc.h')))
+    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
          if w[:1] == ['#define'] and len(w) == 3}
     raw, st, lock = H['OWN_OCAL'] + H['OCS_RAW'], H['OWN_AMP'] + H['AM_ST'], H['OWN_OCAL'] + H['OCS_LOCK']
     put = lambda a, v: struct.pack_into('<I', LIB.ram, a - 0x20000000, v)
@@ -965,7 +965,7 @@ def h18():
         r = point(b, auto, 0.2, 2.0)
         check(r[0][3] == 0 and abs(r[-1][6] / 1000 - 1) < 2e-4, 'h18: after an overload %r' % r[:1])
         check(E.core.parts == parts, 'h18: a part change inside the sweep')
-        # the lock released: it ranges by itself again; the sweep over: a lock over USB is the old engine's
+        # the lock released: it ranges by itself again; the sweep over: a lock over USB holds the cell too, and its release ranges anew
         put(lock, 0)
         put(st, 2)
         b.restart()
@@ -973,13 +973,35 @@ def h18():
         check(b.codes() == auto and E.m.own == 1, 'h18: %r after the lock, before %r' % (b.codes(), auto))
         put(st, 0)
         put(lock, H['LOCK_ON'])
-        b.run(0.1)
-        check(E.m.own == 0, 'h18: a lock over USB')
+        n = len(b.pubs)
+        b.run(1.5)
+        check(E.m.own == 1 and b.codes() == (0, 0, 0) and len(b.pubs) > n + 2 and abs(b.pubs[-1][1] / 1000 - 1) < 5e-3,
+              'h18: a lock over USB: own %d, %r, %r' % (E.m.own, b.codes(), b.pubs[-1:]))
         put(lock, 0)
-        b.run(0.1)
+        b.run(1.5)
+        check(b.codes() == auto, 'h18: %r after a lock over USB, before %r' % (b.codes(), auto))
         put(st, H['AS_FIT'])
         b.run(0.1)
         check(E.m.own == 0, 'h18: while the fit runs')
+
+
+def h21():
+    """cal.s on screen 3, speed 0: a reading a second, none shares a frame with the one before (their scatter is that of 1 s)."""
+    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
+         if w[:1] == ['#define'] and len(w) == 3}
+    for z, hz in ((0.02 + 0.001j, 1000), (-159e3j, 1000), (1000 + 0j, 100000), (1e6 + 0j, 10000)):
+        b = Bench(z, 0.2, hz=hz, noise=2.0)
+        struct.pack_into('<I', LIB.ram, H['V_CAL_RUN'] - 0x20000000, 1)
+        b.set(speed=0, screen=3)
+        b.run(40)
+        what = 'h21 %r %d Hz' % (z, hz)
+        t = [p[0] for p in b.pubs]
+        check(30 <= len(t) <= 40 and all(990 <= q - p <= 1010 for p, q in zip(t[1:], t[2:])), '%s: readings at %r' % (what, t[:6]))
+        d = [p[1] - z for p in b.pubs]
+        m = sum(d) / len(d)
+        s1 = sum(abs(x - m) ** 2 for x in d) / (len(d) - 1)
+        s2 = sum(abs(q - p) ** 2 for p, q in zip(d, d[1:])) / 2 / (len(d) - 1)      # neighbors that share frames would differ less
+        check(0.5 < s2 / s1 < 1.8 and abs(m) < 5 * math.sqrt(s1 / len(d)) + 2e-4 * abs(z), '%s: scatter %g / %g, off %r' % (what, s2, s1, m))
 
 
 def h19():
@@ -1070,7 +1092,7 @@ def h20():
 
 
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

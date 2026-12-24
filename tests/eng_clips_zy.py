@@ -1,7 +1,6 @@
 """eng_clips_zy.py terms.bin ocal-area.bin short.json open.json - the built app (make eng): with a real calibration and real raw points of the clips in
 the flash, ne_clip_zy, a reading and the fits' share against the same sums in Python (lc1020e/tools/ppm/clip_apply.py)."""
 import binascii, cmath, json, math, os, struct, sys
-os.environ['OWN_BUILD'] = 'eng'
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.expanduser('~/projects/lc1020e/tools/ppm')]
 from unicorn.arm_const import UC_ARM_REG_S0
 import test_own_ocal as O

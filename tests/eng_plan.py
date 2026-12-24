@@ -1,7 +1,6 @@
 """eng_plan.py - make eng: own_fplan of the built app against the rule in Python (fold of the DAC staircase, 2026-12-23), and what it promises."""
 import os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-os.environ.setdefault('OWN_BUILD', 'eng')
 
 
 def order(n, s):

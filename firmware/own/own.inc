@@ -1249,7 +1249,7 @@
         .equ    SVO_FCTOT,      0x2C            @ FCAL_WRITE: body length of the transfer
         .equ    SVO_FCCRC,      0x30            @ FCAL_WRITE: CRC-32 of the body
         .equ    own_fcal_gate,   OWN_SAVE + SVO_FCAL
-        .equ    SVO_CLIP,       0x34            @ own_clip_gate: CLIP_BASE while clips.s may write (NEWENG)
+        .equ    SVO_CLIP,       0x34            @ own_clip_gate: CLIP_BASE while clips.s may write
         .equ    own_clip_gate,   OWN_SAVE + SVO_CLIP
 
 @ ctl.s words read by other modules (offsets in its area)

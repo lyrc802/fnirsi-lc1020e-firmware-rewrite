@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
-"""test_own_eng.py - the build with the new measurement engine (`make -C firmware eng`), emulator tests.
+"""test_own_eng.py - the build with the new measurement engine (`make -C firmware own`), emulator tests.
 
   e01 the meter starts with the 36 KiB GUI heap and measures 1 k; only the engine writes its RAM
   e02 C and assembly agree on the call: ne_plan (float in s0, k in r0, float result in s0)
@@ -23,7 +23,6 @@ import os
 import struct
 import sys
 
-os.environ['OWN_BUILD'] = 'eng'                         # before meter_model is imported
 
 from unicorn import UC_HOOK_BLOCK, UC_HOOK_CODE     # noqa: E402
 from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_S0       # noqa: E402
@@ -38,7 +37,7 @@ from test_own_ocal import _equ, INC                     # noqa: E402
 NE_RAM, NE_SIZE = _equ('NE_RAM', INC), _equ('NE_RAM_SIZE', INC)
 V_Z = 0x200050C4
 CAP_V = _equ('CAP_V', INC)
-with open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'eng', 'c', 'own_inc.h')) as _f:
+with open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')) as _f:
     _H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, _f) if w[:1] == ['#define'] and len(w) == 3}
 PR_SER = _H['OWN_PREC'] + _H['PR_SER']
 C.update(ENG=_equ('C_ENG', INC))

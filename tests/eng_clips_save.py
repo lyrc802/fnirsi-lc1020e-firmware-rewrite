@@ -1,7 +1,6 @@
 """eng_clips_save.py - the built app (make eng): Short, then Open measured by the meter and kept (C_ENG 8, + 2): the record in the flash, its two pages in
 turn, a power loss while writing, and that the readings then use it."""
 import binascii, os, struct, sys
-os.environ['OWN_BUILD'] = 'eng'
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import meter_model as MM
 MM.APP_END = 0x08057000                                 # what lies above is flash the firmware writes, not program

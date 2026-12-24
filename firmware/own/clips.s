@@ -7,7 +7,6 @@
 	.thumb
 	.include "own/own.inc"
 	.include "own/ctl.inc"
-.ifdef NEWENG
 	.section .text.own.clips,"ax",%progbits
 	.p2align 2
 
@@ -216,4 +215,3 @@ clip_write:
 	.p2align 2
 clip_fihz:				@ Hz of fi 0..14 (amp.s amp_freqs / amp_fis; fi 1 = 120 Hz)
 	.word	100, 120, 1000, 10000, 100000, 20, 50, 20000, 30000, 50000, 70000, 100, 1000, 10000, 100000
-.endif

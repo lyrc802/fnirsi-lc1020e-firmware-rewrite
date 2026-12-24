@@ -388,9 +388,7 @@ amp_init:
 	str	r0, [r4, #AM_BSUM]	@ +0.0
 	str	r0, [r4, #AM_NL1]
 	str	r0, [r4, #AM_PZR]
-.ifdef NEWENG
 	str	r0, [r4, #AM_PB]
-.endif
 	str	r0, [r4, #AM_RETRY]
 	str	r0, [r4, #AM_NLOST]
 	str	r0, [r4, #AM_REF]
@@ -609,13 +607,11 @@ amp_step:
 	bhi	.Lsp_stall
 .Lsp_run:
 	ldr	r0, [r4, #AM_ST]
-	.ifdef NEWENG
 	cmp	r0, #AS_CLIP
 	bne	1f
 	bl	ne_clip_step
 	b	.Lsp_ret
 1:
-	.endif
 	cmp	r0, #AS_SETTLE
 	bne	1f
 	bl	amp_settle
@@ -1383,10 +1379,8 @@ amp_cell_start:
 	ldr	r1, =OWN_AMP
 	str	r0, [r1, #AM_TOF]
 	movs	r0, #0
-.ifdef NEWENG
 	str	r0, [r1, #AM_TRIM]
 	str	r0, [r1, #AM_TRN]
-.endif
 	str	r0, [r1, #AM_PH]
 	str	r0, [r1, #AM_PRB]
 	str	r0, [r1, #AM_LOW]
@@ -1417,7 +1411,6 @@ amp_go_k:
 	ldr	r1, [r2, #AM_K]
 	ldr	r3, =amp_ladder
 	ldr	r1, [r3, r1, lsl #2]
-.ifdef NEWENG
 	ldr	r3, [r2, #AM_TRIM]
 	cbz	r3, 1f
 	vmov	s0, r1
@@ -1425,7 +1418,6 @@ amp_go_k:
 	vmul.f32	s0, s0, s1
 	vmov	r1, s0
 1:
-.endif
 	@ fall through to amp_go
 
 	.thumb_func
@@ -1444,9 +1436,8 @@ amp_go:
 	str	r1, [r5, #OCS_DAMP]
 	bl	meas_restart_dac	@ the test table now
 .Lgo_same:
-.ifdef NEWENG				@ make eng: the new engine (when it measures) begins the point anew
+@ the new engine (when it measures) begins the point anew
 	bl	ne_point
-.endif
 	add	r5, r5, #OCS_RAW
 	ldr	r0, [r5, #RW_WIN]
 	str	r0, [r4, #AM_REFW]
@@ -1595,25 +1586,20 @@ amp_point:
 	ldrh	r0, [r5, #RW_MIN2]
 	cmp	r0, #1
 	bls	.Lpt_clip
-.ifdef NEWENG				@ make eng: measured by the new engine, whose ranging works out the volts (nm_volts); its longer
+@ measured by the new engine, whose ranging works out the volts (nm_volts); its longer
 	ldr	r0, =NE_RAM + NE_OPT	@   pieces make this p-p mostly noise
 	ldr	r0, [r0]
 	tst	r0, #8			@ eng.h NE_O_ALL
 	bne	.Lpt_a3
-.endif
 	ldr	r0, =V_PP3
 	ldrh	r0, [r0]
 	cmp	r0, #A3_OV
 	bhi	.Lpt_clip		@ the current amplifier overdriven, seen at its input only (meas.s rule 7)
-.ifdef NEWENG
 .Lpt_a3:
-.endif
-.ifdef NEWENG
 	bl	amp_full		@ too near full scale: the same cell again at a lower level
 	cmp	r0, #1
 	beq	.Lpt_out
 	bhi	.Lpt_clip
-.endif
 	ldr	r1, .Lpt_fs		@ (f32 >= 0 compare as integers)
 	ldr	r0, [r4, #AM_RAV]
 	cmp	r0, r1
@@ -1640,7 +1626,6 @@ amp_point:
 .Lpt_fs:
 	.word	F_FS
 
-.ifdef NEWENG
 @ ----------------------------------------------------------------------------
 @ amp_full - the last window's larger amplitude above A_FULL16 (1900 counts; at 100 kHz readings bend from about 2000 on, the ADC not
 @   yet at its rails): the point started again in its cell with the level lowered to land on 1800, the most a normal reading uses.
@@ -1701,7 +1686,6 @@ amp_full:
 	.if	A_FULL16 != 1900 * 16
 	.error	"amp.s: .Lfu_max is not A_FULL16"
 	.endif
-.endif
 
 @ ----------------------------------------------------------------------------
 @ amp_done - r0 = the point's result (P_*): LOST_MAX lost in a row end the sweep; an ok point with both amplitudes
@@ -1851,12 +1835,10 @@ amp_next:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_AMP
 	mov	r6, r0			@ r6 = result
-.ifdef NEWENG
 	ldr	r5, [r4, #AM_TRIM]	@ r5 = not 0: this point's level was lowered (amp_full)
 	movs	r0, #0
 	str	r0, [r4, #AM_TRIM]
 	str	r0, [r4, #AM_TRN]
-.endif
 	ldr	r0, [r4, #AM_FSTEP]
 	cmp	r0, #FSTEP_100
 	bhs	.Lnx_single		@ one point per entry
@@ -1912,10 +1894,8 @@ amp_next:
 	bne	.Lnx_turn		@ overload / clip: the top is reached
 	ldr	r0, [r4, #AM_K]
 	str	r0, [r4, #AM_TOP]
-.ifdef NEWENG
 	cmp	r5, #0
 	bne	.Lnx_turn		@ lowered: that is the top
-.endif
 	adds	r0, r0, #1
 	cmp	r0, #K_PROBE
 	bne	1f
@@ -2136,14 +2116,11 @@ amp_refchk:
 	vmov.f32	s1, #1.0
 	vsub.f32	s1, s0, s1
 	vabs.f32	s1, s1
-.ifdef NEWENG
 	vmov.f32	s4, s2			@ |Z0|^2
-.endif
 	vldr	s2, .Lrc_lim
 	vcmp.f32	s1, s2
 	vmrs	APSR_nzcv, fpscr
 	bhi	.Lrc_off		@ more, or not a number
-.ifdef NEWENG
 	ldr	r0, =F_ZHI2
 	vmov	s1, r0
 	vcmp.f32	s4, s1
@@ -2167,7 +2144,6 @@ amp_refchk:
 	orr	r0, r0, #FL_LEADS
 	str	r0, [r4, #AM_FL]
 2:
-.endif
 	vsqrt.f32	s0, s0
 	vstr	s0, [r4, #AM_SCL]
 	movs	r0, #0
@@ -2346,7 +2322,6 @@ amp_seok:
 
 	.ltorg
 
-	.ifdef NEWENG
 @ amp_clip_start - eng_clips.c begins: the settings recorded, AM_ST = AS_CLIP. amp_clip_end - r0 = 1..3: it is over.
 	.global	amp_clip_start
 	.thumb_func
@@ -2373,7 +2348,6 @@ amp_clip_start:
 amp_clip_end:
 	adds	r0, r0, #AW_CLIP
 	b	amp_end
-	.endif
 
 @ ----------------------------------------------------------------------------
 @ amp_end - r0 = why (AW_*): the lock and the test amplitude released, idle, the copy closed and

@@ -1,8 +1,8 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
 /* eng_meas.c - the new measurement engine measures by itself (engine-plan.md G and H; notes engine-measure.md):
  * ranging, changes of settings and parts, hold, corrections, publishing. With the option NE_O_ALL, on screens
- * 1 and 2, the calibration sweep of the resistors too (amp.s: it locks the cell and sets a test level); the old
- * engine keeps the short / open calibration, cells locked over USB, speed 0 and screen 3.
+ * 1 and 2, the calibration sweep of the resistors too (amp.s: it locks the cell and sets a test level) and cells
+ * locked over USB, and the calibration of cal.s on screen 3 (speed 0).
  *
  * Ranging: a slice (10 ms) tells how large V and I would be at every gain, so the codes are worked out and set
  * at once, not walked to. The cell is the one the calibration has measured: the highest range whose lowest I gain
@@ -22,6 +22,7 @@
 #define NM_SWEEP_MS     90U             /* the sweep in a locked cell: every frame (0.1 s), so its 8 blocks take 0.8 s, not 2 */
 #define NM_OLD_MS       300U            /* the last frame must be younger */
 #define NM_NONE_MS      2000U           /* so long without a reading: the no-reading set */
+#define NM_CAL_N        10U             /* frames in a reading at speed 0: 1 s */
 #define NM_A3           250U            /* p-p of ADC3 without the offset: the current amplifier is overdriven */
 #define NM_A3_OFF       100U            /* with it: how far the middle of ADC3 (the amplifier's input) may lie from its rest: a good
                                          * range stays within 20 at any frequency and level, an overdriven one is 280 and more away */
@@ -342,7 +343,7 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
         m->over++;
 }
 
-/* nm_locked - one slice in a cell that amp.s has locked: nothing ranges. A slice at a rail is not used anyway, so its extremes
+/* nm_locked - one slice in a cell that amp.s or USB (OCAL_LOCK) has locked: nothing ranges. A slice at a rail is not used anyway, so its extremes
  * do not count against the point; ADC3 only when two in a row say so (a spike comes near the limit, an overdriven amplifier
  * stays far above it). */
 static void nm_locked(struct ne_meas *m, const struct ne_slice *s)
@@ -468,7 +469,7 @@ static int nm_correct(cf z, float *x)
         return 0;
     ne_a_fcal(NE_W(V_FREQ), &c.a);
     nm_polar(z, x);
-    if (!c.own && gain) {
+    if (!c.own && gain && NE_W(V_SCREEN) != 3U) {       /* (the calibration screen: as it is stored, not compensated) */
         r = ne_a_lead(c.a, c.b, NE_W(V_LEVEL), x, c.w, c.f);
         if (r)
             return r == 1U;
@@ -590,6 +591,27 @@ static void nm_amp(const struct ne_eng *e, float *av, float *ai)
     }
 }
 
+/* nm_window - speed 0 (cal.s: Short, Open, FNIRSI's references): every reading is a second of its own, none shares a frame
+ * with the one before: cal.s judges a point by how far they scatter. */
+static void nm_window(struct ne_eng *e)
+{
+    struct ne_meas *m = &e->m;
+    struct ne_core *c = &e->core;
+    float av = 0.0f, ai = 0.0f;
+    cf z;
+
+    if (c->state != (uint16_t)e->state || m->fresh || !c->ready || c->frames - m->cal < NM_CAL_N || !ne_core_last(c, NM_CAL_N, &z)) {
+        if (NE_TICK - m->tpub >= NM_NONE_MS)
+            nm_none(m);
+        return;
+    }
+    m->cal = c->frames;
+    nm_amp(e, &av, &ai);
+    e->from = NE_BY_EST;
+    m->pub = 1;
+    nm_put(e, z, av, ai, 0.0f, NM_CAL_N * e->fm);
+}
+
 /* nm_publish - a reading, when one is due. */
 static void nm_publish(struct ne_eng *e)
 {
@@ -597,7 +619,7 @@ static void nm_publish(struct ne_eng *e)
     struct ne_core *c = &e->core;
     const uint32_t t = NE_TICK, prec = m->speed == SPEED_PREC;
     const int same = c->state == (uint16_t)e->state;
-    const uint32_t locked = m->sweep && NE_W(OWN_OCAL + OCS_LOCK);
+    const uint32_t held = NE_W(OWN_OCAL + OCS_LOCK), locked = m->sweep && held;     /* held: over USB, or by the sweep */
     cf z, se = { 0.0f, 0.0f };
     float av = 0.0f, ai = 0.0f, in = 0.0f;
     uint32_t n;
@@ -614,10 +636,14 @@ static void nm_publish(struct ne_eng *e)
         m->tpub = t;
         return;
     }
-    if (m->over >= 3U && locked) {                      /* amp.s wants to hear it again and again */
+    if (m->over >= 3U && held) {                        /* amp.s and the tools want to hear it again and again */
         if (t - m->tpub >= NM_PUB_MS) {
             m->tpub = t;
             nm_raw(e, (cf){ __builtin_nanf(""), __builtin_nanf("") }, __builtin_nanf(""), __builtin_nanf(""), 0.0f, 0);
+            if (!locked && !m->said) {
+                m->said = 1;
+                nm_none(m);
+            }
         }
         NE_W(OWN_OCAL + OCS_RFL) |= 2U;
         return;
@@ -630,6 +656,10 @@ static void nm_publish(struct ne_eng *e)
             nm_none(m);
         }
         m->tpub = t;                                    /* once; nothing more while it lasts */
+        return;
+    }
+    if (!m->speed && !m->sweep) {
+        nm_window(e);
         return;
     }
     if (m->pub && t - m->tpub < (locked ? NM_SWEEP_MS : NM_PUB_MS))
@@ -682,8 +712,7 @@ int ne_mine(const struct ne_eng *e)
 {
     const uint32_t s = NE_W(V_SCREEN), a = NE_W(OWN_AMP + AM_ST);
 
-    return e->magic == NE_MAGIC && (e->opt & NE_O_ALL) && (s == 1U || s == 2U) && NE_W(V_SPEED) && !NE_W(V_CAL_RUN) &&
-           a < AS_FIT && (a || !NE_W(OWN_OCAL + OCS_LOCK));
+    return e->magic == NE_MAGIC && (e->opt & NE_O_ALL) && s >= 1U && s <= 3U && a < AS_FIT;
 }
 
 /* ne_point - see eng.h. Even in the same cell at the same level nothing of before counts. With the offset on a gain step moves
@@ -795,8 +824,12 @@ uint32_t ne_measure(void)
         return 1;
     }
     m->tset = 0;
-    e->core.still = m->sweep = NE_W(OWN_AMP + AM_ST) != 0U;
-    lock = m->sweep ? NE_W(OWN_OCAL + OCS_LOCK) : 0U;
+    m->sweep = NE_W(OWN_AMP + AM_ST) != 0U;
+    e->core.still = m->sweep || NE_W(V_CAL_RUN);
+    lock = NE_W(OWN_OCAL + OCS_LOCK);
+    if (m->lock && !lock)                               /* released: ranging as for a new part */
+        nm_new(m);
+    m->lock = lock != 0U;
     if (lock && (lock & 0xFFFFFFU) != e->w_codes)
         nm_set(e, e->w_codes, lock & 0xFFFFFFU);
     while ((r = ne_get(m->seq, &s)) != 0) {

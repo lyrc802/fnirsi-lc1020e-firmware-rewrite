@@ -21,7 +21,7 @@ Checks, calling the functions of the built image in a stopped own_rig (test_own_
     0.3 degree of the model part at that frequency.
 
 Usage: venv/bin/python -I tests/test_own_freq.py   (from the repository root; needs unicorn)
-OWN_BUILD=eng in front: the build with the new engine, k 20 instead of 16 and a coarser grid (up to 2.6 % off above 36 kHz)
+in front: the build with the new engine, k 20 instead of 16 and a coarser grid (up to 2.6 % off above 36 kHz)
 """
 import cmath, math, os, struct, sys
 

@@ -3,7 +3,7 @@
 """eng_moved.py - make eng: whole sweeps on the model meter of test_own_amp with leads whose capacitance steps halfway (amp.s amp_refchk).
 The run always finishes; flag bit 3 (AM_FL and the end record) only from 50 kOhm up and for a step above 0.05 pF.
 
-  PYTHONPATH=$PWD/tests OWN_BUILD=eng venv/bin/python tests/eng_moved.py
+  PYTHONPATH=$PWD/tests venv/bin/python tests/eng_moved.py
 """
 import math
 import random

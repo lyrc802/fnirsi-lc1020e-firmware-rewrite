@@ -984,7 +984,6 @@ vw_lred:
 	subs	r1, r1, r0		@ not 0: held
 	ldr	r3, =V_TICK
 	ldr	r3, [r3]
-.ifdef NEWENG
 	ldr	r2, [r4, #LV_CLS]	@ only for a capacitor (1, 2): the offset's 0.35 V with open probes or
 	adds	r2, r2, #1		@   another part is no warning (owner 2026-12-23)
 	lsls	r2, r2, #30
@@ -1000,9 +999,6 @@ vw_lred:
 	strne	r0, [r4, #EN_LSH]
 	strne	r3, [r4, #EN_LT]
 	ldr	r2, [r4, #EN_LT]
-.else
-	ldr	r2, [r4, #LV_CLS]	@ (bits 3..: since when)
-.endif
 	subs	r2, r3, r2
 	lsrs	r3, r2, #11		@ the first 2 s: 1/4 s amber, 1/4 s plain
 	bne	1f
@@ -1173,14 +1169,13 @@ vw_bauto:
 	bhi	.Lba_out
 .Lba_judge:
 	bl	vw_is_open
-.ifdef NEWENG				@ a capacitor is "open" to vw_is_open in R (theta) and L, so its lift
+@ a capacitor is "open" to vw_is_open in R (theta) and L, so its lift
 	ldr	r1, =OWN_LVL		@   left the offset on (owner 2026-12-23): lvl_step knows it is a part
 	ldr	r1, [r1, #LV_CLS]
 	adds	r1, r1, #1
 	lsls	r1, r1, #30		@ 1, 2: mi
 	it	mi
 	movmi	r0, #0
-.endif
 	cbz	r0, .Lba_part
 	ldr	r0, =OWN_FUNC
 	ldr	r0, [r0, #MF_BIASP]
@@ -1365,7 +1360,7 @@ vw_same:
 	.type	vw_rnext, %function
 vw_rnext:
 	push	{r4, lr}
-.ifdef NEWENG				@ make eng: steps up to a value (eng_range.c)
+@ steps up to a value (eng_range.c)
 	bl	ne_range_key
 	mov	r4, r0			@ r4 = 1: a forced range resistor given up
 	ldr	r3, =OWN_MAN
@@ -1381,7 +1376,6 @@ vw_rnext:
 	bl	fn_08009f10
 1:	bl	fn_0800da6c
 	b	.Lga_snap
-.endif
 	ldr	r3, =V_RANGE
 	ldr	r2, [r3]
 	ldr	r4, =OWN_MAN
@@ -1433,11 +1427,9 @@ vw_goauto:
 	movs	r1, #0
 	str	r1, [r2, #VW_CH]	@ L: item 0, AUTO
 .Lga_list:
-.ifdef NEWENG
 	bl	vw_cval			@ (vw_apply keeps the level set on CERAMIC / FILM)
 	ldr	r2, =OWN_LVL
 	str	r0, [r2, #LV_SET]
-.endif
 	movs	r1, #0
 	bl	vw_step
 	b	.Lga_snap
@@ -1659,11 +1651,7 @@ vw_lfind:
 	blt	.Llf_have
 	adds	r1, r1, #4
 	adds	r5, r5, #1
-.ifdef NEWENG
 	cmp	r5, #8
-.else
-	cmp	r5, #4
-.endif
 	blo	.Llf_band
 .Llf_have:
 	str	r5, [r4, #VW_CH]
@@ -2179,7 +2167,6 @@ vw_step:
 	movs	r1, #0
 	str	r1, [r2, #EN_PMAT]
 	cbz	r6, .Lsp_apply		@ the item again (long RANGE): no hand pick
-.ifdef NEWENG
 	ldr	r1, [r4, #VW_LIST]
 	ldr	r3, =vl_l
 	cmp	r1, r3
@@ -2188,7 +2175,6 @@ vw_step:
 	bl	ne_range_item		@ the L step by hand
 	b	.Lsp_apply
 1:	ldr	r2, =OWN_ENG
-.endif
 	ldr	r1, [r4, #VW_LIST]
 	ldr	r3, =vl_l
 	cmp	r1, r3
@@ -2224,9 +2210,7 @@ vw_apply:
 	str	r1, [r2, #VW_AFUP]
 	mov	r0, r4
 	bl	vw_cval			@ level and offset under the Circuit setting
-.ifdef NEWENG
 	bl	lvl_keep		@ CERAMIC / FILM: the level set stays
-.endif
 	bl	vw_cput
 	ldr	r0, [r4, #IT_CIRC]	@ (series only where a part type needs it, owner 2026-12-01)
 	bl	ds_circuit		@ the word and its icon
@@ -5142,7 +5126,6 @@ vw_fed_key:
 	vmov	r0, s0
 	ldr	r1, =OWN_FUNC
 	str	r0, [r1, #MF_CUSTL]	@ the one custom level of the LEVEL cycle (replaced)
-.ifdef NEWENG
 	mov	r5, r0
 	bl	lvl_shown
 	cmp	r5, r0
@@ -5153,14 +5136,11 @@ vw_fed_key:
 	ldr	r2, =OWN_LVL
 	bne	2f			@ was held: set even when it is the same
 1:	mov	r0, r5
-.endif
 	ldr	r2, =OWN_LVL
 	ldr	r1, [r2, #LV_SET]
 	cmp	r1, r0
 	beq	.Lfk_eat
-.ifdef NEWENG
 2:
-.endif
 	movs	r1, #0
 	str	r1, [r2, #LV_EFF]	@ a level set (lvl_apply)
 	ldr	r1, =V_LEVEL
@@ -5933,12 +5913,10 @@ lvl_ulim:
 	ldr	r1, [r2, #V_BIAS - V_FUNC]
 	cbnz	r1, .Lll_o		@ the offset on
 	blo	.Lll_c			@ ELCO / TANTAL
-.ifdef NEWENG
 	mov	r1, lr
 	bl	lvl_cer			@ CERAMIC / FILM by hand: any (held until lvl_rel)
 	mov	lr, r1
 	bne	.Lll_free
-.endif
 	ldr	r3, =OWN_LVL
 	ldr	r3, [r3, #LV_CLS]
 	adds	r3, r3, #1
@@ -5947,23 +5925,11 @@ lvl_ulim:
 	.thumb_func
 	.type	lvl_lim, %function
 lvl_lim:
-.ifdef NEWENG				@ only with LEVEL pressed for this very part (lvl_rel; owner 2026-12-23: open
+@ only with LEVEL pressed for this very part (lvl_rel; owner 2026-12-23: open
 	str	lr, [sp, #-4]!		@   probes wait at 0.2 V and every part is looked at first, CERAMIC / FILM too)
 	bl	lvl_open
 	ldr	lr, [sp], #4
 	bne	.Lll_free
-.else
-	ldr	r2, =V_FUNC
-	ldr	r0, [r2]
-	cmp	r0, #2
-	bne	1f
-	ldr	r3, =OWN_PICK
-	ldr	r0, [r3, #VW_CH]
-	cmp	r0, #IDX_CERAMIC
-	blo	1f
-	ldr	r0, [r3, #VW_FIND]
-	cbz	r0, .Lll_free
-.endif
 1:	ldr	r3, =OWN_LVL
 	ldr	r3, [r3, #LV_CLS]
 	and	r0, r3, #3
@@ -6004,7 +5970,6 @@ lvl_pol:
 	cmp	r0, #IDX_CERAMIC
 	bx	lr
 
-.ifdef NEWENG
 	.section .text.own.view,"ax",%progbits
 @ lvl_cer - r0 = 1 (ne): Func C with CERAMIC / FILM chosen by hand (not by the finder), else 0 (eq). r2 = V_FUNC. Changes r3.
 	.thumb_func
@@ -6102,9 +6067,6 @@ lvl_keep:
 	str	r2, [sp]
 1:	pop	{r0, pc}
 	.ltorg
-.else
-	.section .text.own.lvlC,"ax",%progbits
-.endif
 @ lvl_shown - r0 = the level for the screen (float bits): the one set, held down to lvl_ulim (the 0.2 V while waiting for
 @   a part or for the offset to settle is not shown). Changes r1..r3.
 	.global	lvl_shown
@@ -6112,13 +6074,11 @@ lvl_keep:
 	.type	lvl_shown, %function
 lvl_shown:
 	push	{lr}
-.ifdef NEWENG
 	bl	lvl_held
 	beq	1f
 	ldr	r0, =F_LVL02
 	b	2f
 1:
-.endif
 	bl	lvl_ulim
 2:	ldr	r1, =OWN_LVL
 	ldr	r1, [r1, #LV_SET]
@@ -6195,10 +6155,8 @@ lvl_step:
 	cmp	r1, #LV_MS
 	blo	.Lls_out
 	movs	r5, #0
-.ifdef NEWENG
 	ldr	r0, =OWN_ENG
 	str	r5, [r0, #EN_LREL]	@ unclipped: the next part is looked at first
-.endif
 	b	.Lls_put
 .Lls_part:
 	ands	r5, r5, #7
@@ -6269,7 +6227,7 @@ vl_d:	.word	4
 	item	vn_tant, 120, CS, 0
 	item	vn_ceramic, 1000, CA, F_AUTOF	@ as [C]: frequency from the value (v1.02.45; a
 	item	vn_film, 1000, CA, F_AUTOF	@   220 pF C0G read D at 1 kHz, 723 kohm)
-.ifdef NEWENG				@ make eng: steps up to a value (eng_range.c, nr_tab the same)
+@ steps up to a value (eng_range.c, nr_tab the same)
 vl_l:	.word	9
 	item	vt_auto, 10000, CA, 0
 	item	vn_s1, 100000, CA, 0
@@ -6280,14 +6238,6 @@ vl_l:	.word	9
 	item	vn_s6, 1000, CA, 0
 	item	vn_s7, 100, CA, 0
 	item	vn_s8, 100, CA, 0
-.else
-vl_l:	.word	5			@ AUTO: a rough reading at 10 kHz, then the band (vw_lfind)
-	item	vt_auto, 10000, CA, 0
-	item	vn_l1, 100000, CA, 0
-	item	vn_l2, 10000, CA, 0
-	item	vn_l3, 1000, CA, 0
-	item	vn_l4, 100, CA, 0
-.endif
 @ vw_fams: part type name, its family (vw_fam; vw_pmatch: a type picked by hand stays, v1.02.45)
 vw_fams:	.word	vn_elco, 0, vn_tant, 1, vn_ceramic, 2, vn_x7r, 2, vn_c0g, 2
 	.word	vn_film, 3, vn_pp, 3, vn_pet, 3, 0
@@ -6346,11 +6296,7 @@ vt_words:	.word	vt_empty, vt_wok, vt_whigh, vt_bad	@ by class
 vw_ccmd:	.word	vt_empty, vt_cc1, vt_cc2, vt_cc3
 vt_vlab:	.word	vt_empty, vt_esr_, vt_d_, vt_vl3, vt_vl4
 vt_xpl:		.word	vt_xclo, vt_xesr, vt_xd, vt_xleak, vt_xhf
-.ifdef NEWENG
 vw_lbands:	.float	11.0, 110.0, 1100.0, 11000.0, 1.1e5, 1.1e6, 1.1e7	@ uH: a step and 10 % (eng_range.c NR_OVER)
-.else
-vw_lbands:	.float	100.0, 10000.0, 1.0e6	@ uH: upper ends of the bands vl_l 1..3
-.endif
 vw_kropen:	.float	-45.0		@ vw_is_open, Func R: -|theta| below this is no resistor
 vw_kcopen:	.float	-100.0		@ (right after vw_kropen) Func C: no passive part
 vw_fup:		.word	1000, 10000, 100000	@ vw_autofreq: the parallel-R steps up
@@ -6494,7 +6440,6 @@ vt_wt2:		.asciz	"Health check for X7R/X5R ceramics"
 vt_wt3:		.asciz	"Health check for C0G/NP0 ceramics"
 vt_wt4:		.asciz	"Health check for PP film, MKP"
 vt_wt5:		.asciz	"Health check for PET film, MKT"
-.ifdef NEWENG
 vn_s1:		.asciz	"10uH"
 vn_s2:		.asciz	"100uH"
 vn_s3:		.asciz	"1mH"
@@ -6503,12 +6448,6 @@ vn_s5:		.asciz	"100mH"
 vn_s6:		.asciz	"1H"
 vn_s7:		.asciz	"10H"
 vn_s8:		.asciz	"10H+"
-.else
-vn_l1:		.asciz	"0-100u"
-vn_l2:		.asciz	"0.1-10m"
-vn_l3:		.asciz	"10m-1"
-vn_l4:		.asciz	"1+"
-.endif
 vt_good:	.asciz	"GOOD"
 vt_check:	.asciz	"CHECK"
 vt_bad:		.asciz	"BAD"

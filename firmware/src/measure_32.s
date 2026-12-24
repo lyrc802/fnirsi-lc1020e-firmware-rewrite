@@ -1326,7 +1326,7 @@ fn_08009f10:
 	sub.w r4, r0, #0x800		@ r4 = 0x2000057c
 	vldr s0, [r0, #0x3bc]		@ float at 0x20001138
 	ldr.w r0, [r4, #0xbc8]		@ word 0x20001144
-.ifdef NEWENG
+.ifdef OWN
 	bl ne_start_table		@ lyrc802, make eng: the new engine's own start, or the two below (own/eng_hw.c)
 	bl ne_start_run
 .else

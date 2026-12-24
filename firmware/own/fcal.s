@@ -41,14 +41,12 @@
 	.thumb_func
 	.type	fcal_term, %function
 fcal_term:
-	.ifdef NEWENG
 	ldr	r2, =V_FREQ
 	ldr	r2, [r2]
 	.global	fcal_term_f
 	.thumb_func
 	.type	fcal_term_f, %function
 fcal_term_f:				@ the same, r2 = the frequency
-	.endif
 	push	{r4, r5, r6, r7, r8, lr}
 	mov	r6, r0			@ r6 = c5
 	mov	r7, r1			@ r7 = 8 c8 + c6
@@ -62,12 +60,7 @@ fcal_term_f:				@ the same, r2 = the frequency
 	cmp	r0, #FN_MAX
 	bhs	.Lft_no			@ N 0 or above FN_MAX
 	adds	r4, r4, #FH_SIZE	@ r4 = node 0
-	.ifdef NEWENG
 	mov	r8, r2
-	.else
-	ldr	r8, =V_FREQ
-	ldr	r8, [r8]		@ r8 = f
-	.endif
 	mov	r0, r4
 	ldr	r1, [r4, #FN_F]
 	cmp	r8, r1
@@ -100,7 +93,6 @@ fcal_term_f:				@ the same, r2 = the frequency
 	vcvt.f32.u32	s3, s3
 	bl	meas_logw
 	vmov	r8, s0			@ r8 = w
-	.ifdef NEWENG
 	ldr	r0, [r5, #FN_F]
 	ldr	r1, [r4, #FN_F]
 	vmov	s1, r0
@@ -111,7 +103,6 @@ fcal_term_f:				@ the same, r2 = the frequency
 	vsub.f32	s2, s2, s1
 	vdiv.f32	s3, s3, s2
 	vmov	r2, s3			@ r2 = the angle's w (fc_node keeps it)
-	.endif
 	mov	r0, r4
 	bl	fc_node			@ T_B (keeps r3, r12)
 	cbz	r0, .Lft_out
@@ -126,9 +117,7 @@ fcal_term_f:				@ the same, r2 = the frequency
 	vsub.f32	s2, s2, s0
 	vsub.f32	s3, s3, s1
 	vmla.f32	s0, s8, s2	@ T = T_A + w (T_B - T_A)
-	.ifdef NEWENG
 	vmov	s8, r2
-	.endif
 	vmla.f32	s1, s8, s3
 .Lft_out:
 	pop	{r4, r5, r6, r7, r8, pc}

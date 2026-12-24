@@ -4,8 +4,7 @@
 
 Usage (from the repository root, after `make -C firmware vendor-data IMAGE=...` and
 `make -C firmware own`):
-    python3 -I tests/check_pack.py [--eng]
-(--eng: the build with the new measurement engine, `make -C firmware eng`, build/eng)
+    python3 -I tests/check_pack.py
 
 Checks 1 to 4 of the packing (revision 2). Inputs: the vendor
 application vendor/LC1020E_V1.1_250702.bin (V1.1, at 0x08006000), our build
@@ -347,7 +346,11 @@ PATCHES = [
     (0x0800B5EC, 4, 'fn_0800b4c8: default level 0.2 V for 0.6 V'),
     (0x08007CD6, 2, 'ADC1 sample time 13.5 clocks: movs r3, #2'), (0x08007D3A, 2, 'ADC2 sample time 13.5 clocks: movs r3, #2'),
     (0x08007C00, 4, 'bl own_tim1_setup for bl fn_08007e7c'), (0x08008808, 4, 'bl own_dac_setup for bl fn_08008814'),
-    (0x08009F20, 4, 'bl own_dac_setup for bl fn_08008814'), (0x080281D4, 4, 'bl own_measure for bl fn_0800a068'),
+    (0x08009F20, 4, 'bl ne_start_table for bl fn_08008814 (own/eng_hw.c)'), (0x08009F24, 4, 'bl ne_start_run for bl fn_08007bdc (own/eng_hw.c)'),
+    (0x08006110, 4, 'vector of interrupt 52 (UART4, not used): ne_irq2 (own/eng_isr.c)'),
+    (0x08006130, 4, 'vector of DMA2 channel 5: ne_irq (own/eng_isr.c)'),
+    (0x08022C96, 4, 'GUI heap 0x8300 bytes instead of 0xC000: mov.w r1, #0x8300 (own.inc NE_HEAP)'),
+    (0x080281D4, 4, 'bl own_measure for bl fn_0800a068'),
     (0x0800B072, 4, 'movw r1, #0xe10 for movw r1, #0xbb8'), (0x0800BD0A, 2, 'b.n for bne.n .L0800bd1a'),
     (0x08009A64, 2, 'nop.n for beq.n .L08009a82'),
     (0x0800860C, 28, 'the enables of fn_080085d0 as b.w own_dma_enable, 7 nop.n (V / I together)'),
@@ -436,7 +439,8 @@ PATCHES = [
 POOL_RETARGET = {0x08009954: 0x08040F10, 0x0800995C: 0x08041184, 0x08009964: 0x08040C9C,
                  0x0800CE00: 0x08040F10, 0x0800CE08: 0x08041184, 0x0800CE14: 0x08040C9C}
 # the expected bytes of the patched fields whose value is fixed (checked as they are)
-PATCH_BYTES = {0x08009B08: b'(FACT)' + bytes(6), 0x0800D844: b'(FACT)' + bytes(6),
+PATCH_BYTES = {0x08022C96: bytes.fromhex('4ff40341'),
+               0x08009B08: b'(FACT)' + bytes(6), 0x0800D844: b'(FACT)' + bytes(6),
                0x0800F78E: bytes.fromhex('aff30080'), 0x0800F796: bytes.fromhex('aff30080'),
                # (the F1 / F2 range code counts 0x0802C788 / 0x0802EBD4: freed with the vendor fonts, redraw)
                # S1.6 (movw T3, imm16 0x0E10), S1.9 (b.n T2 offset 12, nop.n)
@@ -808,21 +812,7 @@ def run():
     return notes
 
 
-def use_eng():
-    """Check build/eng instead of build/own: the same patches and the smaller GUI heap."""
-    global OWN_BIN, OWN_ELF, OWN_MAP
-    OWN_BIN, OWN_ELF, OWN_MAP = (p.replace('%sown%s' % (os.sep, os.sep), '%seng%s' % (os.sep, os.sep))
-                                 for p in (OWN_BIN, OWN_ELF, OWN_MAP))
-    PATCHES.append((0x08022C96, 4, 'GUI heap 0x8300 bytes instead of 0xC000: mov.w r1, #0x8300 (make eng, own.inc NE_HEAP)'))
-    PATCH_BYTES[0x08022C96] = bytes.fromhex('4ff40341')
-    PATCHES.append((0x08009F24, 4, 'bl ne_start_run for bl fn_08007bdc (make eng, own/eng_hw.c)'))
-    PATCHES.append((0x08006110, 4, 'vector of interrupt 52 (UART4, not used): ne_irq2 (make eng, own/eng_isr.c)'))
-    PATCHES.append((0x08006130, 4, 'vector of DMA2 channel 5: ne_irq (make eng, own/eng_isr.c)'))
-
-
 def main():
-    if '--eng' in sys.argv[1:]:
-        use_eng()
     try:
         notes = run()
     except AssertionError as e:

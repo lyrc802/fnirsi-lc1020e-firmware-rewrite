@@ -2,7 +2,6 @@
 with the clips' record against the old Short / Open (NE_O_OLDCLIPS) and against the sum in Python. The part is ideal, so the reading must move by exactly
 what the clips take out."""
 import binascii, cmath, json, math, os, struct, sys
-os.environ['OWN_BUILD'] = 'eng'
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.expanduser('~/projects/lc1020e/tools/ppm')]
 import meter_model as MM
 MM.APP_END = 0x08057000

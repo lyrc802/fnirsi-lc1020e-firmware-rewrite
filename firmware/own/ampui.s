@@ -732,13 +732,11 @@ au_step:
 	cmp	r1, #AW_DONE
 	bne	.Lst_to
 	bl	au_signal
-.ifdef NEWENG
 	ldr	r0, =OWN_AMP
 	ldr	r1, [r0, #AM_FL]
 	movs	r0, #M_MOVED
 	tst	r1, #FL_LEADS
 	bne	.Lst_to
-.endif
 	movs	r0, #M_DONE
 	ldr	r1, [r4, #AU_DONE]
 	cmp	r1, #REQ_ALL
@@ -2032,13 +2030,11 @@ x_done:
 	ldr	r1, =ln_drift
 	bl	au_lines
 1:
-.ifdef NEWENG
 	ldr	r0, =OWN_AUI
 	ldr	r0, [r0, #AU_MODE]
 	cmp	r0, #M_MOVED		@ (its own lines are where "Next: ..." would be)
 	it	eq
 	popeq	{r4, r5, r6, pc}
-.endif
 	mov	r0, r5
 	pop	{r4, r5, r6, lr}
 	.thumb_func
@@ -2838,9 +2834,7 @@ au_modes:
 	MODE	s_whole, ln_saved, 0, b_saved, A_CONT, A_MENU				@ SAVED
 	MODE	s_whole, ln_nosave, x_endf, b_again, A_FIT, A_MENU			@ NOSAVE
 	MODE	s_redot, ln_redo, x_redo, b_redo, A_REDO, A_RESUME			@ REDO
-.ifdef NEWENG
 	MODE	0, ln_moved, x_done, b_moved, A_AGAIN, A_NEXT				@ MOVED
-.endif
 b_start:	.word	2, s_bstart, s_bexit
 b_next:		.word	2, s_bnext, s_bexit
 b_skip:		.word	3, s_bstart, s_bskip, s_bexit
@@ -2861,9 +2855,7 @@ b_end:		.word	3, s_bsave, s_bredo, s_bexit
 b_endf:		.word	3, s_bagain, s_bredo, s_bexit
 b_saved:	.word	2, s_bcont, s_blater
 b_redo:		.word	2, s_bredo, s_bback
-.ifdef NEWENG
 b_moved:	.word	2, s_bredo, s_bkeepit
-.endif
 @ button rows of 1, 2, 3 and MENU's: width, first x, step
 au_bgeo:	.hword	150, 85, 0
 		.hword	151, 6, 157
@@ -3002,22 +2994,14 @@ ln_ptight:	LINE	s_marked, CEN, 40
 ln_pmeas:	LINE	s_meas1, CEN, 40
 		LINE	s_meas2, CEN | MUTED, 152
 		.word	0
-.ifdef NEWENG
 ln_moved:	LINE	s_moved1, CEN | ORANGE, 106
 		LINE	s_moved2, CEN, 130
 		.word	0
 ln_clip:	LINE	s_still, CEN, 173
-.else
-ln_clip:	LINE	s_handsc, CEN, 173
-.endif
 		.word	0
 ln_reads:	LINE	s_reads, CEN | MUTED, 5
 		.word	0
-.ifdef NEWENG
 ln_run:		LINE	s_still, CEN, 173
-.else
-ln_run:		LINE	s_hands, CEN, 173
-.endif
 		.word	0
 ln_askp:	LINE	s_qpause, CEN, 48 | BIG
 		LINE	s_qp2, CEN | ORANGE, 108
@@ -3239,12 +3223,10 @@ s_bpause:	.asciz	"Pause"
 s_bsave:	.asciz	"Save"
 s_bcont:	.asciz	"Continue"
 s_blater:	.asciz	"Later"
-.ifdef NEWENG
 s_bkeepit:	.asciz	"Keep"
 s_still:	.asciz	"Please keep the leads still"
 s_moved1:	.asciz	"The leads moved during this run."
 s_moved2:	.asciz	"Redo this resistor for best accuracy."
-.endif
 
 @ texts in the gaps of the vendor's code (link_units.ld)
 	.section .rodata.own.au1,"a",%progbits

@@ -189,7 +189,7 @@ SLOT_DIR = os.path.join(REPO, 'bootloader', 'build', 'slot')
 VENDOR_APP = os.path.join(REPO, 'vendor', 'LC1020E_V1.1_250702.bin')
 BIN2UF2 = os.path.join(REPO, 'tools', 'bin2uf2.py')
 # our application build (`make own` in firmware/): the image and its ELF the tests load
-OWN_BUILD = os.environ.get('OWN_BUILD', 'own')          # eng: the build with the new measurement engine (make eng)
+OWN_BUILD = os.environ.get('OWN_BUILD', 'own')          # a directory of firmware/build
 OWN_BIN = os.path.join(REPO, 'firmware', 'build', OWN_BUILD, 'APP_OWN.bin')
 OWN_ELF = os.path.join(REPO, 'firmware', 'build', OWN_BUILD, 'app_own.elf')
 

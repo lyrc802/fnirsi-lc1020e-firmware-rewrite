@@ -59,7 +59,7 @@ Application mode (our build, `make own` in firmware/):
   A9  the C objects of the new measurement engine (<build>/c/*.o beside the image; only `make eng` has
       them): no reference to a label of save.s, no flash address outside the image in their code or
       constant data; A1..A3 and A5 apply to them unchanged
-  A10 the same for own/clips.s (`make eng` only) and the clips' pages 0x08057000..0x08058FFF, 0x08059000 (CLIP_END) the
+  A10 the same for own/clips.s and the clips' pages 0x08057000..0x08058FFF, 0x08059000 (CLIP_END) the
       exclusive end bound; clips.s or save.s symbols allowed
   W3 / W4 do not apply (the settings pages are this mode's own targets; the application holds
   addresses of its own area).
@@ -348,8 +348,6 @@ def save_symbols(elf, src):
     from the ELF). Local labels count under the FILE symbol <module>.s / <module>.o."""
     base = os.path.basename(src)[:-2]
     text = open(src).read()
-    if not any(s[3] == 'ne_init' for s in elf_symbols(elf)):       # `make own`: without what only `make eng` has
-        text = re.sub(r'^\s*\.ifdef NEWENG\n(.*?)^\s*\.(?:else|endif)\b', '', text, flags=re.M | re.S)
     labels = set(re.findall(r'^([A-Za-z_][A-Za-z0-9_]*):', text, re.M))
     globs = set(re.findall(r'^\s*\.global\s+([A-Za-z_][A-Za-z0-9_]*)', text, re.M))
     found = {}
@@ -537,7 +535,7 @@ def app_controls():
     subprocess.run(['arm-none-eabi-ld', '-Ttext=0x%08X' % APP_BASE, '-e', 'rogue', '-o', elf] + objs, check=True)
     subprocess.run(['arm-none-eabi-objcopy', '-O', 'binary', elf, binp], check=True)
     bad, users = check_app(binp, elf, src=save, ocal_src=ocal_s, amp_src=amp_s, fcal_src=None, recs_src=None,
-                           c_objs=[c_s[:-2] + '.o'])
+                           c_objs=[c_s[:-2] + '.o'], clips_src=None)
     expect = ['A3 flash-controller address outside save.s: rogue',
               'A5 store to flash 0x08070000 in rogue',
               'A4 flash address 0x08069800',

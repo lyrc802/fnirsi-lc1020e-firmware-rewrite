@@ -6,7 +6,6 @@
 	.fpu	fpv4-sp-d16
 	.thumb
 	.include "own/own.inc"
-.ifdef NEWENG
 	.section .text.own.engshim,"ax",%progbits
 	.p2align 2
 
@@ -73,4 +72,3 @@ ne_a_lead:
 	pop	{r3, r4, r5, r6, r7, r8, r9, r10, r11, pc}
 
 	.ltorg
-.endif
