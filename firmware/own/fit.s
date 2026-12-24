@@ -1451,6 +1451,11 @@ fit_givens:
 	vmul.f32	s3, s2, s2
 	vmul.f32	s4, s1, s1
 	vadd.f32	s3, s3, s4
+.ifdef NEWENG				@ make eng (make own: with its next version): x_i so small that its
+	vcmp.f32	s3, #0		@ square is 0 on an empty row: 0 / 0 made this and every later column
+	vmrs	APSR_nzcv, fpscr	@ NaN, dropped as unidentified (the 1 kHz curves of c6 4..7, 2026-12-23)
+	beq	.Lgv_next
+.endif
 	vsqrt.f32	s3, s3		@ h
 	vdiv.f32	s5, s2, s3	@ c
 	vdiv.f32	s6, s1, s3	@ s
