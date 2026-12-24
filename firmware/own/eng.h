@@ -188,6 +188,7 @@ struct ne_eng {
     uint32_t da[3];                     /* the sums so far */
     uint16_t rem[3];                    /* what the last divisions left */
     uint16_t dn;                        /* entries of the generator's table */
+    uint16_t ext[2][2][2];              /* of the samples of a batch: V, I; min, max (ne_peaks) */
     uint8_t  hurt[2], torn, pad3;       /* 1 = halves are missing in the batch: made, being filled */
     uint16_t dec[2][3][NE_BATCH] __attribute__((aligned(4)));   /* V, I, ADC3 */
 };

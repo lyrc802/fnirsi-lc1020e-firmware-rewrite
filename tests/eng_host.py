@@ -76,7 +76,7 @@ class Eng(C.Structure):
                [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc),
                 ('tab', C.c_int16 * 160), ('ring', Slice * SLICES),
                 ('again', C.c_uint32), ('parts', C.c_uint32), ('tpart', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core), ('m', Meas), ('log', C.c_uint32), ('lseq', C.c_uint32), ('outs', C.c_uint32), ('tn', C.c_uint16), ('td', C.c_uint16), ('half', C.c_uint16), ('neg', C.c_uint16), ('ws', C.c_uint32), ('wv', C.c_float), ('wi', C.c_float), ('wq', C.c_float), ('hist', C.c_uint8 * 128),
-                ('many', C.c_uint16), ('need', C.c_uint16), ('fill', C.c_uint32), ('dw', C.c_uint32), ('dr', C.c_uint32), ('da', C.c_uint32 * 3), ('rem', C.c_uint16 * 3), ('dn', C.c_uint16), ('hurt', C.c_uint8 * 2), ('torn', C.c_uint8), ('pad3', C.c_uint8), ('dec', C.c_uint16 * 768)]
+                ('many', C.c_uint16), ('need', C.c_uint16), ('fill', C.c_uint32), ('dw', C.c_uint32), ('dr', C.c_uint32), ('da', C.c_uint32 * 3), ('rem', C.c_uint16 * 3), ('dn', C.c_uint16), ('ext', C.c_uint16 * 8), ('hurt', C.c_uint8 * 2), ('torn', C.c_uint8), ('pad3', C.c_uint8), ('dec', C.c_uint16 * 768)]
 
 
 HEAD = struct.Struct('<7IfHHBBBB')

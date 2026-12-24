@@ -30,7 +30,8 @@
 #define NE_PRIO         0x40U           /* above USB (0x80) */
 #define NE_FRAME_S      10U             /* slices in a frame of 0.1 s, at most */
 #define NE_IRQ2         52U             /* a spare interrupt (UART4), raised by ne_irq: ne_irq2 */
-#define NE_PRIO2        0x60U           /* below ne_irq, above USB */
+#define NE_PRIO2        0x80U           /* that of USB. Not 0x60: only the top bits decide who may interrupt whom, so it held up ne_irq */
+#define NE_CUT          64U             /* counts: so near a rail a spike is cut off (seen: 4070 .. 4090, 3 .. 40) */
 #define NE_SAMPLE_MIN   225U            /* ticks of 144 MHz a sample at least, as at 100 kHz: 640 kS/s */
 
 #ifdef NE_HOST
@@ -295,6 +296,13 @@ uint32_t ne_many(uint32_t k, uint32_t t)
     return 1;
 }
 
+/* ne_flat - no extremes yet. */
+static void ne_flat(uint16_t (*x)[2])
+{
+    x[0][0] = x[1][0] = 0xFFFFU;
+    x[0][1] = x[1][1] = 0;
+}
+
 /* ne_arm - the capture is about to start again (channel 5 set up and off): k, and P = 72 MHz / hz, of the
  * frequency word. The old engine also starts it again after the word has changed but before the timers have
  * (seen 0.25 s long): then the samples are no k periods and nothing is taken until the next start. */
@@ -314,6 +322,8 @@ void ne_arm(uint32_t k, uint32_t p)
     e->fill = 0;
     e->dw = e->dr = 0;
     e->torn = e->hurt[0] = e->hurt[1] = 0;
+    ne_flat(e->ext[0]);
+    ne_flat(e->ext[1]);
     for (uint32_t c = 0; c < 3U; c++)
         e->da[c] = e->rem[c] = 0;
     e->half = 0;
@@ -559,8 +569,17 @@ static inline uint32_t ne_gone(const struct ne_eng *e, uint32_t b)
     return e->many > 1U ? *(const volatile uint32_t *)&e->dw - b >= 2U : NE_STS & (NE_TXC | NE_HTX);
 }
 
+/* ne_wide - the extremes of a batch of averages by its samples x; the amplifiers cut off before the converter does. */
+static void ne_wide(const uint16_t *x, struct ne_sum *r)
+{
+    const uint32_t lo = x[0] < NE_CUT ? 0U : x[0], hi = x[1] > 4095U - NE_CUT ? 4095U : x[1];
+
+    r->min = lo < r->min ? lo : r->min;
+    r->max = hi > r->max ? hi : r->max;
+}
+
 /* ne_batch - 128 samples of V, I and ADC3; lost: some before them went by unseen. */
-static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, const ne_word *xa, uint32_t lost, uint32_t b)
+static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, const ne_word *xa, uint32_t lost, uint32_t b, const uint16_t (*ext)[2])
 {
     const ne_word *sn = (const ne_word *)e->tab, *cs = sn;
     struct ne_sum v, i, a;
@@ -612,6 +631,10 @@ static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, con
             spike = ne_spike(pv, &e->vu) | ne_spike(pi, &e->iu);
         if (spike)
             e->spikes++;
+        if (ext) {                      /* averages: how far the samples themselves went */
+            ne_wide(ext[0], &v);
+            ne_wide(ext[1], &i);
+        }
         if (!spike || (e->opt & NE_O_SPIKES)) {
             const int32_t w = e->hz > NE_TURN_HZ ? ne_weigh(e, &v, &i, pv, pi) : 1;
 
@@ -637,16 +660,76 @@ static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, con
     }
 }
 
-/* ne_total - the sum of n samples at x. */
-static NE_LOOP uint32_t ne_total(const uint16_t *x, uint32_t n)
+/* ne_average - 128 samples x of a channel: every m of them made one, into o; the first still wants need. *sum: of the one
+ * begun, *rem: what the last division left. */
+static NE_LOOP void ne_average(const uint16_t *x, uint16_t *o, uint32_t m, uint32_t need, uint32_t *sum, uint16_t *rem)
 {
-    uint32_t s = 0;
+    uint32_t s = *sum, r = *rem, left = NE_BATCH;
 
-    for (; n >= 4U; n -= 4U, x += 4)
-        s += (uint32_t)x[0] + x[1] + x[2] + x[3];
-    while (n--)
-        s += *x++;
-    return s;
+    for (;;) {
+        uint32_t n = need < left ? need : left;
+
+        left -= n;
+        need -= n;
+        for (; n >= 4U; n -= 4U, x += 4)
+            s += (uint32_t)x[0] + x[1] + x[2] + x[3];
+        for (; n; n--)
+            s += *x++;
+        if (need)
+            break;
+        s += r;
+        r = s / m;
+        *o++ = (uint16_t)r;
+        r = s - r * m;
+        s = 0;
+        need = m;
+        if (!left)
+            break;
+    }
+    *sum = s;
+    *rem = (uint16_t)r;
+}
+
+/* ne_peaks - the extremes of 128 samples, widening o. Every stair of the generator's wave sends a spike through a small
+ * capacitor, many times its signal: cut off by the amplifier it is missing in the average (220 pF at 100 Hz read 122), so
+ * the ranging has to see it. A spike of the mains comes alone: of the extremes of the four quarters the second counts. */
+static NE_LOOP void ne_peaks(const ne_word *x, uint16_t *o)
+{
+    uint32_t lo = 0xFFFFU, lo2 = 0xFFFFU, hi = 0, hi2 = 0;
+
+    for (uint32_t q = 0; q < 4U; q++) {
+        const ne_word *const end = x + NE_BATCH / 8U;
+        uint32_t min = 0xFFFFFFFFU, max = 0;
+
+        do {
+#pragma GCC unroll 4
+            for (uint32_t j = 0; j < 4U; j++) {
+                const uint32_t w = x[j];
+
+                __usub16(w, min);
+                min = __sel(min, w);
+                __usub16(w, max);
+                max = __sel(w, max);
+            }
+            x += 4;
+        } while (x != end);
+        min = ne_lo(min);
+        max = ne_hi(max);
+        if (min < lo) {
+            lo2 = lo;
+            lo = min;
+        } else if (min < lo2)
+            lo2 = min;
+        if (max > hi) {
+            hi2 = hi;
+            hi = max;
+        } else if (max > hi2)
+            hi2 = max;
+    }
+    if (lo2 < o[0])
+        o[0] = (uint16_t)lo2;
+    if (hi2 > o[1])
+        o[1] = (uint16_t)hi2;
 }
 
 /* ne_thin - 128 samples of each channel: every e->many of them averaged into one. What the division leaves goes on to the
@@ -654,33 +737,22 @@ static NE_LOOP uint32_t ne_total(const uint16_t *x, uint32_t n)
 static void ne_thin(struct ne_eng *e, uint32_t half)
 {
     static const uint32_t from[3] = { CAP_V, CAP_I, CAP_3 };
-    uint32_t at = 0;
+    const uint32_t b = e->dw & 1U, m = e->many, all = e->fill * m + (m - e->need) + NE_BATCH;     /* samples of this batch, with these */
 
-    while (at < NE_BATCH) {
-        const uint32_t n = e->need < NE_BATCH - at ? e->need : NE_BATCH - at;
-
-        for (uint32_t c = 0; c < 3U; c++)
-            e->da[c] += ne_total((const uint16_t *)(const void *)NE_HALF(from[c], half) + at, n);
-        at += n;
-        e->need = (uint16_t)(e->need - n);
-        if (e->need)
-            break;
-        for (uint32_t c = 0; c < 3U; c++) {
-            const uint32_t t = e->da[c] + e->rem[c], y = t / e->many;
-
-            e->dec[e->dw & 1U][c][e->fill] = (uint16_t)y;
-            e->rem[c] = (uint16_t)(t - y * e->many);
-            e->da[c] = 0;
-        }
-        e->need = e->many;
-        if (++e->fill == NE_BATCH) {
-            e->fill = 0;
-            e->hurt[e->dw & 1U] = e->torn;
-            e->torn = 0;
-            __asm__ volatile ("" : : : "memory");
-            e->dw++;
-            NE_RAISE();
-        }
+    ne_peaks(NE_HALF(CAP_V, half), e->ext[b][0]);
+    ne_peaks(NE_HALF(CAP_I, half), e->ext[b][1]);
+    for (uint32_t c = 0; c < 3U; c++)
+        ne_average((const uint16_t *)(const void *)NE_HALF(from[c], half), &e->dec[b][c][e->fill], m, e->need, &e->da[c], &e->rem[c]);
+    e->fill = all / m;                  /* a batch is m halves: it ends with one */
+    e->need = (uint16_t)(m - (all - e->fill * m));
+    if (e->fill >= NE_BATCH) {
+        e->fill = 0;
+        e->hurt[b] = e->torn;
+        e->torn = 0;
+        __asm__ volatile ("" : : : "memory");
+        e->dw++;
+        ne_flat(e->ext[e->dw & 1U]);
+        NE_RAISE();
     }
 }
 
@@ -711,7 +783,7 @@ void ne_irq2(void)
     if (e->magic != NE_MAGIC || !e->k || e->many < 2U || b + 1U == e->dr)
         return;
     e->dr = b + 1U;
-    ne_batch(e, (const ne_word *)(const void *)x[0], (const ne_word *)(const void *)x[1], (const ne_word *)(const void *)x[2], lost, b);
+    ne_batch(e, (const ne_word *)(const void *)x[0], (const ne_word *)(const void *)x[1], (const ne_word *)(const void *)x[2], lost, b, (const uint16_t (*)[2])e->ext[b & 1U]);
 }
 
 /* ne_irq - a half of the three buffers is full. */
@@ -727,7 +799,7 @@ void ne_irq(void)
         return;
     half = (256U - NE_TXNUM) & 128U ? 0U : 128U;        /* the one not being written */
     if (e->many < 2U) {
-        ne_batch(e, NE_HALF(CAP_V, half), NE_HALF(CAP_I, half), NE_HALF(CAP_3, half), f == (NE_TXC | NE_HTX), 0);   /* both: at least one half went by unseen */
+        ne_batch(e, NE_HALF(CAP_V, half), NE_HALF(CAP_I, half), NE_HALF(CAP_3, half), f == (NE_TXC | NE_HTX), 0, 0);   /* both: at least one half went by unseen */
         return;
     }
     if (f != (NE_TXC | NE_HTX))
