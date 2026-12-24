@@ -188,9 +188,9 @@
 						@   bit 4 a link part (end record flags bit 2)
 	.equ	AM_COVEND,	0x1E8		@ amp_cover clears AM_CNTP..here
 	.equ	AM_LI,		0x1E8		@ auto search: level index 0..5 (amp_levels)
-	.equ	AM_TRIM,	0x1EC		@ make eng: the point's drive is the ladder's x this (f32; 0 = the ladder's own)
+	.equ	AM_TRIM,	0x1EC		@ the point's drive is the ladder's x this (f32; 0 = the ladder's own)
 	.equ	AM_TRN,		0x1F0		@   how often lowered in this point
-	.equ	AM_PB,		0x1F4		@ make eng: Im Z / |Z|^2 of the last good reference reading (f32, 0 none)
+	.equ	AM_PB,		0x1F4		@ Im Z / |Z|^2 of the last good reference reading (f32, 0 none)
 						@ 0x1F8..0x1FF unused
 	.equ	AM_PZR,		0x200		@ recheck reference: step 0's first probe, Z re, im (f32; re 0 none)
 	.equ	AM_PZI,		0x204
@@ -251,7 +251,7 @@
 	.equ	REC_FAC_TAG,	0xF1		@ byte 3 of a factory-readings record
 	.equ	KO_LINK,	16		@ AM_KOPT: a link part (end record flags bit 2)
 	.equ	FL_LINK,	4		@ end record flags: a link part
-	.equ	FL_LEADS,	8		@ AM_FL and end record flags: the leads moved (make eng, amp_refchk)
+	.equ	FL_LEADS,	8		@ AM_FL and end record flags: the leads moved (amp_refchk)
 	.equ	FL_W7,		0x80		@ end record flags: written by 1.02.68 or later (7-part wizard)
 	.equ	E_C50,		NDELTA - 1	@ the last entry: kept only when it lands on c5 0
 	.equ	E_C4U,		8		@ the entry c8 -1 c6 +4: not from c8 3
@@ -1436,7 +1436,7 @@ amp_go:
 	str	r1, [r5, #OCS_DAMP]
 	bl	meas_restart_dac	@ the test table now
 .Lgo_same:
-@ the new engine (when it measures) begins the point anew
+@ the engine (when it measures) begins the point anew
 	bl	ne_point
 	add	r5, r5, #OCS_RAW
 	ldr	r0, [r5, #RW_WIN]
@@ -1586,7 +1586,7 @@ amp_point:
 	ldrh	r0, [r5, #RW_MIN2]
 	cmp	r0, #1
 	bls	.Lpt_clip
-@ measured by the new engine, whose ranging works out the volts (nm_volts); its longer
+@ measured by the engine, whose ranging works out the volts (nm_volts); its longer
 	ldr	r0, =NE_RAM + NE_OPT	@   pieces make this p-p mostly noise
 	ldr	r0, [r0]
 	tst	r0, #8			@ eng.h NE_O_ALL

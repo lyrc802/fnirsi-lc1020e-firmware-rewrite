@@ -394,7 +394,7 @@ own_fplan:
 @   k = the power of two at or above f / 4500, at most 16: 1 below 4.5 kHz, 4 at 10 kHz, 16 at 50 /
 @   100 kHz (sampling 128 f / k at most 800 kS/s, the vendor's 100 kHz rate).
 @   P must be a multiple of q = 64 / k (TIM1 count k P / 64 whole); of those the nearest to
-@   72 MHz / f (either side, the nearer first) that has an n of fp_n. make eng: k 20 instead of 16
+@   72 MHz / f (either side, the nearer first) that has an n of fp_n. k 20 instead of 16
 @   (f above 36 kHz): 32 different phases of the signal are sampled instead of 8, so its overtones
 @   7, 9, 15, 17, 23, 25 no longer land on the measured bin, the first one that does is the 31st;
 @   P a multiple of 16, for fp_n s = 32 (its test in j n mod s is the same). 20 Hz: P 3600000, n 180,
@@ -890,7 +890,7 @@ own_metro_setup:
 @   measured bin cancel (every plan; one period where k is 1: 1 kHz / 100 / 120 / 60 Hz).
 @ ============================================================================
 @ meas_restart_dac - for ocal.s (which calls no vendor routine): fn_08009f10, the DAC table
-@   rebuilt (own_dac_setup), the ADCs re-initialised, the measurement restarted (the marker
+@   rebuilt (ne_start_table), the ADCs re-initialised, the measurement restarted (the marker
 @   0x200011FC cleared: meas_watch applies a settle of kind 0). Main loop only (ocal_step,
 @   h_ocal_level), as the key paths and LCR_SET call it. AAPCS.
 @ ============================================================================
@@ -1298,7 +1298,7 @@ meas_comp:
 	sub	sp, #48			@ b'_k at sp + 4 k, k = 1..10 (the layout meas_interp reads)
 	bl	ocal_gain_on
 	cbz	r0, 1f
-	bl	clip_act		@ the clips as the new engine measured them
+	bl	clip_act		@ the clips as eng_clips.c measured them
 	cmp	r0, #0
 	bne	.Lco_zdut
 1:
@@ -1438,7 +1438,7 @@ meas_compl:
 	sub	sp, #48
 	vpush	{s0, s1}
 	push	{r0, r1, r2, r3}
-	bl	clip_act		@ the clips as the new engine measured them
+	bl	clip_act		@ the clips as eng_clips.c measured them
 	cmp	r0, #0
 	pop	{r0, r1, r2, r3}
 	vpop	{s0, s1}

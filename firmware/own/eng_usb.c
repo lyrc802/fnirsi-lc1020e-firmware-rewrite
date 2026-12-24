@@ -1,5 +1,5 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
-/* eng_usb.c - what the new measurement engine sees, over USB (engine-plan.md E3): the command C_ENG.
+/* eng_usb.c - what the measurement engine sees, over USB (engine-plan.md E3): the command C_ENG.
  *
  *   request                 answer
  *   0, seq u32              ne_head, then the slices from number seq on, as many as fit and are there (a

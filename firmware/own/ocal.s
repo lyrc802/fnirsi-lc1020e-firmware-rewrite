@@ -2560,11 +2560,11 @@ ocal_step:
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ ocal_damp_now - for own_dac_setup (meas.s): r0 = OCS_DAMP (f32 bits) when OCAL_LOCK holds, the
+@ ocal_damp_now - for ne_start_table (eng_hw.c): r0 = OCS_DAMP (f32 bits) when OCAL_LOCK holds, the
 @   screen is 1, no calibration runs (ocal_cal_busy) and neither the power-off path nor
 @   powered-off mode (CF_OFF / CF_OFF_WAIT); else 0. So no caller of fn_08009f10 in any order
 @   builds a test table outside a lock on screen 1. Changes r0..r2; no FP register.
-@ ocal_dac_note - own_dac_setup after its table: r0 = the amplitude used (f32 bits, 0 = the level
+@ ocal_dac_note - ne_start_table after its table: r0 = the amplitude used (f32 bits, 0 = the level
 @   float), r1 = entries clamped to 0..4095 -> OCS_DUSED, OCS_DCLAMP. Changes r2.
 @ ----------------------------------------------------------------------------
 	.global	ocal_damp_now
@@ -3475,7 +3475,7 @@ h_ocal_raw:
 
 @ ----------------------------------------------------------------------------
 @ h_ocal_level - OCAL_LEVEL (zombu4's revision 7, ported): f32 (exactly 4 bytes), the DAC test
-@   amplitude in volts, the same scale as the level float (own_dac_setup: peak 2047.5 x
+@   amplitude in volts, the same scale as the level float (ne_start_table: peak 2047.5 x
 @   amplitude / divisor counts); +0.0 ends it. Another length, or a value neither +0.0 nor in
 @   0.05 .. 2.34 (NaN included): status 2. A non-zero value: ocal_lock_ok (6 while a calibration
 @   runs; 3 powered off, after the power-off path or off screen 1), then status 3 without

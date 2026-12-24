@@ -56,7 +56,7 @@ Application mode (our build, `make own` in firmware/):
       amp.s, recs.s or save.s symbols allowed
   A8  the same for own/fcal.s (lyrc802 full coverage P2) and the frequency terms 0x08067000..
       0x08067FFF, 0x08068000 (FCAL_END) the exclusive end bound; fcal.s or save.s symbols allowed
-  A9  the C objects of the new measurement engine (<build>/c/*.o beside the image; only `make eng` has
+  A9  the C objects of the measurement engine (<build>/c/*.o beside the image; only `make eng` has
       them): no reference to a label of save.s, no flash address outside the image in their code or
       constant data; A1..A3 and A5 apply to them unchanged
   A10 the same for own/clips.s and the clips' pages 0x08057000..0x08058FFF, 0x08059000 (CLIP_END) the

@@ -34,7 +34,7 @@
 @   frequency (V_FREQ) for that cell, or r0 = 0 (no record, or a node needed has no term for
 @   the cell). On a node, below the first or above the last: that node alone. Between nodes A
 @   and B: T = T_A + w (T_B - T_A), w = log2 (f / f_A) / log2 (f_B / f_A) (meas_log2), clamped
-@   to 0..1; both nodes must have the cell. New engine: the angle with w = (f - f_A) / (f_B - f_A):
+@   to 0..1; both nodes must have the cell. the angle with w = (f - f_A) / (f_B - f_A):
 @   the amplifiers' and the sampling's delays make it grow evenly with f. Changes r1..r3, r12, s0..s3, s8.
 @ ----------------------------------------------------------------------------
 	.global	fcal_term

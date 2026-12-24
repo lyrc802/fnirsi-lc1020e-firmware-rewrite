@@ -1,5 +1,5 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
-/* eng_clips.c - the clips' Short and Open, measured by the new engine (notes: clips-calibration.md). A state of amp.s
+/* eng_clips.c - the clips' Short and Open, measured by the engine (notes: clips-calibration.md). A state of amp.s
  * (AM_ST = AS_CLIP), so stop, stall, leaving the screen and the settings are handled as for the resistors.
  *   Open:  one point a frequency, 1.1 V, range 100 kohm, the largest current gain the spikes of the generator's steps allow
  *   Short: one point a gain c6 0..4 from 10 kHz on, below that the gain does not matter; range 100 ohm; each gain filled as

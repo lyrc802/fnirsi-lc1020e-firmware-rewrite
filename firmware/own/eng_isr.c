@@ -1,5 +1,5 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
-/* eng_isr.c - the new measurement engine, capture side (engine-plan.md A and B).
+/* eng_isr.c - the measurement engine, capture side (engine-plan.md A and B).
  *
  * The DMA fills 256 samples of V, I and ADC3 in a circle; at every half (128 samples = one batch = k
  * whole periods) DMA2 channel 5 interrupts and ne_irq works that half off, whatever the main loop is

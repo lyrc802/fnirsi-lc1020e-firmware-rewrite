@@ -5858,7 +5858,7 @@ lvl_off:
 	pop	{r2, pc}
 
 	.section .text.own.lvlA,"ax",%progbits
-@ lvl_apply - own_dac_setup (every restart, so no path goes round it): V_LEVEL within the limit, s0 = it.
+@ lvl_apply - ne_start_table (every restart, so no path goes round it): V_LEVEL within the limit, s0 = it.
 @   Changes r0..r3, r12.
 	.global	lvl_apply
 	.thumb_func

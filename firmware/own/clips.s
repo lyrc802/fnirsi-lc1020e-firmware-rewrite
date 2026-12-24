@@ -1,5 +1,5 @@
 @ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
-@ clips.s - `make eng` only: the clips' Short and Open of eng_clips.c for the assembly (registers C cannot name), and their
+@ clips.s - the clips' Short and Open of eng_clips.c for the assembly (registers C cannot name), and their
 @ pages in the flash, 0x08057000..0x08058FFF (own.inc CLIP_BASE; the gate: save.s).
 	.syntax	unified
 	.cpu	cortex-m4

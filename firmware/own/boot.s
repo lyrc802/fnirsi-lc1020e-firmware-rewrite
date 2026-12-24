@@ -320,7 +320,7 @@ own_stg_87d4:
 	bl	own_metro_setup		@ 18f: TIM5 counting, one TRGO per 1 us, from here to the end
 	movs	r2, #0			@ fn_080087d4's block word +8: nothing more ORed into DAC_CTRL
 	pop	{r4, lr}		@ lr = the return into the start-up sequence
-	b.w	fn_080087d4		@ DAC_CTRL (T1SEL 001 = TIM8), own_dac_setup; returns to the caller
+	b.w	fn_080087d4		@ DAC_CTRL (T1SEL 001 = TIM8), ne_init; returns to the caller
 
 @ own_stg_8024 - 0x08028196: stage 11, then fn_08008024 (the channel block 0x40020494 and the
 @   register block 0x40021C00 with its two waits, measure_32.s).

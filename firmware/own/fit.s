@@ -24,7 +24,7 @@
 @ 0.1 / 0.05 / 0.02 / 0.01 % part, 0.02 % for a measured one; end record flags bits 4..6; 1.02.71:
 @ u^2 + e^2, e = 2 mOhm / R + R x 0.1 nS: what the short / open leave at the ends); else the factory readings (word 2) of parts with |Z| 100 Ohm..100 kOhm -> the
 @ median of ln reading - P; else the mean of ln |Z| (first 1 kHz point) - P.
-@ make eng (owner, 2026-12-24): without a known value the scale is FNIRSI's own at 10 kOhm, 1 kHz, 0.3 V (fit_anchor, gauge kind 4);
+@ (owner, 2026-12-24): without a known value the scale is FNIRSI's own at 10 kOhm, 1 kHz, 0.3 V (fit_anchor, gauge kind 4);
 @ the median only when that point is missing.
 @ Fixture (1.02.36, owner 2026-12-17): each row's y has the Kelvin clips taken out first, the term
 @   meas_comp will add back (fit_fix): q = Zm / R for a true R through the stored short / open of
@@ -32,7 +32,7 @@
 @   1.02.36 is refitted by Save (the points stay valid).
 @ Weights (1.02.76): each row x sqrt w, w from the predicted noise of its point (fit_wt); the points
 @   come with the drift correction smoothed (recs.s pool_rdc).
-@ Wrong points (make eng, 2026-12-24: six points of a run in which the leads had moved turned a level curve upside down): every pass
+@ Wrong points (2026-12-24: six points of a run in which the leads had moved turned a level curve upside down): every pass
 @   is solved HB_RND times more; before each the median of |y - model| over its points (fit_r_row in FG_RES, bins of a quarter octave
 @   in HB_HIST), then the rows again, those further off than HB_K medians (3 sigma) weighed down by limit / distance (Huber, as fq.s).
 @ A column whose |R_ii| is below 1e-6 x the largest is unidentified: 0, its mask bits clear.
@@ -139,7 +139,7 @@
 	.equ	FG_SAVE,	5		@ the fit is ready: Save (amp_save_start) writes from here
 	.equ	FG_COVER,	6		@ the coverage scan after the passes (fit_r_cover)
 	.equ	FG_FQ,		7		@ after fit_save: the frequency fit of fq.s (not stoppable)
-	.equ	FG_RES,		8		@ make eng: how far the points lie from the solution
+	.equ	FG_RES,		8		@ how far the points lie from the solution
 	.equ	HB_RND,		2
 	.equ	HB_N,		64		@ bins, words
 	.equ	HB_HIST,	PSRAM_BASE + 0x3F00	@ behind R and z of NMAX unknowns
@@ -1319,7 +1319,7 @@ fit_fix:
 	vmov.f32	s16, s0		@ y
 	ldrb	r0, [r4, #2]		@ fi
 	ldrb	r1, [r4]		@ its cell
-	bl	clip_fix		@ the clips as the new engine measured them
+	bl	clip_fix		@ the clips as eng_clips.c measured them
 	cbnz	r0, .Lfx_q
 	ldrb	r0, [r4, #2]
 	movs	r1, #0x90

@@ -370,7 +370,6 @@
         .equ    TIM_STS_CC3CLR, 0x00031EF7      @ STS write: CC3ITF 0, every other flag bit
                                                 @ (0..7, 9..12, 16, 17) 1 = unchanged,
                                                 @ reserved bits 0 (their reset value)
-        .equ    TQ_POLLS,       0x8000          @ CNT reads of tq_pair before it gives up
 
 @ Revision 18f (B8): the generator timers. TIM5 (0x40000C00, general-purpose, APB1, manual 12)
 @ is a metronome: set up once per program start (meas.s own_metro_setup, from boot.s
@@ -455,7 +454,7 @@
 @ record pool (below) uses them with the AMP pages (the OCAL slots are not in the pool).
 @ Size: the 7 resistors need at most 25 pages (lyrc802's tools/ppm/pool_bound.py), 26 are there.
         .equ    SPARE_BASE,     0x08059000
-@ The clips' Short and Open of the new engine (eng_clips.c, clips.s; `make eng` only): 4 pages below the pool, set (Kelvin,
+@ The clips' Short and Open of the engine (eng_clips.c, clips.s): 4 pages below the pool, set (Kelvin,
 @ probes) x 2, written in turn. Kept by an update as the pool is (link_own.ld ASSERT).
         .equ    CLIP_BASE,      0x08057000      @ also the only value that opens the gate
         .equ    CLIP_END,       0x08059000      @ = SPARE_BASE
@@ -639,11 +638,10 @@
         .equ    C_OCAL_ROLLBACK, 0x33
         .equ    C_OCAL_LOCK,    0x34
         .equ    C_OCAL_RAW,     0x35
-        .equ    C_OCAL_TRACE,   0x36
         .equ    C_MONITOR,      0x37
         .equ    C_OCAL_LEVEL,   0x38            @ DAC test amplitude while locked (capability 28)
         .equ    C_FCAL_WRITE,   0x39            @ frequency terms (lyrc802 P2, fcal.s)
-        .equ    C_ENG,          0x3A            @ slices of the new engine (only in `make eng`, eng_usb.c)
+        .equ    C_ENG,          0x3A            @ slices of the engine (eng_usb.c)
         .equ    E_KEY,          0x90            @ events (type 4, while DTR is set)
         .equ    E_SCREEN,       0x91
         .equ    E_SETTING,      0x93
@@ -772,10 +770,10 @@
         .equ    EN_WP,          0x4C            @ meas.s: the previous kept window's sums (4 floats)
         .equ    EN_NV,          0x5C            @ meas.s (v1.02.74): differences in the spread EN_VR / EN_VP
         .equ    EN_WQ,          0x60            @ meas.s (v1.02.74): the kept window before EN_WP (4 floats)
-        .equ    EN_STEP,        0x70            @ eng_range.c (make eng): the RANGE step picked by hand (0 none), what for,
+        .equ    EN_STEP,        0x70            @ eng_range.c: the RANGE step picked by hand (0 none), what for,
         .equ    EN_STEPK,       0x74            @   and the step AUTO showed last
         .equ    EN_STEPA,       0x78
-        .equ    EN_LREL,        0x7C            @ view.s lvl_* (make eng): 1 = LEVEL pressed with this capacitor on (CERAMIC / FILM): no limit
+        .equ    EN_LREL,        0x7C            @ view.s lvl_*: 1 = LEVEL pressed with this capacitor on (CERAMIC / FILM): no limit
         .equ    EN_LSH,         0x80            @   the held level shown (0: not held),
         .equ    EN_LT,          0x84            @   and since when (V_TICK): amber blinks for 2 s
         .equ    ENG_NMAX,       240             @ meas.s: the slow memory, 240 windows of 250 ms = 60 s
@@ -806,7 +804,7 @@
         .equ    AM_ST,          0x04            @ state: 0 idle, else running (amp.s AS_*)
         .equ    AM_WHY,         0x08            @ why the last sweep / fit ended (amp.s AW_*, fit.s AW_FIT*)
         .equ    AS_SETTLE,      1               @ AM_ST while the sweep waits for the resistor to settle
-        .equ    AS_CLIP,        5               @ AM_ST while the new engine measures the clips (eng_clips.c)
+        .equ    AS_CLIP,        5               @ AM_ST while the engine measures the clips (eng_clips.c)
         .equ    AS_FIT,         0x10            @ AM_ST while the fit of fit.s runs (amp_step calls fit_step)
 @ The amplitude fit's state (fit.s, idea 2 step 5): no-init RAM after the capture buffers, set up by
 @ amp_fit_start (nothing else uses 0x2001E600..0x2001FFE7).
@@ -901,7 +899,7 @@
         .equ    OWN_CAL,        OWN_RAM + O_CAL
         .equ    OWN_OCAL,       OWN_RAM + O_OCAL
         .equ    OWN_AMP,        OWN_RAM + O_AMP
-        .equ    A_FULL16,       1900 * 16       @ make eng: a point's largest V or I amplitude (counts x 16): above it the sweep (amp.s)
+        .equ    A_FULL16,       1900 * 16       @ a point's largest V or I amplitude (counts x 16): above it the sweep (amp.s)
                                                 @   takes the point again at a lower level, the fits leave it out (fit.s, fq.s)
 @ Area checks (revision 17, 17.6): every area ends at or below the start of the next, in the
 @ order of the offsets above; the staging buffer's size is BLK_SIZE (the settings block it
@@ -983,14 +981,14 @@
         .error  "own.inc: O_PWR runs past the end of our RAM"
         .endif
 
-@ The new measurement engine (own/eng_*.c, only in `make eng`; eng.h has the layout): the last 12 KiB of the
+@ The measurement engine (own/eng_*.c; eng.h has the layout): the last 12 KiB of the
 @ GUI heap 0x2000824C..0x2001424B. The heap needs 17,060 of its 48 KiB at most (highest address written in
 @ the emulator, 2026-12-23: calibration, checker, language, part type screens); that build gives it 36 KiB
 @ (src/guilib_30.s fn_08022c94). Zeroed at every start by the scatter-load.
         .equ    V_HEAP,         0x2000824C
         .equ    V_HEAP_END,     0x2001424C
-        .equ    NE_HEAP,        0x8300          @ the heap's size in `make eng`
-        .equ    NE_DAC,         0x20010648      @ the generator's table of `make eng`: FP_NMAX halfwords
+        .equ    NE_HEAP,        0x8300          @ the heap's size
+        .equ    NE_DAC,         0x20010648      @ the generator's table: FP_NMAX halfwords
         .equ    FP_NMAX,        625             @ meas.s fp_n: most steps a period
         .equ    FP_IMG,         900000          @ Hz: the first DAC image that lands on the reading, at least
         .equ    FP_JN,          20000           @ asked of j n at most (below 45 Hz)

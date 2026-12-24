@@ -1,5 +1,5 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
-/* eng_core.c - the new measurement engine, the estimate (engine-plan.md C to F; tried first in Python on
+/* eng_core.c - the measurement engine, the estimate (engine-plan.md C to F; tried first in Python on
  * recordings of nine parts, tools/ppm/e4/e4_core.py: this is the same, step by step, in single precision).
  *
  * Slices in, readings out, one frame (0.1 s of slices with EQUAL weights, so mains hum cancels) at a time:

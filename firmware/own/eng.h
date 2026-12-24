@@ -1,6 +1,6 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
-/* eng.h - the new measurement engine: its state, shared by own/eng_*.c.
- * Written from notes engine-plan.md / engine-spec.md, not from meas.s. Built only by `make eng`.
+/* eng.h - the measurement engine: its state, shared by own/eng_*.c.
+ * Written from notes engine-plan.md / engine-spec.md, not from meas.s.
  *
  * No .data, no .bss (the link refuses them): all state is the one struct at NE_RAM (own.inc), 12 KiB
  * taken from the end of the GUI heap, zero after every start. No double, no libc. Functions: ne_*.
@@ -118,7 +118,7 @@ struct ne_core {
 
 /* measuring by itself (eng_meas.c) */
 struct ne_meas {
-    uint32_t own;                       /* 1 = the new engine has the hardware */
+    uint32_t own;                       /* 1 = the engine has the hardware */
     uint32_t seq;                       /* the slice wanted next for the ranging */
     uint32_t freq, level, bias;         /* what the generator was started with */
     uint32_t speed, screen, range;      /* as seen last */
@@ -201,7 +201,7 @@ struct ne_eng {
 struct ne_logged {
     uint32_t tick;
     float    z, theta;                  /* as published */
-    uint16_t wn;                        /* frames in the window of the new engine */
+    uint16_t wn;                        /* frames in the window of the engine */
     uint8_t  parts, codes;              /* parts clipped in (low 8 bits); c5 | c6 << 3 | c8 << 6 */
 };
 #define NE_LOG          PSRAM_FIT

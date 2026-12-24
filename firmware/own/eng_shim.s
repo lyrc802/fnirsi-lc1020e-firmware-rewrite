@@ -1,5 +1,5 @@
 @ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
-@ eng_shim.s - `make eng` only: the corrections of ocal.s / meas.s take and give their values in registers C
+@ eng_shim.s - the corrections of ocal.s / meas.s take and give their values in registers C
 @ cannot name; these four carry them (eng_meas.c). Each keeps every register AAPCS requires.
 	.syntax	unified
 	.cpu	cortex-m4

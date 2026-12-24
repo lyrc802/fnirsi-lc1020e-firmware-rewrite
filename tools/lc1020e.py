@@ -59,7 +59,7 @@ C = dict(
     SETTINGS_WRITE_BLOCK=0x57, SETTINGS_ACCEPT_B=0x59,
     SETTINGS_ACCEPT_DEFAULTS=0x5A, SCREENSHOT=0x60, MEM_READ=0xF0,
     OCAL_INFO=0x30, OCAL_READ=0x31, OCAL_WRITE=0x32, OCAL_ROLLBACK=0x33, OCAL_LOCK=0x34,
-    OCAL_RAW=0x35, OCAL_TRACE=0x36, MONITOR=0x37, OCAL_LEVEL=0x38, FCAL_WRITE=0x39, ENG=0x3A,
+    OCAL_RAW=0x35, MONITOR=0x37, OCAL_LEVEL=0x38, FCAL_WRITE=0x39, ENG=0x3A,
     UPDATE_MODE=0x84, BOOT_BEGIN=0x85, BOOT_DATA=0x86, BOOT_END=0x87, BOOT_INSTALL=0x88,
     BOOT_STATUS=0x89)
 CMD_NAME = {v: k for k, v in C.items()}
@@ -1277,12 +1277,6 @@ class Meter:
         answer is the raw record from before the change."""
         return OcalRaw.parse(self._ok(C['OCAL_LEVEL'], struct.pack('<f', volts)))
 
-    def ocal_trace(self, op, start=0):
-        d = self._ok(C['OCAL_TRACE'], bytes((op, start)))
-        st, kind, tick, count, n = struct.unpack_from('<BBIBB', d, 0)
-        ent = [struct.unpack_from('<IffBBBB', d, 8 + 16 * k) for k in range(n)]
-        return st, kind, tick, count, ent
-
     def monitor(self):
         return Monitor.parse(self._ok(C['MONITOR']))
 
@@ -1726,16 +1720,6 @@ def cmd_main(a, m):
         print(m.ocal_raw())
     elif c == 'olevel':
         print(m.ocal_level(a.volts))
-    elif c == 'trace':
-        op = {'disarm': 0, 'arm': 1, 'read': 2}[a.op]
-        if op != 2:
-            print(m.ocal_trace(op)[:4])
-        else:
-            st, kind, tick, count, ent = m.ocal_trace(2, 0)
-            ent += m.ocal_trace(2, 31)[4] if count > 31 else []
-            print('state %d kind %d tick %d count %d' % (st, kind, tick, count))
-            for e in ent:
-                print('  %10d  %.6g %+.6g j  flags %d  codes %d %d %d' % e)
     elif c == 'monitor':
         print(m.monitor())
     elif c == 'restore-block':
@@ -1918,8 +1902,6 @@ def build_parser():
     sp.add_parser('raw', help='OCAL_RAW')
     x = sp.add_parser('olevel', help='OCAL_LEVEL V: DAC test amplitude 0.05..2.34 while locked, 0 ends it')
     x.add_argument('volts', type=float)
-    x = sp.add_parser('trace', help='OCAL_TRACE arm | read | disarm')
-    x.add_argument('op', choices=('arm', 'read', 'disarm'))
     sp.add_parser('monitor', help='MONITOR')
     x = sp.add_parser('restore-block', help='SETTINGS_WRITE_BLOCK from a backup or block file')
     x.add_argument('file')

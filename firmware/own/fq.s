@@ -688,7 +688,7 @@ fq_lnq:
 	vpush	{s22-s29}
 	vmov.f32	s29, s0		@ R
 	mov	r4, r0
-	bl	clip_fq			@ the clips as the new engine measured them, gain 0 (a row's own: clip_dz)
+	bl	clip_fq			@ the clips as eng_clips.c measured them, gain 0 (a row's own: clip_dz)
 	cbnz	r0, .Lql_q
 	mov	r0, r4
 	bl	own_fcal		@ r0 / r1 = A / B, s0 = w, r2 = 1: an entry of its own, s3 = f made

@@ -346,7 +346,6 @@ resets both counters (once per press).
 | 0x33 | OCAL_ROLLBACK | confirmation u16, mode u8 (0 the active record, 1 every own format-1 record in force, the older first); 3 bytes | active slot u8 (0xFF none), sequence u32, flags u32 (section 16.2). Status 3 when no record qualifies, 5 when a revoke word failed; the refusals of section 16.4 |
 | 0x34 | OCAL_LOCK | c5 u8 (0..7), c6 u8 (0..7), c8 u8 (0..3), or FF FF FF to release; 3 bytes | the OCAL_RAW record of the last window. Status 2 for a code out of range, 6 while a calibration runs, 3 powered off, after the power-off path ran or off screen 1. Section 16.3 |
 | 0x35 | OCAL_RAW | - | the raw record of the last closed window, 64 bytes (section 16.3) |
-| 0x36 | OCAL_TRACE | op u8 (0 disarm, 1 arm, 2 read), start u8 (read only, 0..31) | state u8 (0 idle, 1 armed, 2 recording, 3 full), kind u8, change tick u32, count u8, n u8, then n entries {tick u32, Zm re f32, Zm im f32, flags u8 (bit 0 discarded by the settle rule, bit 1 saturated, bit 2 discarded by the ranging band rule: the first or second out-of-band acquisition in a row, not ranged), c5 u8, c6 u8, c8 u8}; n at most 31 from start, so a full trace takes two reads (start 0, start 31) |
 | 0x37 | MONITOR | - | V rms f32 (V), I rms f32 (A), A_V,ref f32, A_I,ref f32, flags u8 (bit 0 V calibrated at this frequency, bit 1 gain applied, bit 2 no reading or overload, bit 3 lock), DC midpoint ADC1 u16, ADC2 u16 (counts, no scale), window u32; 25 bytes. Section 16.5 |
 | 0x38 | OCAL_LEVEL | test amplitude f32 (+0.0 ends it, else 0.05 .. 2.34); 4 bytes; capability bit 28 | the OCAL_RAW record of the last window. Status 2 for another length or value, 6 while a calibration runs, 3 powered off, after the power-off path, off screen 1 or without OCAL_LOCK. Section 16.6 |
 
@@ -921,7 +920,7 @@ section 4.3 by this bit: firmware without it runs these commands as jobs of key 
 64, the display rules of its value texts (section 6.2) and the save result 9 (section 9.1).
 25 the calibration sweep of section 5.3.3: CALIBRATE answers 8 bytes (failed point and reason),
 waits up to 360 000 ms in the meter, and the CALIBRATION step counts windows and points.
-26 the own calibration area: OCAL_INFO .. OCAL_TRACE and MONITOR (section 5.7), event OCAL_CHANGED, the MEASURE OCAL flags byte 65 (section 16).
+26 the own calibration area: OCAL_INFO .. OCAL_RAW and MONITOR (section 5.7), event OCAL_CHANGED, the MEASURE OCAL flags byte 65 (section 16).
 27 the start-up diagnostics: INFO bytes 46..57 (the previous start's progress word, this start's,
 RCC_CTRLSTS as read at start; section 6.4), and the update result kept until an INFO answer is
 queued (section 6.4).

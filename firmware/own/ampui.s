@@ -24,7 +24,7 @@
 @   all 7 stored: the fit of fit.s runs by itself (FIT) -> END (Save / Redo / Exit; a cell left
 @   without its 1 kHz term names the resistor) or ENDF why -> SAVING -> SAVED -> Continue: the
 @   Kelvin checklist again (AU_FLOW 2), or NOSAVE why.
-@   make eng: the stray capacitance stepped during a run (amp.s amp_refchk): MOVED (Redo / Keep) in place of DONE.
+@   the stray capacitance stepped during a run (amp.s amp_refchk): MOVED (Redo / Keep) in place of DONE.
 @   REDO: UP / DOWN choose a resistor (recs.s keeps the old copy until the new one is complete) or
 @   "All seven" (= Start over).
 @ 120k / 470k / 2.2M are link parts (their own 1 kHz phase in fit.s, amp.s KO_LINK). Which resistors
@@ -117,7 +117,7 @@
 	.equ	M_SAVED,	24
 	.equ	M_NOSAVE,	25
 	.equ	M_REDO,		26
-	.equ	M_MOVED,	27		@ make eng: DONE, but the leads moved: Redo / Keep
+	.equ	M_MOVED,	27		@ DONE, but the leads moved: Redo / Keep
 	.equ	MT_SIZE,	20		@ mode table entry
 	.equ	A_EXIT,		0		@ button actions (.Lpr_tab)
 	.equ	A_MENU,		1
