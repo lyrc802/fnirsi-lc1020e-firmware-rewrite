@@ -30,6 +30,15 @@
 #define NE_O_READ       0x04U           /* the new engine makes the reading (eng_out.c) */
 #define NE_O_ALL        0x08U           /* the new engine ranges, measures and publishes by itself (eng_meas.c) */
 #define NE_O_RAW        0x10U           /* no sample is left out */
+#define NE_O_FLAT       0x20U           /* the test signal is never turned round (ne_turn) */
+
+/* At a multiple of the mains frequency hum cannot be told from the signal, so the signal is turned round (its table) in the
+ * middle of every slice and counted the other way: it stays, hum goes (+ - | - + | + -: hum drifting along goes too). */
+#define NE_MAINS        60.0f
+#define NE_TURN_HZ      500.0f          /* up to here */
+#define NE_TURN_S       0.05f           /* s between two turns that count, and what is dropped after one */
+#define NE_TURN_SET     0.025f
+#define NE_DAC          0x20005120U     /* the generator's table, halfwords (eng_hw.c) */
 
 /* ne_slice.flags */
 #define NE_F_CLIP       0x01U           /* a sample of V or I at a rail */
@@ -161,6 +170,8 @@ struct ne_eng {
     struct ne_meas m;
     uint32_t log, lseq;                 /* 1 = every reading goes into NE_LOG; MF_PSEQ of the last one */
     uint32_t outs;                      /* samples left out since the start */
+    uint16_t tn, td;                    /* the generator's table: entries, 0 = not ours to turn; an entry and its opposite add up to td */
+    uint16_t half, neg;                 /* batches from turn to turn, 0 = none; 1 = it stands turned round */
     uint8_t  hist[NE_BATCH];            /* ne_clean: samples by their distance from the sine */
 };
 

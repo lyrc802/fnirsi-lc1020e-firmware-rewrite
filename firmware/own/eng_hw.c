@@ -19,7 +19,7 @@
 #define HW_DAC1         0x40007408U             /* DAC_DR12CH1 */
 #define HW_APB2PRST     0x4002100CU
 #define HW_AHBPRST      0x40021028U
-#define HW_TABLE        0x20005120U             /* 180 halfwords */
+#define HW_TABLE        NE_DAC                  /* 180 halfwords */
 #define HW_REQ          0x200011C4U             /* 1: the old engine still has to start its capture */
 #define HW_16BIT        0x2580U                 /* DMA CHCFG: halfwords, memory counts up, priority high */
 #define HW_CTRL2        0x00040100U             /* ADC: DMA, triggered by TIM1 CC3 */
@@ -92,6 +92,7 @@ void ne_start_table(uint32_t freq, float level)
     uint32_t n, all, clamped = 0;
     float a, mid;
 
+    NE->tn = NE->neg = 0;
     if (!hw_mine()) {
         own_dac_setup(freq, level);
         return;
@@ -110,6 +111,11 @@ void ne_start_table(uint32_t freq, float level)
     }
     ocal_dac_note(0, clamped);
     all = own_dac_null(tab, n, NE_H(OWN_FUNC + MF_FPNK + 2U));
+    NE->td = (uint16_t)(2.0f * mid + 0.5f);
+    NE->tn = (uint16_t)all;
+    for (uint32_t j = 0; j < all; j++)
+        if (tab[j] > NE->td || (uint32_t)NE->td - tab[j] > 4095U)
+            NE->tn = 0;                         /* no room the other way round */
     REG(HW_DAC1) = tab[0];
     REG(0x40020404U) = 0xF00;                   /* the channel's flags */
     hw_channel(DMA2_CH3, HW_16BIT | 0x12U, HW_DAC1, HW_TABLE, all);    /* to the DAC; its interrupt serves the old engine */

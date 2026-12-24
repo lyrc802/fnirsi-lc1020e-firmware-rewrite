@@ -293,6 +293,16 @@ void ne_arm(uint32_t k, uint32_t p)
     ne_plan(72.0e6f / (float)p, k);
     if (NE_AR + 1U != k * p / 64U)
         e->k = 0;
+    e->half = 0;
+    if (e->tn && k == 1U && e->hz < NE_TURN_HZ && !(e->opt & NE_O_FLAT)) {
+        const float x = e->hz / NE_MAINS, d = x - (float)(uint32_t)(x + 0.5f);
+
+        if (x > 0.5f && d > -0.01f && d < 0.01f) {
+            e->half = (uint16_t)(NE_TURN_S * e->hz + 0.5f);
+            e->fm = (uint16_t)(2U * e->half);
+            e->fs = 1;
+        }
+    }
     e->w_codes = NE_CODES;
     e->w_level = NE_WORD(V_LEVEL);
     e->w_bias = NE_WORD(V_BIAS);
@@ -393,10 +403,23 @@ static uint32_t ne_clean(struct ne_eng *e, const uint16_t *x, const int16_t *sn,
     return n;
 }
 
-static void ne_add(struct ne_acc *a, const struct ne_sum *r, int64_t p)
+/* ne_turn - the test signal the other way round from here on; the batch being filled and what settles are dropped. */
+static void ne_turn(struct ne_eng *e)
 {
-    a->c += r->c;
-    a->s += r->s;
+#ifndef NE_HOST
+    volatile uint16_t *tab = (volatile uint16_t *)NE_DAC;
+
+    for (uint32_t j = 0; j < e->tn; j++)
+        tab[j] = (uint16_t)(e->td - tab[j]);
+#endif
+    e->neg ^= 1U;
+    e->skip = (uint16_t)(2.0f + NE_TURN_SET * e->hz);
+}
+
+static void ne_add(struct ne_acc *a, const struct ne_sum *r, int64_t p, uint32_t neg)
+{
+    a->c += neg ? -r->c : r->c;
+    a->s += neg ? -r->s : r->s;
     a->p += p;
     a->sum += r->sum;
     if (r->min < a->min)
@@ -501,8 +524,8 @@ void ne_irq(void)
         if (spike)
             e->spikes++;
         if (!spike || (e->opt & NE_O_SPIKES)) {
-            ne_add(&e->v, &v, pv);
-            ne_add(&e->i, &i, pi);
+            ne_add(&e->v, &v, pv, e->neg);
+            ne_add(&e->i, &i, pi, e->neg);
             e->n++;
             e->batches++;
         }
@@ -513,6 +536,8 @@ void ne_irq(void)
     }
     /* fs slices share fm batches as evenly as they can, so any fs in a row hold exactly fm */
     e->ph += e->fs;
+    if (e->half && e->ph == e->half && e->tn && e->m.own && !NE_WORD(V_CAL_RUN))
+        ne_turn(e);
     if (e->ph >= e->fm) {
         e->ph -= e->fm;
         if (e->n)

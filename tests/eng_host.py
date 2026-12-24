@@ -75,7 +75,7 @@ class Eng(C.Structure):
                [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias'.split()] + \
                [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc),
                 ('tab', C.c_int16 * 160), ('ring', Slice * SLICES),
-                ('again', C.c_uint32), ('parts', C.c_uint32), ('tpart', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core), ('m', Meas), ('log', C.c_uint32), ('lseq', C.c_uint32), ('outs', C.c_uint32), ('hist', C.c_uint8 * 128)]
+                ('again', C.c_uint32), ('parts', C.c_uint32), ('tpart', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core), ('m', Meas), ('log', C.c_uint32), ('lseq', C.c_uint32), ('outs', C.c_uint32), ('tn', C.c_uint16), ('td', C.c_uint16), ('half', C.c_uint16), ('neg', C.c_uint16), ('hist', C.c_uint8 * 128)]
 
 
 HEAD = struct.Struct('<7IfHHBBBB')
