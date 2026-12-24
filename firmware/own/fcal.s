@@ -34,7 +34,8 @@
 @   frequency (V_FREQ) for that cell, or r0 = 0 (no record, or a node needed has no term for
 @   the cell). On a node, below the first or above the last: that node alone. Between nodes A
 @   and B: T = T_A + w (T_B - T_A), w = log2 (f / f_A) / log2 (f_B / f_A) (meas_log2), clamped
-@   to 0..1; both nodes must have the cell. Changes r1..r3, r12, s0..s3, s8.
+@   to 0..1; both nodes must have the cell. New engine: the angle with w = (f - f_A) / (f_B - f_A):
+@   the amplifiers' and the sampling's delays make it grow evenly with f. Changes r1..r3, r12, s0..s3, s8.
 @ ----------------------------------------------------------------------------
 	.global	fcal_term
 	.thumb_func
@@ -87,6 +88,18 @@ fcal_term:
 	vcvt.f32.u32	s3, s3
 	bl	meas_logw
 	vmov	r8, s0			@ r8 = w
+	.ifdef NEWENG
+	ldr	r0, [r5, #FN_F]
+	ldr	r1, [r4, #FN_F]
+	vmov	s1, r0
+	vcvt.f32.u32	s1, s1
+	vmov	s2, r1
+	vcvt.f32.u32	s2, s2
+	vsub.f32	s3, s3, s1
+	vsub.f32	s2, s2, s1
+	vdiv.f32	s3, s3, s2
+	vmov	r2, s3			@ r2 = the angle's w (fc_node keeps it)
+	.endif
 	mov	r0, r4
 	bl	fc_node			@ T_B (keeps r3, r12)
 	cbz	r0, .Lft_out
@@ -101,6 +114,9 @@ fcal_term:
 	vsub.f32	s2, s2, s0
 	vsub.f32	s3, s3, s1
 	vmla.f32	s0, s8, s2	@ T = T_A + w (T_B - T_A)
+	.ifdef NEWENG
+	vmov	s8, r2
+	.endif
 	vmla.f32	s1, s8, s3
 .Lft_out:
 	pop	{r4, r5, r6, r7, r8, pc}
