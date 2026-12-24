@@ -771,6 +771,9 @@
         .equ    EN_STEP,        0x70            @ eng_range.c (make eng): the RANGE step picked by hand (0 none), what for,
         .equ    EN_STEPK,       0x74            @   and the step AUTO showed last
         .equ    EN_STEPA,       0x78
+        .equ    EN_LREL,        0x7C            @ view.s lvl_* (make eng): 1 = LEVEL pressed with this capacitor on (CERAMIC / FILM): no limit
+        .equ    EN_LSH,         0x80            @   the held level shown (0: not held),
+        .equ    EN_LT,          0x84            @   and since when (V_TICK): amber blinks for 2 s
         .equ    ENG_NMAX,       240             @ meas.s: the slow memory, 240 windows of 250 ms = 60 s
         .equ    PR_Z,           0x00            @ ring of the last 9 accepted Zm (re, im) of meas.s
         .equ    PR_C,           0x50            @ ring of the last 9 accepted window samples of cal.s

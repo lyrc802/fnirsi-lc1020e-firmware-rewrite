@@ -13,6 +13,7 @@ row 2), view.s vw_fed* / meas.s own_level_step (the custom level), save.s load_f
 """
 
 import struct
+import os
 import sys
 
 import test_own_measure as M
@@ -566,6 +567,68 @@ def c13_func_c_types():
         rig.run(4.0)
         check(rd(rig, VW_CH) == ch and rd(rig, V_LEVEL) == want, 'type %d (now %d): %#x, want %#x' % (ch, rd(rig, VW_CH), rd(rig, V_LEVEL), want))
     return True
+
+
+@case
+def c18_ceramic_by_hand():
+    """make eng (owner 2026-12-23): CERAMIC / FILM by hand: open probes wait at 0.2 V, a capacitor is held there (amber); LEVEL with it
+    on = the level set, until it is unclipped; RANGE to CERAMIC keeps the level set. A 1 nF part gets the level set."""
+    if os.environ.get('OWN_BUILD') != 'eng':
+        return
+    st = lambda: (field(rig), amber(rig), round(f32(rd(rig, V_LEVEL)), 2))
+    src = Phases(DutSource('C', 1e-5))
+    rig = rig_for(2, 0, src)
+    src.opn[:] = [0, 1e9]
+    rig.run(2.0)
+    wr(rig, VW_CH, 2)
+    wr(rig, OWN_LVL + 4, 0)
+    wr(rig, V_LEVEL, LV6)
+    top = watch(rig, 3.0)
+    check(top < 0.61 and st() == ('0.6V', False, 0.2), 'open: %r' % (st(),))
+    src.opn[1] = rig.m.now()
+    top = watch(rig, 5.0)
+    check(top < 0.21 and st() == ('0.2V', True, 0.2), '10 uF on: top %.2f %r' % (top, st()))
+    rig.press(KEY_LEVEL)
+    rig.run(5.0)
+    check(st() == ('0.6V', False, 0.6), 'LEVEL pressed: %r' % (st(),))
+    src.opn[:] = [rig.m.now(), 1e9]
+    rig.run(4.0)
+    check(st() == ('0.6V', False, 0.2), 'unclipped: %r' % (st(),))
+    src.opn[1] = rig.m.now()
+    top = watch(rig, 5.0)
+    check(top < 0.21 and st() == ('0.2V', True, 0.2), '10 uF again: top %.2f %r' % (top, st()))
+    src.opn[:] = [rig.m.now(), 1e9]
+    rig.run(4.0)
+    src.part = DutSource('C', 1e-8)
+    src.opn[1] = rig.m.now()
+    rig.run(5.0)
+    check(st() == ('0.6V', False, 0.6), '10 nF: %r' % (st(),))
+
+
+@case
+def c19_offset_off_after_a_capacitor():
+    """make eng: in R, L and C the offset goes off when a capacitor is unclipped, the level set is back; 0.35 V blinks anew."""
+    if os.environ.get('OWN_BUILD') != 'eng':
+        return
+    for func in (1, 3, 2):
+        src = Phases(DutSource('C', 1e-5))
+        rig = M.own_rig(src, block=M.block_with(**{'0x%08x' % V_FUNC: func, '0x%08x' % V_LEVEL: LV6}))
+        rig.run(5.0)
+        rig.press(KEY_OFFSET)
+        seen = []
+        for _ in range(60):
+            rig.run(0.05)
+            if not seen or seen[-1] != amber(rig):
+                seen.append(amber(rig))
+        rig.run(20.0)
+        if func != 2:
+            check(sum(seen) >= 3 and field(rig) == '0.35V', 'Func %d, offset on: %r %r' % (func, field(rig), seen))
+        check(rd(rig, V_BIAS) != 0, 'Func %d: the offset did not stay on' % func)
+        src.opn[:] = [rig.m.now(), 1e9]
+        rig.run(8.0)
+        check(rd(rig, V_BIAS) == 0, 'Func %d, unclipped: the offset is still on' % func)
+        if func != 2:
+            check((field(rig), amber(rig)) == ('0.6V', False), 'Func %d, unclipped: %r amber %d' % (func, field(rig), amber(rig)))
 
 
 @case

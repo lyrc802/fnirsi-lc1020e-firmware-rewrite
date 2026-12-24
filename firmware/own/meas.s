@@ -5058,6 +5058,21 @@ own_level_step:
 	push	{r0, lr}
 	addw	r4, r2, #VB_LEVEL
 	bl	lvl_shown
+.ifdef NEWENG
+	ldr	r5, [sp]
+	cmp	r5, #0
+	ble	1f			@ down
+	mov	r5, r0
+	bl	lvl_rel			@ up on a CERAMIC / FILM held at 0.2 V: known to stand it, back to the
+	cmp	r0, #0			@   level set, no step
+	mov	r0, r5
+	beq	1f
+	movs	r0, #0
+	str	r0, [sp]
+	ldr	r0, =OWN_LVL
+	ldr	r0, [r0, #LV_SET]
+1:
+.endif
 	str	r0, [r4]		@ from the level shown
 	ldr	r5, =OWN_LVL
 	movs	r0, #0

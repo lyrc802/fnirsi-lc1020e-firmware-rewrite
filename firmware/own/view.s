@@ -984,7 +984,19 @@ vw_lred:
 	subs	r1, r1, r0		@ not 0: held
 	ldr	r3, =V_TICK
 	ldr	r3, [r3]
+.ifdef NEWENG
+	it	eq
+	moveq	r0, #0
+	ldr	r4, =OWN_ENG
+	ldr	r2, [r4, #EN_LSH]
+	cmp	r2, r0
+	itt	ne			@ held at another level (0.2 -> 0.35 V too): it blinks again
+	strne	r0, [r4, #EN_LSH]
+	strne	r3, [r4, #EN_LT]
+	ldr	r2, [r4, #EN_LT]
+.else
 	ldr	r2, [r4, #LV_CLS]	@ (bits 3..: since when)
+.endif
 	subs	r2, r3, r2
 	lsrs	r3, r2, #11		@ the first 2 s: 1/4 s amber, 1/4 s plain
 	bne	1f
@@ -1155,6 +1167,14 @@ vw_bauto:
 	bhi	.Lba_out
 .Lba_judge:
 	bl	vw_is_open
+.ifdef NEWENG				@ a capacitor is "open" to vw_is_open in R (theta) and L, so its lift
+	ldr	r1, =OWN_LVL		@   left the offset on (owner 2026-12-23): lvl_step knows it is a part
+	ldr	r1, [r1, #LV_CLS]
+	adds	r1, r1, #1
+	lsls	r1, r1, #30		@ 1, 2: mi
+	it	mi
+	movmi	r0, #0
+.endif
 	cbz	r0, .Lba_part
 	ldr	r0, =OWN_FUNC
 	ldr	r0, [r0, #MF_BIASP]
@@ -1407,6 +1427,11 @@ vw_goauto:
 	movs	r1, #0
 	str	r1, [r2, #VW_CH]	@ L: item 0, AUTO
 .Lga_list:
+.ifdef NEWENG
+	bl	vw_cval			@ (vw_apply keeps the level set on CERAMIC / FILM)
+	ldr	r2, =OWN_LVL
+	str	r0, [r2, #LV_SET]
+.endif
 	movs	r1, #0
 	bl	vw_step
 	b	.Lga_snap
@@ -2193,6 +2218,9 @@ vw_apply:
 	str	r1, [r2, #VW_AFUP]
 	mov	r0, r4
 	bl	vw_cval			@ level and offset under the Circuit setting
+.ifdef NEWENG
+	bl	lvl_keep		@ CERAMIC / FILM: the level set stays
+.endif
 	bl	vw_cput
 	ldr	r0, [r4, #IT_CIRC]	@ (series only where a part type needs it, owner 2026-12-01)
 	bl	ds_circuit		@ the word and its icon
@@ -5108,10 +5136,25 @@ vw_fed_key:
 	vmov	r0, s0
 	ldr	r1, =OWN_FUNC
 	str	r0, [r1, #MF_CUSTL]	@ the one custom level of the LEVEL cycle (replaced)
+.ifdef NEWENG
+	mov	r5, r0
+	bl	lvl_shown
+	cmp	r5, r0
+	bls	1f			@ not above the one in force
+	bl	lvl_rel
+	cmp	r0, #0
+	mov	r0, r5
+	ldr	r2, =OWN_LVL
+	bne	2f			@ was held: set even when it is the same
+1:	mov	r0, r5
+.endif
 	ldr	r2, =OWN_LVL
 	ldr	r1, [r2, #LV_SET]
 	cmp	r1, r0
 	beq	.Lfk_eat
+.ifdef NEWENG
+2:
+.endif
 	movs	r1, #0
 	str	r1, [r2, #LV_EFF]	@ a level set (lvl_apply)
 	ldr	r1, =V_LEVEL
@@ -5884,6 +5927,12 @@ lvl_ulim:
 	ldr	r1, [r2, #V_BIAS - V_FUNC]
 	cbnz	r1, .Lll_o		@ the offset on
 	blo	.Lll_c			@ ELCO / TANTAL
+.ifdef NEWENG
+	mov	r1, lr
+	bl	lvl_cer			@ CERAMIC / FILM by hand: any (held until lvl_rel)
+	mov	lr, r1
+	bne	.Lll_free
+.endif
 	ldr	r3, =OWN_LVL
 	ldr	r3, [r3, #LV_CLS]
 	adds	r3, r3, #1
@@ -5892,6 +5941,12 @@ lvl_ulim:
 	.thumb_func
 	.type	lvl_lim, %function
 lvl_lim:
+.ifdef NEWENG				@ only with LEVEL pressed for this very part (lvl_rel; owner 2026-12-23: open
+	str	lr, [sp, #-4]!		@   probes wait at 0.2 V and every part is looked at first, CERAMIC / FILM too)
+	bl	lvl_open
+	ldr	lr, [sp], #4
+	bne	.Lll_free
+.else
 	ldr	r2, =V_FUNC
 	ldr	r0, [r2]
 	cmp	r0, #2
@@ -5902,6 +5957,7 @@ lvl_lim:
 	blo	1f
 	ldr	r0, [r3, #VW_FIND]
 	cbz	r0, .Lll_free
+.endif
 1:	ldr	r3, =OWN_LVL
 	ldr	r3, [r3, #LV_CLS]
 	and	r0, r3, #3
@@ -5942,7 +5998,107 @@ lvl_pol:
 	cmp	r0, #IDX_CERAMIC
 	bx	lr
 
+.ifdef NEWENG
+	.section .text.own.view,"ax",%progbits
+@ lvl_cer - r0 = 1 (ne): Func C with CERAMIC / FILM chosen by hand (not by the finder), else 0 (eq). r2 = V_FUNC. Changes r3.
+	.thumb_func
+	.type	lvl_cer, %function
+lvl_cer:
+	ldr	r2, =V_FUNC
+	ldr	r0, [r2]
+	cmp	r0, #2
+	bne	1f
+	ldr	r3, =OWN_PICK
+	ldr	r0, [r3, #VW_CH]
+	cmp	r0, #IDX_CERAMIC
+	blo	1f
+	ldr	r0, [r3, #VW_FIND]
+	cbnz	r0, 1f
+	movs	r0, #1
+	bx	lr
+1:	movs	r0, #0
+	bx	lr
+
+@ lvl_open - r0 not 0 (ne): lvl_cer and released (lvl_rel). r2 = V_FUNC. Changes r3.
+	.thumb_func
+	.type	lvl_open, %function
+lvl_open:
+	push	{lr}
+	bl	lvl_cer
+	beq	1f
+	ldr	r3, =OWN_ENG
+	ldr	r0, [r3, #EN_LREL]
+	cmp	r0, #0
+1:	pop	{pc}
+
+@ lvl_held - r0 = 1 (ne): CERAMIC / FILM by hand, a capacitor (LV_CLS 1, 2) on, the offset off, not released. Changes r1..r3.
+	.thumb_func
+	.type	lvl_held, %function
+lvl_held:
+	push	{lr}
+	bl	lvl_cer
+	beq	1f
+	ldr	r1, [r2, #V_BIAS - V_FUNC]
+	cbnz	r1, 2f
+	ldr	r1, =OWN_ENG
+	ldr	r1, [r1, #EN_LREL]
+	cbnz	r1, 2f
+	ldr	r1, =OWN_LVL
+	ldr	r1, [r1, #LV_CLS]
+	adds	r1, r1, #1
+	lsls	r1, r1, #30		@ 1, 2: mi
+	bmi	3f
+2:	movs	r0, #0
+3:	cmp	r0, #0
+1:	pop	{pc}
+
+@ lvl_rel - LEVEL raised by hand: held as above -> this part is known to stand it, no limit until it is
+@   unclipped (lvl_step). r0 = 1: a level above 0.2 V was set and held. Changes r1..r3.
+	.global	lvl_rel
+	.thumb_func
+	.type	lvl_rel, %function
+lvl_rel:
+	push	{lr}
+	bl	lvl_held
+	beq	1f
+	ldr	r1, =OWN_ENG
+	str	r0, [r1, #EN_LREL]	@ 1
+	ldr	r1, =V_TICK
+	ldr	r1, [r1]
+	ldr	r2, =OWN_PICK
+	str	r1, [r2, #VW_LCT]	@ an open publish right after the restart is no lift
+	ldr	r1, =OWN_LVL
+	ldr	r1, [r1, #LV_SET]
+	ldr	r2, =F_LVL02
+	cmp	r1, r2
+	it	ls
+	movls	r0, #0
+1:	pop	{pc}
+
+@ lvl_keep - vw_apply: r0 = the item's level -> the level set for CERAMIC / FILM by hand on the measure screen (not HEALTH);
+@   r4 = the item. Keeps r1. Changes r2, r3.
+	.thumb_func
+	.type	lvl_keep, %function
+lvl_keep:
+	push	{r0, lr}
+	ldr	r2, [r4, #IT_FLAGS]
+	tst	r2, #F_HEALTH
+	bne	1f
+	ldr	r2, =V_SCREEN
+	ldr	r2, [r2]
+	cmp	r2, #1
+	bne	1f
+	bl	lvl_cer
+	beq	1f
+	ldr	r2, =OWN_LVL
+	ldr	r2, [r2, #LV_SET]
+	cbz	r2, 1f
+	str	r2, [sp]
+1:	pop	{r0, pc}
+	.ltorg
+.else
 	.section .text.own.lvlC,"ax",%progbits
+.endif
 @ lvl_shown - r0 = the level for the screen (float bits): the one set, held down to lvl_ulim (the 0.2 V while waiting for
 @   a part or for the offset to settle is not shown). Changes r1..r3.
 	.global	lvl_shown
@@ -5950,8 +6106,15 @@ lvl_pol:
 	.type	lvl_shown, %function
 lvl_shown:
 	push	{lr}
+.ifdef NEWENG
+	bl	lvl_held
+	beq	1f
+	ldr	r0, =F_LVL02
+	b	2f
+1:
+.endif
 	bl	lvl_ulim
-	ldr	r1, =OWN_LVL
+2:	ldr	r1, =OWN_LVL
 	ldr	r1, [r1, #LV_SET]
 	cmp	r1, r0
 	it	lo
@@ -6026,6 +6189,10 @@ lvl_step:
 	cmp	r1, #LV_MS
 	blo	.Lls_out
 	movs	r5, #0
+.ifdef NEWENG
+	ldr	r0, =OWN_ENG
+	str	r5, [r0, #EN_LREL]	@ unclipped: the next part is looked at first
+.endif
 	b	.Lls_put
 .Lls_part:
 	ands	r5, r5, #7
