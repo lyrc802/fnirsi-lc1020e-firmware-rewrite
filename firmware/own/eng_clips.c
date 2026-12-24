@@ -190,7 +190,7 @@ int ne_clip_begin(uint32_t what)
 {
     struct ne_clips *k = NE_CLIPS;
 
-    if (NE_W(V_SCREEN) != 1U || NE_W(OWN_OCAL + OCS_LOCK) || !ne_mine(NE))
+    if (NE_W(V_SCREEN) != 1U || NE_W(OWN_OCAL + OCS_LOCK) || !ne_mine())
         return 0;
     NE->log = 0;
     amp_clip_start();

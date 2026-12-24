@@ -1,6 +1,6 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
 /* eng_meas.c - the new measurement engine measures by itself (engine-plan.md G and H; notes engine-measure.md):
- * ranging, changes of settings and parts, hold, corrections, publishing. With the option NE_O_ALL, on screens
+ * ranging, changes of settings and parts, hold, corrections, publishing. On screens
  * 1 and 2, the calibration sweep of the resistors too (amp.s: it locks the cell and sets a test level) and cells
  * locked over USB, and the calibration of cal.s on screen 3 (speed 0).
  *
@@ -708,12 +708,12 @@ static void nm_publish(struct ne_eng *e)
 
 /* ---- once per main-loop pass ---- */
 
-/* ne_mine - may the new engine measure now? */
-int ne_mine(const struct ne_eng *e)
+/* ne_mine - may it measure now? Not on other screens, nor while the fit of the resistors runs. */
+int ne_mine(void)
 {
     const uint32_t s = NE_W(V_SCREEN), a = NE_W(OWN_AMP + AM_ST);
 
-    return e->magic == NE_MAGIC && (e->opt & NE_O_ALL) && s >= 1U && s <= 3U && a < AS_FIT;
+    return s >= 1U && s <= 3U && a < AS_FIT;
 }
 
 /* ne_point - see eng.h. Even in the same cell at the same level nothing of before counts. With the offset on a gain step moves
@@ -723,7 +723,7 @@ void ne_point(void)
     struct ne_eng *e = NE;
     struct ne_meas *m = &e->m;
 
-    if (!m->own || !ne_mine(e))
+    if (!m->own || !ne_mine())
         return;
     ne_core_run();
     ne_change(0);
@@ -776,7 +776,7 @@ static void nm_begin(struct ne_meas *m)
     nm_new(m);
 }
 
-uint32_t ne_measure(void)
+void ne_measure(void)
 {
     struct ne_eng *e = NE;
     struct ne_meas *m = &e->m;
@@ -785,20 +785,17 @@ uint32_t ne_measure(void)
     uint32_t lock;
     int r;
 
-    if (!ne_mine(e)) {
+    if (!ne_mine()) {
         e->core.still = m->sweep = 0;
-        if (m->own && screen >= 1U && screen <= 3U) {   /* back to the old engine: as after a restart */
+        if (screen >= 1U && screen <= 3U)               /* the fit: a new start after it */
             m->own = 0;
-            NE_W(NM_MARK) = 0;
-        }
-        return m->own;                                  /* (on other screens nobody measures) */
+        return;
     }
-    if (!m->own || NE_B(NM_REQ) || NE_W(OWN_MEAS + MO_G) != m->mo_g || NE_MAINS50() != m->mains) {
+    if (!m->own || NE_B(NM_REQ) || NE_MAINS50() != m->mains) {
         m->own = 1;                                     /* taken over, somebody else has touched the capture, or other mains */
         m->mains = (uint16_t)NE_MAINS50();
         NE_B(NM_REQ) = 0;
         meas_restart_dac();
-        m->mo_g = NE_W(OWN_MEAS + MO_G);
     }
     nm_hold();
     if (!NE_W(NM_MARK)) {
@@ -822,7 +819,7 @@ uint32_t ne_measure(void)
             m->tset = NE_TICK | 1U;
         else if ((int32_t)(NE_TICK - m->tset) >= 500)
             meas_restart_dac();
-        return 1;
+        return;
     }
     m->tset = 0;
     m->sweep = NE_W(OWN_AMP + AM_ST) != 0U;
@@ -849,7 +846,6 @@ uint32_t ne_measure(void)
     }
     ne_core_run();
     nm_publish(e);
-    return 1;
 }
 
 #ifdef NE_HOST
@@ -865,11 +861,6 @@ void nh_restart(void)
     e->m.freq = NE_W(V_FREQ);
     e->m.level = NE_W(V_LEVEL);
     e->m.bias = NE_W(V_BIAS);
-    if (e->m.bias && e->m.bias != NE_W(OWN_MEAS + NM_MO_BIAS)) {        /* meas.s meas_c8low */
-        NE_W(0x200011C4U) = NE_B(NM_REQ);
-        NE_B(0x200011C8U) = 0;
-        nh_codes = 0;
-    }
     e->w_codes = nh_codes;
     NE_W(NM_MARK) = 0;
 }

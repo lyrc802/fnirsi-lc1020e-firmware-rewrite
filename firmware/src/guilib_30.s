@@ -220,7 +220,7 @@ fn_08022c68:
 	.type fn_08022c94, %function
 fn_08022c94:
 	push	{r4, lr}
-.ifdef OWN				@ lyrc802, make eng: the end of the heap is the new engine's (own.inc NE_HEAP)
+.ifdef OWN				@ lyrc802: the end of the heap is the measurement engine's (own.inc NE_HEAP)
 	mov.w	r1, #0x8300		@ size
 .else
 	mov.w	r1, #0xc000		@ size

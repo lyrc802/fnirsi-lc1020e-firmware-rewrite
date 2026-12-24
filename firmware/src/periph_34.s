@@ -899,43 +899,17 @@ fn_080085d0:
 	ldr	r4, .L08008634		@ 0x40020008
 	movs	r1, #0x80
 	mov	r0, r4
-.ifdef OWN
-	bl	own_dma_rearm		@ own build: channel disabled before its count (own/fix.s)
-.else
 	bl	fn_080087ce
-.endif
 	ldr	r5, .L08008634		@ 0x40020008
 	movs	r1, #0x80
 	adds	r5, #0x8c		@ 0x40020094
 	mov	r0, r5
-.ifdef OWN
-	bl	own_dma_rearm
-.else
 	bl	fn_080087ce
-.endif
 	ldr	r6, .L0800862c		@ 0x40020404
 	movs	r1, #0x80
 	adds	r6, #0x54		@ 0x40020458
 	mov	r0, r6
-.ifdef OWN
-	bl	own_dma_rearm
-.else
 	bl	fn_080087ce
-.endif
-.ifdef OWN
-	mov	r0, r4			@ own build: ch1 and ch8 enabled by two consecutive stores
-	mov	r1, r5			@ (own/fix.s own_dma_enable), so V and I start on the same
-	mov	r2, r6			@ trigger; r0 / r1 / r2 = DMA1 ch1 / ch8 / DMA2 ch5
-	pop.w	{r4, r5, r6, lr}
-	b.w	own_dma_enable		@ tail call, as the vendor's last fn_08008770
-	nop.n				@ 14 bytes of the vendor sequence not reached: the
-	nop.n				@ addresses after it stay those of V1.1
-	nop.n
-	nop.n
-	nop.n
-	nop.n
-	nop.n
-.else
 	movs	r1, #1
 	mov	r0, r4
 	bl	fn_08008770
@@ -946,7 +920,6 @@ fn_080085d0:
 	pop.w	{r4, r5, r6, lr}
 	movs	r1, #1
 	b.w	fn_08008770
-.endif
 .L08008628:
 	pop	{r4, r5, r6, pc}
 	.short	0x0000			@ padding
@@ -1297,7 +1270,7 @@ fn_080087d4:
 	sub.w	r0, r0, #0x800
 	ldr.w	r0, [r0, #0xbc8]	@ word at 0x20001144
 .ifdef OWN
-	bl	own_dac_setup		@ 0x08008808: 150 table entries at 120 Hz (own/meas.s)
+	bl	ne_init			@ 0x08008808: the measurement engine (own/eng_isr.c); own_measure starts the generator
 .else
 	bl	fn_08008814
 .endif

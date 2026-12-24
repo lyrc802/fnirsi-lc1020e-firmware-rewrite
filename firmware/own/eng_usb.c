@@ -117,7 +117,6 @@ void ne_step(void)
 {
     struct ne_eng *e = NE;
 
-    ne_part();
     ne_core_run();
     ne_log();
     if (e->magic != NE_MAGIC || NE_WORD(V_CAL_RUN))

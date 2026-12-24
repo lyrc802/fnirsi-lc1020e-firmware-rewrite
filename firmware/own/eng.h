@@ -27,8 +27,6 @@
 /* ne_eng.opt: what the USB command 5 switches, to compare on one clip-on */
 #define NE_O_K16        0x01U           /* 16 periods in a batch above 36 kHz as before, not 20 (meas.s fp_calc) */
 #define NE_O_SPIKES     0x02U           /* batches with a spike are used */
-#define NE_O_READ       0x04U           /* the new engine makes the reading (eng_out.c) */
-#define NE_O_ALL        0x08U           /* the new engine ranges, measures and publishes by itself (eng_meas.c) */
 #define NE_O_RAW        0x10U           /* no sample is left out */
 #define NE_O_OLDCLIPS   0x80U           /* readings and fits with the old Short / Open (ne_clip_zy) */
 #define NE_O_PLAIN      0x20U           /* 128 samples a period at low frequencies, none averaged (ne_many) */
@@ -122,7 +120,6 @@ struct ne_core {
 struct ne_meas {
     uint32_t own;                       /* 1 = the new engine has the hardware */
     uint32_t seq;                       /* the slice wanted next for the ranging */
-    uint32_t mo_g;                      /* captures started by others, counted by fix.s */
     uint32_t freq, level, bias;         /* what the generator was started with */
     uint32_t speed, screen, range;      /* as seen last */
     uint32_t tset;                      /* tick since when the words differ from it, 0 = they do not */
@@ -175,7 +172,6 @@ struct ne_eng {
     int16_t  tab[NE_BATCH + 32U] __attribute__((aligned(4)));   /* sine of k periods; cosine from 32 / k on */
     struct ne_slice ring[NE_SLICES];
     uint32_t again;                     /* tick at which the generator starts again, 0 = not asked (ne_step) */
-    uint32_t parts, tpart;              /* part changes the old engine has counted; tick of the last one */
     uint32_t from;                      /* who made the last reading: NE_BY_.. */
     struct ne_cf se;                    /* its standard error, relative (size, angle), when by the window */
     struct ne_core core;
@@ -242,7 +238,6 @@ struct ne_cliprec {
 #define NE_CLIPS        ((struct ne_clips *)PSRAM_FIT)
 #define NE_CLIPS_MAGIC  0x31504C43U     /* "CLP1" */
 
-#define NE_BY_OLD       0U
 #define NE_BY_FAST      1U              /* the last 0.3 s */
 #define NE_BY_EST       2U              /* the window */
 
@@ -294,15 +289,12 @@ int ne_core_fast(const struct ne_core *c, uint32_t n, struct ne_cf *z);         
 int ne_core_last(struct ne_core *c, uint32_t n, struct ne_cf *z);       /* Z of the last n frames of the window, 0 = not so many yet */
 uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se);     /* Z of the window; frames in it, 0 = none */
 void ne_log(void);                      /* a reading published since the last call: into the log */
-void ne_part(void);                     /* has the old engine seen a part change? */
-struct ne_cf ne_reading(struct ne_cf q, float k);       /* meas.s meas_publish: V / I to publish */
-void ne_error(void);                    /* and its standard errors, after prec_se */
-uint32_t ne_measure(void);              /* meas.s own_measure: 1 = done, 0 = the old engine's turn */
-int ne_mine(const struct ne_eng *e);    /* may the new engine measure now? */
+void ne_measure(void);                  /* own_measure: once per main-loop pass */
+int ne_mine(void);                      /* may it measure now? */
 void ne_point(void);                    /* amp.s: a point of the calibration sweep begins, its lock and test level set */
 int ne_clip_begin(uint32_t what);        /* the clips' Short (0) or Open (1), + 2 = keep it; 0 = not now */
 int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o);    /* the clips at f for 8 c8 + c6: Zs, Yo; 0 = not measured */
-void ne_start_table(uint32_t freq, float level);        /* measure_32.s fn_08009f10: the generator, */
+void ne_start_table(uint32_t freq);      /* measure_32.s fn_08009f10: the generator, */
 void ne_start_run(void);                /* then the capture and the timers (eng_hw.c) */
 uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out);    /* the USB command C_ENG: status | bytes << 32 */
 

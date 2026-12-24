@@ -51,11 +51,7 @@ fn_08007bdc:
 	bl fn_0800b290
 	ldr.w r9, .L08007dfc		@ r9 = 0x2000057c, base of the module RAM
 	ldr.w r0, [r9, #0xbc8]		@ word at 0x20001144
-.ifdef OWN
-	bl own_tim1_setup		@ 0x08007C00: TIM1 period of whole signal periods (own/meas.s)
-.else
 	bl fn_08007e7c
-.endif
 	ldr.w r10, .L08007e00		@ r10 = 0x40020008, first channel block
 	mov r0, r10
 	bl fn_0800864c
@@ -130,11 +126,7 @@ fn_08007bdc:
 	add r1, sp, #0x2c
 	mov r0, r5
 	bl fn_08007b74
-.ifdef OWN
-	movs r3, #2			@ ADC1 samples for 13.5 clocks (188 ns), not 1.5
-.else
 	movs r3, #0
-.endif
 	movs r2, #1
 	movs r1, #3
 	mov r0, r5
@@ -173,11 +165,7 @@ fn_08007bdc:
 	add r1, sp, #0x2c
 	mov r0, r5
 	bl fn_08007b74
-.ifdef OWN
-	movs r3, #2			@ ADC2 samples for 13.5 clocks (188 ns), not 1.5
-.else
 	movs r3, #0
-.endif
 	movs r2, #1
 	movs r1, #4
 	mov r0, r5
@@ -246,11 +234,7 @@ fn_08007bdc:
 	ldr r4, .L08007e20		@ 0x40012c00
 	movs r1, #1
 	mov r0, r4
-.ifdef OWN
-	bl own_gen_start		@ 0x08007DE4: TIM1 and TIM8 started together at a TIM5 update (own/meas.s, 18f)
-.else
 	bl set_or_clear_bit_0_0800c404
-.endif
 	movs r1, #1
 	mov r0, r4
 	bl fn_0800c418
@@ -1327,14 +1311,10 @@ fn_08009f10:
 	vldr s0, [r0, #0x3bc]		@ float at 0x20001138
 	ldr.w r0, [r4, #0xbc8]		@ word 0x20001144
 .ifdef OWN
-	bl ne_start_table		@ lyrc802, make eng: the new engine's own start, or the two below (own/eng_hw.c)
+	bl ne_start_table		@ lyrc802: the measurement engine's own start (own/eng_hw.c)
 	bl ne_start_run
 .else
-.ifdef OWN
-	bl own_dac_setup		@ 0x08009F20: 150 table entries at 120 Hz (own/meas.s)
-.else
 	bl fn_08008814
-.endif
 	bl fn_08007bdc
 .endif
 	ldr.w r0, [r4, #0xbd4]		@ word 0x20001150

@@ -2762,13 +2762,11 @@ cmd_table:
 	.word	h_ocal_lock
 	.short	C_OCAL_RAW, 0
 	.word	h_ocal_raw
-	.short	C_OCAL_TRACE, 0
-	.word	h_ocal_trace
 	.short	C_OCAL_LEVEL, 0
 	.word	h_ocal_level
 	.short	C_FCAL_WRITE, 0
 	.word	h_fcal_write
-@ the slices of the new engine (eng_usb.c)
+@ the slices of the measurement engine (eng_usb.c)
 	.short	C_ENG, 0
 	.word	ne_cmd
 	.short	C_MONITOR, 0

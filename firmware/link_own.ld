@@ -46,7 +46,7 @@ SECTIONS
     /* 0x08007112 18 B */ *(.text.fill_bytes_returning_destination)
     /* 0x080074A0 92 B */ *(.text.fn_080074a0)
     /* 0x08007954 88 B */ *(.text.__decompress)
-    /* 0x08007E24 276 B */ *(.text.fn_08007e24) *(.text.fn_08007e7c) *(.text.fn_08007efc)
+    /* 0x08007BDC 860 B */ *(.text.fn_08007bdc) *(.text.fn_08007e24) *(.text.fn_08007e7c) *(.text.fn_08007efc)
     /* 0x0800811C 4 B */ *(.text.fn_0800811c)
     /* 0x08008638 4 B */ *(.text.store_word_offset_4)
     /* 0x08008786 14 B */ *(.text.test_bits)

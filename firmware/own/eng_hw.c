@@ -1,9 +1,6 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
-/* eng_hw.c - `make eng` only: the new engine starts the generator and the capture itself (option 8, eng_meas.c).
- *
- * fn_08009f10 (every restart, whoever asks) calls ne_start_table and ne_start_run in place of own_dac_setup and
- * fn_08007bdc; both pass the call on to those two while the old engine measures. Registers: N32G45x user manual; the
- * end state is the same as after the old start, so either engine can follow the other (tests/test_own_eng.py e12).
+/* eng_hw.c - the measurement engine starts the generator and the capture: fn_08009f10 (every restart, whoever asks)
+ * calls ne_start_table and ne_start_run. Registers: N32G45x user manual.
  *
  * TIM8 steps the DAC table, TIM1 CC3 triggers the three ADCs, TIM5 (1 us, never stopped) starts both on one clock:
  * the DAC and the ADCs stand in the same phase after every start. The DMA channels are on before the timers run, so V
@@ -20,7 +17,7 @@
 #define HW_APB2PRST     0x4002100CU
 #define HW_AHBPRST      0x40021028U
 #define HW_TABLE        NE_DAC                  /* 180 halfwords */
-#define HW_REQ          0x200011C4U             /* 1: the old engine still has to start its capture */
+#define HW_REQ          0x200011C4U             /* not 0 = somebody wants the capture started again (eng_meas.c) */
 #define HW_16BIT        0x2580U                 /* DMA CHCFG: halfwords, memory counts up, priority high */
 #define HW_CTRL2        0x00040100U             /* ADC: DMA, triggered by TIM1 CC3 */
 
@@ -29,14 +26,6 @@ float sine_radians(float x);
 uint32_t own_dac_null(uint16_t *table, uint32_t n, uint32_t k);        /* meas.s: folding overtones out -> entries */
 uint32_t ocal_damp_now(void);                   /* ocal.s: the sweep's test level in a locked cell, 0 = none */
 void ocal_dac_note(uint32_t level, uint32_t clamped);
-void own_dac_setup(uint32_t freq, float level);
-void fn_08007bdc(void);
-
-/* hw_mine - may this start be ours? A lock or a calibration that began since the last pass is the old engine's. */
-static int hw_mine(void)
-{
-    return NE->m.own && ne_mine(NE);
-}
 
 static void hw_reset(uint32_t reg, uint32_t bit)
 {
@@ -87,7 +76,7 @@ static void hw_adc(uint32_t adc, uint32_t bit, uint32_t input)
 }
 
 /* ne_start_table - the DAC at rest on entry 0, one period (or more, own_dac_null) in the table, TIM8 ready. */
-void ne_start_table(uint32_t freq, float level)
+void ne_start_table(uint32_t freq)
 {
     uint16_t *const tab = (uint16_t *)HW_TABLE;
     uint32_t n, all, clamped = 0;
@@ -95,10 +84,6 @@ void ne_start_table(uint32_t freq, float level)
     float a, mid;
 
     NE->tn = NE->neg = 0;
-    if (!hw_mine()) {
-        own_dac_setup(freq, level);
-        return;
-    }
     hw_reset(HW_APB2PRST, 1U << 13);
     REG(DMA2_CH3) &= ~DMA_CHEN;
     n = own_fplan(freq);
@@ -124,7 +109,7 @@ void ne_start_table(uint32_t freq, float level)
             NE->tn = 0;                         /* no room the other way round */
     REG(HW_DAC1) = tab[0];
     REG(0x40020404U) = 0xF00;                   /* the channel's flags */
-    hw_channel(DMA2_CH3, HW_16BIT | 0x12U, HW_DAC1, HW_TABLE, all);    /* to the DAC; its interrupt serves the old engine */
+    hw_channel(DMA2_CH3, HW_16BIT | 0x10U, HW_DAC1, HW_TABLE, all);    /* to the DAC, without an interrupt */
     REG(DMA2_CH3) |= DMA_CHEN;
     hw_timer(HW_TIM8, 1U << 13, 1, NE_W(OWN_FUNC + MF_FPP) / n - 1U);
     REG(HW_TIM8 + 0x04U) = 0x20;                /* an update steps the DAC */
@@ -136,10 +121,6 @@ void ne_start_run(void)
     struct ne_meas *const m = &NE->m;
     const uint32_t k = NE_H(OWN_FUNC + MF_FPNK + 2U), p = NE_W(OWN_FUNC + MF_FPP);
 
-    if (!hw_mine()) {
-        fn_08007bdc();
-        return;
-    }
     hw_timer(HW_TIM1, 1U << 11, 0, k * p / 64U / ne_many(k, k * p / 64U) - 1U);
     REG(HW_TIM1 + 0x1CU) = 0x70;                /* channel 3 marks the sample */
     REG(HW_TIM1 + 0x3CU) = 1;

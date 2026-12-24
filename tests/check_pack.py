@@ -176,7 +176,7 @@ CODE_HOLES = [
     (0x08007112, 0x08007124, 'fill_bytes_returning_destination'),
     (0x080074A0, 0x080074FC, 'fn_080074a0'),
     (0x08007954, 0x080079AC, '__decompress'),
-    (0x08007E24, 0x08007F38, 'fn_08007e24 fn_08007e7c fn_08007efc'),
+    (0x08007BDC, 0x08007F38, 'fn_08007bdc fn_08007e24 fn_08007e7c fn_08007efc'),
     (0x0800811C, 0x08008120, 'fn_0800811c'),
     (0x08008638, 0x0800863C, 'store_word_offset_4'),
     (0x08008786, 0x08008794, 'test_bits'),
@@ -328,8 +328,8 @@ PATCHES = [
     # redraw pictures end
     # the hook sites of the earlier stages (vectors.s, periph_34.s, app_01.s, app_02.s, measure_33.s,
     # ui_42.s, gui_21.s, gui_24.s, gui_25.s, system_40.s)
-    (0x08006090, 4, 'hook'), (0x080060E8, 4, 'hook'), (0x08008210, 4, 'hook'), (0x080085F0, 4, 'hook'),
-    (0x080085FC, 4, 'hook'), (0x08008608, 4, 'hook'), (0x08008D30, 4, 'hook'), (0x08008DC0, 4, 'hook'),
+    (0x08006090, 4, 'hook'), (0x080060E8, 4, 'hook'), (0x08008210, 4, 'hook'), 
+      (0x08008D30, 4, 'hook'), (0x08008DC0, 4, 'hook'),
     (0x08008E04, 2, 'hook'), (0x08009474, 4, 'hook'), (0x08009A68, 4, 'hook'), (0x0800A8A0, 2, 'hook'),
     (0x0800B5C0, 4, 'hook'), (0x0800BD1A, 4, 'hook'), (0x0800D922, 4, 'hook'), (0x08023690, 4, 'hook'),
     (0x0802636A, 4, 'hook'), (0x08026A3C, 4, 'hook'), (0x08028018, 4, 'hook'), (0x08028030, 4, 'hook'),
@@ -344,8 +344,8 @@ PATCHES = [
     # stage 1: S1.1 timer / DAC set-up calls, the measurement core call,
     # S1.6 the I-channel upper limit, S1.9 the factory-table protection
     (0x0800B5EC, 4, 'fn_0800b4c8: default level 0.2 V for 0.6 V'),
-    (0x08007CD6, 2, 'ADC1 sample time 13.5 clocks: movs r3, #2'), (0x08007D3A, 2, 'ADC2 sample time 13.5 clocks: movs r3, #2'),
-    (0x08007C00, 4, 'bl own_tim1_setup for bl fn_08007e7c'), (0x08008808, 4, 'bl own_dac_setup for bl fn_08008814'),
+   
+    (0x08008808, 4, 'bl ne_init for bl fn_08008814 (own/eng_isr.c)'),
     (0x08009F20, 4, 'bl ne_start_table for bl fn_08008814 (own/eng_hw.c)'), (0x08009F24, 4, 'bl ne_start_run for bl fn_08007bdc (own/eng_hw.c)'),
     (0x08006110, 4, 'vector of interrupt 52 (UART4, not used): ne_irq2 (own/eng_isr.c)'),
     (0x08006130, 4, 'vector of DMA2 channel 5: ne_irq (own/eng_isr.c)'),
@@ -353,7 +353,6 @@ PATCHES = [
     (0x080281D4, 4, 'bl own_measure for bl fn_0800a068'),
     (0x0800B072, 4, 'movw r1, #0xe10 for movw r1, #0xbb8'), (0x0800BD0A, 2, 'b.n for bne.n .L0800bd1a'),
     (0x08009A64, 2, 'nop.n for beq.n .L08009a82'),
-    (0x0800860C, 28, 'the enables of fn_080085d0 as b.w own_dma_enable, 7 nop.n (V / I together)'),
     # stages 2 / 2F / 2G (revision 6): the formatter calls and row draws
     # (S2.1, S2.2, S2.4), the AUTO block and the compare block of fn_0800f854 (S2.5, S2.8, S2.9),
     # the frequency key, the 60 Hz OL group (S2.12), the vendor compare call (S2.8)
@@ -416,7 +415,6 @@ PATCHES = [
     # zombu4's revision 18f (798d778, ported): DAC_CTRL T1SEL 001 (TIM8 TRGO) in fn_080087d4's block, and
     # TIM1 (with TIM8) started by a TIM5 update instead of by its CNTEN store in fn_08007bdc
     (0x080087DA, 2, 'movs r0, #0x08 for movs r0, #0 (fn_080087d4, T1SEL TIM8)'),
-    (0x08007DE4, 4, 'bl own_gen_start for bl set_or_clear_bit_0_0800c404'),
     # zombu4's revision 18c (B6, 8c84749, ported): the 16-bit style setters store the value zero-extended
     # (uxth) instead of a word whose upper half is unwritten stack; each keeps its vendor length and its b.w
     (0x0802657A, 20, 'mov.w / uxth.w / movs.w #0x20 / 2 nop.w (fn_0802657a)'),

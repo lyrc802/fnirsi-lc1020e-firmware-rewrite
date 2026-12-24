@@ -12,10 +12,9 @@
   h07 100 kHz: overtones 7 and 9 do not touch the reading with k 20, wherever the signal starts (they do with k 16)
   h09 the estimate: a made-up part with noise, DC settling, a stray frame, another part, a drift, a contact lost,
       slips of the generator at 100 kHz; the error it claims
-  h10 the reading handed to the old engine: window, last 0.3 s or its own; part changes, settings, calibration
   h11 measuring by itself: the cell for 24 parts at every level, with and without the offset, coming from any other part;
       how many changes, how soon a reading, none of them wrong
-  h12 around it: the offset by hand, screen 2, a range by hand, overload, hold, part changes, handing back to the old engine
+  h12 around it: the offset by hand, screen 2, a range by hand, overload, hold, part changes, the fit of the resistors
   h16 hum that comes and goes on a large part: the cell does not hop
   h15 100 kHz: slices made too small by USB do not move the signal size the corrections are taken with
   h14 the log of the readings in RAM: every one once, off on another screen
@@ -434,87 +433,6 @@ def h09():
     check(n[-1] == 600 and abs(off(A(0))) < 5 * abs(complex(se)), 'h09: the window holds 60 s: %d' % n[-1])
 
 
-def h10():
-    rnd, q, k = random.Random(8), Cf(0.5, 0.25), 1000.0
-    err = LIB.err
-
-    def run(z, frames, noise=1.0, flags=0):
-        for _ in range(frames * 10):
-            i = 1000 + 0j
-            v, i = (x + complex(rnd.gauss(0, noise), rnd.gauss(0, noise)) / 25 for x in (z / k * i, i))
-            REG['tick'].value += 10
-            E.ring[E.head % SLICES] = Slice(level=1024, vr=v.real, vi=v.imag, ir=i.real, ii=i.imag, vdc=2048, idc=2048, vn=noise ** 2, in_=noise ** 2,
-                                            tick=REG['tick'].value, state=E.state & 0xFFFF, n=10, codes=1 << 6, hz=1000.0, k=1, flags=flags)
-            E.head += 1
-            if E.head % 40 == 0:
-                LIB.ne_core_run()
-
-    def read(by, z=None, text='', kk=k):
-        err[0].value = err[1].value = 7.0
-        r = LIB.ne_reading(q, kk)
-        LIB.ne_error()
-        check(E.from_ == by, 'h10 %s: the reading is by %d, not %d' % (text, E.from_, by))
-        if by == 0:
-            check((r.r, r.i) == (q.r, q.i), 'h10 %s: the old value changed' % text)
-        else:
-            check(abs(complex(r) * k / z - 1) < 1e-4, 'h10 %s: %r' % (text, complex(r) * k))
-        if by == 2:
-            check(20e-6 <= err[0].value < 1e-4 and 20e-6 <= err[1].value < 1e-4, 'h10 %s: errors %g %g' % (text, err[0].value, err[1].value))
-        else:
-            check(err[0].value == err[1].value == 7.0, 'h10 %s: prec_se touched' % text)
-
-    keep = {n: r.value for n, r in REG.items()}
-    C.memset(C.byref(E), 0, C.sizeof(E))
-    REG['ar'].value = 72000 // 64 - 1
-    for n, x in dict(tick=5000, codes=1 << 16, freq=1000, speed=1, screen=1, lock=0, parts=0, cal=0, bias=0).items():
-        REG[n].value = x
-    LIB.ne_arm(1, 72000)
-    A, B = 700 + 300j, 720 + 300j
-    run(A, 2)
-    E.opt = O_READ
-    read(0, text='two frames')
-    run(A, 2)
-    read(1, A, 'not ready')
-    run(A, 20)
-    read(2, A, 'PREC')
-    E.opt = 0
-    read(0, text='option off')
-    E.opt = O_READ
-    REG['speed'].value = 2
-    read(1, A, 'FAST')
-    for n, x, back in (('speed', 0, 1), ('lock', 1 << 24, 0), ('cal', 1, 0), ('screen', 3, 1), ('codes', 2 << 16, 1 << 16),
-                       ('level', 5, REG['level'].value), ('bias', 5, 0), ('freq', 1001, 1000)):
-        REG[n].value = x
-        read(0, text='%s %d' % (n, x))
-        REG[n].value = back
-    read(0, text='another K', kk=2000.0)
-    read(2, A, 'PREC again')
-    REG['parts'].value += 1                             # seen by both engines
-    read(0, text='part change')
-    run(B, 1)
-    read(0, text='0.1 s after it')
-    run(B, 2)
-    read(2, B, '0.3 s after it')                        # three frames that agree: the window has begun anew
-    run(B, 10)
-    read(2, B, 'the new part')
-    REG['parts'].value += 1                             # seen by the old one only
-    LIB.ne_part()                                       # (ne_step, every main-loop pass)
-    run(B, 4)
-    read(1, B, 'a false part change')
-    run(B, 7)
-    read(2, B, '1.1 s after it')
-    run(B, 4, flags=F_CLIP)
-    read(0, text='clipped for 0.4 s')
-    run(B, 1)
-    read(2, B, 'good again')
-    REG['tick'].value += 400
-    read(0, text='no slices for 0.4 s')
-    LIB.ne_change(26)
-    read(0, text='a change')
-    for n, x in keep.items():
-        REG[n].value = x
-
-
 class Bench:
     """The meter around ne_measure: part, level, offset -> a slice every 10 ms (model of the master file ch. 2 and 6)."""
     W = dict(freq=0x20001144, level=0x20001138, bias=0x2000113C, range=0x2000114C, speed=0x20001150, screen=0x20001168)
@@ -752,7 +670,8 @@ def h12():
         b = Bench(1000 + 0j)
         b.run(1)
         struct.pack_into('<I', LIB.ram, addr - 0x20000000, x)
-        check(LIB.ne_measure() == 0 and b.word(0x200011FC) == 0, 'h12 %s: not handed back' % text)
+        LIB.ne_measure()
+        check(E.m.own == 0, 'h12 %s: it measures on' % text)
         struct.pack_into('<I', LIB.ram, addr - 0x20000000, back)
         n = len(b.pubs)
         b.run(1)
@@ -1111,7 +1030,7 @@ def h20():
 
 
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

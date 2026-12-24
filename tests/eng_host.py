@@ -63,7 +63,7 @@ class Core(C.Structure):
 
 
 class Meas(C.Structure):
-    _fields_ = [(n, C.c_uint32) for n in 'own seq mo_g freq level bias speed screen range tset tpub parts tb tdown tcap moves'.split()] + \
+    _fields_ = [(n, C.c_uint32) for n in 'own seq freq level bias speed screen range tset tpub parts tb tdown tcap moves'.split()] + \
                [('pv', C.c_uint16 * 2), ('pi', C.c_uint16 * 2)] + \
                [(n, C.c_uint8) for n in 'fresh over out up pub cap trips said tries held sweep clamped'.split()] + [('drive', C.c_uint32), ('hot', C.c_uint16), ('mains', C.c_uint16), ('rest', C.c_uint16), ('frames', C.c_uint16), ('lock', C.c_uint32), ('cal', C.c_uint32)]
 
@@ -75,7 +75,7 @@ class Eng(C.Structure):
                [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias'.split()] + \
                [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc),
                 ('tab', C.c_int16 * 160), ('ring', Slice * SLICES),
-                ('again', C.c_uint32), ('parts', C.c_uint32), ('tpart', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core), ('m', Meas), ('log', C.c_uint32), ('lseq', C.c_uint32), ('outs', C.c_uint32), ('tn', C.c_uint16), ('td', C.c_uint16), ('half', C.c_uint16), ('neg', C.c_uint16), ('ws', C.c_uint32), ('wv', C.c_float), ('wi', C.c_float), ('wq', C.c_float), ('hist', C.c_uint8 * 128),
+                ('again', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core), ('m', Meas), ('log', C.c_uint32), ('lseq', C.c_uint32), ('outs', C.c_uint32), ('tn', C.c_uint16), ('td', C.c_uint16), ('half', C.c_uint16), ('neg', C.c_uint16), ('ws', C.c_uint32), ('wv', C.c_float), ('wi', C.c_float), ('wq', C.c_float), ('hist', C.c_uint8 * 128),
                 ('many', C.c_uint16), ('need', C.c_uint16), ('fill', C.c_uint32), ('dw', C.c_uint32), ('dr', C.c_uint32), ('da', C.c_uint32 * 3), ('rem', C.c_uint16 * 3), ('dn', C.c_uint16), ('ext', C.c_uint16 * 8), ('hurt', C.c_uint8 * 2), ('torn', C.c_uint8), ('pad3', C.c_uint8), ('dec', C.c_uint16 * 768), ('clip', C.c_uint8 * 4)]
 
 
@@ -120,8 +120,6 @@ def load():
     lib.ne_core_add.argtypes = [C.POINTER(Core), C.POINTER(Slice), C.c_uint32]
     lib.ne_core_est.argtypes = [C.POINTER(Core), C.POINTER(Cf), C.POINTER(Cf)]
     lib.ne_core_fast.argtypes = [C.POINTER(Core), C.c_uint32, C.POINTER(Cf)]
-    lib.ne_reading.argtypes, lib.ne_reading.restype = [Cf, C.c_float], Cf
-    lib.ne_error.restype = None
     lib.err = [C.c_float.in_dll(lib, 'nh_' + n) for n in ('ser', 'sep')]
     lib.ne_measure.argtypes, lib.ne_measure.restype = [], C.c_uint32
     lib.ram = (C.c_uint8 * 0x24000).in_dll(lib, 'nh_ram')
