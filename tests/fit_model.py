@@ -314,7 +314,7 @@ def fit(recs, sections=None, table=None, cs=None):
     out = dict(sets=sets, ranges=ranges)
     for k, (fi, comp, free, curves) in enumerate(PASSES):
         def keep(p):
-            if p['part'] not in U or p['fi'] != fi:
+            if p['part'] not in U or p['fi'] != fi or ENG and max(p['av16'], p['ai16']) > 1900 * 16:
                 return False
             if comp and yph(p) is None:
                 return False
@@ -367,8 +367,8 @@ def fit(recs, sections=None, table=None, cs=None):
             sets[(SLOT[fi], comp)] = dict(nu=[0.0] * 8, z=[0.0] * 32, cv=[(0.0, 0.0)] * 8, ci=[(0.0, 0.0)] * 8,
                                          nuok=0, zok=0, cvok=0, ciok=0)
             continue
-        q = QR(n)
         c1k = sets.get((1, comp))
+        rows = []
         for p in sel:
             x = [0.0] * n
             if ('P', p['part']) in cols:
@@ -394,15 +394,31 @@ def fit(recs, sections=None, table=None, cs=None):
                 dv = curve(*c1k['cv'][p['c5']], av) if (c1k['cvok'] >> p['c5']) & 1 else 0.0
                 di = curve(*c1k['ci'][p['c6']], ai) if (c1k['ciok'] >> p['c6']) & 1 else 0.0
                 y = f32(y - f32(dv - di))
-            sw = f32(math.sqrt(weight(p)))
-            q.add([f32(v * sw) for v in x], f32(y * sw))
-        for p in reversed(pm if free else ()):          # fit_ties
-            t = tie(ends[p])
-            if t:
-                x = [0.0] * n
-                x[cols[('P', p)]] = t[0]
-                q.add(x, f32(t[1] * t[0]))
-        b, ok = q.solve()
+            rows.append((x, y, weight(p)))
+        b = lim = None
+        for rnd in range(3 if ENG else 1):              # fit_res0 / fit_limit / fit_huber: points far off weigh less
+            far = []
+            for x, y, w in rows if rnd else ():
+                e = y
+                for i in range(n):
+                    e = f32(e - f32(x[i] * b[i]))
+                far.append(abs(e))
+            if rnd:
+                h = sorted(min(max((f2u(e) >> 21) - 428, 0), 63) for e in far)
+                lim = f32(u2f(h[(len(h) + 1) // 2 - 1] + 429 << 21) * u2f(0x408E5461))
+            q = QR(n)
+            for i, (x, y, w) in enumerate(rows):
+                if ENG:
+                    w = f32(w * (f32(lim / far[i]) if rnd and far[i] > lim else 1.0))
+                sw = f32(math.sqrt(w))
+                q.add([f32(v * sw) for v in x], f32(y * sw))
+            for p in reversed(pm if free else ()):      # fit_ties
+                t = tie(ends[p])
+                if t:
+                    x = [0.0] * n
+                    x[cols[('P', p)]] = t[0]
+                    q.add(x, f32(t[1] * t[0]))
+            b, ok = q.solve()
         g = lambda key: (b[cols[key]], ok[cols[key]]) if key in cols else (0.0, 0)
         s = dict(nu=[0.0] * 8, z=[0.0] * 32, cv=[(0.0, 0.0)] * 8, ci=[(0.0, 0.0)] * 8, nuok=0, zok=0, cvok=0, ciok=0)
         for c in range(8):

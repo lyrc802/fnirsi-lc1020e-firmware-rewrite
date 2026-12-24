@@ -190,7 +190,8 @@
 	.equ	AM_LI,		0x1E8		@ auto search: level index 0..5 (amp_levels)
 	.equ	AM_TRIM,	0x1EC		@ make eng: the point's drive is the ladder's x this (f32; 0 = the ladder's own)
 	.equ	AM_TRN,		0x1F0		@   how often lowered in this point
-						@ 0x1F4..0x1FF unused
+	.equ	AM_PB,		0x1F4		@ make eng: Im Z / |Z|^2 of the last good reference reading (f32, 0 none)
+						@ 0x1F8..0x1FF unused
 	.equ	AM_PZR,		0x200		@ recheck reference: step 0's first probe, Z re, im (f32; re 0 none)
 	.equ	AM_PZI,		0x204
 	.equ	AM_RETRY,	0x208		@ reference readings in a row that were off
@@ -250,6 +251,7 @@
 	.equ	REC_FAC_TAG,	0xF1		@ byte 3 of a factory-readings record
 	.equ	KO_LINK,	16		@ AM_KOPT: a link part (end record flags bit 2)
 	.equ	FL_LINK,	4		@ end record flags: a link part
+	.equ	FL_LEADS,	8		@ AM_FL and end record flags: the leads moved (make eng, amp_refchk)
 	.equ	FL_W7,		0x80		@ end record flags: written by 1.02.68 or later (7-part wizard)
 	.equ	E_C50,		NDELTA - 1	@ the last entry: kept only when it lands on c5 0
 	.equ	E_C4U,		8		@ the entry c8 -1 c6 +4: not from c8 3
@@ -274,6 +276,8 @@
 	.equ	F_ZLO,		0x41F00000	@ 30 Ohm
 	.equ	F_ZHI,		0x47435000	@ 50e3 Ohm: settle check and references at 1 V from here up
 	.equ	F_300PPM,	0x399D4952
+	.equ	F_ZHI2,		0x4F1502F9	@ (50e3 Ohm)^2: from here up the reference readings watch the leads
+	.equ	F_BMOVE,	0x2FACB5FC	@ 0.05 pF at 1 kHz, S (good runs: steps up to 0.03 pF)
 	.equ	REF_TRY,	3
 	.equ	N_NEED,		3000
 	.equ	N_BLK,		64		@ adaptive stop: smallest block
@@ -384,6 +388,9 @@ amp_init:
 	str	r0, [r4, #AM_BSUM]	@ +0.0
 	str	r0, [r4, #AM_NL1]
 	str	r0, [r4, #AM_PZR]
+.ifdef NEWENG
+	str	r0, [r4, #AM_PB]
+.endif
 	str	r0, [r4, #AM_RETRY]
 	str	r0, [r4, #AM_NLOST]
 	str	r0, [r4, #AM_REF]
@@ -2129,10 +2136,38 @@ amp_refchk:
 	vmov.f32	s1, #1.0
 	vsub.f32	s1, s0, s1
 	vabs.f32	s1, s1
+.ifdef NEWENG
+	vmov.f32	s4, s2			@ |Z0|^2
+.endif
 	vldr	s2, .Lrc_lim
 	vcmp.f32	s1, s2
 	vmrs	APSR_nzcv, fpscr
 	bhi	.Lrc_off		@ more, or not a number
+.ifdef NEWENG
+	ldr	r0, =F_ZHI2
+	vmov	s1, r0
+	vcmp.f32	s4, s1
+	vmrs	APSR_nzcv, fpscr
+	blt	2f
+	vldr	s3, [r4, #AM_RZI]	@ the stray capacitance's susceptance (its sign turned): Zi / |Z|^2
+	vmul.f32	s3, s3, s0
+	vdiv.f32	s3, s3, s4
+	vldr	s1, [r4, #AM_PB]
+	ldr	r0, [r4, #AM_PB]
+	vstr	s3, [r4, #AM_PB]
+	cbz	r0, 2f			@ the first one
+	vsub.f32	s1, s3, s1
+	vabs.f32	s1, s1
+	ldr	r0, =F_BMOVE
+	vmov	s3, r0
+	vcmp.f32	s1, s3
+	vmrs	APSR_nzcv, fpscr
+	ble	2f
+	ldr	r0, [r4, #AM_FL]	@ a step since the last one: the leads moved; the run goes on (ampui.s M_MOVED)
+	orr	r0, r0, #FL_LEADS
+	str	r0, [r4, #AM_FL]
+2:
+.endif
 	vsqrt.f32	s0, s0
 	vstr	s0, [r4, #AM_SCL]
 	movs	r0, #0

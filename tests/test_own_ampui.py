@@ -15,10 +15,12 @@ are taken from the label calls (fn_0802285c text, fn_080228d0 format + arguments
   u06 3 stored: Welcome back; Start over asks, erases nothing before the next start; Resume -> resistor
       4: tight tolerance (0.05 %) and measured (6 digits, refused outside 10 %) reach amp.s.
   u07 all 7 stored: the fit by itself (no points: not finished, why); Redo of one keeps the others.
+  u11 make eng: the leads moved during a run: Redo / Keep.
   u08 the CALIBRATE screen of factory mode is still the vendor's dialog.
 
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_ampui.py [case prefixes]
 """
+import os
 import re
 import struct
 import sys
@@ -42,7 +44,7 @@ AM_ST, AM_WHY, AM_REC, AM_KNOWN, AM_KOPT = 0x04, 0x08, 0x98, 0x1CC, 0x1E4
 AU_MODE, AU_SEL, AU_NEW, AU_DONE, AU_IDX, AU_TAB, AU_KDONE = 0x00, 0x10, 0x18, 0x24, 0x6C, 0xC0, 0xC3
 (M_MENU, M_LIST, M_KCHK, M_KCHKS, M_KALL, M_KALLN, M_KRUN, M_KASK, M_KFAIL, M_RESUME, M_ASKN, M_PASK, M_PVAL,
  M_CLIP, M_RUN, M_ASKP, M_PAUSED, M_DONE, M_FAIL, M_FIT, M_SAVING, M_END, M_ENDF, M_SAVED, M_NOSAVE,
- M_REDO) = range(1, 27)
+ M_REDO, M_MOVED) = range(1, 28)
 V_CAL_TYPE, V_CAL_RUN, V_CAL_STATUS, V_DIALOG = 0x200050E0, 0x200050E4, 0x200050EC, 0x200011AC
 V_PROBES, V_FACTORY = 0x2000117C, 0x200011C0
 
@@ -50,6 +52,7 @@ AMP_BASE, AMP_END = _equ('AMP_BASE', INC), _equ('AMP_END', INC)
 AMP_PAGES = frozenset(range(AMP_BASE, AMP_END, 0x800))
 TIM1_CTRL1 = 0x40012C00
 CASES = []
+ENG = os.environ.get('OWN_BUILD', 'own') == 'eng'
 
 
 def f2u(x):
@@ -57,7 +60,7 @@ def f2u(x):
 
 
 def new_rig(ohm=1000.0):
-    rig = Ctl(source=DutSource('R', ohm)).up()
+    rig = Ctl(source=DutSource('R', ohm), cpi=2 if ENG else 5).up()   # (make eng: with 5 the model's core is too slow for it)
     rig.m.app_pages = rig.m.app_pages | AMP_PAGES | OCAL_PAGES   # the sweep area, the fit's records
     return rig
 
@@ -391,6 +394,50 @@ def u10_done_signal():
     go(rig, M_PASK, KEY_OK)
     check(led() == 1, 'the next resistor asked for: light %d' % led())
     clip()
+
+
+@case
+def u11_leads_moved():
+    """make eng: a kept resistor whose leads moved: Redo / Keep, also when all 7 are stored (no fit by itself)."""
+    if not ENG:
+        return
+    for ends, keep in ((0, M_PASK), (7, M_ENDF)):
+        rig = new_rig(1000.0)
+        tx = Texts(rig)
+        plant(rig, [(v, 0.0) for v in (10.0, 47.0, 1000.0, 10000.0, 120000.0, 470000.0, 2200000.0)][:ends])
+        open_screen(rig, tx, 2)
+        if ends:
+            tap(rig, KEY_OK)
+            wait_mode(rig, M_ENDF, 5.0)
+            go(rig, M_REDO, KEY_RIGHT, KEY_OK)
+            go(rig, M_PASK, KEY_UP, KEY_UP, KEY_OK)
+        else:
+            go(rig, M_LIST, KEY_OK)
+            go(rig, M_KCHKS, KEY_OK)
+            go(rig, M_PASK, KEY_RIGHT, KEY_OK)
+        tx.take()
+        go(rig, M_CLIP, KEY_OK)
+        want(tx.take(), "Don't move the leads until it's done.")
+        rig.wr(OWN_AUI + 0x70, f2u(900.0))
+        rig.wr(OWN_AUI + 0x74, f2u(1100.0))
+        for again in (1, 0):
+            wait_mode(rig, M_RUN, 8.0)
+            rig.run(0.1)
+            check(not rig.rd(OWN_AMP + 0x7C) & 8, 'the flag stays from the last run')
+            tx.take()
+            rig.wr(OWN_AMP + 0x7C, 8)
+            rig.wr(OWN_AMP + AM_WHY, 1)
+            rig.wr(OWN_AMP + AM_ST, 0)
+            wait_mode(rig, M_MOVED, 2.0)
+            rig.run(0.2)
+            want(tx.take(), 'The leads moved during this run.', 'Redo this resistor for best accuracy.', 'Redo', 'Keep')
+            if again:
+                go(rig, M_CLIP, KEY_OK)
+                rig.wr(OWN_AUI + 0x70, f2u(900.0))
+                rig.wr(OWN_AUI + 0x74, f2u(1100.0))
+        tap(rig, KEY_RIGHT)
+        tap(rig, KEY_OK)
+        wait_mode(rig, keep, 5.0)
 
 
 @case

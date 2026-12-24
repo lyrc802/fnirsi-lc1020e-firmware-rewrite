@@ -30,6 +30,9 @@
 @   1.02.36 is refitted by Save (the points stay valid).
 @ Weights (1.02.76): each row x sqrt w, w from the predicted noise of its point (fit_wt); the points
 @   come with the drift correction smoothed (recs.s pool_rdc).
+@ Wrong points (make eng, 2026-12-24: six points of a run in which the leads had moved turned a level curve upside down): every pass
+@   is solved HB_RND times more; before each the median of |y - model| over its points (fit_r_row in FG_RES, bins of a quarter octave
+@   in HB_HIST), then the rows again, those further off than HB_K medians (3 sigma) weighed down by limit / distance (Huber, as fq.s).
 @ A column whose |R_ii| is below 1e-6 x the largest is unidentified: 0, its mask bits clear.
 @ Record: META (note "amplitude fit"), GAIN (120 Hz and 60 Hz = the 100 Hz entries; factor =
 @ exp(-(mag + i phase)) by ocal_cexp; a factor that ocal_factor_ok refuses: bits clear, 1 + 0i),
@@ -100,7 +103,13 @@
 	.equ	NCK,		8
 	.equ	FT_KC,		FT_CK + 8 * NCK		@ end record flags bits 4..6 per part: tolerance code (32 bytes)
 	.equ	FT_LK,		FT_KC + 32	@ bit part: a link part (end record flags bit 2, 1.02.57)
+.ifdef NEWENG
+	.equ	FT_RND,		FT_LK + 4	@ the pass's round, 0 = every point as it is
+	.equ	FT_LIM,		FT_LK + 8	@ further off than this is weighed down (f32)
+	.equ	FT_END,		FT_LK + 12
+.else
 	.equ	FT_END,		FT_LK + 4
+.endif
 	.if	FT_END > FIT_SIZE
 	.error	"fit.s: the state does not fit FIT_SIZE"
 	.endif
@@ -125,6 +134,15 @@
 	.equ	FG_SAVE,	5		@ the fit is ready: Save (amp_save_start) writes from here
 	.equ	FG_COVER,	6		@ the coverage scan after the passes (fit_r_cover)
 	.equ	FG_FQ,		7		@ after fit_save: the frequency fit of fq.s (not stoppable)
+	.equ	FG_RES,		8		@ make eng: how far the points lie from the solution
+	.equ	HB_RND,		2
+	.equ	HB_N,		64		@ bins, words
+	.equ	HB_HIST,	PSRAM_BASE + 0x3F00	@ behind R and z of NMAX unknowns
+	.equ	HB_LOW,		(127 - 20) << 2	@ the first bin: 2^-20
+	.equ	HB_K,		0x408E5461	@ 4.4478 = 3 x 1.4826
+	.if	(NMAX * (NMAX + 1) / 2 + NMAX) * 4 > 0x3F00
+	.error	"fit.s: R and z run into HB_HIST"
+	.endif
 	.equ	PM_COMP,	1 << 3		@ pass byte bits
 	.equ	PM_FREE,	1 << 4
 	.equ	PM_CURV,	1 << 5
@@ -343,9 +361,28 @@ fit_step:
 	b	.Lfp_out
 4:
 .ifdef NEWENG
-	bl	fit_ties
-.endif
+	cmp	r6, #FG_RES
+	bne	8f
+	ldr	r0, =fit_r_row
+	bl	fit_chunk
+	cmp	r0, #0
+	beq	.Lfp_out
+	bl	fit_limit
+	b	.Lfp_out
+8:	bl	fit_ties
 	bl	fit_solve
+	ldr	r1, =FIT_RAM + FT_RND
+	ldr	r0, [r1]
+	cmp	r0, #HB_RND
+	bhs	8f
+	adds	r0, r0, #1
+	str	r0, [r1]
+	bl	fit_res0
+	b	.Lfp_out
+8:
+.else
+	bl	fit_solve
+.endif
 	bl	fit_store
 	ldr	r0, [r4, #FT_MODE]
 	tst	r0, #PM_FREE
@@ -661,6 +698,10 @@ fit_pass_begin:
 	ldrb	r0, [r1, r0]
 	str	r0, [r4, #FT_MODE]
 	movs	r1, #0
+.ifdef NEWENG
+	ldr	r0, =FIT_RAM + FT_RND
+	str	r1, [r0]
+.endif
 	str	r1, [r4, #FT_PM]
 	str	r1, [r4, #FT_ZM]
 	str	r1, [r4, #FT_C6M]
@@ -855,7 +896,9 @@ fit_setb_done:
 	movs	r0, #AW_FITBIG
 	bl	fit_end
 	pop	{r4, r5, r6, pc}
-5:	adds	r1, r0, #1
+5:
+.Lsb_rows:
+	adds	r1, r0, #1
 	mul	r1, r1, r0
 	lsrs	r1, r1, #1		@ n (n + 1) / 2
 	ldr	r2, =PSRAM_BASE
@@ -871,6 +914,111 @@ fit_setb_done:
 	movs	r0, #FG_ROWS
 	str	r0, [r4, #FT_STG]
 	pop	{r4, r5, r6, pc}
+
+.ifdef NEWENG
+@ fit_res0 - FG_RES begins: the bins to 0, the first record. Keeps r4..r11.
+	.thumb_func
+	.type	fit_res0, %function
+fit_res0:
+	push	{r4, lr}
+	ldr	r0, =HB_HIST
+	movs	r1, #0
+	movs	r2, #HB_N * 4
+1:	subs	r2, r2, #4
+	str	r1, [r0, r2]
+	bne	1b
+	bl	pool_first
+	ldr	r4, =FIT_RAM
+	str	r0, [r4, #FT_RP]
+	movs	r0, #FG_RES
+	str	r0, [r4, #FT_STG]
+	pop	{r4, pc}
+
+@ fit_limit - FG_RES is over: FT_LIM = HB_K x the median (the upper edge of its bin); R and z cleared, the rows again (fit_setb_done).
+@   Keeps r4..r11.
+	.thumb_func
+	.type	fit_limit, %function
+fit_limit:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =FIT_RAM
+	ldr	r0, =HB_HIST
+	movs	r1, #0			@ all
+	movs	r2, #0
+1:	ldr	r3, [r0, r2, lsl #2]
+	add	r1, r1, r3
+	adds	r2, r2, #1
+	cmp	r2, #HB_N
+	blo	1b
+	movs	r2, #0
+	movs	r5, #0
+2:	ldr	r3, [r0, r2, lsl #2]
+	add	r5, r5, r3
+	adds	r2, r2, #1
+	cmp	r1, r5, lsl #1
+	bls	3f			@ half of them
+	cmp	r2, #HB_N
+	blo	2b
+3:	add	r2, r2, #HB_LOW
+	lsls	r2, r2, #21
+	vmov	s0, r2
+	ldr	r0, =HB_K
+	vmov	s1, r0
+	vmul.f32	s0, s0, s1
+	ldr	r0, =FIT_RAM + FT_LIM
+	vstr	s0, [r0]
+	ldr	r0, [r4, #FT_N]
+	b	.Lsb_rows
+
+@ fit_huber - fit_r_row: the row in FT_X, s0 = y -> s0 = the weight's factor min(1, FT_LIM / |y - x B|), r0 = 0; in FG_RES the
+@   distance counted in its bin, r0 = 1. Round 0: 1, 0. Changes r0..r3, r12, s0..s3.
+	.thumb_func
+	.type	fit_huber, %function
+fit_huber:
+	ldr	r3, =FIT_RAM
+	ldr	r0, =FIT_RAM + FT_RND
+	ldr	r0, [r0]
+	cbz	r0, 3f
+	add	r1, r3, #FT_X
+	add	r2, r3, #FT_B
+	ldr	r12, [r3, #FT_N]
+1:	vldr	s1, [r1]
+	vldr	s2, [r2]
+	vmul.f32	s1, s1, s2
+	vsub.f32	s0, s0, s1
+	adds	r1, r1, #4
+	adds	r2, r2, #4
+	subs	r12, r12, #1
+	bne	1b
+	vabs.f32	s0, s0
+	ldr	r0, [r3, #FT_STG]
+	cmp	r0, #FG_RES
+	bne	2f
+	vmov	r0, s0
+	lsrs	r0, r0, #21
+	subs	r0, r0, #HB_LOW
+	it	mi
+	movmi	r0, #0
+	cmp	r0, #HB_N - 1
+	it	gt
+	movgt	r0, #HB_N - 1
+	ldr	r1, =HB_HIST
+	ldr	r2, [r1, r0, lsl #2]
+	adds	r2, r2, #1
+	str	r2, [r1, r0, lsl #2]
+	movs	r0, #1
+	bx	lr
+2:	ldr	r0, =FIT_RAM + FT_LIM
+	vldr	s1, [r0]
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	ble	3f
+	vdiv.f32	s0, s1, s0
+	movs	r0, #0
+	bx	lr
+3:	vmov.f32	s0, #1.0
+	movs	r0, #0
+	bx	lr
+.endif
 
 	.ltorg
 
@@ -1124,8 +1272,16 @@ fit_r_row:
 8:	vsub.f32	s1, s19, s0	@ dv - di
 	vsub.f32	s0, s18, s1
 6:	vmov.f32	s16, s0		@ y
+.ifdef NEWENG
+	bl	fit_huber
+	cbnz	r0, .Lrw_out
+	vmov.f32	s18, s0
+.endif
 	mov	r0, r5
 	bl	fit_wt			@ s0 = its weight
+.ifdef NEWENG
+	vmul.f32	s0, s0, s18
+.endif
 	vsqrt.f32	s0, s0
 	ldr	r0, [r4, #FT_N]
 	add	r1, r8, r0, lsl #2

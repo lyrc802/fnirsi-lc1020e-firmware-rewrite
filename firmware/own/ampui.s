@@ -24,6 +24,7 @@
 @   all 7 stored: the fit of fit.s runs by itself (FIT) -> END (Save / Redo / Exit; a cell left
 @   without its 1 kHz term names the resistor) or ENDF why -> SAVING -> SAVED -> Continue: the
 @   Kelvin checklist again (AU_FLOW 2), or NOSAVE why.
+@   make eng: the stray capacitance stepped during a run (amp.s amp_refchk): MOVED (Redo / Keep) in place of DONE.
 @   REDO: UP / DOWN choose a resistor (recs.s keeps the old copy until the new one is complete) or
 @   "All seven" (= Start over).
 @ 120k / 470k / 2.2M are link parts (their own 1 kHz phase in fit.s, amp.s KO_LINK). Which resistors
@@ -116,6 +117,7 @@
 	.equ	M_SAVED,	24
 	.equ	M_NOSAVE,	25
 	.equ	M_REDO,		26
+	.equ	M_MOVED,	27		@ make eng: DONE, but the leads moved: Redo / Keep
 	.equ	MT_SIZE,	20		@ mode table entry
 	.equ	A_EXIT,		0		@ button actions (.Lpr_tab)
 	.equ	A_MENU,		1
@@ -207,6 +209,7 @@
 	.equ	NPASS,		8
 	.equ	REC_END_TAG,	0xF0
 	.equ	FL_W7,		0x80
+	.equ	FL_LEADS,	8
 
 	.equ	FONT_S,		d_0802ce5c	@ 18 px
 	.equ	FONT_L,		d_0802f0d8	@ 22 px
@@ -729,6 +732,13 @@ au_step:
 	cmp	r1, #AW_DONE
 	bne	.Lst_to
 	bl	au_signal
+.ifdef NEWENG
+	ldr	r0, =OWN_AMP
+	ldr	r1, [r0, #AM_FL]
+	movs	r0, #M_MOVED
+	tst	r1, #FL_LEADS
+	bne	.Lst_to
+.endif
 	movs	r0, #M_DONE
 	ldr	r1, [r4, #AU_DONE]
 	cmp	r1, #REQ_ALL
@@ -2820,6 +2830,9 @@ au_modes:
 	MODE	s_whole, ln_saved, 0, b_saved, A_CONT, A_MENU				@ SAVED
 	MODE	s_whole, ln_nosave, x_endf, b_again, A_FIT, A_MENU			@ NOSAVE
 	MODE	s_redot, ln_redo, x_redo, b_redo, A_REDO, A_RESUME			@ REDO
+.ifdef NEWENG
+	MODE	0, ln_moved, x_done, b_moved, A_AGAIN, A_NEXT				@ MOVED
+.endif
 b_start:	.word	2, s_bstart, s_bexit
 b_next:		.word	2, s_bnext, s_bexit
 b_skip:		.word	3, s_bstart, s_bskip, s_bexit
@@ -2840,6 +2853,9 @@ b_end:		.word	3, s_bsave, s_bredo, s_bexit
 b_endf:		.word	3, s_bagain, s_bredo, s_bexit
 b_saved:	.word	2, s_bcont, s_blater
 b_redo:		.word	2, s_bredo, s_bback
+.ifdef NEWENG
+b_moved:	.word	2, s_bredo, s_bkeepit
+.endif
 @ button rows of 1, 2, 3 and MENU's: width, first x, step
 au_bgeo:	.hword	150, 85, 0
 		.hword	151, 6, 157
@@ -2978,7 +2994,14 @@ ln_ptight:	LINE	s_marked, CEN, 40
 ln_pmeas:	LINE	s_meas1, CEN, 40
 		LINE	s_meas2, CEN | MUTED, 152
 		.word	0
+.ifdef NEWENG
+ln_moved:	LINE	s_moved1, CEN | ORANGE, 106
+		LINE	s_moved2, CEN, 130
+		.word	0
+ln_clip:	LINE	s_dontmv, CEN, 173
+.else
 ln_clip:	LINE	s_handsc, CEN, 173
+.endif
 		.word	0
 ln_reads:	LINE	s_reads, CEN | MUTED, 5
 		.word	0
@@ -3204,6 +3227,12 @@ s_bpause:	.asciz	"Pause"
 s_bsave:	.asciz	"Save"
 s_bcont:	.asciz	"Continue"
 s_blater:	.asciz	"Later"
+.ifdef NEWENG
+s_bkeepit:	.asciz	"Keep"
+s_dontmv:	.asciz	"Don't move the leads until it's done."
+s_moved1:	.asciz	"The leads moved during this run."
+s_moved2:	.asciz	"Redo this resistor for best accuracy."
+.endif
 
 @ texts in the gaps of the vendor's code (link_units.ld)
 	.section .rodata.own.au1,"a",%progbits
