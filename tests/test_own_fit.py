@@ -166,7 +166,7 @@ def full(recs, what, table=None):
     check(why == AW_FITOK, '%s: end %d, detail 0x%x' % (what, why, rig.ft('RES')))
     mb = model['body']
     ln = len(mb)
-    body = rig.r.slot(0)[0x40:0x40 + ln]
+    body = rig.r.slot(1)[0x40:0x40 + ln]
     if body != mb:
         diff = [i for i in range(ln) if body[i] != mb[i]]
         raise AssertionError('%s: %d body bytes differ from the model, first at 0x%x (fw %s model %s)'

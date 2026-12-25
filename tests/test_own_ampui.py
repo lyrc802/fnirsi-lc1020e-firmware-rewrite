@@ -776,7 +776,6 @@ def u08_factory_mode():
     tap(rig, KEY_OK, 1200)
     rig.wr(V_FACTORY, 2)
     tap(rig, KEY_DOWN)
-    tap(rig, KEY_DOWN)
     tap(rig, KEY_OK)
     rig.run(0.3)
     check(mode(rig) == 0 and rig.rd(V_DIALOG) == 1, 'factory: mode %d dialog %d' % (mode(rig), rig.rd(V_DIALOG)))

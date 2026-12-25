@@ -49,7 +49,9 @@
 @ = AM_KEY (any key, ocal_unlock) or the power-off path, at every pass. B6 (lyrc802 2026-12-21):
 @ the passes and a coverage scan (FG_COVER) end idle with AW_FITRDY / AW_FITCOV and nothing
 @ written; Save (amp_save_start) then runs FG_SAVE (build + commit in one pass) and FG_FQ (fq.s),
-@ both not stoppable, shown as "Saving...". RAM: FIT_RAM (own.inc, no-init, set up by
+@ both not stoppable, shown as "Saving..."; then all of it once more, FT_AGAIN (owner 2026-12-25): the
+@ socket's Short / Open, taken out of the points, are corrected with the record in use (eng_clips.c
+@ nk_true), in the first round the one from before; a third would change under 15 ppm. RAM: FIT_RAM (own.inc, no-init, set up by
 @ amp_fit_start), R + z in the parity SRAM PSRAM_BASE (16 KB: up to NMAX = 88 unknowns; it
 @ overwrites OCAL_STG, which is free while ocal_busy refuses OCAL_WRITE), the body in OCAL_STG.
 @ Flash: only read here (the sweep area); the write is ocal_commit's.
@@ -77,6 +79,7 @@
 	.equ	FT_PM,		0x20		@ pass: parts with rows
 	.equ	FT_ZM,		0x24		@ pass: cells with rows, bit 8 c8 + c6
 	.equ	FT_C6M,		0x28		@ pass: c6 codes with rows
+	.equ	FT_AGAIN,	0x2C		@ 1: Save's second round (fit_step .Lfp_fq)
 	.equ	FT_REF,		0x30		@ pass: nu gauge code
 	.equ	FT_G,		0x34		@ gauge shift (f32)
 	.equ	FT_GK,		0x38		@ gauge kind: 1 nominal, 2 factory readings, 3 known values, 4 FNIRSI's 10 kOhm, 5 eng_tab.c
@@ -347,10 +350,12 @@ fit_step:
 	beq	.Lfp_fq
 	cmp	r6, #FG_TAB
 	beq	.Lfp_tab
+	ldr	r0, [r4, #FT_AGAIN]
+	cbnz	r0, 7f			@ ("Saving..." still: no key ends it)
 	ldr	r0, [r5, #AM_KEY]
 	cmp	r0, #0
 	bne	.Lfp_stop
-	ldr	r0, =OWN_CTL
+7:	ldr	r0, =OWN_CTL
 	ldr	r0, [r0, #CT_FLAGS]
 	tst	r0, #CF_OFF | CF_OFF_WAIT
 	bne	.Lfp_left
@@ -430,6 +435,17 @@ fit_step:
 	bl	fq_end
 	b	.Lfp_out
 7:	bl	fq_step
+	ldr	r0, [r5, #AM_ST]
+	cmp	r0, #0
+	bne	.Lfp_out
+	ldr	r0, [r4, #FT_AGAIN]	@ written: the second round, once (refused: the first one stays)
+	cmp	r0, #0
+	bne	.Lfp_out
+	bl	amp_fit_start
+	cmp	r0, #AR_OK
+	bne	.Lfp_out
+	movs	r0, #1
+	str	r0, [r4, #FT_AGAIN]
 	b	.Lfp_out
 .Lfp_tab:
 	ldr	r0, =OWN_CTL
@@ -557,7 +573,10 @@ fit_cover_done:
 	ldr	r1, =FIT_RAM
 	movs	r0, #FG_SAVE
 	str	r0, [r1, #FT_STG]
-	ldr	r0, [r1, #FT_RES]
+	ldr	r0, [r1, #FT_AGAIN]
+	cbz	r0, 4f
+	bx	lr			@ the second round: saved at once
+4:	ldr	r0, [r1, #FT_RES]
 	cmp	r0, #0xFF
 	bne	3f
 	ldr	r2, =F_POOR
@@ -583,11 +602,16 @@ fit_cover_done:
 	movne	r0, #AW_FITCOV
 	b	fit_end
 
-@ fit_end - r0 = why: idle, AM_WHY. Changes r1.
+@ fit_end - r0 = why: idle, AM_WHY; in the second round always AW_FITOK, the first one's record is in use. Changes r1.
 	.global	fit_end
 	.thumb_func
 	.type	fit_end, %function
 fit_end:
+	ldr	r1, =FIT_RAM
+	ldr	r1, [r1, #FT_AGAIN]
+	cmp	r1, #0
+	it	ne
+	movne	r0, #AW_FITOK
 	ldr	r1, =OWN_AMP
 	str	r0, [r1, #AM_WHY]
 	movs	r0, #0
