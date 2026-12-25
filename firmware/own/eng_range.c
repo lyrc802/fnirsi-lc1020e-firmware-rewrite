@@ -2,9 +2,10 @@
 /* eng_range.c - RANGE as on a multimeter: a step means "up to this value" (owner 2026-12-23), not the meter's own
  * resistor. The meter ranges by itself inside every step (V_RANGE 0): a step by hand only decides what is too large (OL).
  *
- *   R, Z, Func AUTO   RANGE picks a step (ne_range_key); in AUTO the field shows the step the reading falls in
+ *   R, Z              RANGE picks a step (ne_range_key); in AUTO the field shows the step the reading falls in
  *   L                 the items of view.s vl_l are the steps, each with its frequency
- *   C                 RANGE picks the part type; the C steps show in Func AUTO only
+ *   C                 RANGE picks the part type, no steps (owner 2026-12-25)
+ *   Func AUTO         RANGE does nothing before a part is found; the field as before while it looks at a capacitor
  *
  * A part up to NR_OVER above a step still belongs to it (a 1 k resistor of 1.05 k is a 1 k). */
 #include "eng.h"
@@ -16,29 +17,35 @@
 #define NR_KIND         NE_W(OWN_ENG + EN_STEPK)        /* what it was picked for */
 #define NR_LAST         NE_W(OWN_ENG + EN_STEPA)        /* AUTO: the step shown last */
 
-enum { NR_R, NR_C, NR_L };
+enum { NR_R, NR_L };
 
 static const struct {
-    float       first;                  /* the smallest step (ohm, nF, uH as published), each next one is 10 x that */
+    float       first;                  /* the smallest step (ohm, uH as published), each next one is 10 x that */
     uint32_t    n;                      /* steps, the last one open-ended */
     const char *name[9];
-} nr_tab[3] = {
+} nr_tab[2] = {
     { 1.0f, 9, { "1\xCE\xA9", "10\xCE\xA9", "100\xCE\xA9", "1K\xCE\xA9", "10K\xCE\xA9", "100K\xCE\xA9", "1M\xCE\xA9", "10M\xCE\xA9", "10M\xCE\xA9+" } },
-    { 0.1f, 9, { "100pF", "1nF", "10nF", "100nF", "1uF", "10uF", "100uF", "1mF", "1mF+" } },
     { 10.0f, 8, { "10uH", "100uH", "1mH", "10mH", "100mH", "1H", "10H", "10H+" } },
 };
 
+static uint32_t nr_class(void)
+{
+    const uint32_t f = NE_W(V_FUNC);
+
+    return f ? f : NE_W(OWN_FUNC + MF_AUTO);
+}
+
 static uint32_t nr_kind(void)
 {
-    const uint32_t f = NE_W(V_FUNC), c = f ? f : NE_W(OWN_FUNC + MF_AUTO);
-
-    return c == 2U ? NR_C : c == 3U ? NR_L : NR_R;
+    return nr_class() == 3U ? NR_L : NR_R;
 }
 
 static float nr_value(uint32_t kind)
 {
-    const float v = NE_F(kind == NR_C ? V_C : kind == NR_L ? V_L : NE_W(V_FUNC) == 4U ? V_Z : V_RES_R);
+    const float v = NE_F(kind == NR_L ? V_L : NE_W(V_FUNC) == 4U ? V_Z : V_RES_R);
 
+    if (nr_class() == 2U)
+        return -1.0f;                   /* a capacitor: no number */
     return kind == NR_R && v < 0.0f ? -v : v;
 }
 

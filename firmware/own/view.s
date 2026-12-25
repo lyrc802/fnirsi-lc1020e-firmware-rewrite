@@ -159,9 +159,8 @@
 	.equ	VW_BITEM,	0x198
 	.equ	VW_BT0,		0x19C		@ vw_busy: tick the dots count from
 	.equ	VW_BCHG,	0x1A0		@ vw_busy: tick of the last setting change
-	.equ	VW_HINT,	0x1A4		@ label: the finder's hint (vw_fhint_paint)
 	.equ	VW_FIND,	0x1A8		@ 1: Func set by the finder (lifting -> Func AUTO)
-	.equ	VW_FHINT,	0x1AC		@ 1: the capacitor hint; the next RANGE goes to ELCO
+	.equ	VW_FHINT,	0x1AC		@ 1: C chosen by the finder; the first RANGE goes to ELCO
 	.equ	VW_FN,		0x1B0		@ finder catch: N, |Z|, first tick (vw_stable)
 	.equ	VW_FZ,		0x1B4
 	.equ	VW_FT,		0x1B8
@@ -404,9 +403,8 @@ own_vw_key:
 	bl	own_vw_paint
 	b	.Lk_eat
 .Lk_sec:
-	movs	r0, #0
-	str	r0, [r4, #VW_FIND]	@ the user's own pick: it stays
-	str	r0, [r4, #VW_FHINT]
+	movs	r0, #0			@ (a mode AUTO found goes back to AUTO on a lift all the same, owner
+	str	r0, [r4, #VW_FHINT]	@   2026-12-25: only the Func key makes a mode the user's own)
 	bl	vw_sec_next
 	b	.Lk_eat
 .Lk_func:
@@ -426,7 +424,7 @@ own_vw_key:
 	beq	.Lk_rnext		@ no part list: our range cycle
 	ldr	r1, [r4, #VW_FHINT]
 	cbz	r1, .Lk_rstep
-	movs	r1, #0			@ the finder's hint: this press goes to ELCO (owner)
+	movs	r1, #0			@ found by AUTO: the first press goes to ELCO (owner)
 	str	r1, [r4, #VW_FHINT]
 	push	{r0}
 	bl	vw_item
@@ -457,6 +455,10 @@ own_vw_key:
 	bl	vw_step
 	b	.Lk_eat
 .Lk_rnext:
+	ldr	r0, =V_FUNC		@ Func AUTO: no RANGE before a part is found (owner 2026-12-25)
+	ldr	r0, [r0]
+	cmp	r0, #0
+	beq	.Lk_eat
 	mov	r0, r1
 	bl	vw_rnext
 	b	.Lk_eat
@@ -708,7 +710,6 @@ own_vw_step:
 	str	r1, [r4, #VW_PGL]
 	str	r1, [r4, #VW_FED]
 	str	r1, [r4, #VW_BUSY]
-	str	r1, [r4, #VW_HINT]
 	ldr	r1, [r4, #VW_CMPGO]
 	cmp	r1, #0
 	beq	.Ls_out
@@ -798,10 +799,10 @@ vw_slow:
 @ ----------------------------------------------------------------------------
 @ Manual means manual (owner 2026-12-10): each Func starts AUTO; a hand change of RANGE, FREQ,
 @   LEVEL or OFFSET (keys, the frequency editor, USB) turns MANUAL on (OWN_MAN MN_ON): no
-@   automatic change at all (vw_rfind, vw_lfind, vw_autofreq, vw_finder stop; vw_busy waits for
-@   none of them; the finder's Func stays). Only the Func key (V_FUNC changed) or RANGE back to
-@   AUTO (R / Z: V_RANGE 0) turn it off; a RANGE item in C (part type, a preset) too, an L band
-@   by hand turns it on. Found by a snapshot of the settings taken at the end of every
+@   automatic change at all (vw_rfind, vw_lfind, vw_autofreq stop; vw_busy waits for none of them),
+@   but the finder goes on (vw_finder, owner 2026-12-25). The Func key (V_FUNC changed), RANGE back to
+@   AUTO (R / Z: V_RANGE 0) or a lift in a mode the finder chose turn it off; a RANGE item in C (part
+@   type, a preset) too, an L band by hand turns it on. Found by a snapshot of the settings taken at the end of every
 @   own_vw_step (vw_msnap): what differs at the next pass was changed by hand.
 @ vw_msnap - r0 = 1: the snapshot taken; 0: r0 = index in vw_mtab of the first setting that
 @   differs from it (7: none). Changes r0..r3, r12.
@@ -862,8 +863,13 @@ vw_manual:
 	ldr	r2, =OWN_PICK
 	cmp	r0, #7
 	beq	.Lmn_out		@ nothing changed
-	cbz	r0, .Lmn_off		@ the Func key (or the finder): AUTO
-	cmp	r0, #3
+	cbnz	r0, 1f
+	str	r0, [r2, #VW_FIND]	@ another Func by key or USB: the user's own
+	b	.Lmn_off
+1:	cmp	r0, #3
+	itt	hs			@ the finder: the part has to be seen with the new setting first, then an
+	movhs	r1, #0x80000000		@   open reading is a lift (1 Mohm at 100 kHz reads open)
+	strhs	r1, [r2, #VW_FOPN]
 	bhi	.Lmn_fl			@ FREQ / LEVEL / OFFSET by hand
 	blo	.Lmn_item
 	ldr	r1, =V_RANGE		@ R / Z: RANGE back to AUTO, or a range by hand
@@ -883,8 +889,6 @@ vw_manual:
 	ldr	r3, =V_BIAS
 	ldr	r3, [r3]
 	cbz	r3, .Lmn_off
-	movs	r1, #0
-	str	r1, [r2, #VW_FIND]	@ (as .Lmn_on)
 	movs	r1, #MN_BIAS
 	b	.Lmn_set
 .Lmn_item:
@@ -906,8 +910,6 @@ vw_manual:
 	str	r0, [r3]		@ (eng_meas.c ranges anew when it changes)
 	str	r0, [r2, #VW_RLZ]	@ no lock
 .Lmn_on:
-	movs	r1, #0
-	str	r1, [r2, #VW_FIND]	@ the finder's Func stays (no return to Func AUTO)
 	movs	r1, #1
 	b	.Lmn_set
 .Lmn_off:
@@ -1364,9 +1366,8 @@ vw_same:
 
 	.ltorg
 
-@ vw_rnext - r0 = +1 / -1: RANGE (or UP / DOWN on it) with no part list (R, Z, Func AUTO): in AUTO
-@   the range in use is kept, now by hand; in MANUAL the next / previous of 100 ohm .. 100 kohm
-@   (around; AUTO is no RANGE choice, owner 2026-12-10). MANUAL on, the cursor on RANGE.
+@ vw_rnext - r0 = +1 / -1: RANGE (or UP / DOWN on it) with no part list (R, Z): the step by hand (eng_range.c).
+@   MANUAL on, the cursor on RANGE.
 	.thumb_func
 	.type	vw_rnext, %function
 vw_rnext:
@@ -1377,44 +1378,12 @@ vw_rnext:
 	ldr	r3, =OWN_MAN
 	movs	r1, #1
 	str	r1, [r3, #MN_ON]
-	movs	r1, #0
-	ldr	r2, =OWN_PICK
-	str	r1, [r2, #VW_FIND]	@ (as below)
 	ldr	r2, =V_DISP_A8
 	movs	r1, #3
 	str	r1, [r2]
 	cbz	r4, 1f
 	bl	fn_08009f10
 1:	bl	fn_0800da6c
-	b	.Lga_snap
-	ldr	r3, =V_RANGE
-	ldr	r2, [r3]
-	ldr	r4, =OWN_MAN
-	cbz	r2, .Lrn_use
-	ldr	r1, [r4, #MN_ON]
-	cbz	r1, .Lrn_set		@ AUTO, range locked: that one
-	subs	r2, r2, #1
-	add	r2, r2, r0
-	and	r2, r2, #3
-	b	.Lrn_one
-.Lrn_use:
-	ldr	r2, =V_C8
-	ldrb	r2, [r2]
-	and	r2, r2, #3
-.Lrn_one:
-	adds	r2, r2, #1
-.Lrn_set:
-	str	r2, [r3]
-	movs	r1, #1
-	str	r1, [r4, #MN_ON]
-	movs	r1, #0
-	ldr	r2, =OWN_PICK
-	str	r1, [r2, #VW_FIND]	@ the finder's Func stays
-	ldr	r2, =V_DISP_A8
-	movs	r1, #3
-	str	r1, [r2]		@ the cursor on RANGE, as the vendor RANGE key
-	bl	fn_08009f10		@ the measurement restart
-	bl	fn_0800da6c		@ the cursor labels and values redrawn
 	b	.Lga_snap
 
 @ vw_goauto - long RANGE (not on HEALTH): MANUAL back to AUTO. A part list: its item again (L: item
@@ -2645,7 +2614,7 @@ own_vw_paint:
 @   holds the checker's CNT; its letter hidden), the row-2 letter shown, the Func label the vendor's text (fn_0800f294's table 0x20000258 by language
 @   and Func) in white.
 .Lq_two:
-	movs	r0, #10			@ none of our screen-1 labels over the checker
+	movs	r0, #9			@ none of our screen-1 labels over the checker
 	bl	vw_labels_hide
 	ldr	r6, =V_GLY
 	movs	r9, #0
@@ -3344,8 +3313,8 @@ vw_wcat:
 	strb	r1, [r0]
 	pop	{r4, r6, r7, pc}
 
-@ vw_labels_hide - r0 = how many of vw_lbls to hide (3: the result pages; 6: all the health ones; 8: also the hint and
-@   MEASURING, our screen-1 labels, on the compare screen: owner 2026-12-02, the health lines
+@ vw_labels_hide - r0 = how many of vw_lbls to hide (3: the result pages; 6: all the health ones; 9: also MEASURING
+@   and the tags, our screen-1 labels, on the compare screen: owner 2026-12-02, the health lines
 @   stayed over the checker). AAPCS.
 	.thumb_func
 	.type	vw_labels_hide, %function
@@ -3363,8 +3332,8 @@ vw_labels_hide:
 .Llh_out:
 	pop	{r4, pc}
 	.p2align 2
-vw_lbls:	.hword	VW_PG1, VW_PG2, VW_PGL, VW_INFO1, VW_INFO2, VW_HSET, VW_HINT, VW_BUSY, VW_MPIC, VW_CPIC
-	.hword	VW_RPIC, O_FUNC + MF_LPIC - O_PICK	@ (from the 11th: vw_labels_hide's counts stop before)
+vw_lbls:	.hword	VW_PG1, VW_PG2, VW_PGL, VW_INFO1, VW_INFO2, VW_HSET, VW_BUSY, VW_MPIC, VW_CPIC
+	.hword	VW_RPIC, O_FUNC + MF_LPIC - O_PICK	@ (from the 10th: vw_labels_hide's counts stop before)
 vw_lbls_end:
 
 @ own_vw_root - in place of fn_0800ca2c's fn_08023678 (ui_41.s 0x0800CA66, the measure screen's new
@@ -4057,19 +4026,21 @@ vw_dlimit:
 @ vw_finder - Func AUTO is a finder (owner 2026-12-02): once its class (MF_AUTO 1 R, 2 C, 3 L) has
 @   held over a settled reading (vw_stable, catch VW_FN), Func is set to it (ds_func) as the Func
 @   key would: R -> R AUTO (vw_rfind), L -> L AUTO (list item 0, vw_lfind), C -> CERAMIC (auto
-@   frequency, no bias; never ELCO's bias on a part of unknown polarity) with the hint "CAPACITOR -
-@   RANGE sets type" (VW_FHINT; the first RANGE press then goes to ELCO, .Lk_range). VW_FIND marks
+@   frequency, no bias; never ELCO's bias on a part of unknown polarity); the first RANGE press then
+@   goes to ELCO (VW_FHINT, .Lk_range). VW_FIND marks
 @   the mode as the finder's: lifting the part (two open publishes in a row, 1 s or more after the
 @   switch) returns to Func AUTO with the finder's settings (vi_find: 1 kHz, 0.6 V, no bias, range
-@   AUTO). The Func or secondary key clears VW_FIND (the user's own pick stays).
+@   AUTO), whatever was set by hand meanwhile (owner 2026-12-25: AUTO is the gate); only another Func (key,
+@   USB) clears VW_FIND: the user's own pick stays. HEALTH stays too, for its result and the next part.
+@   FREQ, LEVEL, OFFSET set by hand in Func AUTO (MANUAL) do not stop it: they are taken along.
 	.thumb_func
 	.type	vw_finder, %function
 vw_finder:
 	push	{r4, r5, r6, lr}
-	ldr	r0, =OWN_MAN
-	ldr	r0, [r0, #MN_ON]
+	ldr	r0, =OWN_AMP
+	ldr	r0, [r0, #AM_REC]
 	cmp	r0, #0
-	bne	.Lfd_out		@ MANUAL: nothing by itself
+	bne	.Lfd_out		@ a calibration has set its own settings
 	ldr	r4, =OWN_PICK
 	ldr	r0, =OWN_FUNC
 	ldr	r0, [r0, #MF_PSEQ]
@@ -4087,6 +4058,9 @@ vw_finder:
 	ldr	r0, [r4, #VW_FIND]
 	cmp	r0, #0
 	beq	.Lfd_out		@ the user's own Func
+	ldr	r0, [r4, #VW_SEC]
+	cmp	r0, #2
+	beq	.Lfd_out		@ HEALTH
 	bl	vw_is_open
 	cbz	r0, .Lfd_part
 	ldr	r0, =V_TICK
@@ -4099,8 +4073,10 @@ vw_finder:
 	adds	r0, r0, #1
 	str	r0, [r4, #VW_FOPN]
 	cmp	r0, #2
-	blo	.Lfd_out
+	blt	.Lfd_out		@ (below 0: no part seen since a setting was changed by hand)
 	movs	r0, #0			@ lifted: the finder again
+	ldr	r1, =OWN_MAN
+	str	r0, [r1, #MN_ON]
 	str	r0, [r4, #VW_FIND]
 	str	r0, [r4, #VW_FHINT]
 	str	r0, [r4, #VW_SEC]
@@ -4140,19 +4116,28 @@ vw_finder:
 	str	r0, [r4, #VW_OLDL]
 	mov	r0, r6
 	bl	ds_func			@ Func = the class
+	bl	vw_item			@ C / L: the list in force (VW_CH 0); R: none
+	cbz	r0, .Lfd_enter
 	cmp	r6, #2
-	bne	.Lfd_enter
-	bl	vw_item			@ C: the list in force (VW_CH 0)
+	bne	1f
 	movs	r0, #IDX_CERAMIC
 	str	r0, [r4, #VW_CH]	@ so vw_enter keeps it (no ELCO)
-	bl	vw_enter
-	bl	vw_item
-	bl	vw_apply		@ CERAMIC
 	movs	r0, #1
 	str	r0, [r4, #VW_FHINT]
+1:	ldr	r1, =OWN_MAN
+	ldr	r1, [r1, #MN_ON]
+	cbz	r1, .Lfd_enter
+	ldr	r0, [r4, #VW_LIST]	@ MANUAL: the list entered as it is, no settings of its own
+	str	r0, [r4, #VW_OLDL]
+	movs	r0, #CA
+	bl	ds_circuit
 	b	.Lfd_set
 .Lfd_enter:
 	bl	vw_enter		@ L: its AUTO; R: no list
+	cmp	r6, #2
+	bne	.Lfd_set
+	bl	vw_item
+	bl	vw_apply		@ CERAMIC
 .Lfd_set:
 	movs	r0, #1
 	str	r0, [r4, #VW_FIND]
@@ -4168,59 +4153,6 @@ vw_finder:
 	str	r0, [r4, #VW_FT]
 	str	r0, [r4, #VW_FCLS]
 .Lfd_out:
-	bl	vw_fhint_paint
-	pop	{r4, r5, r6, pc}
-
-@ vw_fhint_paint - the finder's hint (18 px, gray, y 66) while VW_FHINT, Func C, screen 1, no
-@   hold and no window; else hidden.
-	.thumb_func
-	.type	vw_fhint_paint, %function
-vw_fhint_paint:
-	push	{r4, r5, r6, lr}
-	ldr	r4, =OWN_PICK
-	ldr	r0, [r4, #VW_FHINT]
-	cbz	r0, .Lfh_hide
-	ldr	r0, =V_FUNC
-	ldr	r0, [r0]
-	cmp	r0, #2
-	bne	.Lfh_hide
-	ldr	r0, =V_HOLD
-	ldr	r0, [r0]
-	cbnz	r0, .Lfh_hide
-	movs	r0, #VW_WIN
-	bl	vw_obj
-	cbnz	r0, .Lfh_hide
-	movs	r0, #VW_HINT
-	bl	vw_obj
-	mov	r6, r0
-	movs	r0, #VW_HINT
-	ldr	r1, =FONT_S
-	movs	r2, #66
-	bl	vw_label
-	movs	r5, r0
-	beq	.Lfh_out
-	cbnz	r6, .Lfh_text
-	ldr	r0, =vw_hcol		@ a new label: gray
-	ldrb	r1, [r0, #1]
-	ldrb	r2, [r0, #2]
-	ldrb	r0, [r0]
-	bl	rgb_to_565_0801d792
-	uxth	r1, r0
-	mov	r0, r5
-	movs	r2, #0
-	bl	fn_08026694
-.Lfh_text:
-	mov	r0, r5
-	ldr	r1, =vt_fhint2
-	bl	vw_set_text
-	mov	r0, r5
-	bl	vw_show
-	b	.Lfh_out
-.Lfh_hide:
-	movs	r0, #VW_HINT
-	bl	vw_obj
-	bl	vw_hide
-.Lfh_out:
 	pop	{r4, r5, r6, pc}
 
 	.ltorg
@@ -4345,10 +4277,15 @@ vw_busy:
 	bl	vw_stable
 	cmp	r0, #0
 	beq	.Lby_show
-	ldr	r0, =OWN_MAN		@ MANUAL: no automatic switch to wait for
+	ldr	r0, =OWN_MAN		@ MANUAL: no automatic switch to wait for but the finder's
+	ldr	r1, =V_FUNC
 	ldr	r0, [r0, #MN_ON]
-	cmp	r0, #0
+	ldr	r1, [r1]
+	cbz	r0, 1f
+	cmp	r1, #0
 	bne	.Lby_ready
+	b	.Lby_r
+1:
 	bl	vw_slow			@ FAST (v1.02.13): no auto frequency or L band to wait for
 	cmp	r0, #0
 	beq	.Lby_r
@@ -5982,7 +5919,7 @@ lvl_pol:
 	bx	lr
 
 	.section .text.own.view,"ax",%progbits
-@ lvl_cer - r0 = 1 (ne): Func C with CERAMIC / FILM chosen by hand (not by the finder), else 0 (eq). r2 = V_FUNC. Changes r3.
+@ lvl_cer - r0 = 1 (ne): Func C with CERAMIC / FILM chosen by hand (EN_PNAME; not by the finder), else 0 (eq). r2 = V_FUNC. Changes r3.
 	.thumb_func
 	.type	lvl_cer, %function
 lvl_cer:
@@ -5994,8 +5931,9 @@ lvl_cer:
 	ldr	r0, [r3, #VW_CH]
 	cmp	r0, #IDX_CERAMIC
 	blo	1f
-	ldr	r0, [r3, #VW_FIND]
-	cbnz	r0, 1f
+	ldr	r3, =OWN_ENG
+	ldr	r0, [r3, #EN_PNAME]
+	cbz	r0, 1f
 	movs	r0, #1
 	bx	lr
 1:	movs	r0, #0
@@ -7440,6 +7378,5 @@ vt_llimo:	.asciz	"0.05 to 0.35 V (offset on)"
 	.section .rodata.own.viewF,"a",%progbits
 vt_llimc:	.asciz	"0.05 to 0.20 V (capacitor)"
 	.section .rodata.own.viewG,"a",%progbits
-vt_fhint2:	.asciz	"CAPACITOR - RANGE sets type"
 	.section .rodata.own.viewH,"a",%progbits
 vt_wt1:		.asciz	"Health check for tantalums"

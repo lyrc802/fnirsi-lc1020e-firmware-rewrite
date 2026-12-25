@@ -150,7 +150,7 @@ ds_run:
 @ ds_check - the pending change (CT_DS_OP, CT_DS_A ..) against the state now. Returns r0 =
 @   DS_GO (a change to make), DS_SAME (the value is set already), or the status of a refusal:
 @   - S_NOT_NOW: powered-off mode (CF_OFF) or the meter's power-off path ran (CF_OFF_WAIT: a
-@     change after its save would be lost); the screen word 0x20001168 not 1..3 (screen 0: the
+@     change after its save would be lost); SCREEN while a calibration panel is open; the screen word 0x20001168 not 1..3 (screen 0: the
 @     chooser's root object is another one, ui_42.s fn_0800d8f0); LCR_SET and HOLD in screen 3;
 @     LCR_SET level 0.6 V while the bias bits are 0x3DCCCCCD or more (signed, the key path's own
 @     compare ui_42.s .L0800d9f6: 0.2 V -> 0.1 V there, 0.6 V is never reached); LCR_SET Func
@@ -230,7 +230,11 @@ ds_check:
 	beq	.Lck_same
 	cmp	r5, #3			@ from screen 1 / 2: always
 	bne	.Lck_go
-	ldr	r0, =V_DIALOG		@ screen 3: a dialog open?
+	ldr	r0, =OWN_AUI		@ screen 3: a calibration panel open (ampui.s AU_OBJ): it would stay on top
+	ldr	r0, [r0, #4]
+	cmp	r0, #0
+	bne	.Lck_notnow		@ 3
+	ldr	r0, =V_DIALOG		@ a dialog open?
 	ldr	r0, [r0]		@ its word
 	cmp	r0, #0			@ none:
 	beq	.Lck_go			@ a change

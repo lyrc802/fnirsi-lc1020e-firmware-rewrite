@@ -157,7 +157,6 @@
 	.equ	AM_SSPEED,	0x8C
 	.equ	AM_SRANGE,	0x90
 	.equ	AM_SMAN,	0x94
-	.equ	AM_REC,		0x98		@ 1: recorded (amp_stage_fix, amp_restore)
 	.equ	AM_TS,		0x9C		@ settle: start tick
 	.equ	AM_TB,		0xA0		@ settle: block start tick
 	.equ	AM_BSUM,	0xA4		@ settle: sum |Z| of the block (f32)
