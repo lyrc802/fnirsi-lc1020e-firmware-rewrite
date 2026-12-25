@@ -259,6 +259,35 @@ def d06_prec_hold_zero():
     return True
 
 
+@case
+def d08_high_q_is_a_floor():
+    """Owner 2026-12-25 (eng_q.c): more than 10 % of doubt in Q: ">" and the least it can be, two digits, rounded down; else the number; USB always the number."""
+    rig = base_rig()
+    own = rig.s['ne_tab_own'] & ~1
+    code = bytes(rig.m.uc.mem_read(own, 4))
+    for freq, z, q, want in ((1000, 170.0, 8.4, '8.4'), (1000, 170.0, 60.2, '60.2'), (1000, 170.0, 800.0, '800'), (1000, 170.0, 2813.0, '>2200'),
+                             (1000, 170.0, 2822.0, '>2200'), (1000, 1600.0, 20000.0, '>7100'), (1000, 1600.0, 1e9, '>11000'), (1000, 1600.0, -20000.0, '>11000'),
+                             (1000, 170.0, -50.0, '0L'), (100, 1700.0, 2820.0, '>1800'), (10000, 170.0, 60.0, '60.0'), (10000, 170.0, 2000.0, '>620'),
+                             (10000, 170.0, 150.0, '>120'), (100000, 170.0, 300.0, '>210'), (1000, 170.0, 0.0, '0.0')):
+        reset(rig, freq=freq)
+        rig.m.uc.mem_write(own, bytes.fromhex('02207047'))          # movs r0, #2; bx lr: a meter with the fit of the seven resistors
+        rig.m.uc.ctl_remove_cache(own, own + 4)
+        wf(rig, 0x200050C4, z)
+        wf(rig, EN_SEP, 0.0)
+        t = show(rig, 'own_dfmt_dqs', q, V_Q)
+        check(t.strip() == want, '%d Hz, %g ohm, Q %g: %r, expected %r' % (freq, z, q, t, want))
+    reset(rig)
+    wf(rig, 0x200050C4, 170.0)
+    rig.m.uc.mem_write(own, code)
+    rig.m.uc.ctl_remove_cache(own, own + 4)
+    t = show(rig, 'own_dfmt_dqs', 2820.0, V_Q)
+    check(t.strip() == '>1500', 'without the seven resistors: %r' % t)
+    wf(rig, V_Q, 2820.0)
+    fcall(rig, 'own_fmt_dqs', TXT, UNIT, IDX, V_Q, s0=0.0)
+    check('>' not in cstr(rig, TXT) and cstr(rig, TXT).startswith('2820'), 'USB: %r' % cstr(rig, TXT))
+    return True
+
+
 def main():
     bad = 0
     for fn in CASES:

@@ -81,6 +81,7 @@
 	.equ	AU_PG,		0xB0		@ RUN: progress in 1/1000 (never goes back)
 	.equ	AU_PSEL,	0xB4		@ byte: END: the Redo choice the screen names (0 none); 0xB5: AUI_SET
 	.equ	AU_KIND,	0xB6		@ byte: the leads of the Short / Open: 0 Kelvin clips, 1 probes, 2 socket
+	.equ	AU_AGN,		0xB7		@ byte: 1 the resistor starts over by itself (au_over): CLIP waits T_OVER at most
 	.equ	AU_RSEL,	0xB8		@ REDO: 0..6 a resistor, RS_KEL, RS_SOCK, RS_ALL
 	.equ	AU_PCT,		0xBC		@ the percent the ring shows (-1: not drawn yet)
 	.equ	AU_TAB,		0xC0		@ byte: MENU's choice 0 Kelvin clips, 1 Probes, 2 Socket, 3 Whole meter
@@ -159,8 +160,10 @@
 	.equ	GO_KEL,		4		@ the checklist
 	.equ	GO_WHOLE,	5		@ Whole meter: its first step, or what is stored
 	.equ	GO_AMP,		6		@ the resistors, on the measuring screen
+	.equ	GO_HOME,	7		@ the power key: the measuring screen, whatever is open
 	.equ	T_TEXT,		400		@ ms between live texts
 	.equ	T_CLIP,		250		@ ms between CLIP checks
+	.equ	T_OVER,		60000		@ ms CLIP waits for the start after au_over
 	.equ	N_STEADY,	5		@ s in the window before the start (owner 2026-12-24: pushing the leads in makes
 						@   and breaks contact; a jump of 0.2 % starts over: ne_calm)
 	.equ	NREQ,		7		@ required resistors (req_win)
@@ -227,6 +230,7 @@
 	.equ	REC_END_TAG,	0xF0
 	.equ	FL_W7,		0x80
 	.equ	FL_LEADS,	8
+	.equ	FL_OVER,	0x10000		@ AM_FL (above what the end record takes): this run was started over by itself
 
 	.equ	FONT_S,		d_0802ce5c	@ 18 px
 	.equ	FONT_L,		d_0802f0d8	@ 22 px
@@ -289,7 +293,9 @@ au_holds:
 1:	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ au_key - the key event in the slot (view.s own_vw_key) -> r0 = 1 ours (consumed there), 0 not.
+@ au_key - the key event in the slot (view.s own_vw_key) -> r0 = 1 ours (consumed there), 0 not. The power key, short,
+@   is Home everywhere (owner 2026-12-25): from any of our screens, the settings and the checker to the measuring screen;
+@   ctl.s key_step has stopped a sweep then, its place kept as after Pause. Not while the fit is saved.
 @ ----------------------------------------------------------------------------
 	.global	au_key
 	.thumb_func
@@ -298,14 +304,14 @@ au_key:
 	push	{r4, r5, r6, r7, r8, lr}
 	ldr	r4, =OWN_AUI
 	ldr	r7, [r4, #AU_MODE]	@ r7 = mode
-	ldr	r1, [r4, #AU_GO]
-	orrs	r0, r7, r1
-	beq	.Lky_no			@ the screen is closed
 	ldr	r0, =V_KEY_CODE
 	ldrh	r5, [r0]		@ r5 = code
 	ldrh	r6, [r0, #2]		@ r6 = mask
 	tst	r6, #KEY_POWER
-	bne	.Lky_no			@ power: the meter's own path
+	bne	.Lky_power
+	ldr	r1, [r4, #AU_GO]
+	orrs	r0, r7, r1
+	beq	.Lky_no			@ the screen is closed
 	cmp	r5, #KEY_CODE_REL
 	bne	1f
 	ldr	r0, =V_KEY_BUSY		@ released: the next long press counts again
@@ -398,6 +404,20 @@ au_key:
 .Lky_yes:
 	movs	r0, #1
 	pop	{r4, r5, r6, r7, r8, pc}
+.Lky_power:
+	cmp	r5, #KEY_CODE_SHORT
+	bne	.Lky_no			@ held: off, the meter's own path
+	cmp	r7, #M_SAVING
+	beq	.Lky_no
+	cbnz	r7, 1f
+	bl	cal_busy		@ (a calibration from the PC)
+	cbnz	r0, .Lky_no
+	ldr	r0, =V_SCREEN
+	ldr	r0, [r0]
+	cmp	r0, #2
+	blo	.Lky_no			@ home already: an open window closes (view.s)
+1:	movs	r0, #GO_HOME
+	str	r0, [r4, #AU_GO]
 .Lky_no:
 	movs	r0, #0
 	pop	{r4, r5, r6, r7, r8, pc}
@@ -738,6 +758,8 @@ au_step:
 	ldr	r0, [r4, #AU_GO]
 	cmp	r0, #0
 	beq	.Lst_mode
+	cmp	r0, #GO_HOME
+	beq	.Lst_home
 	movs	r1, #0
 	str	r1, [r4, #AU_GO]
 	cmp	r0, #GO_EXIT
@@ -764,6 +786,17 @@ au_step:
 	movs	r1, #0
 	pop	{r4, lr}
 	b.w	fn_0800f294		@ the rows (own_menu)
+.Lst_home:
+	ldr	r0, =OWN_AMP
+	ldr	r0, [r0, #AM_ST]
+	cmp	r0, #0
+	bne	.Lst_out		@ a sweep or the fit ends at its next step
+	str	r0, [r4, #AU_GO]
+	bl	au_close
+	bl	amp_restore		@ what CLIP set (nothing without a recording)
+	movs	r0, #1
+	pop	{r4, lr}
+	b.w	ds_screen
 .Lst_kel:
 	pop	{r4, lr}
 	b	ck_open
@@ -799,7 +832,8 @@ au_step:
 1:	ldr	r1, =OWN_AMP
 	ldr	r2, [r1, #AM_WHY]
 	ldr	r1, [r1, #AM_ST]
-	cbnz	r1, .Lst_live
+	cmp	r1, #0
+	bne	.Lst_live
 	cmp	r0, #M_FIT		@ ended: the resistor's result / the fit's / the save's
 	blo	2f
 	bne	3f
@@ -828,10 +862,17 @@ au_step:
 4:	movs	r0, #M_DIFF
 	cmp	r1, #AW_DIFF
 	beq	.Lst_to
-	movs	r0, #M_FAIL
 	cmp	r1, #AW_DONE
-	bne	.Lst_to
-	bl	au_signal
+	beq	5f
+	pop	{r4, lr}
+	cmp	r1, #AW_MOVED		@ the reading wandered: the whole resistor again, once (owner 2026-12-25)
+	bne	au_lost
+	ldr	r0, =OWN_AMP
+	ldr	r0, [r0, #AM_FL]
+	tst	r0, #FL_OVER
+	beq	au_over
+	b	au_lost
+5:	bl	au_signal
 	movs	r0, #0			@ (PAUSED after it: nothing of it starts over)
 	str	r0, [r4, #AU_PG]
 	ldr	r0, =OWN_AMP
@@ -1055,6 +1096,21 @@ au_signal:
 	str	r0, [r1, #AUI_SIG]
 	movs	r0, #3
 	b.w	own_beep
+
+@ au_lost - a resistor is not kept: FAIL; one long beep, the light red as long as au_signal's is green (owner 2026-12-25).
+	.thumb_func
+	.type	au_lost, %function
+au_lost:
+	push	{r3, lr}
+	ldr	r1, =OWN_AUI
+	movs	r0, #2
+	str	r0, [r1, #AUI_SIG]
+	movs	r0, #1
+	movw	r1, #1000
+	bl	own_beep_ms
+	movs	r0, #M_FAIL
+	pop	{r3, lr}
+	b	au_mode
 
 @ au_have -> r0 = what of the run is stored: bit 0 the Kelvin clips' Short and Open, bit 1 the socket's.
 	.thumb_func
@@ -1303,6 +1359,17 @@ au_next_name:
 	ldr	r1, [r1, r0, lsl #2]
 1:	pop	{r3, pc}
 
+@ au_over - the resistor starts over by itself: CLIP, whose checks (the right part, steady) start it.
+	.thumb_func
+	.type	au_over, %function
+au_over:
+	push	{r3, lr}
+	bl	au_clip
+	ldr	r1, =OWN_AUI
+	movs	r0, #1
+	strb	r0, [r1, #AU_AGN]
+	pop	{r3, pc}
+
 @ au_clip - CLIP of resistor AU_IDX (its window and name from the table; with a known value
 @   AU_LO / AU_HI / AU_NAME set by PVAL): the sweep's settings while waiting (amp_record), the screen. A paused one: its
 @   kind, value, window, name and progress as they were.
@@ -1338,6 +1405,7 @@ au_clip:
 1:	movs	r0, #3
 	strb	r0, [r4, #AUI_SET]	@ read in the socket
 	movs	r0, #0
+	strb	r0, [r4, #AU_AGN]
 	str	r0, [r4, #AU_RES]
 	str	r0, [r4, #AU_T]
 	bl	now
@@ -1358,7 +1426,16 @@ au_clip_tick:
 	ldr	r4, =OWN_AUI
 	bl	now
 	str	r0, [r4, #AU_T]
-	bl	au_reqn
+	ldrb	r1, [r4, #AU_AGN]
+	cbz	r1, 1f
+	ldr	r0, [r4, #AU_TCL]
+	bl	since
+	movw	r1, #T_OVER
+	cmp	r0, r1
+	itt	hs			@ it cannot start: not kept
+	pophs	{r4, r5, r6, r7, r8, lr}
+	bhs	au_lost
+1:	bl	au_reqn
 	mov	r8, r1			@ r8 = its name
 	ldr	r1, [r4, #AU_RES]
 	cbz	r1, 1f
@@ -1395,7 +1472,11 @@ au_clip_tick:
 	b	au_start
 2:	ldr	r5, =f_count
 	ldr	r6, =au_green
+	ldrb	r0, [r4, #AU_AGN]
 	ldr	r7, =s_letgo
+	cmp	r0, #0
+	it	ne
+	ldrne	r7, =s_over
 	b	.Lck_read
 .Lck_out1:
 	ldr	r0, =F_1
@@ -1508,6 +1589,13 @@ au_start:
 	str	r2, [r1, #AM_KOPT]
 	pop	{r4, pc}
 2:	str	r0, [r4, #AU_NEW]	@ the new run is in force now
+	ldrb	r0, [r4, #AU_AGN]
+	cbz	r0, 1f
+	ldr	r1, =OWN_AMP
+	ldr	r0, [r1, #AM_FL]
+	orr	r0, r0, #FL_OVER
+	str	r0, [r1, #AM_FL]
+1:
 	movs	r0, #M_RUN
 	pop	{r4, lr}
 	b	au_mode
@@ -3706,6 +3794,7 @@ s_push:		.asciz	"Push its leads into HCUR and LCUR"
 s_itself:	.asciz	"Take your time, it waits"
 f_count:	.asciz	"Starting in %d s, reads %s"
 s_letgo:	.asciz	"Please let go and keep it still"
+s_over:		.asciz	"It was not steady: starts over"
 f_push1:	.asciz	"Push in the %s one"
 s_nshort:	.asciz	"That is not a Short"
 s_nopen:	.asciz	"Something is still connected"

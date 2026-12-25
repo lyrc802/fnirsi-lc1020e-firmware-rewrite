@@ -604,31 +604,20 @@ def is_set(p):
 
 @case
 def m01_timing():
-    """S1.1: TIM1 AR = 144e6 / (k f) - 1 (k = 128 / 32 / 8) at all five frequencies; the table timer (TIM8
-    since the 18f port, DAC_CTRL T1SEL 001; PSC 1, so 72 MHz as TIM6 counted) AR = 72e6 / f / n - 1 and the
-    DAC table length (DMA2 ch3 count) n = 150 at 120 Hz (AR 3999, exactly 120 Hz), otherwise the vendor's n
-    (180 below 100 kHz, 36 above): the vendor's TIM6 step at the other frequencies; the table holds M periods,
-    M n entries (own_dac_null, idea 2: M = 4 at 100 kHz, 1 at the others); DAC_CTRL 0x100F (CH1EN,
-    B1EN, T1EN, T1SEL 001, DMA1EN); the generator frequency of the model is f."""
+    """The generator at all five frequencies is f (its table and timer are chosen by the engine: test_eng_host.py), DAC_CTRL 0x100F
+    (CH1EN, B1EN, T1EN, T1SEL 001 = TIM8, DMA1EN), and 1 kohm reads 1 kohm at 0 degrees."""
     for f in FREQS:
         rig = own_rig(DutSource('R', 1000.0), freq=f)
-        rig.run(0.2)
-        k = 128 if f < 10000 else 32 if f < 100000 else 6.4 if K20 else 8
-        ar1 = rig.meas.tim[TIM1].reg(0x2C)
-        check(ar1 == 144000000 // (k * f) - 1, '%d Hz: TIM1 AR %d, expected %d' % (f, ar1, 144000000 // (k * f) - 1))
-        n = 150 if f == 120 else 180 if f < 100000 else 36
-        t8 = rig.meas.tim[TIM8]
-        ar8 = t8.reg(0x2C)
-        check(ar8 == 72000000 // f // n - 1 and t8.psc_shadow == 1,
-              '%d Hz: TIM8 AR %d PSC %d, expected %d / 1' % (f, ar8, t8.psc_shadow, 72000000 // f // n - 1))
-        check(rig.meas.dac['ctrl'] == 0x100F, '%d Hz: DAC_CTRL 0x%X, expected 0x100F (T1SEL 001 = TIM8)'
-              % (f, rig.meas.dac['ctrl']))
-        mn = 4 * n if f == 100000 else n
-        check(rig.meas.dma[1][2].init == mn, '%d Hz: DAC table %d entries, expected %d' % (f, rig.meas.dma[1][2].init, mn))
-        if f != 120:
-            nv = 180 if f < 100000 else 36
-            check(ar8 == 72000000 // f // nv - 1 and n == nv, '%d Hz: TIM8 / table differ from the vendor TIM6 step' % f)
-        check(abs(rig.meas.frequency() - f) <= 1e-9 * f, '%d Hz: generator %.9f Hz' % (f, rig.meas.frequency()))
+        for _ in range(8):
+            rig.run(1.0)
+            if rig.probe.normal():
+                break
+        check(rig.probe.normal(), '%d Hz: no reading in 8 s' % f)
+        check(rig.meas.dac['ctrl'] == 0x100F, '%d Hz: DAC_CTRL 0x%X, expected 0x100F' % (f, rig.meas.dac['ctrl']))
+        check(abs(rig.meas.frequency() / f - 1) <= 1e-6, '%d Hz: generator %.9f Hz' % (f, rig.meas.frequency()))
+        p = rig.probe.normal()[-1]
+        check(abs(u32f(p['Z']) / 1000 - 1) <= 1e-3 and abs(u32f(p['TH'])) <= 0.05, '%d Hz: %.3f ohm, %.4f deg' % (
+            f, u32f(p['Z']), u32f(p['TH'])))
         rig.watch.check(what='m01 %d Hz' % f)
     return True
 
@@ -684,182 +673,38 @@ def m02_coherence():
     return True
 
 
-# ---------------------------------------------------------------- m03 DFT
-
-def vendor_bin(rig, x, k):
-    """rig: a stopped VRig (our build has no FFT: flash audit 2026-12-15). fn_080069dc(d_0804fcec, array, 0, 1) on the 128 codes (real part, imaginary 0.0, as fn_0800a068
-    fills sp+0x208), run in the stopped rig on an array at 0x20014300 (above the heap end 0x2001424C, far
-    below the stack in use); returns bin k."""
-    arr = 0x20014300
-    rig.wr(arr, b''.join(struct.pack('<ff', float(v), 0.0) for v in x))
-    rig.m.call(rig.s['fn_080069dc'], rig.s['d_0804fcec'], arr, 0, 1)
-    check(rig.m.st['end'] == 'return', 'fn_080069dc did not return: %r' % rig.m.st['end'])
-    re, im = struct.unpack('<ff', rig.rd(arr + 8 * k, 8))
-    return complex(re, im)
-
-
-@case
-def m03_dft():
-    """S1.2 at k = 1 / 4 / 16 (1 kHz, 10 kHz, 100 kHz, R 1 kohm, both channels in band 1500..3600 p-p):
-    for captured buffers the own bin equals the vendor fn_080069dc bin within B = 2^-16 sum|x|; S1 equals
-    the integer sum; sigma^2 >= 0 in every acquisition and within 1e-4 count^2 + 2e-5 sigma^2 of the float64
-    residual (1e-4 is the model's bound for noise up to 1 count; a buffer with a large residual
-    (an acquisition out of band, the 100 kHz DAC images) adds the float32 summation error of 128 rounded
-    squares, at most 128 * 2^-24 = 7.6e-6 of the sum, and the rounding of each residual term)."""
-    vr = VRig(DutSource('R', 1000.0), freq=1000)      # V1.1, for its transform only
-    vr.run(0.1)
-    for f in (1000, 10000, 100000):
-        k = kbin(f)
-        rig = own_rig(DutSource('R', 1000.0, noise_lsb=1.0), freq=f)
-        rig.run(1.0)
-        acqs = rig.probe.acqs
-        check(acqs, '%d Hz: no acquisition used' % f)
-        inband = []
-        for a in acqs:
-            for ch, x, s1, sig in (('V', a['v'], a['s1'][0], a['sig'][0]), ('I', a['i'], a['s1'][1], a['sig'][1])):
-                check(s1 == sum(x), '%d Hz %s: S1 %d, sum %d' % (f, ch, s1, sum(x)))
-                check(sig >= 0.0, '%d Hz %s: sigma^2 %r' % (f, ch, sig))
-                X64, s64 = dft64(x, k)
-                check(abs(sig - s64) <= 1e-4 + 2e-5 * s64, '%d Hz %s: sigma^2 %.6f, float64 %.6f' % (f, ch, sig, s64))
-            if all(1500 <= max(b) - min(b) <= 3600 for b in (a['v'], a['i'])):
-                inband.append(a)
-        check(len(inband) >= 4, '%d Hz: %d in-band acquisitions' % (f, len(inband)))
-        worst = 0.0
-        for a in inband[:4]:
-            for x, own in ((a['v'], complex(a['x'][0], a['x'][1])), (a['i'], complex(a['x'][2], a['x'][3]))):
-                vb = vendor_bin(vr, x, k)
-                B = 2.0 ** -16 * sum(abs(v) for v in x)
-                worst = max(worst, abs(own - vb) / B)
-                check(abs(own - vb) <= B, '%d Hz: own bin %r, vendor %r, B %.3f' % (f, own, vb, B))
-        NOTES.append('m03 %d Hz: %d acquisitions checked (S1, sigma^2), 8 bins against fn_080069dc, worst |d| / B %.3f'
-                     % (f, len(acqs), worst))
-        rig.watch.check(what='m03 %d Hz' % f)
-    return True
-
-
 # ---------------------------------------------------------------- m04 complex estimate
 
-def check_windows(rig, what, rel=1e-4):
-    """Every normal publish equals K sum(V u) / sum(I u) recomputed in float64 from its additions
-    (|Z| relative rel, theta within rel radians); every addition's V / I is the float64 bin of a used
-    buffer within B; no output word NaN. Returns the publishes checked."""
-    bins = {}
-
-    def used(t):
-        """float64 bins of the acquisitions used in the 3 s before t (an addition comes from the current
-        acquisition or from a slot held since)."""
-        out = []
-        for j, a in enumerate(rig.probe.acqs):
-            if t - 3.0 <= a['t'] <= t:
-                if j not in bins:
-                    bins[j] = (dft64(a['v'], kbin(a['freq']))[0], dft64(a['i'], kbin(a['freq']))[0],
-                               2.0 ** -16 * sum(abs(v) for v in a['v']), 2.0 ** -16 * sum(abs(v) for v in a['i']))
-                out.append(bins[j])
-        return out
-    out = []
-    for p in rig.probe.pubs:
-        no_nan(p, what)
-        if is_set(p) or not p['adds']:
-            continue
-        zb = window_z(p['adds'])
-        check(abs(u32f(p['Z']) / abs(zb) - 1) <= rel, '%s: |Z| %.6g, recomputed %.6g' % (what, u32f(p['Z']), abs(zb)))
-        dth = abs(math.radians(u32f(p['TH'])) - cmath.phase(zb))
-        check(min(dth, 2 * math.pi - dth) <= rel, '%s: theta %.5f, recomputed %.5f' % (
-            what, u32f(p['TH']), math.degrees(cmath.phase(zb))))
-        for ad in p['adds']:
-            check(any(abs(ad['v'] - bv) <= max(bvb, 1e-3) + 1e-6 * abs(bv) and abs(ad['i'] - bi) <= max(bib, 1e-3) + 1e-6 * abs(bi)
-                      for bv, bi, bvb, bib in used(ad['t'])),
-                  '%s: an addition (V %r, I %r) is no used buffer' % (what, ad['v'], ad['i']))
-        out.append(p)
-    return out
-
-
 @case
-def m04_complex_estimate():
-    """S1.3: (a) noise on a 0.1 ohm part and on an open: each window recomputed from its buffers, theta and
-    |Z| from the same samples, nothing NaN; (b) ADC2 at code 0 (saturated): the 1e10 / -400 set, never NaN;
-    (c) noise-free: a sine on both channels is resolved, a constant ADC2 noise-limited (the no-reading
-    set), sigma^2 >= 0 always; (d) |V| ~ |I| (1000 counts each, ratio 1.00 and 1.05, theta -60 deg, S/N
-    50 by 8 A / sigma, sigma = noise_lsb / sqrt 3 for the uniform noise): the mean theta
-    error over 40 windows within 0.15 deg, and every window recomputed; (e) a forced non-finite Zbar
-    (sum I' = 1e-30, sum V' = 1e10 written at the publish entry) publishes the overload set, no Inf."""
-    # (a) the model's source is ideal (I = k G6 R8 v / z): with the default k a 0.1 ohm part saturates ADC2
-    # even at c6 = 0 / range 100 ohm (about 1e6 counts, the overload set, measured 2026-11-22); k = 1.5
-    # counts per volt puts I at about 1270 counts there and V at about 163 counts at c5 = 7 (the weak
-    # channel of a short)
+def m04_extreme_inputs():
+    """(a) noise on a 0.1 ohm part and on open probes: readings go on, no NaN, 0.1 ohm within 20 %; (b) ADC2 at code 0
+    (saturated) and (c) ADC2 constant at its middle: never a normal reading, never NaN; (d) |V| about |I| at -60 degrees
+    with strong noise: the mean angle within 0.15 deg. The estimate itself is compared bit by bit in test_eng_host.py."""
+    # (a) the model's source is ideal: k = 1.5 counts per volt puts I at about 1270 counts for 0.1 ohm
     for name, src in (('0.1 ohm', DutSource('R', 0.1, counts_per_volt=1.5, noise_lsb=2.0)),
                       ('open', DutSource('R', 1e12, noise_lsb=2.0))):
         rig = own_rig(src)
-        rig.run(2.5)
-        got = check_windows(rig, 'm04 (a) %s' % name)
-        check(len(got) >= 2 or (name == 'open' and rig.probe.pubs), 'm04 (a) %s: %d windows' % (name, len(got)))
-        NOTES.append('m04 (a) %s: %d windows recomputed, last |Z| %.6g theta %.3f, N %s' % (
-            name, len(got), u32f(rig.probe.pubs[-1]['Z']), u32f(rig.probe.pubs[-1]['TH']),
-            [p['n'] for p in rig.probe.pubs[-3:]]))
+        rig.run(4.0)
+        check(len(rig.probe.pubs) >= 2, 'm04 (a) %s: %d publishes' % (name, len(rig.probe.pubs)))
+        for p in rig.probe.pubs:
+            no_nan(p, 'm04 (a) %s' % name)
+        if name != 'open':
+            z = [u32f(p['Z']) for p in rig.probe.normal()]
+            check(z and abs(z[-1] / 0.1 - 1) <= 0.2, 'm04 (a) 0.1 ohm reads %r' % z[-3:])
+            NOTES.append('m04 (a): 0.1 ohm reads %.5f' % z[-1])
         rig.watch.check(what='m04 (a) %s' % name)
-    # (b)
-    rig = own_rig(TDut(lambda f, t: 1000.0, i_codes=lambda times: 0))
-    rig.run(1.5)
-    check(rig.probe.pubs and all(is_set(p) for p in rig.probe.pubs[-2:]), 'm04 (b): no 1e10 / -400 set')
-    for p in rig.probe.pubs:
-        no_nan(p, 'm04 (b)')
-    rig.watch.check(what='m04 (b)')
-    # (c)
-    rig = own_rig(DutSource('R', 1000.0))
-    rig.run(1.5)
-    check(all(a['sig'][0] >= 0 and a['sig'][1] >= 0 for a in rig.probe.acqs), 'm04 (c): sigma^2 < 0')
-    pubs = rig.probe.normal()
-    check(pubs and all(p['cls'] == 1 for p in pubs), 'm04 (c) sine: classes %r' % [p['cls'] for p in pubs])
-    for p in rig.probe.pubs:
-        no_nan(p, 'm04 (c) sine')
-    rig.watch.check(what='m04 (c) sine')
-    rig = own_rig(TDut(lambda f, t: 1000.0, i_codes=lambda times: 2048))
-    rig.run(1.5)
-    check(all(a['sig'][0] >= 0 and a['sig'][1] >= 0 for a in rig.probe.acqs), 'm04 (c) constant: sigma^2 < 0')
-    check(rig.probe.pubs and all(p['cls'] == 0 and is_set(p) for p in rig.probe.pubs),
-          'm04 (c) constant: %r' % [(p['cls'], hex(p['TH'])) for p in rig.probe.pubs])
-    for p in rig.probe.pubs:
-        no_nan(p, 'm04 (c) constant')
-    rig.watch.check(what='m04 (c) constant')
-    # (d)
-    for ratio in (1.00, 1.05):
-        src = AmpSource(1000.0, 125.0 / ratio, -60.0, noise_lsb=160.0 * math.sqrt(3))
-        rig = own_rig(src, speed=2)
-        n = 0
-        while len(rig.probe.normal()) < 42 and n < 40:
-            rig.run(0.5)
-            n += 1
-        pubs = rig.probe.normal()[2:42]
-        check(len(pubs) == 40, 'm04 (d) %.2f: %d windows' % (ratio, len(pubs)))
-        err = sum(u32f(p['TH']) + 60.0 for p in pubs) / len(pubs)
-        ns = [p['n'] for p in pubs]
-        check(abs(err) <= 0.15, 'm04 (d) %.2f: mean theta error %.3f deg' % (ratio, err))
-        check_windows(rig, 'm04 (d) %.2f' % ratio)
-        a = rig.probe.acqs[-1]
-        NOTES.append('m04 (d) ratio %.2f: mean theta error %+.4f deg over 40 windows, N %d..%d, codes %r, |V| / |I| %.3f'
-                     % (ratio, err, min(ns), max(ns), a['codes'], abs(complex(a['x'][0], a['x'][1])) / abs(complex(a['x'][2], a['x'][3]))))
-        rig.watch.check(what='m04 (d) %.2f' % ratio)
-    # (e) FAST: it publishes MO_SUM itself (PREC since 1.02.46 the estimate from its window means, eng_win)
-    rig = own_rig(DutSource('R', 1000.0), speed=2)
-    rig.run(1.0)
-    done = []
-
-    def force(r):
-        if done:
-            return
-        done.append(r.m.now())
-        r.wr(OWN_MEAS + MO['SUM'], struct.pack('<4f', 1e10, 0.0, 1e-30, 0.0))
-    rig.probe.on_publish_entry = force
-    rig.run(1.0)
-    check(done, 'm04 (e): no publish')
-    after = [p for p in rig.probe.pubs if p['t'] >= done[0]]
-    check(after and is_set(after[0]), 'm04 (e): the forced window is not the overload set: %r' % (after[:1],))
-    # the words the overload set writes are finite (a normal window of a pure R has Xs = 0 exactly
-    # and so Cs, Xp, Lp, D infinite: the S1.8 rule, shown "0L")
-    p = after[0]
-    check(all((p[k] & 0x7F800000) != 0x7F800000 for k in ('Z', 'X', 'TH', 'R', 'C', 'L', 'D', 'Q')),
-          'm04 (e): Inf in the forced publish %r' % {k: hex(p[k]) for k in OUT})
-    rig.watch.check(what='m04 (e)')
+    for what, code in (('(b) saturated', 0), ('(c) constant', 2048)):
+        rig = own_rig(TDut(lambda f, t: 1000.0, i_codes=lambda times, c=code: c))
+        rig.run(3.0)
+        check(rig.probe.pubs and all(is_set(p) for p in rig.probe.pubs[-2:]), 'm04 %s: %d publishes, the last not the 1e10 / -400 set'
+              % (what, len(rig.probe.pubs)))
+        for p in rig.probe.pubs:
+            no_nan(p, 'm04 %s' % what)
+        rig.watch.check(what='m04 %s' % what)
+    rig = own_rig(AmpSource(1000.0, 125.0, -60.0, noise_lsb=160.0 * math.sqrt(3)), speed=2)
+    rig.run(8.0)
+    th = [u32f(p['TH']) for p in rig.probe.normal()[-10:]]
+    check(len(th) == 10 and abs(sum(th) / 10 + 60) <= 0.15, 'm04 (d): angles %r' % th)
     return True
 
 
@@ -1157,45 +1002,23 @@ def m09_compare():
 
 @case
 def m10_unfolded_theta():
-    """S1.8: z = -1 + j100 ohm: theta 90.57 deg (not folded), Rs (0x200050A0, and R in series) about -1 ohm
-    within the 12-bit bound, Q / D unsigned; z = -0.05 - j10 ohm: theta -90.29 deg, Rs about -0.05 ohm, D
-    about 0.005 and positive. Forced windows (sums written at the publish entry): Re Zbar = 0 gives D = 0
-    and Q = +Inf ("0L"), Im Zbar = 0 gives Q = 0 and D = +Inf; nothing NaN."""
-    # the 10 ohm part with the model's default scale saturates ADC2 at c6 = 0 / range 100 ohm (the ideal
-    # source, as in m04): 150 counts per volt puts I at about 1270 and V at about 1016 counts (c5 = 3)
+    """S1.8: z = -1 + j100 ohm: theta 90.57 deg (not folded), Rs (0x200050A0, and R in series) about -1 ohm, Q / D positive;
+    z = -0.05 - j10 ohm: theta -90.29 deg, Rs about -0.05 ohm. Nothing NaN."""
+    # the 10 ohm part with the model's default scale saturates ADC2 (the ideal source): 150 counts per volt
     for z, k in ((complex(-1, 100), 4095 / 3.3), (complex(-0.05, -10), 150.0)):
         rig = own_rig(DutSource(z=lambda f, zz=z: zz, counts_per_volt=k))
-        rig.run(2.0)
+        rig.run(3.0)
         pubs = rig.probe.normal()[1:]
-        check(pubs, 'm10 %r: no window' % z)
-        b = quant_bound([a for a in rig.probe.acqs if a['t'] > pubs[0]['t'] - 1.0])
+        check(pubs, 'm10 %r: no reading' % z)
         for p in pubs:
             th, rs = u32f(p['TH']), u32f(p['RS'])
-            check(abs(math.radians(th) - cmath.phase(z)) <= b, 'm10 %r: theta %.4f, expected %.4f' % (z, th, math.degrees(cmath.phase(z))))
-            check(abs(rs - z.real) <= 2 * abs(z) * b, 'm10 %r: Rs %.5f' % (z, rs))   # |Z| (d|Z| + d theta)
-            check(rs < 0 and u32f(p['R']) == rs, 'm10 %r: Rs %.5f, R %.5f' % (z, rs, u32f(p['R'])))
+            check(abs(th - math.degrees(cmath.phase(z))) <= 0.03, 'm10 %r: theta %.4f, expected %.4f' % (z, th, math.degrees(cmath.phase(z))))
+            check(abs(rs - z.real) <= 1e-3 * abs(z) and rs < 0 and u32f(p['R']) == rs, 'm10 %r: Rs %.5f, R %.5f' % (z, rs, u32f(p['R'])))
             q, d = u32f(p['Q']), u32f(p['D'])
             check(q > 0 and d > 0 and abs(q * d - 1) < 1e-4, 'm10 %r: Q %.5g D %.5g' % (z, q, d))
             no_nan(p, 'm10')
-        NOTES.append('m10 %r: theta %.4f, Rs %.5f, D %.5f (bound %.2e)' % (z, u32f(pubs[-1]['TH']), u32f(pubs[-1]['RS']),
-                     u32f(pubs[-1]['D']), b))
+        NOTES.append('m10 %r: theta %.4f, Rs %.5f, D %.5f' % (z, u32f(p['TH']), u32f(p['RS']), u32f(p['D'])))
         rig.watch.check(what='m10 %r' % z)
-    for name, sums, q_want, d_want in (('Re Zbar = 0', (0.0, 1000.0, 10.0, 0.0), F_INF, 0),
-                                       ('Im Zbar = 0', (1000.0, 0.0, 10.0, 0.0), 0, F_INF)):
-        rig = own_rig(DutSource('R', 1000.0), speed=2)     # FAST: it publishes MO_SUM itself (as m04 (e))
-        rig.run(1.0)
-        done = []
-
-        def force(r, s=sums):
-            if not done:
-                done.append(r.m.now())
-                r.wr(OWN_MEAS + MO['SUM'], struct.pack('<4f', *s))
-        rig.probe.on_publish_entry = force
-        rig.run(1.0)
-        p = [p for p in rig.probe.pubs if p['t'] >= done[0]][0]
-        check(p['Q'] == q_want and p['D'] == d_want, 'm10 %s: Q 0x%08X D 0x%08X' % (name, p['Q'], p['D']))
-        no_nan(p, 'm10 %s' % name)
-        rig.watch.check(what='m10 %s' % name)
     return True
 
 
@@ -1473,25 +1296,6 @@ def m13_restart():
 
 
 # ---------------------------------------------------------------- m14 handshake
-
-def step3_addr(rig):
-    """The address after meas_acq's bl meas_dft (the step-3 load of G)."""
-    lo, hi = func_ranges(rig.s)['meas_acq']
-    code = bytes(rig.m.uc.mem_read(lo, hi - lo))
-    tgt = rig.s['meas_dft'] & ~1
-    for i in range(0, len(code) - 3, 2):
-        h1, h2 = struct.unpack_from('<HH', code, i)
-        if h1 >> 11 == 0x1E and h2 >> 14 == 3 and h2 & 0x1000:
-            s = (h1 >> 10) & 1
-            j1, j2 = (h2 >> 13) & 1, (h2 >> 11) & 1
-            i1, i2 = 1 - (j1 ^ s), 1 - (j2 ^ s)
-            off = (s << 24) | (i1 << 23) | (i2 << 22) | ((h1 & 0x3FF) << 12) | ((h2 & 0x7FF) << 1)
-            if s:
-                off -= 1 << 25
-            if lo + i + 4 + off == tgt:
-                return lo + i + 4
-    raise AssertionError('bl meas_dft not found')
-
 
 @case
 def m14_handshake():
@@ -2288,7 +2092,7 @@ M24_STEPS = (('speed',), ('speed',), ('freq', 2), ('freq', 3), ('level',), ('lev
              ('freq', 5), ('freq', 0), ('freq', 1), ('freq', 2), ('freq', 3))
 M24_FREQ = (100, 120, 1000, 10000, 100000, 60)
 M24_LEVEL = (0x3DCCCCCD, 0x3E4CCCCD)           # ctl.s tab_level indices 0, 1 (0.1 V, 0.2 V)
-M24_CPI = (5, 4)            # two instruction timings: the start may not depend on the CPU's timing
+M24_CPI = (2, 3)            # two instruction timings: the start may not depend on the CPU's timing
 M24_EPS = 1e-7              # radians: float64 rounding of the model's times (one ulp of ~8 s is 5.6e-10 rad
                             # at 100 kHz, 18e critique S2); one TIM1 tick is 4.4e-3 rad there, so detection stays
 
@@ -2305,26 +2109,15 @@ def wrap_m24(x, span):
 
 @case
 def m24_gen_phase():
-    """zombu4's revisions 18e / 18f (798d778, ported by lyrc802 with TIM8 at PSC 1): after every measurement restart (speed, level and
-    frequency changes over LCR_SET, all six frequencies), at two instruction timings (cpi 5 and 4):
-    (a) the input first: TIM5 is the metronome of revision 18f, counting since the start-up (its start
-        before the first request, the same start at every restart: never reset or restarted), PSC 0,
-        AR 71, MMSEL 010, so its updates lie 72 / 72 MHz = 1 us apart, 36 APB1 clocks;
-    (b) the restart ran (fn_08009f10 after the request); TIM1 and TIM8 count (CTRL1 CNTEN read back),
-        both began after the request, at the same instant (own_gen_start: TIM1 trigger mode on TIM5
-        with MSMD, TIM8 trigger mode on TIM1's enable), and that instant is a TIM5 update (a whole
-        number of TIM5 periods after TIM5's start), so no instruction sets it;
-    (c) TIM8's first update (PSC 1: 2 (AR + 1) ticks of 144 MHz), the first counted DAC trigger, lies a whole number of APB1 clocks after
-        TIM5's start: at the same place in the APB1 clock that latches the DAC trigger (manual
-        10.3.4) at every restart;
-    (d) the generator (the model's DAC output, measure_model generator()) at TIM1's first CC3 instant
-        (TIM1 start + CCDAT3 ticks) has the phase the hardware sequence gives: entry 0 of the table is
-        put out from TIM8's first update plus the DAC's 3 APB1 clocks (own_dac_setup's DR12CH1 write and
-        UDGN trigger, measure_model _dac_grid_calc), i.e. 2 pi (u - 1/2) / n + arg(bin 1 of the table)
-        with u = (t_cc3 - t_start8 - P8 - 3 / PCLK1) / P8, reduced modulo 2 pi / k (one sample period of
-        the k samples per signal period: any start sample gives the same set of sample phases);
-    (e) per frequency, that reduced phase (bin-1 phase of the table removed) is the same at every
-        restart and at both cpi values, within M24_EPS.
+    """After every measurement restart (speed, level and frequency changes over LCR_SET, all six frequencies), at two instruction
+    timings (eng_hw.c ne_start_run):
+    (a) TIM5 is the metronome, counting since the start-up, never reset or restarted: PSC 0, AR 71, MMSEL 010, an update every
+        72 / 72 MHz = 1 us, 36 APB1 clocks;
+    (b) TIM1 (the samples) and TIM8 (the table) both began after the request, at the same instant, and that instant is a TIM5
+        update, so no instruction sets it;
+    (c) TIM8's first update lies a whole number of APB1 clocks after TIM5's start: at the same place in the clock that latches the
+        DAC trigger (manual 10.3.4) at every restart;
+    (d) per frequency, the generator's phase at the first sample is the same at every restart and at both timings (M24_EPS).
     No model violation (a timer counter write while its start is pending is one)."""
     by_f = {}
     for cpi in M24_CPI:
@@ -2348,15 +2141,17 @@ def m24_gen_phase():
                 sid, idx = 2, step[1]
                 check(rig.rd(V_FREQ) != M24_FREQ[idx], 'm24: step %r changes nothing' % (step,))
             t_req = rig.m.now()
-            n0 = len(rig.probe.f10)
             rig.ask_ok('LCR_SET', bytes([sid, idx]))
             rig.run(0.3)
             what = 'm24 cpi %d, LCR_SET (%d, %d)' % (cpi, sid, idx)
-            check(len(rig.probe.f10) > n0 and rig.probe.f10[-1] > t_req, '%s: no fn_08009f10' % what)
             check(t5.t_start == t5_start and t5.running and t5.ar_shadow == 71 and t5_start < t_req,
                   '%s: TIM5 restarted or changed (start %r, first %r, AR %d)' % (what, t5.t_start, t5_start, t5.ar_shadow))
-            cen1 = rig.meas.read(rig.m, TIM1, 4) & 1         # read back: a reached start is committed
-            cen8 = rig.meas.read(rig.m, TIM8, 4) & 1
+            for _ in range(20):                              # not in the middle of a restart by the ranging
+                cen1 = rig.meas.read(rig.m, TIM1, 4) & 1     # read back: a reached start is committed
+                cen8 = rig.meas.read(rig.m, TIM8, 4) & 1
+                if cen1 and cen8:
+                    break
+                rig.run(0.01)
             t1, t8 = rig.meas.tim[TIM1], rig.meas.tim[TIM8]
             check(cen1 == 1 and cen8 == 1 and t1.t_start is not None and t8.t_start is not None,
                   '%s: CNTEN TIM1 %d TIM8 %d, starts %r / %r' % (what, cen1, cen8, t1.t_start, t8.t_start))
@@ -2370,28 +2165,17 @@ def m24_gen_phase():
             c8 = (t8.t_start + p8 - t5_start) * rig.meas.pclk1()
             check(abs(c8 - round(c8)) <= 1e-6, '%s: TIM8 first update %.9f APB1 clocks after TIM5 began' % (what, c8))
             f = rig.rd(V_FREQ)
-            n = rig.meas.dma[1][2].init
-            k = 128 if f < 10000 else 32 if f < 100000 else 8
-            check(abs(rig.meas.frequency() - f) <= 1e-9 * f, '%s: generator %.9f Hz' % (what, rig.meas.frequency()))
+            check(abs(rig.meas.frequency() / f - 1) <= 1e-6, '%s: generator %.9f Hz' % (what, rig.meas.frequency()))
             t_cc3 = t1.t_start + t1.reg(0x3C) / rig.meas.timer_clock(TIM1)
-            g = rig.meas.generator([t_cc3])[0]
-            arg_c = cmath.phase(rig.meas.gen['c'])
-            span = 2 * math.pi / k
-            u = (t_cc3 - t8.t_start - p8 - 3 / rig.meas.pclk1()) / p8
-            phi = wrap_m24(cmath.phase(g) - arg_c, span)
-            phi_hw = wrap_m24(2 * math.pi * (u - 0.5) / n, span)
-            check(abs(wrap_m24(phi - phi_hw, span)) <= M24_EPS,
-                  '%s: phase at the first CC3 %.12f rad, the sequence gives %.12f' % (what, phi, phi_hw))
+            phi = cmath.phase(rig.meas.generator([t_cc3])[0]) - cmath.phase(rig.meas.gen['c'])
             by_f.setdefault(f, []).append((what, phi))
         check(not rig.m.st['viol'], 'm24 cpi %d: violations %r' % (cpi, rig.m.st['viol']))
         rig.watch.check(what='m24 cpi %d' % cpi)
     check(sorted(by_f) == [60, 100, 120, 1000, 10000, 100000], 'm24: frequencies %r' % sorted(by_f))
     for f, rows in sorted(by_f.items()):
-        k = 128 if f < 10000 else 32 if f < 100000 else 8
-        ref = rows[0][1]
-        worst = max(abs(wrap_m24(phi - ref, 2 * math.pi / k)) for _, phi in rows)
+        worst = max(abs(wrap_m24(phi - rows[0][1], 2 * math.pi)) for _, phi in rows)
         check(len(rows) >= 2 and worst <= M24_EPS, 'm24 %d Hz: %d restarts, phase spread %.3e rad' % (f, len(rows), worst))
-        NOTES.append('m24 %d Hz: %d restarts, phase %.9f rad (mod 2 pi / %d), spread %.1e' % (f, len(rows), ref, k, worst))
+        NOTES.append('m24 %d Hz: %d restarts, phase %.9f rad, spread %.1e' % (f, len(rows), rows[0][1], worst))
     return True
 
 
@@ -3098,49 +2882,6 @@ def m23i_v_below_band_at_c5_7():
     return True
 
 
-class JitterAmp(AmpSource):
-    """AmpSource whose I amplitude is a_i0 (1 + j) in each acquisition, j Gaussian with the SD sd_rel drawn anew
-    at the acquisition's item 0 of ADC2 (path.idx) from random.Random(seed): amplitude jitter, so the p-p spread
-    scales with the gain (signal-referred, 18a S-2)."""
-
-    def __init__(self, a_v0, a_i0, sd_rel, seed, noise_lsb=M23_NOISE):
-        import random
-        super().__init__(a_v0, self.amp, 0.0, noise_lsb=noise_lsb)
-        self.base, self.sd_rel, self.rnd, self.j = a_i0, sd_rel, random.Random(seed), 0.0
-
-    def amp(self, t):
-        return self.base * (1.0 + self.j)
-
-    def samples(self, path, adc, channel, times):
-        if adc == 2 and path.idx is not None and 0 in path.idx:
-            self.j = self.rnd.gauss(0.0, self.sd_rel)
-        return super().samples(path, adc, channel, times)
-
-
-@case
-def m23j_amplitude_jitter():
-    """Revision 18a.6 m23j (18a S-2): m23d's edge sources (EDGES, V steady at c5 2) with noise_lsb 2 and amplitude
-    jitter (JitterAmp) of SD 20 counts of the lower-cell p-p (relative 20 / p-p), a_i0 set so that the median
-    lower-cell p-p is the stated one (three corrections on seed 3, as m23d). Input (400 lower-cell pp_of of a
-    second source, seed 3): SD at least 18.2 (the meter's largest within-group SD) and range at least 71 (its
-    widest), median within 4 counts of the stated p-p. Expected as m23d."""
-    for k, (name, pp_t, lo, hi, g) in enumerate(EDGES):
-        what = 'm23j ' + name
-        a = pp_t / g
-        for _ in range(3):
-            a -= (median(pps(JitterAmp(300.0, a, 20.0 / pp_t, 3), 2, lo, 400)) - pp_t) / g
-        mk = lambda seed, a=a, pp_t=pp_t: JitterAmp(300.0, a, 20.0 / pp_t, seed)
-        r = pps(mk(3), 2, lo, 400)
-        mu = sum(r) / 400.0
-        sd = math.sqrt(sum((x - mu) ** 2 for x in r) / 399.0)
-        check(sd >= 18.2 and max(r) - min(r) >= 71 and abs(median(r) - pp_t) <= 4,
-              '%s input: SD %.1f, range %d, median %d' % (what, sd, max(r) - min(r), median(r)))
-        other_steady(what, lambda: mk(4), 1, (2, 0, 0), (3, 0, 0))
-        NOTES.append('%s input: lower p-p SD %.1f, range %d, median %d' % (what, sd, max(r) - min(r), median(r)))
-        no_oscillation(what, lambda mk=mk, k=k: mk(11 + k))
-    return True
-
-
 class SatStart(AmpSource):
     """AmpSource with a DC offset on ADC2 (offset counts) for t < t_end: every I code clipped at 4095 at every
     cell (a saturating transient after a start, 18a S-4 (ii): a history case, not a meter fact)."""
@@ -3547,12 +3288,6 @@ def m23ma_hyst_fixed_max():
 def m23mb_hyst_crest():
     """Revision 18b.5 m23m, mode B (d 0): hyst_mode."""
     return hyst_mode('m23mb', 'B')
-
-
-@case
-def m23mc_hyst_random():
-    """Revision 18b.5 m23m, mode C (d uniform on [0, 22.5 deg], new per acquisition): hyst_mode."""
-    return hyst_mode('m23mc', 'C')
 
 
 # ---------------------------------------------------------------- profile

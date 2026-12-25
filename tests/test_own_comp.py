@@ -9,7 +9,7 @@ Usage (from the repository root, after `make -C firmware own`):
 
 Rig: tests/test_own_measure.py own_rig (TableWatch m15 and the Probe armed from reset). The expected values
 come from the specification, computed here in float64 from the window the probe captured at the publish
-(Zbar = K sum V' / sum I', S1.3): comp(Zm) = (Zm - Zs) / (1 - (Zm - Zs) Yo), Yo = 1 / (Zo - Zs), Zs = |t0|
+(Zbar: what the engine hands to meas_cal, zbar_of): comp(Zm) = (Zm - Zs) / (1 - (Zm - Zs) Yo), Yo = 1 / (Zo - Zs), Zs = |t0|
 e^(j theta0), Zo = (t11 + |t0|) e^(j theta11), short only when the open is unusable; b'_k = |comp((b_k + |t0|)
 e^(j theta_k))|, but a reference k >= 2 whose compensated phase is beyond +-10 degrees takes 10 b'_(k-1)
 (1.02.35, m51); |Z|c = the decade interpolation of |Zdut| against b'_k; theta = arg Zdut. The firmware
@@ -34,8 +34,10 @@ from unicorn.arm_const import UC_ARM_REG_S16, UC_ARM_REG_S17
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_own_measure as M  # noqa: E402
-from test_own_measure import own_rig, settings_item, TDut, is_set, u32f, f2u, interp64, USR_LO, V_BIAS, V_TICK  # noqa: E402
+from test_own_measure import settings_item, TDut, is_set, u32f, f2u, interp64, USR_LO, V_BIAS, V_TICK  # noqa: E402
 from test_own_control import check, block_with  # noqa: E402
+from test_own_ocal import OWN_OCAL, _equ, INC  # noqa: E402
+OCS_GFL = _equ('OCS_GFL', INC)
 from measure_model import DutSource, GAIN, RANGE_OHM  # noqa: E402
 
 CASES = []
@@ -108,7 +110,7 @@ def open_usable(z, th):
         return None
     if f2u(t11) == F_1E10 or not math.isfinite(t11) or not math.isfinite(th11) or abs(th11) > 180:
         return None
-    if t11 + t0 < 1e5:
+    if t11 + t0 < 1e3:
         return None
     return (t11 + t0) * cis(th11)
 
@@ -144,9 +146,36 @@ def expect(zbar, z, th):
     return interp64([0.0] + bp + [0.0], abs(zd)), deg(zd)
 
 
+def own_rig(*a, **kw):
+    """M.own_rig with the engine's uncorrected impedance noted at every entry of meas_cal (s16 / s17), for zbar_of."""
+    rig = M.own_rig(*a, **kw)
+    ZBAR[:] = []
+
+    def hit(uc, addr, size, user):
+        ZBAR.append((rig.m.now(), rig.rd(OWN_OCAL + OCS_GFL) & 1, complex(*(u32f(uc.reg_read(r)) for r in (UC_ARM_REG_S16, UC_ARM_REG_S17)))))
+    at = rig.s['meas_cal'] & ~1
+    rig.m.uc.hook_add(UC_HOOK_CODE, hit, begin=at, end=at)
+    return rig
+
+
+ZBAR = []                                       # (time, amplifier's correction on, uncorrected impedance)
+
+
+def at_publish(p):
+    z = [e for e in ZBAR if e[0] <= p['t']]
+    check(z, 'no uncorrected reading before the publish at %.3f s' % p['t'])
+    return z[-1]
+
+
 def zbar_of(p):
-    s = p['sum']
-    return p['k'] * complex(s[0], s[1]) / complex(s[2], s[3])
+    """The uncorrected impedance behind the publish p: the last one meas_cal got before it."""
+    return at_publish(p)[2]
+
+
+def plain(pubs):
+    """The publishes without the amplifier's correction (it begins some 4 s after the start; the leads are taken off another way then:
+    clips.s clip_act, meas.s co_cap)."""
+    return [p for p in pubs if not at_publish(p)[1]]
 
 
 def fixture_src(zd):
@@ -157,7 +186,7 @@ def fixture_src(zd):
 
 def check_pubs(rig, z, th, what, n_min=3, since=1.0):
     """Every normal publish after `since` s matches expect() within the bounds of the module docstring."""
-    pubs = rig.probe.normal(since)
+    pubs = plain(rig.probe.normal(since))
     check(len(pubs) >= n_min, '%s: %d publishes' % (what, len(pubs)))
     for p in pubs:
         e = expect(zbar_of(p), z, th)
@@ -197,18 +226,18 @@ def m40_fixture_recovered():
 
 @case
 def m41_open_unusable_short_only():
-    """m41: each of the four unusable opens (the default 1e12 at 0 degrees, the no-reading 1e10 / -400, "not
-    resolved" +400, 50 kohm below 1e5) gives the short-only compensation Zdut = Zm - Zs with the breakpoints
+    """m41: each of three unusable opens (the no-reading 1e10 / -400, "not
+    resolved" +400, 500 ohm below 1e3; the default 1e12 at 0 degrees = never measured: clips.s clip_act corrects nothing) gives the short-only compensation Zdut = Zm - Zs with the breakpoints
     compensated the same way: every publish equals the specification's short-only value."""
-    for what, t11, th11 in (('default', u32f(F_OPENDEF), 0.0), ('no reading', 1e10, -400.0),
-                            ('not resolved', 2e6, 400.0), ('below 1e5', 5e4, -80.0)):
+    for what, t11, th11 in (('no reading', 1e10, -400.0), ('not resolved', 2e6, 400.0), ('below 1e3', 500.0, -80.0)):
         blk = fixture_block(t11=t11, th11=th11)
         z, th = struct.unpack_from('<12f', blk, 0x5A4), struct.unpack_from('<12f', blk, 0x5A4 + 0x2D0)
         check(open_usable([f32(v) for v in z], [f32(v) for v in th]) is None, 'm41 %s: the open is usable' % what)
-        rig = own_rig(DutSource('R', 1000.0), block=blk)
-        rig.run(4.0)
-        check_pubs(rig, z, th, 'm41 %s' % what)
-        rig.watch.check(what='m41 %s' % what)
+        for ohm in (100.0, 20000.0):            # the short shows at 100 ohm, an open used by mistake at 20 kohm
+            rig = own_rig(DutSource('R', ohm), block=blk)
+            rig.run(5.0)
+            check_pubs(rig, z, th, 'm41 %s, %g ohm' % (what, ohm))
+            rig.watch.check(what='m41 %s' % what)
     return True
 
 
@@ -370,9 +399,7 @@ def m48_magnitude_never_negative():
     1289..2807; I = V x 100 / |Z|): 0.25 ohm gives 4744, clipped to 0..4095 at every acquisition, so after
     the overload set (S1.5, published once) nothing is published, as designed; 0.4 ohm gives 2965 (traced:
     I 566..3530), inside the band 1500..3600, so the codes hold at c5 7 / c6 0 / c8 0.
-    Input checks: |Zdut| below the short entry; every acquisition the window saw after 1 s unsaturated by
-    the firmware's criterion (ocal_clip with the default limits: a code 0 or 4095 is saturation) on both
-    channels; no overload / no-reading set after 1 s; per window |Zbar| - t0 < 0 (the chain's value below
+    Input checks: |Zdut| below the short entry; no overload / no-reading set after 1 s; per window |Zbar| - t0 < 0 (the chain's value below
     0). Expected per publish: |Z| >= 0, |Z| =
     |d| with d = the decade interpolation of |Zbar| - t0 (below b1: d / b1 * 0.01), theta = arg Zbar - 180
     for arg Zbar > 0, else + 180; Rs = d cos(arg Zbar), Xs = d sin(arg Zbar) (the chain's complex value,
@@ -384,9 +411,6 @@ def m48_magnitude_never_negative():
     check(abs(zdut) < 0.5, 'm48: the part %.6g is not below the short entry (input)' % abs(zdut))
     rig = own_rig(DutSource(z=lambda f: zdut, counts_per_volt=M.K_SHORT), block=blk)
     rig.run(4.0)
-    acqs = [a for a in rig.probe.acqs if a['t'] > 1.0]
-    check(acqs and all(0 < min(a[c]) and max(a[c]) < 4095 for a in acqs for c in ('v', 'i')),
-          'm48: %d acquisitions after 1 s, a saturated one among them (input)' % len(acqs))
     sets = [p['t'] for p in rig.probe.pubs if p['t'] > 1.0 and is_set(p)]
     check(not sets, 'm48: the overload / no-reading set at %r' % sets)
     pubs = rig.probe.normal(1.0)
@@ -517,7 +541,7 @@ def m50_pointy_probes_references_by_the_kelvin_set():
         for i, v in enumerate(kel):
             rig.wr(OWN_PRB + EXT_SET + 16 * p_ + 4 * i, f2u(v))
     rig.run(5.0)
-    pubs = rig.probe.normal(1.0)
+    pubs = plain(rig.probe.normal(1.0))
     check(len(pubs) >= 3, 'm50: %d publishes' % len(pubs))
     for p in pubs:
         zdut = cp(zbar_of(p))

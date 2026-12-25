@@ -1074,7 +1074,7 @@ ky_rows:
 	.word	k_ok, s_ok, l_ok
 	.word	k_updn, s_updn, s_none
 	.word	k_lr, s_lr, s_none
-	.word	k_power, s_none, l_power
+	.word	k_power, s_home, l_power
 ky_t1:		.asciz	"Keys 1/2"
 ky_t2:		.asciz	"Keys 2/2"
 ky_head:	.asciz	"SHORT"
@@ -1111,6 +1111,7 @@ l_ok:		.asciz	"settings"
 s_updn:		.asciz	"value/menu"
 s_lr:		.asciz	"field/page"
 l_power:	.asciz	"power off"
+s_home:		.asciz	"home"
 
 	.p2align 2
 @ boxes: w, h, x, y; fill; edge; radius, border

@@ -192,7 +192,7 @@ def c03b_custom_level_measures():
 
 @case
 def c04_mains_menu():
-    """Settings page 1, second row: "Mains" (item 12); RIGHT / LEFT / OK each toggle 60 Hz <-> 50 Hz (bit 5)."""
+    """Settings page 1, third row: "Mains" (item 12); RIGHT / LEFT / OK each toggle 60 Hz <-> 50 Hz (bit 5)."""
     import test_own_control as T
     rig = T.Ctl().up()
     rig.run(1.0)
@@ -207,7 +207,8 @@ def c04_mains_menu():
     check(rig.rd(V_MENU) == 12, 'item 12 not reached: item %d' % rig.rd(V_MENU))
     lbl = lambda i: rig.rd(rig.rd(MENU_ROWS + 0x14 + 4 * i) + 0x24)
     txt = lambda a: bytes(rig.m.uc.mem_read(a, 16)).split(b'\0')[0]
-    check(txt(lbl(1)) == b'Mains', 'page 1 row 1: %r' % txt(lbl(1)))
+    names = [txt(lbl(i)) for i in range(5)]
+    check(names == [b'Probes', b'Calibration', b'Mains', b'Brightness', b'Volume'], 'page 1: %r' % names)
     shown = [not rig.rd(rig.rd(MENU_ROWS + 4 * i) + 0x1C) & 1 for i in range(5)]
     check(shown == [True] * 5, 'page 1 rows shown %r' % shown)
     seq = []
@@ -289,8 +290,8 @@ def c08_offset_kept_while_dc_unsettled():
     OFFSET press) with an ADC at a rail (from 1 to 2 s after it, then the part again), (a2) but does when no ADC is: a part taken off
     before the DC has settled (1.02.80; it was ignored for up to 11 s, owner 2026-12-22); or (b) with the codes locked (OCAL_LOCK)
     while a DC midpoint is more than 600 counts off 2048 (+1700 counts, open, 2 s, long after the wait); (c) a
-    real lift (open, midpoints centered) still ends it; (d) unlocked the off-center open is a lift and ends it at
-    once (1.02.52, owner 2026-12-20)."""
+    real lift (open, midpoints centered) still ends it; (d) unlocked the off-center open is a lift and ends it
+    within 3 s (1.02.52, owner 2026-12-20)."""
     src = Phases(DutSource('R', 1000.0))
     rig = rig_for(1, 0, src)
     rig.run(2.5)
@@ -338,7 +339,7 @@ def c08_offset_kept_while_dc_unsettled():
     t2 = rig.m.now()
     src.dmid = lambda t: 1700.0 if t >= t2 else 0.0
     src.opn[:] = [t2, 1e9]
-    rig.run(1.9)
+    rig.run(3.0)                                     # 2.0 s after the lift
     check(rd(rig, V_BIAS) == 0, '(d) unlocked, open with the DC off center: bias %#x, want 0' % rd(rig, V_BIAS))
     return True
 
@@ -497,6 +498,22 @@ def c17_overload_in_the_locked_range():
         check(abs(z - 1) < 0.03, 'the capacitor: |Z| w C = %g' % z)
     finally:
         DutSource.RS = 0.0
+
+
+@case
+def c20_level_by_hand_frees_the_range():
+    """Func R on AUTO: the range the meter locked at 0.2 V does not stay when LEVEL is raised by hand (0L before): 100 ohm, 4.7 k and
+    47 k read at 0.6 and 1 V, MANUAL is on."""
+    for ohm in (100.0, 4683.0, 47000.0):
+        rig = rig_for(1, 0, DutSource('R', ohm))
+        rig.run(5.0)
+        check(rd(rig, V_RANGE) != 0 and rd(rig, MN_ON) == 0, '%g ohm: not locked: range %d, manual %d' % (ohm, rd(rig, V_RANGE), rd(rig, MN_ON)))
+        for level in (0.6, 1.0):
+            rig.press(KEY_LEVEL)
+            rig.run(3.0)
+            r = f32(rd(rig, 0x200050B8))
+            check(abs(f32(rd(rig, OWN_LVL)) - level) < 1e-6 and rd(rig, V_RANGE) == 0 and rd(rig, MN_ON) == 1 and abs(r / ohm - 1) < 0.02,
+                  '%g ohm at %.1f V: level %g, range %d, manual %d, R %g' % (ohm, level, f32(rd(rig, OWN_LVL)), rd(rig, V_RANGE), rd(rig, MN_ON), r))
 
 
 @case

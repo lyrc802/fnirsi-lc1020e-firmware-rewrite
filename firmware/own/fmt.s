@@ -562,6 +562,20 @@ fmt_core:
 .Lfc_plain:
 	cmp	r10, #0
 	beq	.Lfc_plainv		@ theta: the sign kept
+	ldr	r0, [r8, #MF_DISP]
+	tst	r10, #F_OL
+	it	ne
+	cmpne	r0, #0
+	beq	.Lfc_dq			@ not Q, or for USB
+	mov	r0, r4
+	vmov.f32	s0, s16
+	bl	ne_q_text		@ the display: ">2200", the least a high Q can be (eng_q.c); no unit, not marked
+	cbz	r0, .Lfc_dq
+	movs	r0, #0
+	strb	r0, [r5]
+	str	r0, [r6]
+	b	.Lfc_mark
+.Lfc_dq:
 	vcmpe.f32	s16, #0
 	vmrs	APSR_nzcv, fpscr
 	bpl	.Lfc_plainv		@ D, Q not below 0 (or NaN: N clear): as they are
@@ -1374,10 +1388,10 @@ row_letters:
 ow_none:	.ascii	"----\0\0\0\0"		@ fn_0800d14c reads 7 bytes
 ow_short:	.ascii	"SHORT\0\0\0"
 ow_over:	.ascii	"0L  \0\0\0\0"
-own_letters:	.asciz	"ORSHT"
+own_letters:	.asciz	"ORSHT>"
 	.p2align 2
 own_let_imgs:				@ packed cf 9 (own/pics.s), 28 x 47, as own_letters (tools/redraw/gen_letters.py)
-	.irp	c, O, R, S, H, T
+	.irp	c, O, R, S, H, T, gt
 	.word	0x05E07109, pk_let_\c\()_n, pk_let_\c
 	.endr
 	.section .text.own.fmt,"ax",%progbits

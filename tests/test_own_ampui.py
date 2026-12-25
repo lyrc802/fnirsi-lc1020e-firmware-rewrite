@@ -18,6 +18,7 @@ are taken from the label calls (fn_0802285c text, fn_080228d0 format + arguments
   u08 the CALIBRATE screen of factory mode is still the vendor's dialog.
   u09 the run begun, clips stored: Welcome back; clips from another day: Skip.
   u10 the signal of a step done. u11 the resistor moved: Redo / Keep. u12 Settings: Probes, three choices. u15 no noise shown.
+  u18 the power key, short, is Home from everywhere.
   u16 paused after the first reference: goes on where it was; another resistor: Try again / Start over.
 
 SHOT=folder: the screen after every step as a picture there.
@@ -37,7 +38,7 @@ from test_own_control import Ctl, check
 from test_own_ocal import _equ, INC, OWN_OCAL, OCAL_PAGES
 from measure_model import DutSource
 
-from test_own_control import V_SCREEN, V_MENU
+from test_own_control import V_SCREEN, V_MENU, OWN_CTL
 V_KEY_CODE = 0x20001192
 V_FREQ = 0x20001144
 KEY_UP, KEY_RIGHT, KEY_OK, KEY_LEFT, KEY_DOWN = 0x02, 0x04, 0x08, 0x10, 0x20
@@ -47,6 +48,7 @@ OWN_CAL, CAO_QUICK = _equ('OWN_RAM', INC) + _equ('O_CAL', INC), _equ('CAO_QUICK'
 OWN_FUNC = 0x20018000 + 0x5DE0
 AM_ST, AM_WHY, AM_REC, AM_KNOWN, AM_KOPT = 0x04, 0x08, 0x98, 0x1CC, 0x1E4
 AM_FSTEP, AM_RES, AM_PZR, AU_PG, M_DIFF = 0x1C, 0x1F8, 0x200, 0xB0, 30
+AU_OBJ, AU_GO, KEY_POWER, V_LEVEL, V_ROOT = 0x04, 0x20, 0x0001, 0x20001138, 0x200001D8
 AU_MODE, AU_SEL, AU_NEW, AU_DONE, AU_IDX, AU_TAB, AU_KSTEP, AU_KDONE = 0x00, 0x10, 0x18, 0x24, 0x6C, 0xC0, 0xC2, 0xC3
 (M_MENU, M_LIST, M_KCHK, M_KCHKN, M_KRUN, M_KASK, M_KFAIL, M_RESUME, M_ASKN, M_PASK, M_PVAL,
  M_CLIP, M_RUN, M_ASKP, M_PAUSED, M_DONE, M_FAIL, M_FIT, M_SAVING, M_END, M_ENDF, M_SAVED, M_NOSAVE,
@@ -206,7 +208,9 @@ def open_screen(rig, tx, tab=0):
     tap(rig, KEY_OK)
     rig.run(0.3)
     check(mode(rig) == M_MENU, 'Calibration: mode %d' % mode(rig))
-    for _ in range(tab):
+    for _ in range(4):                           # (the one marked last time is marked again)
+        if rig.rd8(OWN_AUI + AU_TAB) == tab:
+            break
         tap(rig, KEY_RIGHT)
     check(rig.rd8(OWN_AUI + AU_TAB) == tab, 'tab %d' % rig.rd8(OWN_AUI + AU_TAB))
 
@@ -668,6 +672,132 @@ def u11_moved():
         tap(rig, KEY_RIGHT)
         tap(rig, KEY_OK)
         wait_mode(rig, keep, 5.0)
+
+
+@case
+def u17_starts_over_once():
+    """Owner 2026-12-25: a resistor whose reading wandered starts over by itself, once; the second time, or when it cannot start within a
+    minute, or for another reason, it is not kept: one long beep, the light red until the next one measures or the screen is left."""
+    rig = new_rig(1000.0, leads=(0, 2), whole=True)
+    tx = Texts(rig)
+
+    def ends(why):
+        rig.run(0.5)
+        tx.take()
+        rig.wr(OWN_AMP + AM_WHY, why)
+        rig.wr(OWN_AMP + AM_ST, 0)
+
+    def lost(what, wait=2.0):
+        wait_mode(rig, M_FAIL, wait)
+        on = 0
+        for _ in range(60):
+            b = rig.rd(OWN_FUNC + 0x7C)
+            on += b == 1
+            rig.run(0.02)
+        led = rig.rd(OWN_FUNC + 0x70)
+        check(led == 2 and 45 <= on <= 55 and b == 0, '%s: light %d, beep %.2f s, still %d' % (what, led, on * 0.02, b))
+        shot(rig)
+
+    open_screen(rig, tx, 3)
+    go(rig, M_RESUMN, KEY_OK)
+    go(rig, M_PASK, KEY_OK)
+    rig.meas.source.value = 10.0
+    go(rig, M_CLIP, KEY_OK)
+    wait_mode(rig, M_RUN, 18.0)
+    ends(17)
+    wait_mode(rig, M_CLIP, 2.0)                   # by itself, no signal
+    check(rig.rd(OWN_FUNC + 0x7C) == 0 and rig.rd(OWN_FUNC + 0x70) == 0, 'a signal at the start over')
+    wait_mode(rig, M_RUN, 18.0)
+    want(tx.take(), 'It was not steady: starts over')
+    check(rig.rd(OWN_AMP + AM_FSTEP) == 0 and rig.rd(OWN_AMP + AM_ST) == 1, 'not from its beginning')
+    ends(17)
+    lost('the second time')
+    want(tx.take(), 'The reading did not stay steady', 'Try again')
+    go(rig, M_CLIP, KEY_OK)                       # Try again: counts from the beginning
+    wait_mode(rig, M_RUN, 18.0)
+    rig.run(0.1)
+    check(rig.rd(OWN_FUNC + 0x70) == 0, 'measuring: the light stays')
+    rig.meas.source.value = 5e8                   # fell out: it cannot start
+    ends(17)
+    wait_mode(rig, M_CLIP, 2.0)
+    lost('nothing there', 65.0)
+    rig.meas.source.value = 10.0
+    go(rig, M_CLIP, KEY_OK)
+    wait_mode(rig, M_RUN, 18.0)
+    ends(5)
+    lost('lost')
+    go(rig, M_MENU, KEY_RIGHT, KEY_OK)
+    check(rig.rd(OWN_FUNC + 0x70) == 0, 'left: the light stays')
+
+
+@case
+def u18_power_key_is_home():
+    """Owner 2026-12-25: the power key, short: the measuring screen from anywhere. A calibration step stops, a resistor keeps its place;
+    held, the key still turns the meter off."""
+    rig = new_rig(10.0, leads=(0, 2), whole=True)
+    tx = Texts(rig)
+
+    def home(what, wait=1.0):
+        tap(rig, KEY_POWER)
+        rig.m.run_for(seconds=wait, until=lambda mm: rig.rd(V_SCREEN) == 1 and mode(rig) == 0 and rig.rd(OWN_AUI + AU_GO) == 0)
+        rig.run(0.3)
+        got = (rig.rd(V_SCREEN), mode(rig), rig.rd(OWN_AUI + AU_GO), rig.rd(OWN_AUI + AU_OBJ), rig.rd(V_DIALOG), rig.rd(OWN_AMP + AM_ST))
+        check(got == (1, 0, 0, 0, 0, 0), 'home from %s: screen, mode, switch, panel, dialog, sweep %r' % (what, got))
+        check(rig.rd(V_FREQ) == f0 and rig.rd(V_LEVEL) == l0, 'home from %s: %d Hz, level 0x%X' % (what, rig.rd(V_FREQ), rig.rd(V_LEVEL)))
+        shot(rig)
+
+    rig.run(1.0)
+    f0, l0 = rig.rd(V_FREQ), rig.rd(V_LEVEL)
+    root = rig.rd(V_ROOT)
+    home('the measuring screen')
+    check(rig.rd(V_ROOT) == root, 'the measuring screen was built again')
+    tap(rig, KEY_OK, 1200)
+    home('the settings')
+    tap(rig, KEY_OK, 1200)
+    for _ in range(3):
+        tap(rig, KEY_DOWN)
+    tap(rig, KEY_OK)
+    home('a settings row')
+    tap(rig, 0x0400, 1200)
+    check(rig.rd(V_SCREEN) == 2, 'not in the checker')
+    home('the checker')
+    open_screen(rig, tx, 3)
+    go(rig, M_RESUMN, KEY_OK)
+    go(rig, M_PASK, KEY_OK)
+    go(rig, M_PVAL, KEY_DOWN, KEY_OK)
+    home('the value of a resistor')
+    tap(rig, 0x2000)                              # the keys are the measuring screen's again
+    check(rig.rd(V_FREQ) != f0, 'FREQ does nothing')
+    f0 = rig.rd(V_FREQ)
+    open_screen(rig, tx, 0)
+    go(rig, M_LEADS, KEY_OK)
+    go(rig, M_KCHK, KEY_OK)
+    go(rig, M_KRUN, KEY_OK)
+    rig.run(1.0)
+    home('a Short', 5.0)
+    open_screen(rig, tx, 3)
+    go(rig, M_RESUMN, KEY_OK)
+    go(rig, M_PASK, KEY_OK)
+    go(rig, M_CLIP, KEY_OK)
+    home('the wait for a resistor')
+    open_screen(rig, tx, 3)
+    go(rig, M_RESUMN, KEY_OK)
+    go(rig, M_PASK, KEY_OK)
+    go(rig, M_CLIP, KEY_OK)
+    wait_mode(rig, M_RUN, 14.0)
+    rig.m.run_for(seconds=400.0, until=lambda mm: (rig.rd(OWN_AMP + AM_PZR) and rig.rd(OWN_AMP + AM_FSTEP) >= 1) or mode(rig) != M_RUN)
+    check(mode(rig) == M_RUN, 'mode %d' % mode(rig))
+    step = rig.rd(OWN_AMP + AM_FSTEP)
+    home('a resistor half done', 5.0)
+    open_screen(rig, tx, 3)
+    go(rig, M_RESUMN, KEY_OK)
+    go(rig, M_CLIP, KEY_OK)                       # it goes on, no questions about it
+    wait_mode(rig, M_RUN, 14.0)
+    rig.m.run_for(seconds=400.0, until=lambda mm: rig.rd(OWN_AMP + AM_RES) == 0 or mode(rig) != M_RUN)
+    check(mode(rig) == M_RUN and rig.rd(OWN_AMP + AM_FSTEP) == step, 'after home: mode %d step %d, was %d' % (mode(rig), rig.rd(OWN_AMP + AM_FSTEP), step))
+    rig.press(KEY_POWER, 1500)
+    rig.run(0.5)
+    check(rig.rd(OWN_CTL + 4) & 0x06, 'held: not off, flags 0x%X' % rig.rd(OWN_CTL + 4))
 
 
 @case

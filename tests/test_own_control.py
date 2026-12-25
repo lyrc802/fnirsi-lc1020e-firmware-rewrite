@@ -119,6 +119,7 @@ BOOT_PREV, BOOT_PROG, BOOT_TAG = 0x2001FFE8, 0x2001FFEC, 0x5350
 STG_RESET, STG_CLOCK, STG_GPIO, STG_START, STG_LOAD, STG_CA2C, STG_C86C, STG_LOOP = 1, 2, 3, 4, 5, 12, 13, 14
 CLKF_HSI, CLKF_PLL, CLKF_SW = 0x01, 0x02, 0x04
 CT_RSTF = 0x08C
+OWN_PICK, VW_RLR = OWN_RAM + 0x4800, 0x200       # own.inc: the range view.s vw_rfind forced
 OWN_FUNC = OWN_RAM + 0x5DE0
 MF_SECPICK = OWN_FUNC + 0x9C
 RCC_CTRL, RCC_CFG = 0x40021000, 0x40021004
@@ -220,6 +221,10 @@ class OwnMeter(Meter):
     """Meter with system memory, the optional panel and the optional named-save gate."""
     panel = None
     named = None                   # set of own_save return addresses that may write flash, or None
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.app_pages |= {0x08067000, 0x08067800}      # the correction record: without one the app makes its default curve 3 s after the start
 
     def make(self, keep_ram=False):
         uc = super().make(keep_ram)
@@ -1662,9 +1667,11 @@ def k29_watchdog_stretch_of_every_command():
 
 # ---------------------------------------------------------------- the guard sweep
 
+MENU_ROWS = 11                                      # lang.s om_item
+
+
 def nav_settings(rig, item, dialog=False):
-    """Settings screen, then the vendor menu item `item` (0, 2..6: own_menu shows no item 1, so item n
-    is n - 1 presses of key 0x20 for n >= 2). After each press the run continues until the handler
+    """Settings screen, then the menu item `item` (rows in the order of lang.s om_item, key 0x20 steps down). After each press the run continues until the handler
     consumed the event (0x20001192 = 0): a settings redraw takes several hundred ms of one main-loop
     pass, and a press while the event slot is still full is not posted (test_own_lang.py tap)."""
     def tap(mask, ms=60):
@@ -1672,8 +1679,11 @@ def nav_settings(rig, item, dialog=False):
         rig.m.run_for(seconds=3.0, until=lambda mm: rig.rd16(V_KEY_CODE) == 0)
         check(rig.rd16(V_KEY_CODE) == 0, 'nav_settings: key 0x%X not consumed within 3 s' % mask)
     tap(KEY_OK, 1200)                                # long 8: settings (V1.1 key behaviour: key 8 long opens the settings screen)
-    for _ in range(item - 1 if item else 0):
-        tap(0x0020)                                  # next visible item (cmd.s add_menu: key 0x20)
+    for _ in range(MENU_ROWS):
+        if rig.rd(V_MENU) == item:
+            break
+        tap(0x0020)                                  # the next row (cmd.s add_menu: key 0x20)
+    check(rig.rd(V_MENU) == item, 'nav_settings: the menu never came to item %d' % item)
     if dialog:
         tap(KEY_OK)
 
@@ -1807,13 +1817,17 @@ def _k30_guard(state):
                 check(m.st['pa8'] == 0, '%s: no power-off' % what)
                 check(not m.st['viol'], '%s: %r' % (what, m.st['viol']))
                 blk_off = rig.rd(V_BLOCK, BLK)
+                if rig.rd(V_RANGE) == rig.rd(OWN_PICK + VW_RLR):      # the range the AUTO lock forced is saved as AUTO
+                    o = V_RANGE - V_BLOCK                               # (save.s stage_freq_fix)
+                    blk_off = blk_off[:o] + bytes(4) + blk_off[o + 4:]
                 if running:
                     # a save during the sweep stages the settings of before it (own/save.s stage_cal_fix
                     # from the recording of own/cal.s): frequency, level, bias, speed, 0x200010C0..
                     blk_off = cal_staged(rig, blk_off)
                 for base in (SET_A, SET_B):
                     got = m.get(base, BLK)
-                    check(got == blk_off or got == blk, '%s: copy 0x%08X holds neither block' % (what, base))
+                    check(got == blk_off or got == blk, '%s: copy 0x%08X holds neither block, off the power-off one at %s' % (
+                        what, base, ' '.join('0x%X' % o for o in block_diff(got, blk_off))))
                     if name != 'calibration running':
                         check(got[0x04:0xB44] == cal0, '%s: calibration tables of 0x%08X changed' % (what, base))
                 count += 1

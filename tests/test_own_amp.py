@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 """test_own_amp.py - the amplitude sweep engine of our build (firmware/own/amp.s, idea 2 step 4),
-emulator tests a01..a10. The engine's functions are called directly (DRig of test_own_ocal); a small
+emulator tests a01..a23. The engine's functions are called directly (DRig of test_own_ocal); a small
 model stands in for the measurement: at every pass one acquisition closes a window in OCAL_RAW from
 the locked cell (else the frequency's auto cell) and the test amplitude, then amp_step runs once.
 fn_08009f10, fn_0800da6c and meas_restart_dac are stubbed (counted). The sequence of points and the
-records in flash are compared with a Python model of the agreed plan (notes: amplitude-sweep-engine).
+records in the pool (recs.s) are compared with a Python model of the plan (amp.s, file header).
 
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_amp.py [case prefixes]
 """
@@ -31,7 +31,7 @@ def case(fn):
 
 
 AMP_BASE, AMP_END = _equ('AMP_BASE', INC), _equ('AMP_END', INC)
-AMP_PAGES_SET = frozenset(range(AMP_BASE, AMP_END, 0x800))
+AMP_PAGES_SET = frozenset(range(AMP_BASE, AMP_END, 0x800)) | frozenset(range(_equ('SPARE_BASE', INC), _equ('SPARE_END', INC), 0x800))
 OWN_AMP = O.OWN_OCAL + 0x380
 OWN_MAN = O.OWN_RAM + _equ('O_MAN', INC)
 AMP_GATE = O.OWN_SAVE + 0x20
@@ -43,9 +43,9 @@ RAW = O.OWN_OCAL + 0xA0
 LOCK_ON = 0x01000000
 RND = random.Random(16)
 RFL = O.OWN_OCAL + _equ('OCS_RFL', INC)
-AM = dict(CELLS=0x238, ACELL=0xCC, KEY=0x00, ST=0x04, WHY=0x08, PART=0x0C, NPART=0x10, WP=0x14, PG=0x18, FSTEP=0x1C, NC=0x20,
+AM = dict(CELLS=0x238, ACELL=0xCC, ACL=0xE8, KEY=0x00, ST=0x04, WHY=0x08, PART=0x0C, NPART=0x10, FSTEP=0x1C, NC=0x20,
           K=0x28, PH=0x2C, DRV=0x40, KEPT=0x78, FL=0x7C, REC=0x98, COV6=0xD8, COV5=0xDC, LINK=0xE0, FIN=0xE4,
-          KNOWN=0x1CC, KOPT=0x1E4, DROP=0x1E8, REF=0x108, OP=0x100, CI=0x24, RES=0x1F8, PB=0x1F4)
+          KNOWN=0x1CC, KOPT=0x1E4, REF=0x108, OP=0x100, CI=0x24, RES=0x1F8, PB=0x1F4)
 AW_DIFF = 18
 AW_DONE, AW_STOP, AW_LEFT, AW_STALL, AW_LOST, AW_NOAUTO, AW_NOPART, AW_FLASH, AW_FULL = range(1, 10)
 AR_OK, AR_BUSY, AR_NOTNOW, AR_NONEW, AR_FULL = range(5)
@@ -94,38 +94,45 @@ def zof(freq):
 
 
 def cells_around(c5, c6, c8):
-    """amp_sweep.py cells_around (the engine's order)."""
+    """amp.s amp_cells, steps 0..2: the auto cell, then its neighbours (amp_d5 / d6 / d8)."""
     out = [(c5, c6, c8)]
     for d5, d6 in ((-1, 0), (1, 0), (0, -1), (0, 1)):
         if 0 <= c5 + d5 <= 7 and 0 <= c6 + d6 <= 7:
             out.append((c5 + d5, c6 + d6, c8))
-    for d8 in (-1, 1):
-        for k in range(4):
-            if 0 <= c8 + d8 <= 3 and 0 <= c6 - d8 * k <= 7:
+    for d8, n in ((-1, 5), (1, 4)):
+        for k in range(n):
+            if 0 <= c8 + d8 <= 3 and 0 <= c6 - d8 * k <= 7 and not (k == 4 and c8 == 3):
                 out.append((c5, c6 - d8 * k, c8 + d8))
     if c5 == 2 and c6 >= 1:             # fix A (2026-12-20): c5 0, the V gain of 0.6 V
         out.append((0, c6 - 1, c8))
     return out
 
 
-def plan(part=0, freqs=FSTEPS):
-    """The agreed plan: [(cell word, ladder bits)] of every point in order, [record words] kept."""
+def plan(part=0, freqs=FSTEPS[:3]):
+    """Steps 0..2 (a ladder of drives in every cell): [(cell word, ladder bits)] in order, the records kept [w0, w1, re, im].
+    A drive above 1900 counts is lowered to land on 1800 (amp_full): one more point, the last one going up."""
     seq, recs = [], []
 
     def pt(f, cell, k, ph):
-        seq.append((cw(cell), LBITS[k]))
-        av, ai = amps(cell, u2f(LBITS[k]), f)
+        drive = u2f(LBITS[k])
+        seq.append((cw(cell), f2u(drive)))
+        av, ai = amps(cell, drive, f)
         s = status(av, ai)
-        if s == 'ok' and 200 <= av <= 2047.5 and 200 <= ai <= 2047.5:
+        if s == 'ok' and max(av, ai) > 1900:
+            if ph == 0:
+                return 'clip', av, ai
+            s = 'low'
+            drive = f32(drive * f32(f32(1800) / max(av, ai)))
+            seq.append((cw(cell), f2u(drive)))
+            av, ai = amps(cell, drive, f)
+        if s in ('ok', 'low') and av >= 200 and ai >= 200:
             zr, zi = zof(f)
             w0 = cell[0] | cell[1] << 3 | cell[2] << 6 | part << 8 | FI[f] << 16 | (k | ph << 4) << 24
-            recs.append((w0, round(av * 16) | round(ai * 16) << 16, f2u(zr), f2u(zi)))
+            recs.append((w0, round(av * 2) << 3 | round(ai * 2) << 19, zr, zi))
         return s, av, ai
     for f in freqs:
         for cell in cells_around(*AUTO[f]):
             s, av, ai = pt(f, cell, 6, 0)
-            if f == 100:
-                continue
             if s == 'ok':
                 m = min(av, ai)
                 low = next((k for k in range(15) if k != 6 and f32(m * u2f(LBITS[k])) >= f32(40.8)), None)
@@ -136,9 +143,11 @@ def plan(part=0, freqs=FSTEPS):
                 prb, low, top, k = 0, 0, -1, 0
             while True:
                 s, av, ai = pt(f, cell, k, 1)
-                if s != 'ok':
+                if s in ('ovl', 'clip'):
                     break
                 top = k
+                if s == 'low':
+                    break
                 k += 1
                 if k == 6 and prb:
                     top, k = 6, 7
@@ -155,6 +164,7 @@ class Sim:
     """The rig, the measurement model and the stubs."""
 
     def __init__(self):
+        O.OwnMeter.app_top = _equ('SPARE_BASE', INC)        # the pool's spare pages: real flash operations
         self.r = r = O.DRig()
         r.m.app_pages = r.m.app_pages | AMP_PAGES_SET
         self.calls = dict(restart=0, labels=0, dac=0)
@@ -172,6 +182,7 @@ class Sim:
         self.noise = None       # f(drive) -> relative noise of a window (sigma)
         self.settled = []       # (V_LEVEL) of every window in the settle check
         self.refs = []          # per amp_go: 1 a reference reading
+        self.steps = []         # per amp_go: the frequency step
         self.k = 0
         uc = r.m.uc
 
@@ -190,6 +201,7 @@ class Sim:
         def go(uc_, a, size, user):
             self.gos.append((uc_.reg_read(UC_ARM_REG_R0), uc_.reg_read(UC_ARM_REG_R1)))
             self.refs.append(r.rd(OWN_AMP + AM['REF']))
+            self.steps.append(r.rd(OWN_AMP + AM['FSTEP']))
         a = r.s['amp_go'] & ~1
         uc.hook_add(UC_HOOK_CODE, go, begin=a, end=a)
         w = r.wr
@@ -272,12 +284,6 @@ class Sim:
     def start(self, new):
         return self.r.call('amp_start', new)
 
-    def records(self):
-        out = []
-        for a in range(AMP_BASE, AMP_END, 16):
-            out.append(struct.unpack('<4I', self.r.m.get(a, 16)))
-        return out
-
     def settings_back(self):
         r = self.r
         got = dict(freq=r.rd(O.V_FREQ), level=r.rd(O.V_LEVEL), bias=r.rd(O.V_BIAS), speed=r.rd(V_SPEED),
@@ -302,61 +308,87 @@ def fac_rec(part):
     return (part << 8 | 0xFF << 16 | 0xF1 << 24, f2u(zof(10000)[0]), f2u(zof(100000)[0]), f2u(zof(100)[0]))
 
 
+def pool(sim, fn):
+    """The copies in the pool read record by record with recs.s fn."""
+    out, c = [], sim.r.call('pool_first')
+    while c:
+        a = sim.r.call(fn, c)
+        c = sim.r.m.uc.reg_read(UC_ARM_REG_R1)
+        out.append(struct.unpack('<4I', sim.r.rd(a, 16)))
+    return out
+
+
+def is_ref(w):
+    return w[0] >> 24 < 0xF0 and w[0] >> 16 & 0xFF == 15
+
+
+def check_part(sim, part, known=0, flags=0x80):
+    """The records of one resistor in the pool: the ladder steps as planned, the one-point steps, the offset pass, the end."""
+    got = [w for w in pool(sim, 'pool_read') if w[0] >> 8 & 0xFF == part]
+    check(is_ref(got[0]), 'part %d: the first record is no reference' % part)
+    check(got[-2] == fac_rec(part), 'factory record %r' % (got[-2],))
+    kept = len(got) - 2
+    check(got[-1] == (flags << 16 | part << 8 | 0xF0 << 24, kept, f2u(zof(1000)[0]), known), 'end record %r, %d kept' % (got[-1], kept))
+    pts = [w for w in got[:-2] if not is_ref(w)]
+    want = plan(part)[1]
+    check(len(want) > 100 and len(pts) > len(want), '%d points, %d planned in the ladder steps' % (len(pts), len(want)))
+    for i, (g, e) in enumerate(zip(pts, want)):
+        check(g[:2] == e[:2], 'record %d: %08X %08X, expected %08X %08X' % ((i,) + g[:2] + e[:2]))
+        check(all(abs(u2f(a) - b) <= 1e-6 * abs(e[2]) for a, b in zip(g[2:], e[2:])), 'record %d: Z %g %g, expected %g %g' % (
+            (i, u2f(g[2]), u2f(g[3])) + e[2:]))
+    fis = {w[0] >> 16 & 0xFF for w in pts[len(want):]}
+    check(fis == set(range(15)) - {1}, 'frequency indices after the ladder steps %r' % sorted(fis))
+    return pts, want
+
+
 @case
 def a01_full_sweep():
-    """One resistor: erase, settle, 4 frequencies; points in the planned order, records as planned."""
+    """One resistor: settle, the 15 steps; the ladder steps (0..2) in the planned order and stored as planned, one point per
+    entry at the other frequencies, the offset pass on / off / on, reference readings between the cells and at the end."""
     sim = Sim()
-    seq, recs = full_run(sim)
-    check(sim.gos == seq, 'point order differs: first difference at %d of %d / %d' % (
-        next((i for i, (a, b) in enumerate(zip(sim.gos, seq)) if a != b), min(len(sim.gos), len(seq))),
-        len(sim.gos), len(seq)))
-    got = sim.records()
-    check(got[0] == (0x53504D41, 1, 0, 0), 'header %r' % (got[0],))
-    n = len(recs)
-    check(n > 50, 'too few planned points (%d): model?' % n)
-    for i, (g, e) in enumerate(zip(got[1:1 + n], recs)):
-        check(g == e, 'record %d: %s, expected %s' % (i, ['%08X' % x for x in g], ['%08X' % x for x in e]))
-    check(got[1 + n] == fac_rec(0), 'factory record %r' % (got[1 + n],))
-    check(got[2 + n] == (0xF0 << 24, n, f2u(zof(1000)[0]), 0), 'end record %r' % (got[2 + n],))
-    check(all(x == (0xFFFFFFFF,) * 4 for x in got[3 + n:]), 'records past the end')
-    check(sim.am('KEPT') == n and sim.am('NPART') == 1 and sim.am('FIN') == 1, 'counts')
+    seq = full_run(sim)[0]
+    gos = [(g, n) for g, n, ref in zip(sim.gos, sim.steps, sim.refs) if not ref]
+    got = [g for g, n in gos if n < 3]
+    check(got == seq, 'point order differs: first difference at %d of %d / %d' % (
+        next((i for i, (a, b) in enumerate(zip(got, seq)) if a != b), min(len(got), len(seq))), len(got), len(seq)))
+    pts, want = check_part(sim, 0)
+    # steps 3..9: the auto cell at 0.2, 0.1, 0.635, 1.008, 1.1, 0.05 V, then the cells of step 0
+    for step in range(3, 10):
+        cells = [g[0] for g, n in gos if n == step]
+        check(set(cw(c) for c in cells_around(*AUTO[1000])) <= set(cells), 'step %d: a cell of step 0 missing' % step)
+    for step in range(10, 14):
+        cells = [g for g, n in gos if n == step]
+        check(len(cells) == 9 and cells[:3] == cells[3:6] == cells[6:] and [g[1] for g in cells[:3]] == [LBITS[k] for k in (6, 3, 8)],
+              'offset step %d: %r' % (step, cells))
+    check(sim.refs[0] == 1 and sim.refs[-1] == 1 and sim.steps[-1] == 14, 'the references')
+    check(sim.am('NPART') == 0 and sim.am('FIN') == 1, 'counts')
     sim.settings_back()
     check(sim.calls['labels'] == 1, 'labels redrawn %d times' % sim.calls['labels'])
-    ops = sim.r.ops()
-    check(all(AMP_BASE <= o[1] < AMP_END for o in ops), 'flash operation outside the area')
-    check(sum(1 for o in ops if o[0] == 'erase') == 8, 'pages erased')
-    cov = sim.am('COV6')
-    exp = 0
+    pages = {O._equ('AMP_BASE', INC) + 0x800 * i for i in range(8)}
+    lo, hi = O._equ('SPARE_BASE', INC), O._equ('SPARE_END', INC)
+    check(all(o[1] & ~0x7FF in pages or lo <= o[1] < hi for o in sim.r.ops()), 'flash operation outside the record pool')
     cnt = {}
-    for w0, _, _, _ in recs:
-        if w0 >> 16 & 0xFF == 2:
-            k = (w0 >> 6 & 3) * 8 + (w0 >> 3 & 7)
+    for w in pts:
+        if w[0] >> 16 & 0xFF == 2:
+            k = (w[0] >> 6 & 3) * 8 + (w[0] >> 3 & 7)
             cnt[k] = cnt.get(k, 0) + 1
-    for k, c in cnt.items():
-        if c >= 3:
-            exp |= 1 << k
-    check(cov == exp, 'COV6 %08X, expected %08X' % (cov, exp))
-    O.NOTES.append('a01: %d points, %d kept, %d passes of %d ms' % (len(seq), n, (sim.tick - 1000) // DT, DT))
+    exp = sum(1 << k for k, c in cnt.items() if c >= 3)
+    check(sim.am('COV6') == exp, 'COV6 %08X, expected %08X' % (sim.am('COV6'), exp))
+    O.NOTES.append('a01: %d points, %d kept, %d s' % (len(gos), len(pts), (sim.tick - 1000) // 1000))
     return sim
 
 
 @case
 def a02_next_resistor():
-    """The next resistor: no erase, part 1 after part 0's end record, found again from the flash."""
+    """The next resistor goes to its own copy: the records of the first stay as they were, also after a restart."""
     sim = a01_full_sweep()
-    first = sim.records()
-    n0 = next(i for i, x in enumerate(first) if x[0] >> 24 == 0xF0)
-    sim.r.wr(OWN_AMP + AM['WP'], 0)         # as after a restart
-    nops = len(sim.r.ops())
-    sim.gos.clear()
-    seq, recs = full_run(sim, new=0, part=1)
-    check(sim.am('PART') == 1 and sim.am('NPART') == 2, 'part numbers')
-    check(not any(o[0] == 'erase' for o in sim.r.ops()[nops:]), 'erased on the next resistor')
-    got = sim.records()
-    check(got[:n0 + 1] == first[:n0 + 1], 'part 0 changed')
-    check(got[n0 + 1:n0 + 1 + len(recs)] == recs, 'part 1 records')
-    check(got[n0 + 1 + len(recs)] == fac_rec(1), 'part 1 factory record')
-    check(got[n0 + 2 + len(recs)] == (1 << 8 | 0xF0 << 24, len(recs), f2u(zof(1000)[0]), 0), 'part 1 end record')
+    first = pool(sim, 'pool_read')
+    off_on(sim)
+    sim.r.wr(OWN_AMP + AM['NPART'], 1)
+    full_run(sim, new=0, part=1)
+    check(sim.am('PART') == 1, 'part number')
+    check([w for w in pool(sim, 'pool_read') if w[0] >> 8 & 0xFF == 0] == first, 'part 0 changed')
+    check_part(sim, 1)
     check(sim.am('FIN') == 3, 'FIN %d' % sim.am('FIN'))
     return True
 
@@ -454,21 +486,20 @@ def a07_not_settled():
     sim.drift = 0.0
     sim.run()
     check(sim.am('WHY') == AW_DONE, 'end %d' % sim.am('WHY'))
-    end = next(x for x in sim.records() if x[0] >> 24 == 0xF0)
-    check(end[0] == (1 << 16 | 0xF0 << 24), 'end record flags %08X' % end[0])
+    end = pool(sim, 'pool_read')[-1]
+    check(end[0] == (0x81 << 16 | 0xF0 << 24), 'end record flags %08X' % end[0])
     return True
 
 
 @case
 def a08_no_reading():
-    """No usable window in 5 min: AW_NOPART, nothing written past the header."""
+    """No usable window in 5 min: AW_NOPART, no record."""
     sim = Sim()
     sim.valid = False
     sim.start(1)
     sim.run()
     check(sim.am('WHY') == AW_NOPART, 'end %d' % sim.am('WHY'))
-    rec = sim.records()
-    check(rec[1] == (0xFFFFFFFF,) * 4, 'written')
+    check(pool(sim, 'pool_read') == [] and sim.am('FIN') == 0, 'a record written')
     sim.settings_back()
     return True
 
@@ -491,75 +522,62 @@ def a09_stage_fix():
 
 
 @case
-def a10_full_area():
-    """Room for one point and the factory, drop and end records: one point written, then AW_FULL; less
-    room: AR_FULL."""
+def a10_full_pool():
+    """Resistors one after another until the record pool (26 pages) has no room for a whole one: AR_FULL, and every finished
+    one is still there. The settings stay the user's."""
     sim = Sim()
-    m = sim.r.m
-    hdr = struct.pack('<4I', 0x53504D41, 1, 0, 0)
-    filler = struct.pack('<4I', 0xF0 << 24, 0, 0, 0)        # part 0 end records
-    m.put(AMP_BASE, hdr + filler * ((AMP_END - AMP_BASE) // 16 - 2))
-    check(sim.start(0) == AR_FULL, 'start with one slot left')
-    m.put(AMP_END - 32, b'\xff' * 32)
-    check(sim.start(0) == AR_FULL, 'start with two slots left')
-    m.put(AMP_END - 48, b'\xff' * 48)
-    check(sim.start(0) == AR_FULL, 'start with three slots left')
-    m.put(AMP_END - 64, b'\xff' * 64)          # 1.02.40: room for the drop record too
-    check(sim.start(0) == AR_OK, 'start with four slots left')
-    sim.run()
-    check(sim.am('WHY') == AW_FULL, 'end %d' % sim.am('WHY'))
-    last = sim.records()[-4:]
-    check(last[0][0] >> 8 & 0xFF == 1 and last[0][0] >> 24 not in (0xF0, 0xF1), 'the point %r' % (last[0],))
-    check(last[1:] == [(0xFFFFFFFF,) * 4] * 3, 'last slots written')
+    n = 0
+    while True:
+        sim.r.wr(OWN_AMP + AM['NPART'], n)
+        ret = sim.start(0 if n else 1)
+        if ret != AR_OK:
+            break
+        sim.run()
+        check(sim.am('WHY') == AW_DONE, 'resistor %d: end %d' % (n, sim.am('WHY')))
+        n += 1
+        check(n < 15, 'never full')
+    check(ret == AR_FULL and n >= 6, '%d resistors, then %d' % (n, ret))
+    check(sim.am('FIN') == (1 << n) - 1, 'FIN %X after %d resistors' % (sim.am('FIN'), n))
+    for part in range(n):
+        check_part(sim, part)
     sim.settings_back()
+    O.NOTES.append('a10: %d resistors fit' % n)
     return True
 
 
 @case
-def a11_precision_1k_only():
-    """1.02.34: a precision part (ampui.s): the settings set while waiting (amp_record, recorded
-    once), then AM_KNOWN 4990 Ohm and AM_KOPT 1 kHz only + code 2 (0.05 %): only the 1 kHz points,
-    no factory record, end record flags 0x20 and the known value; both words cleared; settings back."""
+def a11_known_value():
+    """A resistor with a known value (ampui.s): the settings set while waiting (amp_record, recorded once), AM_KNOWN 4990 ohm,
+    AM_KOPT a link part (16) with tolerance code 2 (0.05 %): both in the end record; the settings back."""
     sim = Sim()
     sim.r.call('amp_record')
     check(sim.r.rd(O.V_FREQ) == 1000 and sim.am('REC') == 1, 'amp_record: settings not set')
     sim.r.call('amp_record')                # again: the recorded ones stay the user's
     sim.r.wr(OWN_AMP + AM['KNOWN'], f2u(4990.0))
-    sim.r.wr(OWN_AMP + AM['KOPT'], 8 | 2)
-    seq, recs = full_run(sim, new=1, part=0)
-    seq, recs = plan(0, freqs=(1000,))
-    check(sim.gos == seq, 'point order: %d points, planned %d (1 kHz only)' % (len(sim.gos), len(seq)))
-    got = sim.records()
-    n = len(recs)
-    check(got[1:1 + n] == recs, 'the 1 kHz records')
-    check(got[1 + n] == (0x20 << 16 | 0xF0 << 24, n, f2u(zof(1000)[0]), f2u(4990.0)), 'end record %r' % (got[1 + n],))
-    check(got[2 + n] == (0xFFFFFFFF,) * 4, 'a record after the end record (factory record?)')
+    sim.r.wr(OWN_AMP + AM['KOPT'], 16 | 2)
+    full_run(sim)
+    check_part(sim, 0, known=f2u(4990.0), flags=0x80 | 2 << 4 | 4)
     check(sim.am('KNOWN') == 0 and sim.am('KOPT') == 0, 'known value / options not cleared')
     sim.settings_back()
     return True
 
 
 @case
-def a12_redo_drop_record():
-    """1.02.40: a redone resistor (ampui.s REDO): two 1 kHz-only runs; the second with AM_DROP =
-    1 (replaces part 0) writes the drop record of part 0 just before its own end record; AM_FIN
-    then has part 1 only; AM_DROP cleared."""
+def a12_redo():
+    """A resistor measured again: its old records count until the new ones are complete, then only the new ones."""
     sim = Sim()
-    for part in (0, 1):
-        sim.r.wr(OWN_AMP + AM['KNOWN'], f2u(4990.0))
-        sim.r.wr(OWN_AMP + AM['KOPT'], 8 | 2)
-        if part:
-            sim.r.wr(OWN_AMP + AM['DROP'], 1)
-            sim.gos.clear()
-        full_run(sim, new=1 - part, part=part)
-    got = sim.records()
-    ends = [i for i, x in enumerate(got) if x[0] >> 24 == 0xF0]
-    check(len(ends) == 2, 'end records %r' % ends)
-    check(got[ends[1] - 1] == (0xFF << 16 | 0xF2 << 24, 0, 0, 0), 'drop record %r' % (got[ends[1] - 1],))
-    check(got[ends[1]][0] >> 8 & 0xFF == 1, 'the new part number')
-    check(not any(x[0] >> 24 == 0xF2 for x in got[:ends[0] + 1]), 'a drop record in the first run')
-    check(sim.am('FIN') == 2, 'FIN %d (expected part 1 only)' % sim.am('FIN'))
-    check(sim.am('DROP') == 0, 'AM_DROP not cleared')
+    full_run(sim)
+    first = pool(sim, 'pool_read')
+    sim.zmul = 1.01
+    sim.r.wr(OWN_AMP + AM['NPART'], 0)
+    check(sim.start(0) == AR_OK, 'redo not started')
+    sim.run(until=lambda s: s.am('FSTEP') == 5)
+    check(pool(sim, 'pool_read') == first, 'the old records changed before the new ones are complete')
+    sim.run()
+    check(sim.am('WHY') == AW_DONE and sim.am('FIN') == 1, 'end %d, FIN %d' % (sim.am('WHY'), sim.am('FIN')))
+    got = pool(sim, 'pool_read')
+    check(len(got) == len(first) and sum(w[0] >> 24 == 0xF0 for w in got) == 1, '%d records, first run %d' % (len(got), len(first)))
+    check(got[-1][2] == f2u(f32(zof(1000)[0] * 1.01)), 'the old copy still counts')
     return True
 
 
@@ -570,17 +588,21 @@ def a13_cells_grid():
     sim = Sim()
     r = sim.r
     most = 0
+    r.wr(OWN_AMP + AM['FSTEP'], 0)
+    for i in range(1, 6):                   # no auto cell found at the other levels
+        r.wr(OWN_AMP + AM['ACL'] + 4 * i, 0xFFFFFFFF)
     for c8 in range(4):
         for c6 in range(8):
             for c5 in range(8):
-                r.wr(OWN_AMP + AM['ACELL'], cw((c5, c6, c8)))
+                r.wr(OWN_AMP + AM['ACL'], cw((c5, c6, c8)))
                 r.call('amp_cells')
                 n = sim.am('NC')
                 got = [r.rd(OWN_AMP + AM['CELLS'] + 4 * i) for i in range(n)]
                 want = [cw(c) for c in cells_around(c5, c6, c8)]
-                check(got == want, 'auto %r: %r, expected %r' % ((c5, c6, c8), got, want))
+                check([g & 0xFFFFFF for g in got] == want and all(g >> 24 == 0x66 for g in got), 'auto %r: %r, expected %r' % (
+                    (c5, c6, c8), ['%08X' % g for g in got], ['%06X' % w for w in want]))
                 most = max(most, n)
-    check(most == 14, 'most cells %d (expected 14)' % most)
+    check(most == 15, 'most cells %d (expected 15)' % most)
     return True
 
 
@@ -639,20 +661,6 @@ def a15_all_lost_ends():
     sim.settings_back()
 
 
-def pool(sim, fn):
-    """The copies in the pool read record by record with recs.s fn."""
-    out, c = [], sim.r.call('pool_first')
-    while c:
-        a = sim.r.call(fn, c)
-        c = sim.r.m.uc.reg_read(UC_ARM_REG_R1)
-        out.append(struct.unpack('<4I', sim.r.rd(a, 16)))
-    return out
-
-
-def is_ref(w):
-    return w[0] >> 24 < 0xF0 and w[0] >> 16 & 0xFF == 15
-
-
 @case
 def a16_high_ohm_at_1v():
     """1.02.76: from 50 k up the settle check (after its first block) and the reference readings run at 1 V;
@@ -662,7 +670,7 @@ def a16_high_ohm_at_1v():
         sim = Sim()
         sim.zmul = zmul
         sim.auto_1v = (1, 1, 1)
-        sim.noise = (lambda d: 1e-4 * 0.2 / d * 5) if zmul > 1 else None
+        sim.noise = (lambda d: min(1e-4 * 0.2 / d * 5, 2e-4 if bad else 1)) if zmul > 1 else None      # bad: no reference read again for its noise
         if bad:
             sim.bad = lambda f, c, d: bad if sim.refs and sim.refs[-1] and d > 0.9 else None
         check(sim.start(1) == AR_OK, 'amp_start')

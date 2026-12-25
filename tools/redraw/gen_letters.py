@@ -1,5 +1,5 @@
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
-"""The letters of the big reading's words OVER / SHORT (owner 2026-12-02; was "0L"): one 28 x 47
+"""The letters of the big reading's words OVER / SHORT (owner 2026-12-02; was "0L") and the ">" of a Q floor: one 28 x 47
 picture each, drawn as gen_pics.digit draws the digits, 16 colours (cf 9).
 
 Run in the clone's firmware/ folder: ../venv/bin/python -I <this> [--sheet out.png]
@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PIL import Image, ImageDraw
 import gen_pics as g
 
-LETTERS, W, H = 'ORSHT', 28, 47
+LETTERS, W, H = 'ORSHT>', 28, 47
 
 
 def letter(c):
@@ -18,6 +18,11 @@ def letter(c):
     tmp = Image.new('RGBA', (120, 120), g.CLEAR)
     ImageDraw.Draw(tmp).text((10, 0), c, font=f, fill=g.rgba(g.TEXT))
     gl = tmp.crop(tmp.getbbox())
+    if c == '>':                        # its own shape, 24 wide, in the middle of the digits
+        gl = gl.resize((24, round(gl.height * 24 / gl.width)), Image.LANCZOS)
+        im = Image.new('RGBA', (W, H), g.CLEAR)
+        im.alpha_composite(gl, ((W - 24) // 2, (H - gl.height) // 2))
+        return im
     sc = (H - 1) / gl.height
     gl = gl.resize((min(W - 2, round(gl.width * sc)), H - 1), Image.LANCZOS)
     im = Image.new('RGBA', (W, H), g.CLEAR)
@@ -31,7 +36,7 @@ def main():
         im = letter(c)
         b = g.encode(im, 9)
         assert len(b) == 64 + (W + 1) // 2 * H, (c, len(b))
-        open('assets/own/pic/let_%s.bin' % c, 'wb').write(b)
+        open('assets/own/pic/let_%s.bin' % {'>': 'gt'}.get(c, c), 'wb').write(b)
         ims.append(im)
     if len(sys.argv) > 2 and sys.argv[1] == '--sheet':
         s = Image.new('RGBA', (W * len(ims) * 3, H * 3), g.rgba(g.BG))

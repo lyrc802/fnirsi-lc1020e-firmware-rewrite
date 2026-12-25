@@ -876,7 +876,7 @@ vw_manual:
 	cmp	r1, #4
 	beq	.Lmn_out
 	cmp	r0, #6
-	bne	.Lmn_on			@ FREQ / LEVEL: MANUAL (1)
+	bne	.Lmn_free		@ FREQ / LEVEL: MANUAL (1)
 	ldr	r1, [r4, #MN_ON]	@ OFFSET only (1.02.53, owner 2026-12-20): MN_BIAS, MANUAL until
 	cmp	r1, #1			@   the offset goes off again (a lift, vw_bauto, or OFFSET by hand):
 	beq	.Lmn_out		@   then AUTO; MANUAL from another change stays MANUAL
@@ -894,6 +894,17 @@ vw_manual:
 	bne	.Lmn_off
 	ldr	r1, [r2, #VW_CH]
 	cbz	r1, .Lmn_off
+	b	.Lmn_on
+.Lmn_free:				@ R: a range vw_rfind locked fits the level it was found at and nobody chose
+	ldr	r3, =V_RANGE		@   it: the meter ranges by itself again (else a higher LEVEL reads 0L; owner
+	ldr	r0, [r3]		@   2026-12-25)
+	cbz	r0, .Lmn_on
+	ldr	r1, [r2, #VW_RLR]
+	cmp	r0, r1
+	bne	.Lmn_on
+	movs	r0, #0
+	str	r0, [r3]		@ (eng_meas.c ranges anew when it changes)
+	str	r0, [r2, #VW_RLZ]	@ no lock
 .Lmn_on:
 	movs	r1, #0
 	str	r1, [r2, #VW_FIND]	@ the finder's Func stays (no return to Func AUTO)

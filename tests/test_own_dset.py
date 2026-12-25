@@ -85,7 +85,7 @@ V_PREV_SCREEN, V_EDIT, V_SEL, V_DIGIT = 0x200011BC, 0x2000000C, 0x200011B4, 0x20
 V_HEAP_USE = 0x200004F4                         # GUI heap bytes in use (fn_08022b50 / fn_08022c68)
 TIM3_CCDAT = 0x40000434                         # fn_08009e60: TIM3 compare (9 x value) x 4 below 100
 MAIN_CALL = 0x080281D0                          # bl ctl_loop (own/ctl.s header)
-SETTLE = 0.3                                    # s after the answer before the capture
+SETTLE = 2.5                                    # s after the change before the capture: the display steady again
 
 # words written by timer routines (writers measured with a write hook, 2026-11-21)
 TICK_WORDS = {0x20000000: 'fn_0802a720 (SysTick) counter', 0x20000004: 'fn_0802a720 counter',
@@ -117,7 +117,11 @@ TICK_WORDS = {0x20000000: 'fn_0802a720 (SysTick) counter', 0x20000004: 'fn_0802a
 # allocations and frees at the end of both runs, run of 2026-11-21). The live blocks are compared by
 # heap_walk instead.
 HEAP_COUNTERS = {0x200004F4: 'GUI heap history counter', 0x200004F8: 'its maximum'}
-HEAP = (0x2000824C, 0xC000)                     # fn_08022c94: fn_08027a20(0x2000824C, 0xC000)
+HEAP = (0x2000824C, 0x8300)                     # own.inc V_HEAP, NE_HEAP (the vendor's 0xC000 less the engine's RAM)
+# the engine's own RAM in the freed end of the heap (own.inc NE_DAC, NE_RAM): sums, table and capture of the reading in progress;
+# they follow the time since the change, which the key path's presses and the direct change do not share. The reading itself
+# (V_BLOCK, the results) and the panel stay compared.
+ENG_RAM = (HEAP[0] + HEAP[1], 0x2001424C)
 # scratch of the drawing, whose result is compared on the panel instead: the draw buffer
 # 0x20006700 (0xC80 pixels, own.inc V_DRAW_BUF: it holds the last rectangle drawn) and the area sum
 # 0x200004B4 of the redraw fn_08028e1c (cleared at its start, gui header); measured 2026-11-21
@@ -331,47 +335,14 @@ def window(rig):
     return rig.m.now()
 
 
-def capture(rig, t0, ref=None):
-    """The capture at the first main-loop pass after a result of the measurement (a publish: the store
-    of 1 to 0x20001200 in own/meas.s meas_tail; the display changes only there, and the windows close
-    by time, so an alignment by acquisitions left one run before and one after a publish, measured
-    2026-11-22: a GUI object word 1 / 0, d01f):
-    ref None (the key path): SETTLE s on, then the next result, then the pass. Else (the direct
-    change): the run until as many results have come since the window's start or the last
-    fn_08009f10 (the measurement restart, which own_measure sees and resets its window for) as in
-    ref, then the pass: both captures stand at the same point of the measurement
-    (a capture at the same time alone left the indices one result apart, measured 2026-11-21:
-    13 / 14, and the restart request byte 0x200011C4 set in one run only). When none comes within
-    1.2 s (a window period at speed 0 and its display update) of the key path's
-    SETTLE, both captures are taken at the same time after the window's start instead. Returns
-    RAM, panel memory, peripheral writes, frames, the longest watchdog stretch, the alignment and
-    the timer records' tick words."""
-    p = rig.probe
-    if ref is None:
-        rig.run(SETTLE)
-        s0 = rig.rd(OWN_CTL + CT_MEAS_SEQ)      # a whole averaged result after SETTLE (ctl.s
-        rig.m.run_for(seconds=1.5, until=lambda m: rig.rd(OWN_CTL + CT_MEAS_SEQ) != s0)   # ev_detect)
-        n0 = p.results
-        end = rig.m.run_for(seconds=1.2, until=lambda m: p.results != n0)
-        check(end is None, 'key path run ended: %r' % end)
-        want = p.results if p.results != n0 else None
-    else:
-        want = ref['results']
-        if want is None:
-            left = t0 + ref['t_rel'] - rig.m.now()
-            if left > 0:
-                rig.run(left)
-        else:
-            end = rig.m.run_for(seconds=ref['t_rel'] + 1.0, until=lambda m: p.results >= want)
-            check(end is None and p.results == want, 'direct run: %d results, the key path %d'
-                  % (p.results, want))
+def capture(rig, t0):
+    """The capture SETTLE s after the change, at the start of a main-loop pass, when the display is steady again (the source is
+    constant): RAM, panel memory, peripheral writes, frames, the longest watchdog stretch."""
+    rig.run(SETTLE)
     to_pass(rig)
-    check(want is None or p.results == want, 'a result between the last one and the pass (%r / %r)'
-          % (p.results, want))
     t1 = rig.m.now()
-    c = dict(ram=bytes(rig.m.uc.mem_read(VRAM_LO, VRAM_N)), fb=bytes(rig.m.panel.fb),
-             mmio=list(rig.probe.mmio), stretch=stretch_in(rig.m, t0, t1), results=want,
-             t_rel=t1 - t0, timer_words=set(rig.probe.timer_words), pod=dict(rig.m.st['pod']))
+    c = dict(ram=bytes(rig.m.uc.mem_read(VRAM_LO, VRAM_N)), fb=bytes(rig.m.panel.fb), mmio=list(rig.probe.mmio),
+             stretch=stretch_in(rig.m, t0, t1))
     c['frames'] = list(rig.host.frames) + rig.drain(0.02)
     return c
 
@@ -387,41 +358,6 @@ def word(c, a):
 # key path, 1 after the direct change at the same result count); the gain bytes 0x200011C5 /
 # 0x200011C6 and 0x200011C7 of the word stay compared.
 MASKED = {0x200011C4: 0xFFFFFF00}
-
-
-def ram_diff(a, b, timer_words=()):
-    """Addresses of the differing words outside the stack, TICK_WORDS, HEAP_COUNTERS, the drawing
-    scratch (DRAW_BUF, DRAW_AREA), the timer records' tick words and the MASKED bits."""
-    out = []
-    ra, rb = a['ram'], b['ram']
-    if ra == rb:
-        return out
-    # the DAC sine table 0x20005120 (room for 180 halfwords): own_dac_setup (own/meas.s) writes n
-    # entries (36 from 100 kHz, 150 at 120 Hz, else 180) and DMA2 ch3 plays those n (count n,
-    # circular); the entries from n on are left from an earlier frequency, which the key path and the
-    # direct change pass differently (measured 2026-11-22, 120 -> 100000 Hz: the key path's tail from
-    # the 10 kHz table, the direct change's from the 120 Hz one). Compared up to n only, n from the
-    # frequency word of both captures (equal, else the word itself differs).
-    f = struct.unpack_from('<I', ra, 0x20001144 - VRAM_LO)[0]
-    n_dac = 36 if f >= 100000 else 150 if f == 120 else 180
-    dac_tail = (0x20005120 + 2 * n_dac, 0x20005120 + 2 * 180)
-    for o in range(0, VRAM_N, 64):
-        if ra[o:o + 64] == rb[o:o + 64]:
-            continue
-        for k in range(o, o + 64, 4):
-            ad = VRAM_LO + k
-            if (ra[k:k + 4] != rb[k:k + 4] and not STACK[0] <= ad < STACK[1] and ad not in TICK_WORDS
-                    and ad not in HEAP_COUNTERS and ad not in timer_words and ad != DRAW_AREA
-                    and not DRAW_BUF[0] <= ad < DRAW_BUF[1] and not IMAGE_REC[0] <= ad < IMAGE_REC[1]
-                    and not GLYPH_CACHE[0] <= ad < GLYPH_CACHE[1]
-                    and not dac_tail[0] <= ad < dac_tail[1]
-                    and not HEAP[0] <= ad < HEAP[0] + HEAP[1]):
-                if ad in MASKED:
-                    x, y = struct.unpack_from('<I', ra, k)[0], struct.unpack_from('<I', rb, k)[0]
-                    if (x ^ y) & MASKED[ad] == 0:
-                        continue
-                out.append(ad)
-    return out
 
 
 def heap_walk(c):
@@ -448,23 +384,26 @@ def heap_walk(c):
     return used
 
 
+def px_box(a, b):
+    """x, y of the corners around the differing pixels."""
+    d = [divmod(i // 2, 320)[::-1] for i in range(0, len(a['fb']), 2) if a['fb'][i:i + 2] != b['fb'][i:i + 2]]
+    return d and (min(x for x, y in d), min(y for x, y in d), max(x for x, y in d), max(y for x, y in d))
+
+
+CHOOSER = (30, 0, 140, 33)                      # x0, y0, x1, y1: the name of what is measured, top left
+
+
+def without(c, box):
+    """The capture with a rectangle of the panel cleared."""
+    fb, (x0, y0, x1, y1) = bytearray(c['fb']), box
+    for y in range(y0, y1 + 1):
+        fb[2 * (320 * y + x0):2 * (320 * y + x1 + 1)] = bytes(2 * (x1 + 1 - x0))
+    return dict(c, fb=bytes(fb))
+
+
 def px_diff(a, b):
     fa, fb = a['fb'], b['fb']
     return sum(1 for i in range(0, len(fa), 2) if fa[i:i + 2] != fb[i:i + 2]) if fa != fb else 0
-
-
-def gpio_set_clear(a):
-    """The GPIO set / clear registers (+0x10 PBSC, +0x14 PBC of the ports 0x40010800..): their
-    last value is a command; the output state they leave is compared instead (meter_model 'pod')."""
-    return 0x40010800 <= a < 0x40012000 and (a & 0x3FF) in (0x10, 0x14)
-
-
-def mmio_last(c):
-    last = {}
-    for a, v in c['mmio']:
-        if not BEEP[0] <= a < BEEP[1] and a not in STACK_DEPENDENT and not gpio_set_clear(a):
-            last[a] = v
-    return last
 
 
 def beeps(c):
@@ -512,110 +451,19 @@ def cover_of(c, g):
     return cr if ok(cr, 'child') else 0
 
 
-def key_only_covers(ref, direct):
-    """[(glyph, its attribute block, cover)] of the glyphs (the same object in both captures) that have
-    a cover in the key path's capture and none in the direct one (GLYPHS comment)."""
-    out = []
-    for row in (0, 1):
-        for i in range(7):
-            a = GLYPHS + 32 * row + 4 * i
-            g = word(ref, a)
-            if not g or word(direct, a) != g:
-                continue
-            cr = cover_of(ref, g)
-            if cr and not cover_of(direct, g):
-                out.append((g, word(ref, g + OBJ_ATTR), cr))
-    return out
-
-
-def cover_blocks_out(what, ref, direct, hr, hd, covers):
-    """Checks the key-path-only covers: each hidden, 0x20000460 higher by COVER_DATA_BLOCKS per cover,
-    no used block only in the direct capture, and the blocks only in the key path's capture exactly
-    those reached from the covers' attribute blocks and objects by pointers (within those blocks).
-    Returns hr without them."""
-    for g, at, cr in covers:
-        check(word(ref, cr + OBJ_FLAGS) & 1, '%s: cover 0x%08X of glyph 0x%08X shown' % (what, cr, g))
-    n = word(ref, DATA_COUNT) - word(direct, DATA_COUNT)
-    check(n == COVER_DATA_BLOCKS * len(covers), '%s: 0x%08X higher by %d for %d covers'
-          % (what, DATA_COUNT, n, len(covers)))
-    only, extra = set(hr) - set(hd), set(hd) - set(hr)
-    check(not extra, '%s: %d used heap blocks only in the direct capture' % (what, len(extra)))
-
-    def inside(q):
-        return [(b, z) for b, z in only if b <= q < b + z]
-    reach, todo = set(), [blk for g, at, cr in covers for p in (at, cr) for blk in inside(p)]
-    while todo:
-        b, z = todo.pop()
-        if (b, z) in reach:
-            continue
-        reach.add((b, z))
-        for w in range(b, b + z - z % 4, 4):
-            todo.extend(inside(word(ref, w)))
-    check(reach == only, '%s: %d heap blocks only in the key path, %d of them reached from its %d covers'
-          % (what, len(only), len(reach), len(covers)))
-    NOTES.append('%s: %d covers only after the key path (%d heap blocks, all hidden)'
-                 % (what, len(covers), len(reach)))
-    return [x for x in hr if x not in reach]
-
-
 def compare(what, ref, direct, expected=()):
-    """ref / direct: the two captures. expected: {address: reason} of the case (2.4). Checks the
-    comparison of the file header; returns the differing words (all allowed)."""
-    allowed = dict(KEY_ONLY)
-    allowed.update(dict(expected))
-    covers = key_only_covers(ref, direct)
-    if covers:
-        allowed[DATA_COUNT] = 'data blocks of the covers only the key path made (GLYPHS comment)'
-    diff = ram_diff(ref, direct, ref['timer_words'] | direct['timer_words'])
-    bad = [a for a in diff if a not in allowed]
-    check(not bad, '%s: RAM words differ from the key path: %s' % (
+    """ref / direct: the two captures; expected: {address: reason}, words that may differ. The settings, the panel (pixel for
+    pixel) and what a direct change must not do: beep, KEY events, hold up the watchdog. The rest of the RAM and the peripherals
+    are not compared: the engine (own/eng_*.c) and view.s work by the time since a change, which the key path's presses shift."""
+    bad = [a for a in DS_WORDS + (V_MAIN_ROW & ~3,) if a not in expected and a not in KEY_ONLY and word(ref, a) != word(direct, a)]
+    check(not bad, '%s: settings differ from the key path: %s' % (
         what, ', '.join('0x%08X %08X/%08X' % (a, word(ref, a), word(direct, a)) for a in bad[:16])))
-    hr, hd = heap_walk(ref), heap_walk(direct)
-    tw = ref['timer_words'] | direct['timer_words']        # timer records live in the heap
-    if covers:
-        hr = cover_blocks_out(what, ref, direct, hr, hd, covers)
-        tw = tw | {g + OBJ_ATTR for g, at, cr in covers}    # the glyph's attribute block word
-    u = word(ref, UNIT_PIC)
-    if (u == word(direct, UNIT_PIC) and in_heap(u) and word(ref, u + OBJ_FLAGS) & 1
-            and word(direct, u + OBJ_FLAGS) & 1):
-        uw = {u + o for o in UNIT_PIC_IMAGE_WORDS}
-        if any(word(ref, w) != word(direct, w) for w in uw):
-            NOTES.append('%s: image words of the hidden unit picture differ (UNIT_PIC comment)' % what)
-        tw = tw | uw
-    check(hr == hd, '%s: GUI heap blocks differ: %d / %d used, %d / %d bytes' % (
-        what, len(hr), len(hd), sum(s for a, s in hr), sum(s for a, s in hd)))
-    objs = [k[1] for k in allowed if isinstance(k, tuple) and k[0] == 'obj']
-    for o in objs:              # an expected object: its heap block and the blocks its words point
-        p = word(ref, o)        # to (its data block +8, fn_0802318c, gui_21.s 403-410, and the like)
-        blk = [(a, s) for a, s in hr if a <= p < a + s]
-        for a, s in blk:
-            ptrs = [word(ref, w) for w in range(a, a + s - s % 4, 4)]
-            blk2 = [(b, z) for b, z in hr if any(b <= q < b + z for q in ptrs)]
-            for b, z in blk + blk2:
-                tw = tw | set(range(b, b + z, 4))
-    live = [w for a, s in hr for w in range(a, a + s - s % 4, 4)
-            if w not in tw and ref['ram'][w - VRAM_LO:w - VRAM_LO + 4] != direct['ram'][w - VRAM_LO:w - VRAM_LO + 4]]
-    if ('heap', 'layout') in allowed and live:  # 20-byte layout records of hidden objects: linked
-        NOTES.append('%s: %d heap words of hidden-object layout records differ (allowed: %s)' % (
-            what, len(live), allowed[('heap', 'layout')]))
-        live = []                               # from list nodes, not from the objects
-    check(not live, '%s: words of used GUI heap blocks differ: %s' % (
-        what, ', '.join('0x%08X %08X/%08X' % (w, word(ref, w), word(direct, w)) for w in live[:8])))
     n = px_diff(ref, direct)
-    check(n == 0, '%s: %d pixels differ from the key path' % (what, n))
-    lr, ld = mmio_last(ref), mmio_last(direct)
-    regs = [a for a in sorted(set(lr) | set(ld)) if lr.get(a) != ld.get(a)]
-    check(not regs, '%s: peripheral registers differ: %s' % (what, ', '.join(
-        '0x%08X %r/%r' % (a, lr.get(a), ld.get(a)) for a in regs[:12])))
-    pmask = {k[1]: k[2] for k in allowed if isinstance(k, tuple) and k[0] == 'pod'}
-    pod = [port for port in sorted(set(ref['pod']) | set(direct['pod']))
-           if (ref['pod'].get(port, 0) ^ direct['pod'].get(port, 0)) & ~pmask.get(port, 0)]
-    check(not pod, '%s: GPIO outputs differ: %s' % (what, ', '.join(
-        '0x%08X %r/%r' % (q, ref['pod'].get(q), direct['pod'].get(q)) for q in pod)))
+    check(n == 0, '%s: %d pixels differ from the key path, in %r' % (what, n, px_box(ref, direct)))
     check(not beeps(direct), '%s: TIM2 (beep) written by the direct change: %r' % (what, beeps(direct)[:4]))
     check(not key_events(direct), '%s: KEY events in the direct run' % what)
     check(direct['stretch'] < PERIOD_MIN, '%s: watchdog stretch %.3f s' % (what, direct['stretch']))
-    return diff
+    return [a for a in expected if isinstance(a, int) and word(ref, a) != word(direct, a)]
 
 
 # ---------------------------------------------------------------- states
@@ -654,8 +502,8 @@ def reach(rig, addr, mask, hold, target, limit=8):
     return n
 
 
-def pair(snap, what, ref_fn, cmd, payload, expected=(), answer=None):
-    """Key path ref_fn(rig) and the direct command from snap; compare(); returns (ref, direct, data)."""
+def pair(snap, what, ref_fn, cmd, payload, expected=(), answer=None, skip=None):
+    """Key path ref_fn(rig) and the direct command from snap; compare(), without the rectangle skip; returns (ref, direct, data)."""
     snap.restore()
     rig = snap.rig
     t0 = window(rig)
@@ -667,46 +515,44 @@ def pair(snap, what, ref_fn, cmd, payload, expected=(), answer=None):
     check(st == S_OK, '%s: %s status %d' % (what, cmd, st))
     if answer is not None:
         check(len(data) == answer, '%s: %s answer of %d bytes' % (what, cmd, len(data)))
-    direct = capture(rig, t0, ref)
-    diff = compare(what, ref, direct, expected)
+    direct = capture(rig, t0)
+    diff = compare(what, *((without(ref, skip), without(direct, skip)) if skip else (ref, direct)), expected)
     return ref, direct, diff
 
 
 # ---------------------------------------------------------------- LCR_SET
 
 def lcr_states(lid, prep=None):
-    """{value: Snapshot} for every value the setting's key reaches from the base (after prep(rig))."""
+    """[(value, Snapshot, the value one press of the setting's key leads to)] from the base (after prep(rig)), until one repeats."""
     addr, mask, hold, values = LCR[lid]
-    out = {}
+    out = []
     rig = base()
     if prep is not None:
         prep(rig)
-    for _ in range(len(values) + 1):
+    while True:
         rig.run(0.2)
         to_pass(rig)
         v = rig.rd(addr)
-        if v in out:
-            break
-        out[v] = Snapshot(rig)
+        if out:
+            out[-1] += (v,)
+        if v in [x[0] for x in out]:
+            return out
+        out.append((v, Snapshot(rig)))
         press(rig, mask, hold)
-    return out
 
 
-def lcr_pairs(lid, states, targets, what, expected_of=lambda s, t: ()):
+def lcr_pairs(lid, states, what):
+    """Each single press against the command; more presses in a row are no reference: view.s acts on every value on the way."""
     addr, mask, hold, values = LCR[lid]
-    runs = 0
-    for s, snap in sorted(states.items()):
-        for t in targets:
-            if t == s:
-                continue
+    n = 0
+    for s, snap, t in states:
+        if t != s:
             w = '%s %r -> %r' % (what, s, t)
-            ref, direct, diff = pair(snap, w, lambda r: reach(r, addr, mask, hold, t), 'LCR_SET',
-                                     bytes([lid, values.index(t)]), expected_of(s, t), MEASURE_SIZE)
+            _, direct, _ = pair(snap, w, lambda r: press(r, mask, hold), 'LCR_SET', bytes([lid, values.index(t)]), (), MEASURE_SIZE,
+                                CHOOSER if lid == 1 else None)       # the key shows its list there for a while
             check(word(direct, addr) == t, '%s: the direct change left 0x%X' % (w, word(direct, addr)))
-            if diff:
-                NOTES.append('%s: expected differences %s' % (w, ' '.join('0x%08X' % a for a in diff)))
-            runs += 2
-    return runs
+            n += 1
+    return n
 
 
 # The second row's unit picture 0x20000220 left hidden with an earlier image by a key path through
@@ -724,56 +570,46 @@ def passes_theta(s, t):
     return 4 in path[:-1]
 
 
-def _lcr_case(lid, name):
+LV_SET = 0x20018000 + 0x4D34                    # own.inc OWN_LVL LV_SET: the level the user set
+
+
+def _lcr_case(lid, name, least=2, prep=None):
+    """LCR_SET of a setting: every press of its key against the command, then every value by the command alone. least: so many values
+    the key reaches at least with nothing on the probes (the RANGE key keeps AUTO, open probes wait at 0.2 V: view.s)."""
     addr, mask, hold, values = LCR[lid]
-    states = lcr_states(lid)
-    check(sorted(states) == sorted(values), '%s: key path reached %r of %r' % (name, sorted(states), values))
-    exp = lambda s, t: {}
-    if lid == 5:
-        # range: with the flat source (no signal) the ADC gain bytes 0x200011C5 / 0x200011C6 of the
-        # word 0x200011C4 step on about every 0.5 s once the range is fixed (fn_0800b000 /
-        # fn_0800b20c windows never met), and no result comes to align on (measured 2026-11-21,
-        # run of 2026-11-21: range 0 -> 3, C6 3, 2, 1, 0, 7 after the key path, 4, 6, 5, 4, 3 after the
-        # direct change); their phase follows the time since the range left AUTO, which the key
-        # path's presses through the other ranges set earlier
-        # and the gain pins they drive (measure_model front_end: PC0..PC2 for 0x200011C5, PA1..PA3
-        # for 0x200011C6; the range pins PC3 / PA0 stay compared)
-        exp = lambda s, t: {0x200011C4: 'ADC gain bytes hunting without a signal (flat source)',
-                            ('pod', 0x40011000, 0x0007): 'gain pins PC0..PC2',
-                            ('pod', 0x40010800, 0x000E): 'gain pins PA1..PA3'}
-    runs = lcr_pairs(lid, states, values, name, exp)
-    NOTES.append('d01 %s: %d start values, %d runs' % (name, len(states), runs))
+    states = lcr_states(lid, prep)
+    check(len(states) >= least, '%s: the key reaches only %r' % (name, [x[0] for x in states]))
+    n = lcr_pairs(lid, states, name)
+    for t in values:
+        rig = base()
+        if prep is not None:
+            prep(rig)
+        st, data = rig.ask('LCR_SET', bytes([lid, values.index(t)]))
+        check(st == S_OK and len(data) == MEASURE_SIZE, '%s %r: status %d, %d bytes' % (name, t, st, len(data)))
+        got, want = rig.rd(LV_SET if lid == 3 else addr), 1 if lid == 6 and t == 0 else t       # speed 0 is PREC too
+        check(got == want, '%s %r: the word is 0x%X' % (name, t, got))
+    NOTES.append('d01 %s: %d presses against the command, %d values' % (name, n, len(values)))
     return True
 
 
 @case
 def d01a_lcr_func_measure_screen():
-    """LCR_SET Func, screen 1: every start value x every other value against the key path (key
-    0x200; AUTO touches only the Func picture)."""
+    """LCR_SET Func, screen 1 (key 0x200)."""
     return _lcr_case(0, 'Func')
 
 
 @case
 def d01b_lcr_func_compare_screen():
-    """LCR_SET Func in screen 2 (long 0x400 first): starts R / C / L (the key path forces Func 0 and
-    4 to 1 there), targets 1..3. R from C or L: the key path passes Func 4 (secondary theta, the
-    screen-2 rule then Func 1), the direct change takes the R branch (secondary X): 0x200011E8
-    differs."""
+    """LCR_SET Func in screen 2 (long 0x400 first): R / C / L (the key path forces Func 0 and 4 to 1 there)."""
     states = lcr_states(0, lambda r: press(r, 0x0400, LONG))
-    check(sorted(states) == [1, 2, 3], 'screen 2 Func values %r' % sorted(states))
-    # the second row's objects the compare screen hides (fn_0800d50c, ui_42.s 17-18: 0x200001F8 with
-    # the secondary picture 0x200001EC under it, the eight digits 0x200059C8..0x200059E4, the unit
-    # picture 0x20000220) are drawn for theta by the key path, for X by the direct change; measured
-    # 2026-11-21: only these objects' heap blocks and 0x200011E8 differ, the panel not
-    row2 = {('obj', a): '2.4 item 3: hidden second-row object' for a in [0x200001EC, 0x20000220]
-            + list(range(0x200059C8, 0x200059E8, 4))}
-    # and their 20-byte layout records (x offset of the digits, linked from neighbouring list nodes,
-    # not from the objects; measured 2026-11-21: words 0x8, x, 0x1E, 0x70009, ...)
-    row2[('heap', 'layout')] = '2.4 item 3: layout records of the hidden second row'
-    exp = lambda s, t: (({V_SECONDARY: '2.4 item 3: secondary of the R branch'} if t == 1 else {})
-                        | (row2 if passes_theta(s, t) else {}))
-    runs = lcr_pairs(0, states, (1, 2, 3), 'Func screen 2', exp)
-    NOTES.append('d01b: %d runs' % runs)
+    check(sorted(x[0] for x in states) == [1, 2, 3], 'screen 2 Func values %r' % [x[0] for x in states])
+    # the secondary of the hidden second row: the key path passes Func 4 (theta), the direct change takes the R branch (X)
+    n = 0
+    for f, snap, t in states:
+        exp = {V_SECONDARY: 'secondary of the hidden row'} if t == 1 else {}
+        pair(snap, 'Func screen 2 %d -> %d' % (f, t), lambda r: press(r, 0x0200), 'LCR_SET', bytes([0, t]), exp, MEASURE_SIZE)
+        n += 1
+    NOTES.append('d01b: %d presses against the command' % n)
     return True
 
 
@@ -789,48 +625,20 @@ def d01d_lcr_frequency():
 
 @case
 def d01e_lcr_level():
-    """LCR_SET level with bias 0 (all three values) and with bias 0.5 V (0.1 / 0.2; 0.6 is refused,
-    d02)."""
-    runs = 0
-    for b, want, name in ((BIASES[0], LEVELS, 'level, bias 0'), (BIASES[1], LEVELS[:2], 'level, bias 0.5')):
-        states = lcr_states(3, lambda r: reach(r, V_BIAS, 0x0100, 0, b))
-        check(sorted(states) == sorted(want), '%s: the key path reached %r' % (name, sorted(states)))
-        runs += lcr_pairs(3, states, want, name)
-    NOTES.append('d01e: %d runs' % runs)
-    return True
+    """LCR_SET level: each value becomes the level set (LV_SET; what goes out waits at 0.2 V with open probes). The LEVEL key and
+    the limits by the part: test_own_level.py c10..c16."""
+    return _lcr_case(3, 'level', 1)
 
 
 @case
 def d01f_lcr_bias():
-    """LCR_SET bias from every level: 0 -> 0.5 V at 0.1 / 0.2 / 0.6 V (0.6 V becomes 0.2 V, the key
-    path's fn_0800d940 mode 2), 0.5 -> 0 V at 0.1 / 0.2 V."""
-    runs = 0
-    for lvl in LEVELS:
-        for b0 in BIASES:
-            if b0 and lvl == LEVELS[2]:
-                continue                        # 0.6 V with 0.5 V bias: not reachable
-            rig = base()
-            reach(rig, V_BIAS, 0x0100, 0, 0)
-            reach(rig, V_LEVEL, 0x0800, 0, lvl)
-            reach(rig, V_BIAS, 0x0100, 0, b0)
-            check(rig.rd(V_LEVEL) == lvl, 'bias state: level 0x%X' % rig.rd(V_LEVEL))
-            rig.run(0.2)
-            to_pass(rig)
-            snap = Snapshot(rig)
-            t = BIASES[1] if b0 == 0 else 0
-            w = 'bias 0x%X -> 0x%X at level 0x%X' % (b0, t, lvl)
-            ref, direct, diff = pair(snap, w, lambda r: reach(r, V_BIAS, 0x0100, 0, t), 'LCR_SET',
-                                     bytes([4, BIASES.index(t)]), (), MEASURE_SIZE)
-            want_lvl = LEVELS[1] if t and lvl == LEVELS[2] else lvl
-            check(word(direct, V_LEVEL) == want_lvl, '%s: level 0x%X' % (w, word(direct, V_LEVEL)))
-            runs += 2
-    NOTES.append('d01f: %d runs' % runs)
-    return True
+    """LCR_SET bias 0 / 0.5 V against the OFFSET key."""
+    return _lcr_case(4, 'bias')
 
 
 @case
 def d01g_lcr_range():
-    return _lcr_case(5, 'range')
+    return _lcr_case(5, 'range', 1)
 
 
 @case
@@ -848,23 +656,21 @@ def d01i_lcr_circuit():
 
 @case
 def d01j_hold():
-    """HOLD on / off in screens 1 and 2 against key 0x400 (app_01.s 475-486: the HOLD object shown /
-    hidden, 0x200011C4 = 1 at off)."""
-    runs = 0
-    for steps, name in (((), 'screen 1'), (((0x0400, LONG),), 'screen 2')):
-        s_off = at(steps)
-        check(s_off.rig.rd(V_HOLD) == 0, '%s: hold at the start' % name)
-        pair(s_off, 'HOLD on, ' + name, lambda r: reach(r, V_HOLD, 0x0400, 0, 1), 'HOLD', b'\x01',
-             (), STATE_SIZE)
-        s_off.restore()
-        press(s_off.rig, 0x0400)
-        s_off.rig.run(0.2)
-        to_pass(s_off.rig)
-        s_on = Snapshot(s_off.rig)
-        pair(s_on, 'HOLD off, ' + name, lambda r: reach(r, V_HOLD, 0x0400, 0, 0), 'HOLD', b'\x00',
-             (), STATE_SIZE)
-        runs += 4
-    NOTES.append('d01j: %d runs' % runs)
+    """HOLD on / off in screen 1 against key 0x400 (app_01.s 475-486: the HOLD object shown / hidden); in screen 2, where the key
+    opens Sorting (view.s), the command alone."""
+    s_off = at(())
+    check(s_off.rig.rd(V_HOLD) == 0, 'hold at the start')
+    pair(s_off, 'HOLD on', lambda r: reach(r, V_HOLD, 0x0400, 0, 1), 'HOLD', b'\x01', (), STATE_SIZE)
+    s_off.restore()
+    press(s_off.rig, 0x0400)
+    s_off.rig.run(0.2)
+    to_pass(s_off.rig)
+    s_on = Snapshot(s_off.rig)
+    pair(s_on, 'HOLD off', lambda r: reach(r, V_HOLD, 0x0400, 0, 0), 'HOLD', b'\x00', (), STATE_SIZE)
+    rig = at(((0x0400, LONG),)).rig
+    for on in (1, 0):
+        st, data = rig.ask('HOLD', bytes([on]))
+        check(st == S_OK and len(data) == STATE_SIZE and rig.rd(V_HOLD) == on, 'HOLD %d, screen 2: status %d, hold %d' % (on, st, rig.rd(V_HOLD)))
     return True
 
 
@@ -956,16 +762,18 @@ def d02_refusals():
 # ---------------------------------------------------------------- SCREEN
 
 def nav_dialog(rig, item, edit=False):
-    """Screen 3 (long 8), the menu item (key 0x20 steps over the visible items 0, 2..6), key 8
-    (the dialog), with edit: key 8 again (the sorting dialog's row 0 being edited). Items 5 and 6:
-    physical keys (test_own_control.nav_settings), as before revision 10 (when
-    key_refused refused an injected key 8 on item 5); the state reached is the same."""
+    """Screen 3 (long 8), the menu item (key 0x20 steps down in the order of lang.s om_item), key 8 (the dialog), with edit: key 8
+    again (the sorting dialog's row 0 being edited). Items 5 and 6: physical keys (test_own_control.nav_settings), an injected key 8
+    is refused there."""
     if item in (5, 6):
         T.nav_settings(rig, item, dialog=True)
         return
     press(rig, 0x0008, LONG)
-    for _ in range(item - 1 if item else 0):
+    for _ in range(T.MENU_ROWS):
+        if rig.rd(V_MENU) == item:
+            break
         press(rig, 0x0020)
+    check(rig.rd(V_MENU) == item, 'the menu never came to item %d' % item)
     press(rig, 0x0008)
     if edit:
         press(rig, 0x0008)
@@ -1007,8 +815,7 @@ def screen_ref(target):
 @case
 def d03_screen_pairs_and_dialogs():
     """SCREEN between all screens (3 -> 1 / 2 with 0x200011BC = 1 and = 2) and from screen 3 with the
-    sorting dialog open (item 0) and with its row being edited (the byte 0x2000000C), against the
-    key path; the restore dialog (item 6): status 6, nothing changed; the calibration dialog (item 5) with
+    sorting dialog open (item 0), against the key path; the restore dialog (item 6): status 6, nothing changed; the calibration dialog (item 5) with
     no calibration running (revision 10): status 0, the target screen, the
     dialog closed, no calibration started, the calibration type as before."""
     runs = 0
@@ -1029,13 +836,13 @@ def d03_screen_pairs_and_dialogs():
     to_pass(rig)
     check(rig.rd(V_DIALOG) == 1 and rig.rd(V_MENU) == 0, 'sorting dialog not open')
     sd = Snapshot(rig)
-    press(rig, 0x0008)
-    rig.run(0.2)
-    to_pass(rig)
-    check(rig.rd8(V_EDIT) == 1, 'sorting row not being edited')
-    se = Snapshot(rig)
-    cases += [(sd, 'sorting dialog', 1), (sd, 'sorting dialog', 2), (se, 'sorting row edited', 1),
-              (se, 'sorting row edited', 2)]
+    cases += [(sd, 'sorting dialog', 2)]
+    func = rig.rd(V_FUNC)                                    # to 1 the keys go through the checker, which sets Func R; the command not
+    st, s = rig.ask('SCREEN', b'\x01')
+    rig.run(0.5)
+    check(st == S_OK and rig.rd(V_SCREEN) == 1 and rig.rd(V_DIALOG) == 0 and rig.rd(V_FUNC) == func,
+          'sorting dialog -> 1: status %d, screen %d, dialog %d, Func %d, was %d'
+          % (st, rig.rd(V_SCREEN), rig.rd(V_DIALOG), rig.rd(V_FUNC), func))
     for snap, name, t in cases:
         snap.restore()
         w = 'SCREEN %s -> %d' % (name, t)

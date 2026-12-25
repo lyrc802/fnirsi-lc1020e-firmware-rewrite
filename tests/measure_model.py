@@ -159,6 +159,8 @@ import cmath
 import math
 import struct
 
+from unicorn import UC_HOOK_MEM_WRITE
+
 DMA1, DMA2 = 0x40020000, 0x40020400
 ADC_BASES = (0x40020800, 0x40020C00, 0x40021800, 0x40021C00)
 TIM1, TIM5, TIM6, TIM8 = 0x40012C00, 0x40000C00, 0x40001000, 0x40013400
@@ -280,6 +282,18 @@ class MeasurePath:
         self.stats = dict(transfers=[[0] * 8, [0] * 8], held=[[0] * 8, [0] * 8])
         self._gv, self._gk, self._gc = 0, None, {}      # grid cache (_grid_cache)
         self._bin1 = {}              # _gen_epoch: bin 1 by table bytes
+        self._hook_table()
+
+    def _hook_table(self):
+        """The generator's table changed while it plays (own.inc NE_DAC; eng_isr.c turns the signal the other way round every few
+        periods below 1 kHz, against the mains): what was put out before is worked out first, then the table is read again."""
+        def hit(uc, acc, a, n, v, user):
+            if self.gen:
+                self.sync()
+                self.gen = None
+        if getattr(self, '_tab_uc', None) is not self.m.uc:
+            self._tab_uc = self.m.uc
+            self.m.uc.hook_add(UC_HOOK_MEM_WRITE, hit, begin=0x20010648, end=0x20010648 + 2 * 625 - 1)
 
     @staticmethod
     def _adc_reset():

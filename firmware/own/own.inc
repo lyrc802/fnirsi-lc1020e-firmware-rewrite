@@ -845,7 +845,7 @@
         .equ    AUI_SET,        0xB5            @ byte: the leads a calibration screen works with, + 1 (0: those of V_PROBES;
                                                 @ clips.s clip_set)
         .equ    HD_SIZE,        AMP_SIZE + AUI_SIZE     @ kept of a paused resistor: OWN_AMP, then OWN_AUI (recs.s pool_hold)
-        .equ    AUI_SIG,        0xC4            @ word, last: 1 a calibration step is done: cmp.s shows the light
+        .equ    AUI_SIG,        0xC4            @ word, last: 1 a calibration step is done, 2 a resistor is not kept: cmp.s shows the light
         .if     O_AUI + AUI_SIZE > O_OCAL + OCAL_SIZE
         .error  "own.inc: O_AUI does not fit the unused end of O_OCAL"
         .endif

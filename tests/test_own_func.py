@@ -32,7 +32,7 @@ import os
 import struct
 import sys
 
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_S0, UC_ARM_REG_S22, \
     UC_ARM_REG_LR
 
@@ -490,15 +490,15 @@ def f24_auto():
     rig.watch.check(what='f24 direct')
     # the reset at a setting change, in a running rig (Func AUTO kept; MANUAL, so that the finder does not
     # set Func R once the class holds, view.s vw_finder)
-    r2 = own_rig(DutSource('R', 1000.0), keep_auto=True)
+    r2 = own_rig(DutSource('R', 1000.0), keep_auto=True, usb=True)
     r2.wr(0x20018000 + 0x4C40, 1)             # OWN_MAN MN_ON
-    r2.run(1.5)
-    check(mo(r2, 'SEQ') > 0 and r2.rd(OWN_FUNC + MF['AUTO']) == 1, 'AUTO class %d after the first windows'
-          % r2.rd(OWN_FUNC + MF['AUTO']))
-    r2.wr(V_FREQ, 10000)
-    r2.run(0.03)
-    check(r2.rd(OWN_FUNC + MF['AUTO']) == 0 and r2.rd(OWN_FUNC + MF['SP']) == 0,
-          'after the frequency change: AUTO %d, series / parallel %d' % (r2.rd(OWN_FUNC + MF['AUTO']), r2.rd(OWN_FUNC + MF['SP'])))
+    r2.run(2.5)
+    check(r2.rd(OWN_FUNC + MF['AUTO']) == 1, 'AUTO class %d after the first readings' % r2.rd(OWN_FUNC + MF['AUTO']))
+    seen, at = [], OWN_FUNC + MF['AUTO']
+    r2.m.uc.hook_add(UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, u: seen.append(v), begin=at, end=at + 3)
+    r2.ask_ok('LCR_SET', b'\x02\x03')         # 10 kHz
+    r2.run(2.5)
+    check(seen[:1] == [0] and r2.rd(at) == 1, 'after the frequency change: AUTO written %r, now %d' % (seen[:6], r2.rd(at)))
     r2.watch.check(what='f24 reset')
     return True
 
@@ -870,24 +870,35 @@ def f29_sixty_hertz():
 # ---------------------------------------------------------------- f30 the marked value on the panel
 
 def glyph_image(rig, src):
-    """This test's own decoding of an indexed image (rodata_01.s: descriptor word 0 = cf bits 0..4, width
-    bits 10..20, height bits 21..31, word 2 = data; the data is the palette of 4-byte entries b, g, r, a,
-    then the pixel indices row by row, cf 10: 256 entries, 8 bits; cf 9: 16 entries, 4 bits, high nibble
-    first, rows padded to a byte; fn_080214b4, fn_080215f4 with rgb_to_565_0801d942(r, g, b)).
-    Returns (width, height, {(x, y): (RGB565, alpha)}); the redrawn digits have smooth (part
-    transparent) edges."""
-    hdr, data = rig.rd(src), rig.rd(src + 8)
+    """This test's own decoding of a digit's picture (descriptor word 0: cf bits 0..4, packed bit 8, width bits 10..20, height bits
+    21..31; word 1 the bytes, word 2 the data): plain (cf 10: 256 palette entries b, g, r, a, then a byte a pixel; cf 9: 16 entries,
+    4 bits, high nibble first) or packed (tools/redraw/pack_pics.py). Returns (width, height, {(x, y): (RGB565, alpha)}); the redrawn
+    digits have smooth (part transparent) edges."""
+    hdr, size, data = rig.rd(src), rig.rd(src + 4), rig.rd(src + 8)
     cf, w, h = hdr & 0x1F, (hdr >> 10) & 0x7FF, hdr >> 21
     check(cf in (9, 10), 'image 0x%X: colour format %d' % (src, cf))
-    bits = 8 if cf == 10 else 4
-    pal = rig.rd(data, 4 << bits)
-    rowb = (w * bits + 7) // 8
-    idx = rig.rd(data + (4 << bits), rowb * h)
+    raw = rig.rd(data, size)
+    if hdr & 0x100:
+        rows = []
+        for y in range(h):
+            at, row = struct.unpack_from('<H', raw, size - 2 - 2 * y)[0], []
+            while len(row) < w:
+                k, n = raw[at] >> 3, raw[at] & 7
+                at += 1
+                if not n:
+                    n = raw[at]
+                    at += 1
+                row += [k] * n
+            rows.append(row)
+    elif cf == 10:
+        rows = [raw[1024 + y * w:1024 + (y + 1) * w] for y in range(h)]
+    else:
+        b = (w + 1) // 2
+        rows = [[raw[64 + y * b + x // 2] >> (0 if x & 1 else 4) & 15 for x in range(w)] for y in range(h)]
     out = {}
-    for y in range(h):
-        for x in range(w):
-            k = idx[y * rowb + x] if bits == 8 else (idx[y * rowb + x // 2] >> (4 - 4 * (x & 1))) & 0xF
-            b, g, r, a = pal[4 * k:4 * k + 4]
+    for y, row in enumerate(rows):
+        for x, k in enumerate(row):
+            b, g, r, a = raw[4 * k:4 * k + 4]
             out[(x, y)] = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3, a
     return w, h, out
 
@@ -937,6 +948,10 @@ def f30_marked_value_amber_digits():
         rig.ask_ok('LCR_SET', bytes([2, fi]))
         check(rig.rd(V_FREQ) == (60 if fi == 5 else 1000), 'step %d: frequency %d' % (step, rig.rd(V_FREQ)))
         rig.run(2.0)
+        for _ in range(20):                     # the first reading at 60 Hz takes its time
+            if mf(rig, 'ROW0') == int(marked):
+                break
+            rig.run(0.5)
         for _ in range(40):
             row0 = [t for t, r0 in draws if r0 == 0]
             check(row0, 'step %d: no row-0 draw' % step)

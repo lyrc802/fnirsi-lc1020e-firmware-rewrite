@@ -311,3 +311,7 @@ pk_let_S:	.incbin	"assets/own/rle/let_S.bin"
 	.p2align 2
 pk_let_T:	.incbin	"assets/own/rle/let_T.bin"
 	.set	pk_let_T_n, 142
+	.global	pk_let_gt, pk_let_gt_n
+	.p2align 2
+pk_let_gt:	.incbin	"assets/own/rle/let_gt.bin"
+	.set	pk_let_gt_n, 478

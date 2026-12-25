@@ -47,7 +47,7 @@
 @   step 14 it is read again (amp_ref), stored the same way; the fits smooth these (recs.s
 @   pool_rdc); every point after it is stored x AM_SCL = |Z0| / |Z now|, so the fits see a
 @   resistor that stands still. |Z| more than 1000 ppm from Z0 (or no reading) REF_TRY times in a
-@   row: a clip or the resistor moved, the sweep ends AW_MOVED (never a good one: AW_LOST). Never a start over by itself.
+@   row: a clip or the resistor moved, the sweep ends AW_MOVED (never a good one: AW_LOST); ampui.s then starts it over by itself, once (au_over).
 @   The known value goes into the end record x the last AM_SCL (it is the settled resistor's).
 @ - pause (owner 2026-12-25): a run ended by Pause, the power key or a left screen, with its first reference read, keeps its
 @   place (amp_hold: the last reference stored once more, so that the drift curve of the points before the pause ends there;

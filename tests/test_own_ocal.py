@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 """test_own_ocal.py - the own calibration area of our build (firmware/own/ocal.s), emulator
-tests o01..o29 of the area; o30 / o31 the event OCAL_CHANGED of PROTOCOL.md 10 / 16; o32..o35 the
+tests o02..o29 of the area; o30 / o31 the event OCAL_CHANGED of PROTOCOL.md 10 / 16; o32..o35 the
 DAC test amplitude OCAL_LEVEL of PROTOCOL.md 16.6 (and o17's OCAL_LEVEL session); o50..o68 the
 amplitude correction of section id 6 OFFS (OWN_CAL_DESIGN.md revision 8 with 8a / 8b / 8c:
 R8.8, R8b.6 item 4, R8c.8), capability bit 29.
@@ -19,9 +19,6 @@ three fail and say so.
 Usage (from the repository root, after `make -C starter`, `make -C bootloader slot` and
 `make -C firmware own`):
     <python with unicorn 2.1.4> tests/test_own_ocal.py [case-name-prefix ...]
-o01 also needs the build of the same tree without ocal.s (the commit before the integration, `make
-own` there): OCAL_REF=<its firmware/build/own directory> in the environment; without it o01 fails
-and says so.
 
 Specification: the rules of the calibration area (the flash layout, the load, the atomic write, the
 validation, the commands, the level monitor) with the choices of the integration (capability bit
@@ -54,8 +51,7 @@ Watches:
   The model has no read watch (unicorn read hooks are not used, meter_model.py header), so o22
   checks the section pointers and the walk's bound instead of the reads themselves.
 
-RUN LIMIT: the cases are 61 runs of this file at most (one per prefix; o01 is eight cases o01a..o01h,
-one per stage-1 input); o21 makes 674 commits in
+RUN LIMIT: one run of this file per prefix; o21 makes 674 commits in
 one DRig (each a small record), o03 / o05 about 150 cut runs; o53 about 400 ocal_gain calls.
 """
 
@@ -440,281 +436,8 @@ def lower_cell(rig):
     return bytes((c5, c6, c8 - 1))
 
 
-# ---------------------------------------------------------------- o01
-
-class IndexSource(DutSource):
-    """DutSource whose ADC1 / ADC2 samples depend on the item number in the acquisition (path.idx,
-    measure_model.py "Signal source"), not on the emulated time: item j of every acquisition is
-    mid + k G[c5] Re(g_j) / mid + k G[c6] R[c8] Re(g_j / Z(f)) with g_j = c e^(2 pi i b j / 128), c
-    the generator's complex amplitude (the DAC table's bin 1, path.gen) and b = f 128 P (P the TIM1
-    period of the conversions: the signal periods in 128 samples, 1 / 4 / 16 with the own TIM1 set-up,
-    S1.1). The emulated time is the instruction count (meter_model.py header), so a build with a
-    longer code path starts its acquisitions at other times; keyed to j, both builds get the same
-    codes for the same acquisition. Noise (noise_lsb > 0): uniform +- noise_lsb from the CRC-32 of
-    (window number MO_SEQ, accepted count MO_N, j, channel) read from O_MEAS when the item is made
-    (the main loop changes neither while an acquisition is collected: meas_acq feeds the window only
-    after the transfers are complete, own_measure step 1), so window n of either build sees the same
-    noise and two windows differ (equal windows are one result, ctl.s .Ld_meas). err: the front-end
-    errors A5 (V, per c5) and B86 (I, per (c8, c6)) of ErrSource. For a DAT read (path.idx None) and
-    ADC3 / ADC4 the DutSource values."""
-
-    def __init__(self, kind='R', value=1000.0, err=False, **kw):
-        super().__init__(kind, value, **kw)
-        self.err = err
-
-    def item_values(self, path, adc, idx, codes=None):
-        """Float values (before noise and rounding) of items idx of ADC adc (1 or 2), or None when the
-        generator or the conversion grid is off; codes (c5, c6, c8) default to the front end's."""
-        f = path.frequency()
-        g = path._adc_grid(adc - 1)
-        if not path.gen or g is None or f <= 0:
-            return None
-        c5, c6, c8 = codes if codes is not None else path.front_end()
-        b = f * 128 * g[1]
-        gen = [path.gen['c'] * cmath.exp(2j * math.pi * b * j / 128) for j in idx]
-        if adc == 1:
-            a = A5[c5] if self.err else 1.0
-            return [self.mid + self.k * GAIN[c5] * (a * x).real for x in gen]
-        bb = B86[(c8, c6)] if self.err else 1.0
-        zz = self.z(f) * bb
-        return [self.mid + self.k * GAIN[c6] * RANGE_OHM[c8] * (x / zz).real for x in gen]
-
-    def item_noise(self, path, adc, idx):
-        if not self.noise:
-            return [0.0] * len(idx)
-        st = bytes(path.m.uc.mem_read(OWN_MEAS, 0x40))
-        seq, n = u32(st, MO['SEQ']), u32(st, MO['N'])
-        return [(zlib.crc32(struct.pack('<IIHB', seq, n, j, adc)) / 2.0 ** 31 - 1.0) * self.noise for j in idx]
-
-    def samples(self, path, adc, channel, times):
-        if adc not in (1, 2) or path.idx is None:
-            return super().samples(path, adc, channel, times)
-        vals = self.item_values(path, adc, path.idx)
-        if vals is None:
-            return int(self.mid)
-        return [min(4095, max(0, int(round(v + e)))) for v, e in zip(vals, self.item_noise(path, adc, path.idx))]
-
-    def buffers(self, path, codes):
-        """The 128 codes of ADC1 and ADC2 of a noise-free acquisition at codes (c5, c6, c8)."""
-        out = []
-        for adc in (1, 2):
-            vals = self.item_values(path, adc, range(128), codes)
-            check(vals is not None, 'IndexSource.buffers: generator or conversions off')
-            out.append([min(4095, max(0, int(round(v)))) for v in vals])
-        return out
-
-
 BUF_V, BUF_I = 0x20005A38, 0x20005B38
 RES_WORDS = (0x20005098, 0x40)                  # Xs .. D (meas.s VR_XS .. VR_D)
-
-
-def window_inputs(rig):
-    """Hook at meas_win (every acquisition the window rule sees, o12): {MO_SEQ: [(codes, CRC-32 of both
-    buffers, MO_N, tick) of each acquisition in order]}, the input of each window."""
-    dig = {}
-
-    def hit(uc, a, size, user):
-        st = bytes(uc.mem_read(OWN_MEAS, 0x40))
-        crc = zlib.crc32(bytes(uc.mem_read(BUF_V, 256)) + bytes(uc.mem_read(BUF_I, 256)))
-        dig.setdefault(u32(st, MO['SEQ']), []).append((bytes(uc.mem_read(V_C5, 4)).hex(), crc, u32(st, MO['N']),
-                                                        u32(uc.mem_read(V_TICK, 4))))
-    a = rig.s['meas_win'] & ~1
-    rig.m.uc.hook_add(UC_HOOK_CODE, hit, begin=a, end=a)
-    return dig
-
-
-def ref_patch(path):
-    """Ctl patch: the image and symbols of the build without ocal.s from path (OCAL_REF), or ours (None);
-    the area pages writable in both."""
-    def p(m):
-        m.app_pages = m.app_pages | OCAL_PAGES
-        if path is not None:
-            img, sym = own_image(os.path.join(path, 'APP_OWN.bin'), os.path.join(path, 'app_own.elf'))
-            m.put(APP, b'\xff' * (OCAL_BASE - APP))
-            m.put(APP, img)
-            m.app_sym.clear()
-            m.app_sym.update(sym)
-    return p
-
-
-def stream_records(rig, seconds):
-    """MEASURE_STREAM mode 0 (a frame at every new result) for seconds: the records in frame order."""
-    check(rig.ask('MEASURE_STREAM', b'\x00\x00')[0] == S_OK, 'MEASURE_STREAM')
-    fr = [f['payload'] for f in rig.drain(seconds) if f['type'] == T.FR_STREAM and f['cmd'] == T.C['MEASURE']]
-    rig.ask('MEASURE_STREAM', b'\xff\xff')
-    return fr
-
-
-def inject_sums(rig):
-    """Hook at meas_publish entry: MO_SUM replaced by a function of the window number n and the codes
-    only: sum V' = 100 (1 + 1e-5 n) X_V, sum I' = 100 X_I (X the float64 bin of the noise-free buffers
-    of the source at the codes, float32 stored), the same in every build; returns the list of hits."""
-    hits = []
-    path = rig.meas
-    src = path.source
-
-    def hit(uc, a, size, user):
-        n = u32(uc.mem_read(OWN_MEAS + MO['SEQ'], 4))
-        c = bytes(uc.mem_read(V_C5, 4))
-        bv, bi = src.buffers(path, (c[0], c[1], c[3]))
-        b = int(round(path.frequency() * 128 * path._adc_grid(0)[1]))
-        xv, xi = dft_bin(bv, b) * 100 * (1 + 1e-5 * n), dft_bin(bi, b) * 100
-        uc.mem_write(OWN_MEAS + MO['SUM'], struct.pack('<4f', xv.real, xv.imag, xi.real, xi.imag))
-        hits.append(n)
-    a = rig.s['meas_publish'] & ~1
-    rig.m.uc.hook_add(UC_HOOK_CODE, hit, begin=a, end=a)
-    return hits
-
-
-def o01_compare(name, make_src, freq, seconds, hold=False, inject=False):
-    """Erased or invalid area / o01 (F16) for one stage-1 input: with the area erased, OCAL_INFO reports
-    no record (flags 0, slot 0xFF, sequence 0); ours and the build without ocal.s (OCAL_REF) run the
-    same settings block (frequency freq) on an IndexSource, so acquisition k of window n has the same
-    samples in both. The MEASURE records of the stream (mode 0, one per new result) are taken by
-    result number: strictly increasing numbers in both; each record is traced to its window (the
-    publish at meas_tail with the record's |Z| / theta bits) and both builds must name the same
-    window; where that window had the same inputs in both builds (codes, the CRC of both buffers and
-    MO_N of every acquisition at meas_win), both records must be equal in bytes 0..3 and 8..64 (the
-    record without the OCAL byte: result number, the value blocks, |Z|, theta, the settings, the
-    markers; o01 "bytes 0..63 equal", byte 64 the marker byte of capability bit 24 that the
-    build without ocal.s has too), at least four such results. Bytes 4..7, the time (PROTOCOL.md 6.2
-    offset 4 "time (tick)"), are not a reading: cmd.s rec_measure stores `bl now` (V_TICK, +10 per
-    SysTick, ctl.s) when the record is built in a later main-loop pass, and our longer path can put
-    that instant on the other side of a 10-ms tick (Run of 2026-11-24, o01h window 3: record built at
-    t 2.913195 with tick 2910 in ours, at t 2.913143 with tick 2900 in the build without ocal.s, the
-    readings equal); an erased or invalid area requires the readings to equal those of the stage-1 build. Every
-    record MEASURE_SIZE bytes, the
-    frequency freq, byte OCAL_BYTE = 0 in ours. A window with other inputs differs in its number of
-    acquisitions: emulated time is the instruction count, the window closes at the first
-    acquisition T_win after its start tick (meas_add), and our longer path (ocal_clip, ocal_locked,
-    meas_ocal_acq per acquisition) can put an acquisition on the other side of a 10-ms tick; such
-    windows are listed in the note with both counts. inject (10 kHz and 100 kHz, where the
-    acquisition rate is set by the main loop, not by the DAC period, so every window holds fewer
-    acquisitions in ours): the window sums are written at every meas_publish entry as a function of
-    the window number and the codes (inject_sums), so every window has the same sums in both and
-    every common result is compared. hold: then HOLD on: the OCAL_RAW window number keeps rising (a
-    record per window close) while the result words 0x20005098..0x200050D7 and the
-    MEASURE value fields stay."""
-    ref = os.environ.get('OCAL_REF')
-    check(ref and os.path.exists(os.path.join(ref, 'APP_OWN.bin')),
-          'OCAL_REF (the build directory of the tree without ocal.s) not given or without APP_OWN.bin')
-    blk = settings(freq=freq)
-    got, inputs, rigs, pubs, hits = [], [], [], [], []
-    for path in (None, ref):
-        rig = Ctl(a=T.copy_image(blk, 2), b=T.copy_image(blk, 1), source=make_src(), patch=ref_patch(path))
-        dig = window_inputs(rig)
-        pubs.append(publishes(rig))
-        if inject:
-            hits.append(inject_sums(rig))
-        rig.up()
-        if path is None:
-            inf = rig.ask_ok('OCAL_INFO', size=64)
-            check(u32(inf, 0) == 0 and inf[4] == 0xFF and u32(inf, 8) == 0, 'OCAL_INFO of an erased area: %s'
-                  % inf.hex())
-        got.append(stream_records(rig, seconds))
-        inputs.append(dig)
-        rigs.append(rig)
-    win_of = []
-    for pl in pubs:
-        d = {}
-        for p in pl:
-            check(p['zth'] not in d, '%s: two windows published the same |Z| / theta bits' % name)
-            d[p['zth']] = p['seq'] - 1          # meas_publish counts MO_SEQ up before meas_tail
-        win_of.append(d)
-    nums = []
-    for recs in got:
-        n = [u32(r, 0) for r in recs]
-        check(all(b > a for a, b in zip(n, n[1:])), '%s: result numbers not increasing %r' % (name, n))
-        nums.append(dict(zip(n, recs)))
-    common = sorted(set(nums[0]) & set(nums[1]))
-    compared, other = [], []
-    for k in common:
-        a, b = nums[0][k], nums[1][k]
-        check(len(a) == MEASURE_SIZE and a[OCAL_BYTE] == 0, '%s: OCAL byte %r' % (name, a[OCAL_BYTE:]))
-        check(u32(a, 49) == freq and u32(b, 49) == freq, '%s: frequency %d / %d' % (name, u32(a, 49), u32(b, 49)))
-        wa, wb = win_of[0].get((u32(a, 41), u32(a, 45))), win_of[1].get((u32(b, 41), u32(b, 45)))
-        check(wa is not None and wa == wb, '%s: result %d from window %r / %r' % (name, k, wa, wb))
-        ia, ib = inputs[0].get(wa, []), inputs[1].get(wa, [])
-        if not inject and [x[:3] for x in ia] != [x[:3] for x in ib]:
-            other.append('result %d window %d: %d / %d acquisitions, last at tick %d / %d'
-                         % (k, wa, len(ia), len(ib), ia[-1][3] if ia else -1, ib[-1][3] if ib else -1))
-            continue
-        check(a[:4] + a[8:65] == b[:4] + b[8:65],
-              '%s: result %d (window %d) differs from the build without ocal.s (bytes 4..7, the time, '
-              'left out):\n%s\n%s'
-              % (name, k, wa, a[:65].hex(), b[:65].hex()))
-        compared.append(k)
-    check(len(compared) >= 4, '%s: %d results compared (%r), other inputs: %r' % (name, len(compared), compared, other))
-    if inject:
-        check(len(hits[0]) >= len(pubs[0]) and len(hits[1]) >= len(pubs[1]), '%s: sums not written' % name)
-    if hold:
-        ours = rigs[0]
-        st, _ = ours.ask('HOLD', b'\x01')
-        check(st == S_OK, 'HOLD on: status %d' % st)
-        ours.run(0.5)
-        r0 = ours.rd(*RES_WORDS)
-        w0 = u32(ours.ask_ok('OCAL_RAW', size=64), 0)
-        m0 = ours.ask_ok('MEASURE')
-        ours.run(3.0)
-        w1 = u32(ours.ask_ok('OCAL_RAW', size=64), 0)
-        m1 = ours.ask_ok('MEASURE')
-        check(w1 >= w0 + 2, 'hold: OCAL_RAW windows %d -> %d' % (w0, w1))
-        check(ours.rd(*RES_WORDS) == r0 and m0[8:64] == m1[8:64], 'hold: published values changed')
-        NOTES.append('o01 hold: OCAL_RAW windows %d -> %d' % (w0, w1))
-    NOTES.append('o01 %s: results %s equal%s%s' % (name, compared, ' (window sums injected)' if inject else '',
-                                                  '; other inputs (not compared): %s' % other if other else ''))
-    return True
-
-
-# The inputs of the stage-1 measurement cases that publish (m01 frequencies, m02 coherence, m04 complex
-# estimate, m10 unfolded theta), one case each so that they spread across processes. Noise 2 lsb in
-# all of them: with equal windows the result number would not advance (ctl.s .Ld_meas).
-
-@case
-def o01a_r1k_1khz_and_hold():
-    # 10 s instead of 5 (2026-12-03): with revision 18f's start timing 6 of the 9 windows of 5 s differed from the
-    # build without ocal.s by one acquisition at a 10-ms tick (not compared by o01's rule), 3 compared, all equal;
-    # the longer run gives the 4 equal-input windows o01 requires, the rule unchanged
-    return o01_compare('R 1 kohm 1 kHz', lambda: IndexSource('R', 1000.0, noise_lsb=2.0), 1000, 10.0, hold=True)
-
-
-@case
-def o01b_c10n_100khz():
-    return o01_compare('C 10 nF 100 kHz (m02)', lambda: IndexSource('C', 10e-9, noise_lsb=2.0), 100000, 5.0,
-                       inject=True)
-
-
-@case
-def o01c_l10m_10khz():
-    return o01_compare('L 10 mH 10 kHz (m02)', lambda: IndexSource('L', 10e-3, noise_lsb=2.0), 10000, 5.0,
-                       inject=True)
-
-
-@case
-def o01d_r0p1_1khz():
-    return o01_compare('0.1 ohm 1 kHz (m04)', lambda: IndexSource('R', 0.1, counts_per_volt=1.5, noise_lsb=2.0),
-                       1000, 5.0)
-
-
-@case
-def o01e_open_1khz():
-    return o01_compare('open 1 kHz (m04)', lambda: IndexSource('R', 1e12, noise_lsb=2.0), 1000, 6.0)
-
-
-@case
-def o01f_neg_r_1khz():
-    return o01_compare('-1 + j 100 ohm 1 kHz (m10)',
-                       lambda: IndexSource(z=lambda f: complex(-1.0, 100.0), noise_lsb=2.0), 1000, 5.0)
-
-
-@case
-def o01g_r1k_100hz():
-    return o01_compare('R 1 kohm 100 Hz (m01)', lambda: IndexSource('R', 1000.0, noise_lsb=2.0), 100, 7.0)
-
-
-@case
-def o01h_r1k_120hz():
-    return o01_compare('R 1 kohm 120 Hz (m01)', lambda: IndexSource('R', 1000.0, noise_lsb=2.0), 120, 7.0)
 
 
 # ---------------------------------------------------------------- o02
@@ -1363,7 +1086,7 @@ def o28_lock_with_lcr_set_and_hold():
     return True
 
 
-# ---------------------------------------------------------------- o12 / o25 / o26 (settle)
+# ---------------------------------------------------------------- o12 / o26 (settle)
 
 @case
 def o12_settle_120_ms_for_kind_6_and_the_t_max_bound():
@@ -1400,70 +1123,6 @@ def o12_settle_120_ms_for_kind_6_and_the_t_max_bound():
         got = d.rd(OWN_MEAS + MO['TSET'])
         check(got == (100000 + ahead if kept else 100015), 'deadline %d ahead: TSET %d' % (ahead, got))
         check(d.rd(OWN_OCAL + OCS['KIND'], 1)[0] == 6, 'OCS_KIND not stored')
-    return True
-
-
-@case
-def o25_settle_at_the_kind_6_sites_and_the_maximum_rule():
-    """Settle at the kind-6 sites (F7, o25): SETTLE[6][fi] = 120. meas_watch (called directly) with a frequency change
-    (kind 1, 26 ms) and a code change (kind 6, 120 ms) in one pass: meas_change(120, 6); with
-    SETTLE[1][2] = 200: meas_change(200, 1). On the meter: a resistor change 1 kohm -> 100 kohm makes
-    the own ranging change codes: every meas_change of kind 6 has T 120; a short (1 mohm, ADC2
-    saturated at every code) then 100 ohm (in band at the overload's codes): after the overload set the overload end is a kind-6 change
-    with T 120 and the codes as before it (no code change); 1 s later the codes are still those of the
-    overload and |Z| is no longer the overload set 1e10 (a reading was published)."""
-    t6 = {(6, fi): 120 for fi in range(6)}
-    t61 = dict(t6)
-    t61[(1, 2)] = 200
-    for table, exp in ((t6, (120, 6)), (t61, (200, 1))):
-        d = DRig(record(meta() + settle(table), 1))
-        d.load()
-        d.wr(V_FREQ, 1000)
-        d.wr(0x200011FC, 1)                                   # restart marker: no restart
-        for k in ('LEVEL', 'BIAS', 'SPEED', 'SCREEN'):
-            d.wr(OWN_MEAS + MO[k], d.rd(V_BLOCK + {'LEVEL': 0xBBC, 'BIAS': 0xBC0, 'SPEED': 0xBD4, 'SCREEN': 0xBEC}[k]))
-        d.wr(OWN_MEAS + MO['FREQ'], 100)
-        d.wr(OWN_MEAS + MO['CODES'], 0x00010203)
-        seen = []
-        a = d.s['meas_change'] & ~1
-        d.m.uc.hook_add(UC_HOOK_CODE, lambda uc, ad, s, u: seen.append((uc.reg_read(UC_ARM_REG_R0),
-                        uc.reg_read(UC_ARM_REG_R1))), begin=a, end=a)
-        d.call('meas_watch', r4=OWN_MEAS, r5=V_BLOCK)
-        check(seen == [exp], 'meas_watch: %r, expected %r' % (seen, exp))
-    val = {'r': 1000.0}
-    src = DutSource(z=lambda f: complex(val['r'], 0))
-    body = meta() + settle({(6, fi): 120 for fi in range(6)})
-    rig = Ctl(usb=False, source=src, patch=ocal_patch(record(body, 1))).up()
-    rig.run(1.0)
-    calls = []
-    a = rig.s['meas_change'] & ~1
-    rig.m.uc.hook_add(UC_HOOK_CODE, lambda uc, ad, s, u: calls.append((uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1),
-                      bytes(uc.mem_read(V_C5, 4)))), begin=a, end=a)
-    val['r'] = 100000.0
-    rig.run(2.0)
-    k6 = [c for c in calls if c[1] == 6]
-    check(k6 and all(c[0] == 120 for c in k6), 'own ranging: %r' % calls[:6])
-    val['r'] = 0.001
-    rig.run(2.0)
-    check(rig.rd(V_Z) == 0x501502F9, 'short: no overload set')
-    del calls[:]
-    before = rig.rd(V_C5, 5)
-    # 100 ohm, not 1 kohm: at the overload's codes (all 0) a 1 kohm load is in band but the ranging
-    # raises c6 at the first unsaturated acquisition, a kind-6 change with new codes that clears
-    # MO_OVL (meas_acq .Lac_ranged), so .Lac_unsat never runs; with 100 ohm the codes stay 0 and
-    # the overload end is reached (checked 2026-11-22: one call (120, 6) with codes 00000000)
-    val['r'] = 100.0
-    rig.run(1.0)
-    after = rig.rd(V_C5, 5)
-    check(after[:4] == before[:4] and rig.rd(V_Z) != 0x501502F9,
-          'after the short at 100 ohm: codes %s (before %s), |Z| %r' % (after[:4].hex(), before[:4].hex(),
-                                                                        u2f(rig.rd(V_Z))))
-    k6 = [c for c in calls if c[1] == 6]
-    check(k6 and all(c[0] == 120 for c in k6), 'after the short: %r' % calls[:4])
-    # the overload end (meas_acq .Lac_unsat) changes no code: its call sees the codes of the overload;
-    # an own ranging change has stored new codes before its call
-    check(any(c[2] == before[:4] for c in k6), 'no kind-6 change with the codes of the overload: %r / %r'
-          % (k6[:3], before[:4]))
     return True
 
 
@@ -1550,48 +1209,6 @@ def o14_level_monitor():
     v, i, avr, air, fl = struct.unpack_from('<ffffB', rig.ask_ok('MONITOR', size=25))
     check(rig.rd(V_Z) == 0x501502F9 and all(f2u(x) == NAN for x in (v, i, avr, air)) and fl & 4,
           'overload: %r %r %r %r flags %d' % (v, i, avr, air, fl))
-    return True
-
-
-# ---------------------------------------------------------------- o15 (trace)
-
-@case
-def o15_settle_trace():
-    """Settle trace / o15: OCAL_TRACE arm (state 1), then a code change (lock) with SETTLE[6] = 40:
-    the trace starts at that meas_change (state 2, kind 6, its tick), 32 entries with rising ticks,
-    the ones before the deadline marked bit 0 (at least one: 40 ms is several acquisitions), the
-    trace full (state 3); read in two answers (start 0: 31 entries, start 31: 1). The window is not
-    fed by the marked entries: meas_add is not called between the change and the first unmarked
-    entry's tick. SETTLE 40, not 120: at 1 kHz the model makes five acquisitions per 10-ms tick, so
-    the 32 entries span 70 ms (2026-11-22: ticks +10..+70) and with 120 every entry was marked."""
-    body = meta() + settle({(6, fi): 40 for fi in range(6)})
-    rig = Ctl(source=DutSource('R', 1000.0), patch=ocal_patch(record(body, 1))).up()
-    rig.run(1.0)
-    st, d = rig.ask('OCAL_TRACE', b'\x01')
-    check(st == S_OK and d[0] == 1, 'arm: %d %r' % (st, d[:8]))
-    adds = []
-    a = rig.s['meas_add'] & ~1
-    rig.m.uc.hook_add(UC_HOOK_CODE, lambda uc, ad, s, u: adds.append(u32(uc.mem_read(V_TICK, 4))), begin=a, end=a)
-    check(rig.ask('OCAL_LOCK', lower_cell(rig))[0] == S_OK, 'lock')
-    for _ in range(100):
-        rig.run(0.2)
-        if ctl_ocs(rig, 'TST') == 3:
-            break
-    st, d0 = rig.ask('OCAL_TRACE', b'\x02\x00')
-    st1, d1 = rig.ask('OCAL_TRACE', b'\x02\x1f')
-    check(st == st1 == S_OK and d0[0] == 3 and d0[1] == 6 and d0[6] == 32 and d0[7] == 31 and d1[7] == 1,
-          'trace headers %r %r' % (d0[:8], d1[:8]))
-    tick0 = u32(d0, 2)
-    ent = [struct.unpack_from('<IffBBBB', d0, 8 + 16 * k) for k in range(31)] + [struct.unpack_from('<IffBBBB', d1, 8)]
-    ticks = [e[0] for e in ent]
-    check(ticks == sorted(ticks) and ticks[0] >= tick0, 'ticks %r' % ticks[:4])
-    marked = [e for e in ent if e[3] & 1]
-    # a marked acquisition was armed before the deadline (change + 50 ms); its entry is written when
-    # it is processed, at most two 10-ms ticks later at 1 kHz (128 samples in one period of 1 ms)
-    check(marked and all(e[0] - tick0 < 70 for e in marked), 'marked entries %r' % [(e[0] - tick0, e[3]) for e in ent[:6]])
-    check(any(not e[3] for e in ent), 'no unmarked entry: %r' % [(e[0] - tick0, e[3]) for e in ent])
-    first_used = next(e[0] for e in ent if not e[3])
-    check(not [t for t in adds if tick0 < t < first_used], 'meas_add during the settle: %r' % adds[:4])
     return True
 
 

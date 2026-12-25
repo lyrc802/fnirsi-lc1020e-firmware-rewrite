@@ -216,7 +216,7 @@ Twisted leads give steadier readings, because moving them changes less. How much
 
 ### What each key does
 
-**`MODIFIED`** Already there: the short presses, and holding OK, HOLD, SPEED, OFFSET and power. Different here: holding FREQ,
+**`MODIFIED`** Already there: most short presses, and holding OK, HOLD, SPEED, OFFSET and power. Different here: a short press of power, holding FREQ,
 LEVEL and RANGE, what some short presses step through, and the help pages on the meter.
 
 Most keys do one thing on a short press and another on a long press (hold about a second). You don't have to remember it:
@@ -235,7 +235,7 @@ Settings → **Keys** shows this list on the meter.
 | **OK** | Open or set | Settings |
 | **▲ ▼** | Change a value, move in a menu | |
 | **◀ ▶** | Next field or page | |
-| **⏻** | | Power off |
+| **⏻** | Home: straight to the measuring screen, from any menu | Power off |
 
 <p align="center">
   <img src=".github/assets/fork/keys-1.png" alt="Keys help, page 1" width="260">

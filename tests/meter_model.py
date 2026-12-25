@@ -378,6 +378,8 @@ WORD_CUTS = {
 
 
 class Meter:
+    app_top = APP_END          # mode app: from here up erase / program work (lower it to 0x08059000 for the record pool's spare pages)
+
     def __init__(self, slots=('F', 'A', 'B'), records=(), app=None, starter=True, flash_mode='boot',
                  boot_target=None):
         if flash_mode not in ('boot', 'app'):
@@ -491,8 +493,9 @@ class Meter:
             plain = [(FLASH, FLASH + PAGE), (SLOTS[0], SLOTS_END)]
             mm = [(FLASH + PAGE, SLOTS[0]), (SLOTS_END, FLASH + FLASH_SIZE)]
         else:
-            plain = [(FLASH, FLASH + PAGE), (APP, APP_END)]
-            mm = [(FLASH + PAGE, APP), (APP_END, SLOTS[0])]
+            top = self.app_top
+            plain = [(FLASH, FLASH + PAGE), (APP, top)]
+            mm = [(FLASH + PAGE, APP), (top, SLOTS[0])]
             for s, name in zip(SLOTS, SLOT_NAMES):
                 (mm if name == self.boot_target else plain).append((s, s + SLOT_SIZE))
             mm.append((SLOTS_END, FLASH + FLASH_SIZE))
