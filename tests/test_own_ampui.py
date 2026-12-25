@@ -17,7 +17,7 @@ are taken from the label calls (fn_0802285c text, fn_080228d0 format + arguments
   u07 all 7 stored: the fit by itself (no points: not finished, why); Redo of one, of the clips, of all.
   u08 the CALIBRATE screen of factory mode is still the vendor's dialog.
   u09 the run begun, clips stored: Welcome back; clips from another day: Skip.
-  u10 the signal of a step done. u11 the resistor moved: Redo / Keep. u12 Settings: Probes, three choices.
+  u10 the signal of a step done. u11 the resistor moved: Redo / Keep. u12 Settings: Probes, three choices. u15 the noise.
 
 SHOT=folder: the screen after every step as a picture there.
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_ampui.py [case prefixes]
@@ -405,7 +405,7 @@ def u05_whole_meter_start_pause():
     check(rig.rd(OWN_AMP + AM_ST) != 0 and rig.rd(OWN_AMP + AM_KNOWN) == 0 and rig.rd(OWN_AMP + AM_KOPT) == 0
           and rig.rd(OWN_AUI + AU_NEW) == 0, 'RUN: AM_ST %d' % rig.rd(OWN_AMP + AM_ST))
     rig.run(1.0)
-    want(tx.take(), 'Starting in 5 s, reads 10.0 Ω', 'Please let go and keep it still', 'Warming up', 'Please keep your hands away', 'Pause')
+    want(tx.take(), 'Reads 10.0 Ω', 'Please let go, starting in 5 s', 'Warming up', 'Please keep your hands away', 'Pause')
     go(rig, M_RUN, KEY_LEFT, KEY_DOWN)            # other keys: nothing
     go(rig, M_ASKP, KEY_OK)
     want(tx.take(), 'Pause now?', 'will have to start over.')
@@ -460,6 +460,34 @@ def u13_steady_wait():
     t = until_run(12.0)
     print('   started %.1f s after the last change' % t, flush=True)
     check(5.0 <= t <= 8.0 and mode(rig) == M_RUN, 'started %.1f s after the last change, mode %d' % (t, mode(rig)))
+
+
+@case
+def u15_noise():
+    """The noise: a part that wanders (30 ppm a second) does not start and says why, still again it does; the run shows it too."""
+    rig = new_rig(5e8, leads=(0, 2), whole=True)
+    tx = Texts(rig)
+    open_screen(rig, tx, 3)
+    go(rig, M_RESUMN, KEY_OK)
+    go(rig, M_PASK, KEY_OK)
+    go(rig, M_CLIP, KEY_OK)
+    rig.run(1.0)
+    tx.take()
+    for k in range(120):
+        rig.meas.source.value = 10.0 * (1 + 3e-6 * k)
+        rig.run(0.1)
+        check(mode(rig) == M_CLIP or k < 1, 'started while it wandered, after %.1f s' % (k / 10))
+    shot(rig)
+    got = tx.take()
+    want(got, 'Starts below 50 ppm. Keep it still')
+    n = [int(m.group(1)) for m in (re.match(r'10\.0 Ω, noise (\d+) ppm', x) for x in got) if m]
+    print('   noise shown: %s ppm' % n[-1:], flush=True)
+    check(n and 200 <= n[-1] <= 400, 'noise %s' % n[-3:])
+    wait_mode(rig, M_RUN, 25.0)
+    rig.run(6.0)
+    shot(rig)
+    n = [int(m.group(1)) for m in (re.match(r'Noise: (\d+) ppm', x) for x in tx.take()) if m]
+    check(n and n[-1] <= 50, 'noise in the run %s' % n[-3:])
 
 
 @case

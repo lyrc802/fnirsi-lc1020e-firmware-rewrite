@@ -191,7 +191,9 @@
 	.equ	AM_TRIM,	0x1EC		@ the point's drive is the ladder's x this (f32; 0 = the ladder's own)
 	.equ	AM_TRN,		0x1F0		@   how often lowered in this point
 	.equ	AM_PB,		0x1F4		@ Im Z / |Z|^2 of the last good reference reading (f32, 0 none)
-						@ 0x1F8..0x1FF unused
+	.equ	AM_STEP,	0x1F8		@ ppm in |Z| from the reference reading before to the last one, also a refused
+						@   one (ampui.s: the noise); -1 none yet
+						@ 0x1FC..0x1FF unused
 	.equ	AM_PZR,		0x200		@ recheck reference: step 0's first probe, Z re, im (f32; re 0 none)
 	.equ	AM_PZI,		0x204
 	.equ	AM_RETRY,	0x208		@ reference readings in a row that were off
@@ -211,8 +213,8 @@
 	.equ	AM_CELLS,	0x238		@ NCELL_MAX entries: cell c5 | c6 << 8 | c8 << 16 | k << 24 | low << 28
 	.equ	AM_L1,		AM_CELLS + 4 * NCELL_MAX	@ the 1 kHz list (step 0), NL1_MAX entries, same form
 	.equ	AM_END,		AM_L1 + 4 * NL1_MAX
-	.if	(AM_OP != 0x100) || (AM_DCN != 0x104) || (AM_REF != 0x108) || (AM_ACL + 4 * NLVL > AM_OP)
-	.error	"amp.s: ampui.s has other offsets of AM_OP / AM_DCN / AM_REF"
+	.if	(AM_OP != 0x100) || (AM_DCN != 0x104) || (AM_REF != 0x108) || (AM_STEP != 0x1F8) || (AM_ACL + 4 * NLVL > AM_OP)
+	.error	"amp.s: ampui.s has other offsets of AM_OP / AM_DCN / AM_REF / AM_STEP"
 	.endif
 	.if	AM_END > AMP_SIZE
 	.error	"amp.s: the state does not fit AMP_SIZE"
@@ -396,6 +398,7 @@ amp_init:
 	str	r0, [r4, #AM_SCL]
 	mvn	r0, #0
 	str	r0, [r4, #AM_BCELL]
+	str	r0, [r4, #AM_STEP]
 	bl	amp_record
 	bl	now
 	str	r0, [r4, #AM_TS]
@@ -2088,9 +2091,9 @@ amp_refchk:
 	ldr	r4, =OWN_AMP
 	cmp	r0, #P_OK
 	bne	.Lrc_off
-	ldr	r0, [r4, #AM_PZR]
-	cbnz	r0, 1f
-	ldr	r0, [r4, #AM_RZR]	@ the first one: Z0
+	ldr	r3, [r4, #AM_PZR]	@ r3 = 0: the first one
+	cbnz	r3, 1f
+	ldr	r0, [r4, #AM_RZR]	@ Z0
 	str	r0, [r4, #AM_PZR]
 	ldr	r0, [r4, #AM_RZI]
 	str	r0, [r4, #AM_PZI]
@@ -2103,6 +2106,18 @@ amp_refchk:
 	vmul.f32	s2, s2, s2
 	vmla.f32	s2, s3, s3
 	vdiv.f32	s0, s2, s0	@ |Z0|^2 / |Z|^2
+	cbz	r3, 3f
+	vsqrt.f32	s1, s0		@ the step since the one before: (this factor / AM_SCL - 1) in ppm
+	vldr	s3, [r4, #AM_SCL]
+	vdiv.f32	s1, s1, s3
+	vmov.f32	s3, #1.0
+	vsub.f32	s1, s1, s3
+	vabs.f32	s1, s1
+	vldr	s3, .Lrc_ppm
+	vmul.f32	s1, s1, s3
+	vcvtr.u32.f32	s1, s1
+	vstr	s1, [r4, #AM_STEP]
+3:
 	vmov.f32	s1, #1.0
 	vsub.f32	s1, s0, s1
 	vabs.f32	s1, s1
@@ -2164,6 +2179,8 @@ amp_refchk:
 	.p2align 2
 .Lrc_lim:
 	.word	F_DRIFT2
+.Lrc_ppm:
+	.float	1e6
 
 	.thumb_func
 	.type	amp_refend, %function

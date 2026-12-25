@@ -148,6 +148,17 @@ struct ne_meas {
     uint32_t cut;                       /* frames when the average of FAST began */
 };
 
+/* how steady the reading is (ne_noise): |Z| of each second, before any correction */
+#define NE_CALM         20U             /* seconds looked back */
+#define NE_CALM_MIN     3U              /*   at least */
+#define NE_CALM_JUMP    2e-3f           /* a second this far off the one before: contact, starts over */
+struct ne_calm {
+    uint32_t mark, seen;                /* the estimate's restarts; its frames, as seen last */
+    float    sum;                       /* of the second being filled, ohm */
+    float    z[NE_CALM];
+    uint16_t n, at, have, pad;          /* frames in sum; the next place in z; seconds there */
+};
+
 struct ne_eng {
     uint32_t magic;                     /* NE_MAGIC once ne_init has run */
     uint32_t opt;                       /* NE_O_..: at NE_OPT, read by meas.s; 0 after a start */
@@ -195,6 +206,7 @@ struct ne_eng {
     uint8_t  hurt[2], torn, pad3;       /* 1 = halves are missing in the batch: made, being filled */
     uint16_t dec[2][3][NE_BATCH] __attribute__((aligned(4)));   /* V, I, ADC3 */
     uint8_t  clip[4];                   /* the page in use, + 1, of each set of leads; 0 = look, 0xFF = none */
+    struct ne_calm calm;
 };
 
 /* What the meter publishes, by whichever engine, for tests: no USB while it measures. In the work area of the calibration's
@@ -309,6 +321,7 @@ float ne_factor(uint32_t codes);        /* K: Z = K V / I */
 float ne_median(float *v, uint32_t n);  /* sorts v */
 void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per);    /* one slice; per = slices in a frame */
 uint32_t ne_core_run(void);             /* all slices made since; returns the frames completed */
+uint32_t ne_noise(void);                /* ppm between the highest and the lowest second | seconds << 16 */
 int ne_core_fast(const struct ne_core *c, uint32_t n, struct ne_cf *z);         /* Z of the last n frames (0.1 s each), 0 = none */
 int ne_core_last(struct ne_core *c, uint32_t n, struct ne_cf *z);       /* Z of the last n frames of the window, 0 = not so many yet */
 uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se);     /* Z of the window; frames in it, 0 = none */

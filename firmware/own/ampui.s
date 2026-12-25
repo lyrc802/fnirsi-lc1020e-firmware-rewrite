@@ -19,7 +19,7 @@
 @ Whole meter (screen 1: the sweep of amp.s runs only there):
 @   LIST the 7 resistors -> the Kelvin checklist (AU_FLOW 1; Skip) -> per resistor PASK its kind
 @   (ordinary; tight tolerance; measured on a good meter) -> PVAL its value (6 digits from the
-@   nominal, within +-10 %; tight: the tolerance) -> CLIP: 2 s inside the window (+-10 %; a known
+@   nominal, within +-10 %; tight: the tolerance) -> CLIP: 5 s inside the window, steady (+-10 %; a known
 @   value +-5 %) starts amp_start by itself -> RUN (ASKP Pause?) -> DONE, or FAIL why, PAUSED;
 @   some stored: RESUME (Start over asks: ASKN);
 @   all 7 stored: the fit of fit.s runs by itself (FIT) -> END (Save / Redo / Exit; a cell left
@@ -69,12 +69,10 @@
 	.equ	AU_LO,		0x70		@ the window (f32 Ohm)
 	.equ	AU_HI,		0x74
 	.equ	AU_KV,		0x78		@ a known value (f32 Ohm)
-	.equ	AU_IN,		0x7C		@ 1: the reading in the window and steady since AU_TIN
-	.equ	AU_TIN,		0x80
-	.equ	AU_L4,		0x80		@ a ring screen: its fourth and fifth live labels (no CLIP then)
+	.equ	AU_L6,		0x70		@ a ring screen: its other live labels (no CLIP then)
 	.equ	AU_L5,		0x7C
+	.equ	AU_L4,		0x80
 	.equ	AU_L3,		0x84
-	.equ	AU_ZIN,		0x84		@ CLIP: the reading at AU_TIN (f32 Ohm; no ring then)
 	.equ	AU_NB,		0x88		@ buttons on the panel
 	.equ	AU_SPEC,	0x8C		@ a box spec being filled in (16 bytes)
 	.equ	AU_NAME,	0x9C		@ the part's value as text (20 bytes)
@@ -159,8 +157,9 @@
 	.equ	GO_AMP,		6		@ the resistors, on the measuring screen
 	.equ	T_TEXT,		400		@ ms between live texts
 	.equ	T_CLIP,		250		@ ms between CLIP checks
-	.equ	T_STEADY,	5000		@ ms in the window and steady before the start (owner 2026-12-24: pushing the
-	.equ	F_STEADY,	0x3B03126F	@   leads in makes and breaks contact); steady: within 0.2 %
+	.equ	N_STEADY,	5		@ s in the window before the start (owner 2026-12-24: pushing the leads in makes
+						@   and breaks contact; a jump of 0.2 % starts over: ne_noise)
+	.equ	N_NOISE,	3		@   from here on the noise says something (eng.h NE_CALM_MIN)
 	.equ	NREQ,		7		@ required resistors (req_win)
 	.equ	REQ_ALL,	(1 << NREQ) - 1
 	.equ	NREQ_LINK,	4		@ from this one: link parts (KO_LINK: own 1 kHz phase)
@@ -198,6 +197,7 @@
 	.equ	FSTEP_OFS,	10		@ the offset pass 10..13
 	.equ	FSTEP_CHK,	14
 	.equ	AM_TS,		0x9C
+	.equ	AM_STEP,	0x1F8		@ ppm between the last two reference readings, -1 none
 	.equ	AM_KNOWN,	0x1CC
 	.equ	AM_KOPT,	0x1E4
 	.equ	KO_LINK,	16
@@ -1280,7 +1280,6 @@ au_clip:
 1:	movs	r0, #3
 	strb	r0, [r4, #AUI_SET]	@ read in the socket
 	movs	r0, #0
-	str	r0, [r4, #AU_IN]
 	str	r0, [r4, #AU_RES]
 	str	r0, [r4, #AU_T]
 	bl	amp_record		@ 1 kHz, 0.2 V, PREC, range AUTO (recorded once; amp_restore)
@@ -1289,7 +1288,8 @@ au_clip:
 	b	au_mode
 
 @ au_clip_tick - every T_CLIP in CLIP: the reading (V_Z) against the window. Inside and
-@   steady for T_STEADY -> au_start (a jump starts the time over); the two lines under the picture say what to do (L1, L2): waiting for it (nothing there: not finite,
+@   N_STEADY seconds without a jump, their noise at most noise_lim -> au_start; the two lines under the picture say what
+@   to do (L1, L2): the reading and its noise, orange while that is too much; waiting for it (nothing there: not finite,
 @   < 1 Ohm, >= 5 MOhm), the right one, a wrong one. A refused start stays said until the screen is left.
 	.thumb_func
 	.type	au_clip_tick, %function
@@ -1320,40 +1320,49 @@ au_clip_tick:
 	vcmp.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
 	bgt	.Lck_out1
-	ldr	r0, [r4, #AU_IN]	@ inside
-	cbz	r0, 1f
-	vldr	s1, [r4, #AU_ZIN]
-	vsub.f32	s2, s0, s1
-	vabs.f32	s2, s2
-	ldr	r0, =F_STEADY
-	vmov	s3, r0
-	vmul.f32	s1, s1, s3
-	vcmp.f32	s2, s1
-	vmrs	APSR_nzcv, fpscr
-	ble	2f
-1:	movs	r0, #1
-	str	r0, [r4, #AU_IN]
-	vstr	s0, [r4, #AU_ZIN]
-	bl	now
-	str	r0, [r4, #AU_TIN]
-2:	ldr	r0, [r4, #AU_TIN]
-	bl	since
-	movw	r1, #T_STEADY
-	subs	r0, r1, r0
-	bhi	3f
+	add	r0, r4, #AU_BUF		@ inside: the reading (s0) and its noise
+	bl	au_ohm
+	bl	ne_noise
+	lsr	r8, r0, #16		@ r8 = seconds looked back, r5 = ppm, r7 = at most
+	uxth	r5, r0
+	ldr	r0, [r4, #AU_IDX]
+	ldr	r1, =noise_lim
+	ldrh	r7, [r1, r0, lsl #1]
+	cmp	r8, #N_STEADY
+	blo	2f
+	cmp	r5, r7
+	bhi	2f
 	pop	{r4, r5, r6, r7, r8, lr}
 	b	au_start
-3:	movw	r1, #999		@ the seconds left
-	add	r0, r0, r1
-	adds	r1, r1, #1
-	udiv	r8, r0, r1
-	ldr	r5, =f_count
+2:	ldr	r0, [r4, #AU_L1]
+	ldr	r1, =f_reads
+	add	r2, r4, #AU_BUF
 	ldr	r6, =au_green
-	ldr	r7, =s_letgo
-	b	.Lck_read
+	cmp	r8, #N_NOISE		@ too early to say how noisy
+	blo	3f
+	ldr	r1, =f_rnoise
+	mov	r3, r5
+	cmp	r5, r7
+	it	hi
+	ldrhi	r6, =cs_orange
+3:	bl	fn_080228d0
+	ldr	r0, [r4, #AU_L1]
+	mov	r1, r6
+	bl	cs_color
+	ldr	r0, [r4, #AU_L2]
+	ldr	r1, =f_below
+	mov	r2, r7
+	ldr	r3, =cs_orange
+	cmp	r6, r3
+	itt	ne
+	ldrne	r1, =f_count
+	rsbne	r2, r8, #N_STEADY
+	bl	fn_080228d0
+	ldr	r0, [r4, #AU_L2]
+	ldr	r1, =au_white
+	pop	{r4, r5, r6, r7, r8, lr}
+	b.w	cs_color
 .Lck_out1:
-	movs	r0, #0
-	str	r0, [r4, #AU_IN]
 	ldr	r0, =F_1
 	vmov	s1, r0
 	vcmp.f32	s0, s1
@@ -1368,7 +1377,6 @@ au_clip_tick:
 	ldr	r5, =f_not
 	ldr	r6, =cs_orange
 	ldr	r7, =f_push1
-.Lck_read:
 	add	r0, r4, #AU_BUF
 	ldr	r1, =V_Z
 	vldr	s0, [r1]
@@ -2784,7 +2792,7 @@ x_redo:
 @ ----------------------------------------------------------------------------
 @ The ring screens (KRUN, RUN, FIT).
 @ au_ring - r0 = panel: the ring's picture with the percent in it (L1), the live labels beside it
-@   (L2 big, L3; L5, L4 big), the first texts.
+@   (L2 big, L3; L5, L4 big; L6 the noise), the first texts.
 @ au_pct - r0 = percent: the ring and L1, when it changed.
 @ ring_draw - r0 = percent: the picture drawn into RING_RAM: 16 colors (ring_pal: 0 the background,
 @   1..7 the track, 8..14 the done part, by how much of the pixel the ring covers), RING_W square,
@@ -2830,7 +2838,7 @@ au_ring:
 	ldr	r1, =cs_empty
 	bl	au_put
 	str	r0, [r4, r7]
-	cmp	r7, #AU_L4
+	cmp	r7, #AU_L6
 	bne	1b
 	add	sp, #4
 	pop	{r4, r5, r6, r7, lr}
@@ -3032,6 +3040,45 @@ au_prog:
 
 	.ltorg
 
+@ au_noise - RUN: the noise (L6), green or orange: while the resistor warms up how far the seconds are apart (ne_noise),
+@   then how far the 1 kHz reference reading moved since the one before, about every 90 s (frequency and cell change all
+@   the time in between: nothing else is comparable). Nothing new: what it says stays.
+	.thumb_func
+	.type	au_noise, %function
+au_noise:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =OWN_AUI
+	ldr	r5, [r4, #AU_IDX]
+	ldr	r6, =noise_lim
+	add	r6, r6, r5, lsl #1
+	ldr	r5, =OWN_AMP
+	ldr	r0, [r5, #AM_ST]
+	cmp	r0, #AS_SETTLE
+	bne	1f
+	bl	ne_noise
+	uxth	r5, r0
+	lsrs	r0, r0, #16
+	cmp	r0, #N_NOISE
+	bhs	2f
+	b	3f
+1:	ldr	r5, [r5, #AM_STEP]
+	adds	r0, r5, #1
+	beq	3f
+	adds	r6, r6, #2 * NREQ	@ the limits for the references
+2:	ldr	r0, [r4, #AU_L6]
+	ldr	r1, =f_noise
+	mov	r2, r5
+	bl	fn_080228d0
+	ldrh	r0, [r6]
+	ldr	r1, =au_green
+	cmp	r5, r0
+	it	hi
+	ldrhi	r1, =cs_orange
+	ldr	r0, [r4, #AU_L6]
+	pop	{r4, r5, r6, lr}
+	b.w	cs_color
+3:	pop	{r4, r5, r6, pc}
+
 @ ----------------------------------------------------------------------------
 @ au_live - a ring screen: the ring and the live labels for the state now.
 @ ----------------------------------------------------------------------------
@@ -3121,6 +3168,7 @@ au_live:
 	ldr	r0, [r4, #AU_L3]
 	add	r1, r4, #AU_NAME
 	bl	fn_0802285c
+	bl	au_noise
 	ldr	r5, =OWN_AMP
 	ldr	r0, [r5, #AM_ST]
 	cmp	r0, #AS_SETTLE
@@ -3248,6 +3296,7 @@ ring_lab:	.hword	150, 48 | BIG, AU_L2
 		.hword	150 | MUTED, 74, AU_L3
 		.hword	150 | MUTED, 102, AU_L5
 		.hword	150, 121 | BIG, AU_L4
+		.hword	150, 148, AU_L6
 	.p2align 2
 au_tabs:	.word	s_tclips, 15 | 40 << 16, 48 | 30 << 16, ln_tkelv
 		.word	own_s_probes, 66 | 40 << 16, 64 | 30 << 16, ln_tprob
@@ -3275,6 +3324,11 @@ prog_tab:	.hword	33, 222, 356, 490, 540, 635, 752, 780, 805, 838, 860, 892, 924,
 @ the required resistors: accepted within +-10 % (f32 low, high)
 req_win:	.float	9.0, 11.0, 42.3, 51.7, 900.0, 1100.0, 9000.0, 11000.0
 		.float	108000.0, 132000.0, 423000.0, 517000.0, 1980000.0, 2420000.0
+@ the most noise, ppm, per resistor (own/eng_core.c ne_noise; amp.s AM_STEP): to start, then between two reference readings.
+@ From stored runs (lc1020e/notes/noise-indicator.md): good ones 13..21 (up to 10k), 43..103 (470k), 376..802 (2.2M); then up to 140, 2.2M 330
+noise_lim:	.hword	50, 50, 50, 50, 100, 200, 1500
+		.hword	150, 150, 150, 150, 150, 150, 400
+	.p2align 2
 redo_names:				@ REDO's choices (req_names = the first NREQ)
 req_names:	.word	s_r10, s_r47, s_r1k, s_r10k, s_r120k, s_r470k, s_r2m2, s_tkelv, s_tsock, s_rall
 sc_mult:	.float	1e-4, 1e-4, 0.01, 0.1, 1.0, 1.0, 10.0	@ PVAL per resistor: the digits x this = Ohm
@@ -3555,7 +3609,7 @@ s_w5_:		.asciz	"The reading was lost"
 s_w6_:		.asciz	"No steady range found"
 s_w7_:		.asciz	"No resistor found"
 s_w8_:		.asciz	"The meter could not store it"
-s_w17_:		.asciz	"The resistor moved"
+s_w17_:		.asciz	"The reading did not stay steady"
 s_fw11:		.asciz	"No finished resistor"
 s_fw12:		.asciz	"Too many unknowns"
 s_r10:		.asciz	"10 \xce\xa9"
@@ -3602,8 +3656,11 @@ s_sn1:		.asciz	"Take the U plate out"
 s_sn2:		.asciz	"leave all the slots empty"
 s_push:		.asciz	"Push its leads into HCUR and LCUR"
 s_itself:	.asciz	"Take your time, it waits"
-f_count:	.asciz	"Starting in %d s, reads %s"
-s_letgo:	.asciz	"Please let go and keep it still"
+f_reads:	.asciz	"Reads %s"
+f_rnoise:	.asciz	"%s, noise %d ppm"
+f_noise:	.asciz	"Noise: %d ppm"
+f_count:	.asciz	"Please let go, starting in %d s"
+f_below:	.asciz	"Starts below %d ppm. Keep it still"
 f_push1:	.asciz	"Push in the %s one"
 s_nshort:	.asciz	"That is not a Short"
 s_nopen:	.asciz	"Something is still connected"
