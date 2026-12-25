@@ -395,7 +395,8 @@ void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per)
         const float mv = __builtin_sqrtf(nc_p(f.v)), mi = __builtin_sqrtf(nc_p(f.i));
         const float lv = nc_max(NC_WILD * mv, NC_WILD_MIN), li = nc_max(NC_WILD * mi, NC_WILD_MIN);
 
-        if (c->vhi - mv > lv || mv - c->vlo > lv || c->ihi - mi > li || mi - c->ilo > li) {
+        /* (a calibration at low frequencies: mains hum swings the slices, whole frames are free of it, nc_frame looks at those) */
+        if (!(c->still && s->hz < NE_TURN_HZ) && (c->vhi - mv > lv || mv - c->vlo > lv || c->ihi - mi > li || mi - c->ilo > li)) {
             c->nl = 0;                                  /* contact made or lost inside the frame */
             c->since = 0;
             c->wilds++;

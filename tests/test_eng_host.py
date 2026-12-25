@@ -410,6 +410,15 @@ def h09():
     k = c.wilds
     n = run(A, 1, bump=lambda j: -1 if j > 4 else 0)
     check(c.wilds == k + 1, 'h09: a contact lost inside a frame')
+    d, k = Core(), 0                                    # an Open at 50 Hz in 60 Hz hum: only a calibration looks at whole frames alone
+    for still, hum, touch in ((0, 0, 0), (0, 65, 0), (1, 65, 0), (1, 65, 1)):
+        d = Core(still=still)
+        for j in range(250):
+            i = 8.3 * (2 if touch and 100 <= j < 115 else 1) + 0.935 * hum * cmath.exp(2j * math.pi * 10 * j / 50) + complex(rnd.gauss(0, .5), rnd.gauss(0, .5))
+            s = Slice(level=1, vr=0, vi=-1900, ir=i.real, ii=i.imag, vdc=2048, idc=2048, vn=3, in_=25, tick=1000 + 20 * j, state=1, n=1, codes=7 << 3 | 3 << 6, hz=50.0, k=1)
+            LIB.ne_core_add(C.byref(d), C.byref(s), 5)
+        k, i = LIB.ne_core_est(C.byref(d), C.byref(z), C.byref(se)), 1900 * 128e5 / abs(complex(z)) if d.wn else 0
+        check((k == 0 and d.wilds > 40) if hum and not still else (k > 40 and abs(i / 8.3 - 1) < .04 and d.strays == 3 * touch), 'h09: hum %d, still %d, touch %d: %d frames, %.2f counts' % (hum, still, touch, k, i))
     state[0] += 1
     n = run(A, 60, dc=lambda t: 3000 * math.exp(-t / 0.8), flags=F_BIAS)
     want = 0.8 * math.log(3000 / 50)
