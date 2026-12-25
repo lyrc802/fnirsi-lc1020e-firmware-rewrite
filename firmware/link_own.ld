@@ -98,8 +98,8 @@ SECTIONS
    * (own.inc SPARE_BASE; a firmware update erases only the pages of the image, so they survive an
    * update). Lower SPARE_BASE by a page only together with the record planning. */
   ASSERT(own_image_end <= 0x08059000, "our build reaches the spare record area 0x08059000")
-  /* `make eng`: the clips' pages (own.inc CLIP_BASE) below it */
-  ASSERT(!DEFINED(ne_init) || own_image_end <= 0x08057000, "our build reaches the clips' pages 0x08057000")
+  /* the leads' pages (own.inc CLIP_BASE) below it */
+  ASSERT(own_image_end <= 0x08056000, "our build reaches the leads' pages 0x08056000")
 
   .ramcheck (NOLOAD) :
   {

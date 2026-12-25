@@ -1026,7 +1026,7 @@ def s25_sixty_hertz_is_saved_as_100():
 
 
 def set_words(blk):
-    """The 60 words own_probes_swap moves, in OWN_PRB's order: per point p (user-table row
+    """The 60 words own_probes_set moves, in OWN_PRB's order: per point p (user-table row
     USER_TAB + 0x30 p) t0, t11, theta0, theta11 (phases + 0x2D0)."""
     out = []
     for p in range(15):
@@ -1046,7 +1046,7 @@ def s26_two_probe_sets():
     rig = loaded_rig(copy_image(b1, 5), copy_image(b1, 5))
     check(rig.rd(OWN_PRB, EXT_LEN) == ext_image(1), 'v1.02.1 copy: other set not empty Pointy')
     kelvin = set_words(b1)
-    check(rig.call('own_probes_swap') == 1, 'swap refused')
+    check(rig.call('own_probes_set', 1) == 1, 'swap refused')
     check(rig.rd(V_PROBES) == 1, 'V_PROBES %r' % rig.rd(V_PROBES))
     ram = rig.ram_block()
     check(set_words(ram) == [0] * 60, 'table not empty after the swap')
@@ -1068,7 +1068,7 @@ def s26_two_probe_sets():
     check(rig2.ram_block() == ram and rig2.rd(OWN_PRB, EXT_LEN) == ext_image(0, other), 'reload differs')
     rig2.clear_log()
     check(rig2.call('own_save') == SV_SAME and not rig2.ops(), 'unchanged save wrote')
-    check(rig2.call('own_probes_swap') == 1, 'swap back refused')
+    check(rig2.call('own_probes_set', 0) == 1, 'swap back refused')
     k1 = bytearray(b1)             # the swap writes 0 (Kelvin) into the probes word
     k1[PROBES_OFF:PROBES_OFF + 4] = bytes(4)
     k1 = bytes(k1)
@@ -1076,6 +1076,10 @@ def s26_two_probe_sets():
     check(rig2.rd(OWN_PRB, EXT_LEN) == ext_image(1), 'swap back: OWN_PRB not the empty Pointy set')
     for base in (SET_A, SET_B):
         check(valid_copy(rig2.copy(base), k1, 7), 'copy 0x%08X after the swap back (empty set: none stored)' % base)
+    for to, table in ((2, kelvin), (1, [0] * 60), (2, kelvin), (0, kelvin)):      # the socket (2): nothing of its own in these tables
+        check(rig2.call('own_probes_set', to) == 1 and rig2.rd(V_PROBES) == to and set_words(rig2.ram_block()) == table, 'to %d: table' % to)
+        check(rig2.rd(OWN_PRB, EXT_LEN) == (ext_image(0, other) if to == 1 else ext_image(1)), 'to %d: the other set' % to)
+    check(rig2.ram_block() == k1, 'socket and back: not as before')
     bad = bytearray(a)             # one bit of the stored set: empty at load, block kept
     bad[BLK + 40] ^= 0x04
     rig3 = loaded_rig(bytes(bad), bytes(bad))

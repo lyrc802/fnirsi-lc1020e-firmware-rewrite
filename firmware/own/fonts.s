@@ -1,4 +1,3 @@
-@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 @ fonts.s - our fonts for the vendor font records F1 / F2 / F3 (2 bpp): glyph bitmaps, glyph
 @ entries, code list, one sparse range record. Part of the FNIRSI LC1020E firmware rewrite, our
 @ build. Drawn from Chakra Petch and Share Tech Mono (SIL Open Font License 1.1) by
@@ -12,7 +11,7 @@ own_f1_range:			@ first code, span, first glyph id, code list, -, count, type 3
 	.word	10
 	.hword	9655, 1
 	.word	own_f1_codes, 0
-	.hword	87
+	.hword	88
 	.byte	3, 0
 own_f1_glyphs:
 	.incbin	"assets/own/font/F1_glyphs.bin"

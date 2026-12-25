@@ -200,7 +200,7 @@ def check_redraw(rig, calls, what):
     sb = rig.rd(V_SBEEP)
     onoff = {0: b'OFF', 1: b'ON'}
     texts = {4: lambda: text_at(rig, rig.rd(0x20000184 + 4 * rig.rd(V_OFFTIME))), 8: lambda: onoff[sb & 1],
-             9: lambda: b'Pointy' if rig.rd(V_PROBES) == 1 else b'Kelvin',
+             9: lambda: {1: b'Pointy', 2: b'Socket'}.get(rig.rd(V_PROBES), b'Kelvin'),
              11: lambda: (b'OFF', b'5min', b'10min', b'20min')[sb >> 1 & 3],
              12: lambda: b'50 Hz' if sb & 0x20 else b'60 Hz'}
     want_pic, want_txt = [], []

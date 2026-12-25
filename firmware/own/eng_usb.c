@@ -13,7 +13,7 @@
  *   7, first u16           u32: readings in the log; then those from number first on, 16 bytes each, as many as fit
  *   8, open u16            nothing: measure the clips' Short (0) or Open (1), + 2 = and keep it; status 3 = not now
  *   9, first u16           36 bytes of ne_clips, then its points from number first on, as many as fit
- *   10, 0 u16              u32: gain steps done of the clips' run; then the 21 of them, lo f32, hi f32 (eng.h ne_gstep)
+ *   10, 0 u16              u32: gain steps done of the clips' run; then the 21 of them, 12 bytes each (eng.h ne_gstep)
  * tools: tests/eng_host.py has the records, lc1020e/tools/ppm/e3_rec.py reads them.
  */
 #include "eng.h"
@@ -192,7 +192,7 @@ uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
 
         if (c->magic != NE_CLIPS_MAGIC)
             return ne_ans(S_NOT_NOW, 0);
-        for (; a < c->n && a < 32U && (uint32_t)(o - out) + sizeof c->p[0] <= NE_OUT; a++)
+        for (; a < c->n && a < NE_CLIP_NS && (uint32_t)(o - out) + sizeof c->p[0] <= NE_OUT; a++)
             o = ne_put(o, &c->p[a], sizeof c->p[0]);
         return ne_ans(S_OK, (uint32_t)(o - out));
     }

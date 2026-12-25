@@ -10,7 +10,7 @@
 @   fn_08009974 (.ifdef OWN). With the panel open it takes every key event; closed, OK (event 1,
 @   mask 8) on item 7 with no dialog opens it; OK / LEFT / RIGHT on item 8 (Settle beep) switch
 @   V_SBEEP bit 0 (item 11, Screen saver: its timer, sv_step; item 12, Mains: LEFT / OK / RIGHT switch
-@   60 Hz <-> 50 Hz, V_SBEEP SB_MAINS50, v1.02.18), on item 9 (Probes, v1.02.1) Kelvin <-> Pointy (save.s own_probes_swap: the
+@   60 Hz <-> 50 Hz, V_SBEEP SB_MAINS50, v1.02.18), on item 9 (Probes, v1.02.1) Kelvin, Pointy, Socket (save.s own_probes_set: the
 @   calibration sets change places, then a save), and draw the rows again (own_menu); RIGHT on items 0, 5, 6, 7 is turned into
 @   OK (K_MASK := 8) first; OK / RIGHT on item 5 (Calibration) opens our screens (ampui.s au_open);
 @   anything else goes on to fn_08009974.
@@ -157,7 +157,21 @@ own_keys_key:
 	bne	.Lk_vendor
 	pop	{r4, pc}
 .Lk_probes:
-	movs	r0, #1			@ Probes (item 9): ask first (YES selected)
+	ldr	r1, =V_PROBES		@ Probes (item 9): LEFT the one before, OK / RIGHT the next one
+	ldr	r1, [r1]
+	cmp	r1, #2
+	it	hi
+	movhi	r1, #0
+	cmp	r0, #0x10
+	ite	eq
+	addeq	r1, r1, #2
+	addne	r1, r1, #1
+	cmp	r1, #3
+	it	hs
+	subhs	r1, r1, #3
+	ldr	r4, =OWN_PCF
+	str	r1, [r4, #PC_TO]
+	movs	r0, #1			@ ask first (YES selected)
 	bl	pc_show
 	pop	{r4, pc}
 .Lk_pc:					@ the Probes question: r0 mask, r1 event
@@ -174,8 +188,9 @@ own_keys_key:
 	ldr	r0, [r4, #PC_SEL]
 	cmp	r0, #0
 	beq	.Lpc_close		@ CANCEL
-	bl	pc_close		@ YES: the other set in use (and saved)
-	bl	own_probes_swap
+	bl	pc_close		@ YES: in use (and saved)
+	ldr	r0, [r4, #PC_TO]
+	bl	own_probes_set
 	b	.Lk_rows
 .Lpc_long:
 	cmp	r0, #8			@ long OK: as CANCEL
@@ -745,9 +760,9 @@ ky_muted:
 @ ----------------------------------------------------------------------------
 @ The Probes question and the calibration screen (v1.02.1, owner 2026-12-03).
 @ pc_show - r0 = button (0 CANCEL, 1 YES): the question "Use Kelvin clips?" / "Use pointy
-@   probes?" (the other probes than V_PROBES) built again over the menu: panel 288 x 156 on the
+@   probes?" / "Use the socket?" (PC_TO) built again over the menu: panel 288 x 156 on the
 @   settings screen, blue edge; "Make sure ... are attached."; CANCEL / YES, the chosen one blue.
-@   own_keys_key gives it every key: LEFT / RIGHT the button, OK does it (YES: own_probes_swap),
+@   own_keys_key gives it every key: LEFT / RIGHT the button, OK does it (YES: own_probes_set),
 @   long OK cancels. pc_close deletes it. AAPCS.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -764,12 +779,10 @@ pc_show:
 	bl	cs_box
 	mov	r6, r0
 	str	r6, [r4, #PC_OBJ]
-	ldr	r7, =pc_kelvin			@ r7 = the texts of the probes asked about
-	ldr	r0, =V_PROBES
-	ldr	r0, [r0]
-	cmp	r0, #1
-	it	ne
-	ldrne	r7, =pc_pointy
+	ldr	r0, [r4, #PC_TO]
+	ldr	r7, =pc_text
+	add	r0, r0, r0, lsl #1
+	add	r7, r7, r0, lsl #2		@ r7 = the texts of the leads asked about
 	mov	r0, r6				@ the question
 	ldr	r1, [r7]
 	ldr	r2, =FONT_L
@@ -782,7 +795,7 @@ pc_show:
 	bl	pc_line
 	bl	ky_muted
 	mov	r0, r6
-	ldr	r1, =pc_att
+	ldr	r1, [r7, #8]
 	ldr	r2, =FONT_S
 	movs	r3, #64
 	bl	pc_line
@@ -1219,8 +1232,7 @@ l_power:	.asciz	"power off"
 
 @ the Probes question and the calibration screen (v1.02.1)
 	.p2align 2
-pc_kelvin:	.word	pc_qk, pc_mk
-pc_pointy:	.word	pc_qp, pc_mp
+pc_text:	.word	pc_qk, pc_mk, pc_att, pc_qp, pc_mp, pc_att, pc_qs, pc_ms, pc_ns	@ by V_PROBES
 @ boxes: w, h, x, y; fill; edge; radius, border
 sv_ms:		.word	0, 300000, 600000, 1200000	@ the timer levels, ms
 sv_box:		.hword	320, 240, 0, 0
@@ -1245,6 +1257,9 @@ pc_qp:		.asciz	"Use pointy probes?"
 pc_mk:		.asciz	"Make sure the Kelvin clips"
 pc_mp:		.asciz	"Make sure the pointy probes"
 pc_att:		.asciz	"are attached."
+pc_qs:		.asciz	"Use the socket?"
+pc_ms:		.asciz	"Unplug the leads. Parts go"
+pc_ns:		.asciz	"straight into the slots."
 pc_yes:		.asciz	"YES"
 	.global	cs_empty		@ also ampui.s
 cs_empty:	.asciz	""

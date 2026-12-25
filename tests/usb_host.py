@@ -714,7 +714,7 @@ class UsbHost:
                 return
             if r == 'STALL':
                 raise UsbStall('SETUP %s answered STALL (receive buffer overflow)' % pkt.hex())
-            self.run(self.nak_gap)
+            self.run(max(self.nak_gap, 100e-6))      # the engine's interrupts hold the USB one up that long; a real host waits longer
         raise UsbError('SETUP %s: no handshake three times' % pkt.hex())
 
     def _in(self, ep, timeout):

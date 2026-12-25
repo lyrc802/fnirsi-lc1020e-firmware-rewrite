@@ -250,7 +250,7 @@ gate_ok:
 	blo	.Lg_boot
 	ldr	r3, =CLIP_END
 	cmp	r1, r3
-	bls	.Lg_yes			@ [start, end) inside 0x08057000..0x08058FFF
+	bls	.Lg_yes			@ [start, end) inside 0x08056000..0x08058FFF
 .Lg_boot:
 	ldr	r2, =own_gate_slot
 	ldr	r2, [r2]		@ r2 = slot the BOOT writer may write
@@ -398,7 +398,7 @@ flash_fcal_gate:
 	movs	r0, #FL_OK
 	bx	lr
 
-@ flash_clip_gate - r0 = CLIP_BASE: 0x08057000..0x08058FFF becomes writable; r0 = 0 (any other value too): closed. Only
+@ flash_clip_gate - r0 = CLIP_BASE: 0x08056000..0x08058FFF becomes writable; r0 = 0 (any other value too): closed. Only
 @   clips.s calls it, closing it before it returns. Uses r1, r2.
 	.global	flash_clip_gate
 	.thumb_func
@@ -1697,9 +1697,9 @@ save_accept_a:
 @   CRC match and EXT_P is the other probes than the copy's V_PROBES word; else empty (zeros:
 @   meas_comp then uses no short and no open); then prb_seal. AAPCS.
 @ prb_seal - OWN_PRB's CRC word and PRB_EMPTY. AAPCS.
-@ own_probes_swap - Settings "Probes" (keys.s): refused (r0 = 0) while a calibration sweep runs
-@   (cal_busy); else the 60 words of the user table and OWN_PRB's set change places, V_PROBES
-@   flips (1 Pointy, else Kelvin), EXT_P = the old probes, the CRC again, then own_save; r0 = 1.
+@ own_probes_set - Settings "Probes" (keys.s), r0 = 0 Kelvin clips, 1 pointy probes, 2 the socket: refused (r0 = 0)
+@   while a calibration sweep runs (cal_busy); else V_PROBES = r0 and, from or to the probes, the 60 words of the user
+@   table and OWN_PRB's set change places, EXT_P = the other set, the CRC again; then own_save; r0 = 1.
 @   AAPCS.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -1774,13 +1774,23 @@ prb_seal:
 	str	r1, [r4, #PRB_EMPTY]
 	pop	{r4, pc}
 
-	.global	own_probes_swap
+	.global	own_probes_set
 	.thumb_func
-	.type	own_probes_swap, %function
-own_probes_swap:
-	push	{r4, r5, r6, lr}
+	.type	own_probes_set, %function
+own_probes_set:
+	push	{r4, r5, r6, r7, lr}
+	mov	r7, r0
 	bl	cal_busy
 	cbnz	r0, .Lps_no
+	ldr	r0, =V_PROBES
+	ldr	r1, [r0]
+	cmp	r1, r7
+	beq	.Lps_yes
+	str	r7, [r0]
+	cmp	r1, #1			@ only between the probes and the two others: the socket has nothing in
+	it	ne			@   these tables
+	cmpne	r7, #1
+	bne	.Lps_save
 	ldr	r4, =V_CAL_COPY		@ r4 = the point's row (0x30 per point: 0x90 fi + 0x30 li)
 	ldr	r5, =OWN_PRB + EXT_SET
 	movs	r6, #15
@@ -1805,22 +1815,20 @@ own_probes_swap:
 	adds	r4, r4, #0x30
 	subs	r6, r6, #1
 	bne	.Lps_point
-	ldr	r0, =V_PROBES
-	ldr	r1, [r0]
-	cmp	r1, #1
+	cmp	r7, #1			@ the stored set: the other one now
 	ite	eq
-	moveq	r1, #0			@ r1 = the probes now; the stored set: the old ones
+	moveq	r1, #0
 	movne	r1, #1
-	str	r1, [r0]
-	eor	r1, r1, #1
 	ldr	r0, =OWN_PRB
 	str	r1, [r0, #EXT_P]
 	bl	prb_seal
+.Lps_save:
 	bl	own_save
+.Lps_yes:
 	movs	r0, #1
-	pop	{r4, r5, r6, pc}
+	pop	{r4, r5, r6, r7, pc}
 .Lps_no:
 	movs	r0, #0
-	pop	{r4, r5, r6, pc}
+	pop	{r4, r5, r6, r7, pc}
 
 	.ltorg

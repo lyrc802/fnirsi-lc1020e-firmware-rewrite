@@ -294,12 +294,15 @@ own_menu:
 	ldrne	r11, =own_s_50hz
 	b	.Lom_text
 .Lom_probes:
-	ldr	r1, =V_PROBES		@ Probes: Pointy / Kelvin
+	ldr	r1, =V_PROBES		@ Probes: Kelvin / Pointy / Socket
 	ldr	r1, [r1]
+	ldr	r11, =own_s_kelvin
 	cmp	r1, #1
-	ite	eq
+	it	eq
 	ldreq	r11, =own_s_pointy
-	ldrne	r11, =own_s_kelvin
+	cmp	r1, #2
+	it	eq
+	ldreq	r11, =own_s_socket
 	b	.Lom_text
 .Lom_offtime:
 	ldr.w	r1, [r5, #B_LANGUAGE]

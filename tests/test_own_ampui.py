@@ -5,21 +5,25 @@ lc1020e/notes/calibration-screens.md), emulator tests u01..u08 on the full rig o
 (keys pressed, main loop and the measurement path running, DutSource the part clipped in). The texts
 are taken from the label calls (fn_0802285c text, fn_080228d0 format + arguments).
 
-  u01 Settings -> Calibration: the three tabs, Exit back on item 5.
-  u02 Kelvin clips: the checklist, Short runs (type 0, Full) behind the ring; a key does not stop it;
-      Stop asks, Keep going goes on, Stop ends it at once with the settings back.
-  u03 Probes: the pointy set in use, Quick; an open sweep over a short fails and says why.
-  u04 a sweep that ends well (its last point planted): done, the other step next; both: Done.
-  u05 Whole meter, nothing stored: the list, Kelvin checklist, Skip -> resistor 1; ordinary: the wrong
-      part does not start, the right one does; Pause asks; Pause -> PAUSED, settings back at Exit.
+  u01 Settings -> Calibration: the four tabs, Exit back on item 5.
+  u02 Kelvin clips: leads, checklist, Short runs (the engine, screen 1) behind the ring; a key does not stop it;
+      Stop asks, Keep going goes on, Stop ends it at once with the settings back; the setting stays until the start.
+  u03 Probes: the pointy set in use from the start on; an Open over a resistor is refused and says why.
+  u04 Socket: the pictures; a Short and an Open that end well: done, the other next; both: Done; Redo; back by long OK.
+  u05 Whole meter, nothing stored: list, clips, socket (planted as done), resistor 1: the wrong part does not start, the
+      right one does; Pause asks; Pause -> PAUSED; the leads of the setting are never changed.
   u06 3 stored: Welcome back; Start over asks, erases nothing before the next start; Resume -> resistor
       4: tight tolerance (0.05 %) and measured (6 digits, refused outside 10 %) reach amp.s.
-  u07 all 7 stored: the fit by itself (no points: not finished, why); Redo of one keeps the others.
-  u11 make eng: the leads moved during a run: Redo / Keep.
+  u07 all 7 stored: the fit by itself (no points: not finished, why); Redo of one, of the clips, of all.
   u08 the CALIBRATE screen of factory mode is still the vendor's dialog.
+  u09 the run begun, clips stored: Welcome back; clips from another day: Skip.
+  u10 the signal of a step done. u11 the resistor moved: Redo / Keep. u12 Settings: Probes, three choices.
 
+SHOT=folder: the screen after every step as a picture there.
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_ampui.py [case prefixes]
 """
+import binascii
+import math
 import os
 import re
 import struct
@@ -41,10 +45,10 @@ OWN_AUI = OWN_OCAL + 0x380 + 0x300
 OWN_CAL, CAO_QUICK = _equ('OWN_RAM', INC) + _equ('O_CAL', INC), _equ('CAO_QUICK', INC)
 OWN_FUNC = 0x20018000 + 0x5DE0
 AM_ST, AM_WHY, AM_REC, AM_KNOWN, AM_KOPT = 0x04, 0x08, 0x98, 0x1CC, 0x1E4
-AU_MODE, AU_SEL, AU_NEW, AU_DONE, AU_IDX, AU_TAB, AU_KDONE = 0x00, 0x10, 0x18, 0x24, 0x6C, 0xC0, 0xC3
+AU_MODE, AU_SEL, AU_NEW, AU_DONE, AU_IDX, AU_TAB, AU_KSTEP, AU_KDONE = 0x00, 0x10, 0x18, 0x24, 0x6C, 0xC0, 0xC2, 0xC3
 (M_MENU, M_LIST, M_KCHK, M_KCHKS, M_KALL, M_KALLN, M_KRUN, M_KASK, M_KFAIL, M_RESUME, M_ASKN, M_PASK, M_PVAL,
  M_CLIP, M_RUN, M_ASKP, M_PAUSED, M_DONE, M_FAIL, M_FIT, M_SAVING, M_END, M_ENDF, M_SAVED, M_NOSAVE,
- M_REDO, M_MOVED, M_LEADS) = range(1, 29)
+ M_REDO, M_MOVED, M_LEADS, M_SPIC, M_SPICS) = range(1, 31)
 V_CAL_TYPE, V_CAL_RUN, V_CAL_STATUS, V_DIALOG = 0x200050E0, 0x200050E4, 0x200050EC, 0x200011AC
 V_PROBES, V_FACTORY = 0x2000117C, 0x200011C0
 
@@ -52,17 +56,70 @@ AMP_BASE, AMP_END = _equ('AMP_BASE', INC), _equ('AMP_END', INC)
 AMP_PAGES = frozenset(range(AMP_BASE, AMP_END, 0x800))
 TIM1_CTRL1 = 0x40012C00
 CASES = []
-ENG = os.environ.get('OWN_BUILD', 'own') == 'eng'
+DutSource.RS = 136.0
+SHOT = os.environ.get('SHOT')
+CLIP_BASE, PSRAM_FIT = _equ('CLIP_BASE', INC), _equ('PSRAM_FIT', INC)
+CLIP_PAGES = frozenset(CLIP_BASE + 0x800 * k for k in range(6))
+V_SBEEP, SB_WHOLE, AUI_SET = _equ('V_SBEEP', INC), _equ('SB_WHOLE', INC), _equ('AUI_SET', INC)
+AS_CLIP = 5
 
 
 def f2u(x):
     return struct.unpack('<I', struct.pack('<f', x))[0]
 
 
-def new_rig(ohm=1000.0):
-    rig = Ctl(source=DutSource('R', ohm), cpi=2 if ENG else 5).up()   # (make eng: with 5 the model's core is too slow for it)
-    rig.m.app_pages = rig.m.app_pages | AMP_PAGES | OCAL_PAGES   # the sweep area, the fit's records
+def clip_page(seq, short=True, opn=True, raw=lambda f, c5, c6, c8, lv, z: z):
+    """A record of eng_clips.c (eng.h ne_cliprec): plain leads, 20 mohm / 50 nH, 3.5 pF; raw: what the
+    chip read for it."""
+    pt = lambda f, c5, c6, c8, z: (lambda q: struct.pack('<2BH4f', c5 | c6 << 3 | c8 << 6, 0, 2000, q.real, q.imag, 900., 900.))(raw(f, c5, c6, c8, .2, z))
+    fs = (100, 1000) + tuple(f for f in (10000, 20000, 30000, 50000, 70000, 100000) for _ in range(5)) + (70000, 100000)
+    fo = (20, 50, 100, 1000, 10000, 20000, 30000, 50000, 70000, 100000, 50000, 70000, 100000)
+    p = b''.join(pt(f, 7, 0, 0, complex(.02, 2 * math.pi * f * 5e-8)) for f in fs)
+    p += b''.join(pt(f, 0, 7, 3, 1 / (2j * math.pi * f * 3.5e-12)) for f in fo)
+    b = struct.pack('<I2H', seq, 34 if short else 0, 13 if opn else 0) + p + struct.pack('<3f', 850., 1700., 0.) * 56
+    return struct.pack('<2I', 0x34504C43, binascii.crc32(b)) + b
+
+
+def new_rig(ohm=1000.0, leads=(), whole=False):
+    """leads: the sets (0 clips, 1 probes, 2 socket) with a stored Short and Open; whole: the run has begun."""
+    def patch(m):
+        for k in leads:
+            m.put(CLIP_BASE + 0x1000 * k, clip_page(1))
+    rig = Ctl(source=DutSource('R', ohm), patch=patch, panel=bool(SHOT)).up()
+    rig.m.app_pages = rig.m.app_pages | AMP_PAGES | OCAL_PAGES | CLIP_PAGES
+    rig.fb, rig.nshot = [0] * (320 * 240), 0
+    if whole:
+        rig.wr(V_SBEEP, rig.rd(V_SBEEP) | SB_WHOLE)
     return rig
+
+
+def shot(rig):
+    if not SHOT:
+        return
+    from PIL import Image
+    rig.run(0.3)
+    for x1, y1, x2, y2, p in rig.m.panel.flushes:
+        w = x2 - x1 + 1
+        for k, v in enumerate(p):
+            if x1 + k % w < 320 and y1 + k // w < 240:
+                rig.fb[(y1 + k // w) * 320 + x1 + k % w] = v
+    rig.m.panel.flushes[:] = []
+    im = Image.new('RGB', (320, 240))
+    im.putdata([((v >> 11) * 255 // 31, (v >> 5 & 63) * 255 // 63, (v & 31) * 255 // 31) for v in rig.fb])
+    case_ = next(f.function for f in __import__('inspect').stack() if re.match(r'u\d\d_', f.function))
+    im.save('%s/%s-%02d-m%d.png' % (SHOT, case_[:3], rig.nshot, mode(rig)))
+    rig.nshot += 1
+
+
+def clips_end(rig, save=2):
+    """The Short / Open running is over (as eng_clips.c nk_done leaves it, without the table fit)."""
+    rig.wr(PSRAM_FIT + 12, 1)
+    rig.wr(PSRAM_FIT + 32, save)
+    rig.wr(OWN_OCAL + _equ('OCS_LOCK', INC), 0)
+    rig.wr(OWN_AMP + AM_WHY, 33)
+    rig.wr(OWN_AMP + AM_ST, 0)
+    rig.run(0.5)
+    shot(rig)
 
 
 def plant(rig, ends):
@@ -158,11 +215,16 @@ def go(rig, m, *keys):
     for k in keys:
         tap(rig, k)
     if mode(rig) != m:
-        rig.m.run_for(seconds=3.0, until=lambda mm: mode(rig) in (m, M_LEADS))   # (the probe set's save)
-    if mode(rig) == M_LEADS and m in (M_KCHK, M_KCHKS):               # the twisted leads come before the Kelvin checklist
-        tap(rig, KEY_OK)
+        rig.m.run_for(seconds=3.0, until=lambda mm: mode(rig) == m)
     rig.run(0.2)
     check(mode(rig) == m, 'mode %d after %r, expected %d' % (mode(rig), keys, m))
+    shot(rig)
+
+
+def back(rig, m):
+    """Long OK: one screen back."""
+    tap(rig, KEY_OK, 1200)
+    go(rig, m)
 
 
 def wait_mode(rig, m, seconds):
@@ -181,12 +243,13 @@ def u01_menu():
     rig = new_rig()
     tx = Texts(rig)
     open_screen(rig, tx)
-    want(tx.take(), 'Calibration', 'Kelvin clips', 'Probes', 'Whole meter', 'Removes the error that the clips and',
-         'about 15 min', 'Unplug USB, run it on battery', 'Start', 'Exit')
-    tap(rig, KEY_RIGHT)
-    want(tx.take(), 'Removes the error that the probes')
-    tap(rig, KEY_RIGHT)
-    want(tx.take(), 'Need 7 resistors, each within 10 %:')
+    want(tx.take(), 'Calibration', 'Clips', 'Probes', 'Socket', 'Whole meter', 'Removes the error that the clips and',
+         'about 5 min', 'Unplug USB, run it on battery', 'Start', 'Exit')
+    shot(rig)
+    for t in ('Removes the error that the probes', "own socket. For parts you push", 'Need 7 resistors, each within 10 %:'):
+        tap(rig, KEY_RIGHT)
+        want(tx.take(), t)
+        shot(rig)
     tap(rig, KEY_RIGHT)                           # around
     check(rig.rd8(OWN_AUI + AU_TAB) == 0, 'tab %d' % rig.rd8(OWN_AUI + AU_TAB))
     st = lambda: (rig.rd(OWN_AUI + AU_SEL), rig.rd8(OWN_AUI + AU_TAB))
@@ -202,33 +265,41 @@ def u01_menu():
 
 @case
 def u02_kelvin_short_stop():
-    rig = new_rig(0.0011)
+    rig = new_rig(0.02)
     tx = Texts(rig)
+    rig.wr(V_PROBES, 2)
     open_screen(rig, tx)
     freq0 = rig.rd(V_FREQ)
     go(rig, M_LEADS, KEY_OK)
-    want(tx.take(), 'Calibrate Kelvin clips', 'Twist the leads, tape them down', 'only the ends by the clips stay loose', 'Next', 'Exit')
+    want(tx.take(), 'Calibrate Kelvin clips', 'Twist the leads. Use a rubber band', 'to keep them in a fixed orientation', 'Next', 'Exit')
     go(rig, M_KCHK, KEY_OK)
     seen = tx.take()
     want(seen, 'Calibrate Kelvin clips', 'Both clips on one bare wire')
-    check(not any(s in ('to do', 'done') for s in seen), 'a mark before anything is done: %r' % (seen,))
+    check(not any(w in ('to do', 'done') for w in seen), 'a mark before anything is done: %r' % (seen,))
+    check(rig.rd(V_PROBES) == 2, 'the setting changed before the start')
+    back(rig, M_LEADS)
+    back(rig, M_MENU)
+    go(rig, M_LEADS, KEY_OK)
+    go(rig, M_KCHK, KEY_OK)
+    tx.take()
     go(rig, M_KRUN, KEY_OK)
-    rig.run(1.5)
-    check(rig.rd(V_CAL_RUN) == 1 and rig.rd(V_CAL_TYPE) == 0 and rig.rd(OWN_CAL + CAO_QUICK) == 0,
-          'run %d type %d' % (rig.rd(V_CAL_RUN), rig.rd(V_CAL_TYPE)))
-    want(tx.take(), 'Short calibration', 'Point 1 of 16', '100 Hz at 0.1 V', 'Reading now', "Don't touch the clips", 'Stop')
+    rig.run(1.0)
+    check(rig.rd(OWN_AMP + AM_ST) == AS_CLIP and rig.rd(PSRAM_FIT + 4) == 0 and rig.rd(V_PROBES) == 0 and rig.rd(V_SCREEN) == 1,
+          'state %d open %d probes %d' % (rig.rd(OWN_AMP + AM_ST), rig.rd(PSRAM_FIT + 4), rig.rd(V_PROBES)))
+    want(tx.take(), 'Short calibration', 'Point 1 of 62', '100 Hz at 1100 mV', 'Reading now', "Don't touch the clips", 'Stop')
     go(rig, M_KRUN, KEY_LEFT, KEY_UP)             # other keys: nothing
     go(rig, M_KASK, KEY_OK)
     want(tx.take(), 'Stop the calibration?', 'will be lost.', 'Your old calibration stays.')
-    check(rig.rd(V_CAL_RUN) == 1, 'the question stopped it')
+    check(rig.rd(OWN_AMP + AM_ST) == AS_CLIP, 'the question stopped it')
     go(rig, M_KRUN, KEY_OK)                       # Keep going
     go(rig, M_KCHK, KEY_OK, KEY_RIGHT, KEY_OK)    # Stop
-    check(rig.rd(V_CAL_RUN) == 0 and rig.rd(V_FREQ) == freq0, 'not stopped, or %d Hz' % rig.rd(V_FREQ))
+    check(rig.rd(OWN_AMP + AM_ST) == 0 and rig.rd(V_FREQ) == freq0, 'not stopped, or %d Hz' % rig.rd(V_FREQ))
     go(rig, M_KRUN, KEY_OK)                       # and it starts again
     rig.run(0.5)
-    check(rig.rd(V_CAL_RUN) == 1, 'no second start')
-    tap(rig, KEY_OK, 1200)                        # long OK: the question, not the stop
-    check(mode(rig) == M_KASK and rig.rd(V_CAL_RUN) == 1, 'long OK: mode %d' % mode(rig))
+    check(rig.rd(OWN_AMP + AM_ST) == AS_CLIP, 'no second start')
+    back(rig, M_KASK)                             # long OK: the question, not the stop
+    check(rig.rd(OWN_AMP + AM_ST) == AS_CLIP, 'long OK stopped it')
+    back(rig, M_KRUN)
 
 
 @case
@@ -239,107 +310,126 @@ def u03_probes_open_fails():
     go(rig, M_KCHK, KEY_OK)
     want(tx.take(), 'Calibrate probes', 'Tips apart, touching nothing')
     go(rig, M_KRUN, KEY_DOWN, KEY_OK)
-    rig.run(0.5)
-    check(rig.rd(V_CAL_TYPE) == 11 and rig.rd(OWN_CAL + CAO_QUICK) == 1 and rig.rd(V_PROBES) == 1,
-          'type %d quick %d probes %d' % (rig.rd(V_CAL_TYPE), rig.rd(OWN_CAL + CAO_QUICK), rig.rd(V_PROBES)))
+    check(rig.rd(PSRAM_FIT + 4) == 1 and rig.rd(V_PROBES) == 1, 'open %d probes %d' % (rig.rd(PSRAM_FIT + 4), rig.rd(V_PROBES)))
     want(tx.take(), 'Open calibration', 'Hands away from the tips')
-    rig.meas.write(rig.m, TIM1_CTRL1 + 8, 4, 0)   # no more samples (test_own_cal c03): the stall fail
-    rig.meas.write(rig.m, TIM1_CTRL1, 4, 0)
-    wait_mode(rig, M_KFAIL, 10.0)
+    wait_mode(rig, M_KFAIL, 20.0)
     rig.run(0.2)
-    want(tx.take(), 'Not finished', 'No readings came in', 'Point 1 of 16', 'Try again')
+    shot(rig)
+    want(tx.take(), 'Not finished', 'Something is still connected', 'Your old calibration stays.', 'Try again')
     go(rig, M_KCHK, KEY_RIGHT, KEY_OK)            # Back
-    go(rig, M_MENU, KEY_RIGHT, KEY_OK)
+    tx.take()
+    go(rig, M_KRUN, KEY_UP, KEY_OK)               # the Short: 1 kohm is none
+    wait_mode(rig, M_KFAIL, 20.0)
+    rig.run(0.2)
+    want(tx.take(), 'That is not a Short')
+    back(rig, M_KCHK)
+    back(rig, M_MENU)
     tap(rig, KEY_OK, 1200)
     left(rig)
 
 
 @case
-def u09_open_is_stored():
-    """An Open right after the dialog's idle passes held type 0 (short): swept to the end, stored as an open (1.02.79)."""
-    rig = new_rig(5e7)
+def u04_socket():
+    rig = new_rig(0.02)
     tx = Texts(rig)
-    open_screen(rig, tx, 1)
-    go(rig, M_KCHK, KEY_OK)
-    row = lambda typ: struct.unpack('<f', bytes(rig.m.uc.mem_read(0x20000B20 + 0x90 * 2 + 4 * typ, 4)))[0]   # 1 kHz, 0.1 V
-    short0 = row(0)
-    go(rig, M_KRUN, KEY_DOWN, KEY_OK)
-    rig.run(0.5)
-    check(rig.rd(V_CAL_TYPE) == 11 and rig.rd(OWN_CAL + 0x3C) == 11, 'type %d, recorded %d'
-          % (rig.rd(V_CAL_TYPE), rig.rd(OWN_CAL + 0x3C)))
-    end = rig.m.run_for(seconds=120.0, until=lambda mm: rig.rd(V_CAL_RUN) == 0)
-    rig.run(0.5)
-    check(end is None and rig.rd(OWN_CAL + 0x24) == 0 and mode(rig) != M_KFAIL,
-          'not stored: end %r why %d point %d mode %d' % (end, rig.rd(OWN_CAL + 0x24), rig.rd(OWN_CAL + 0x20), mode(rig)))
-    check(row(11) > 1e7 and row(0) == short0, 'open entry %g, short %g (was %g)' % (row(11), row(0), short0))
-
-
-@case
-def u04_steps_done():
-    rig = new_rig(1000.0)
-    tx = Texts(rig)
-    open_screen(rig, tx)
-    go(rig, M_KCHK, KEY_OK)
-    for step, m in ((0, M_KCHK), (1, M_KALL)):
+    open_screen(rig, tx, 2)
+    go(rig, M_SPIC, KEY_OK)
+    want(tx.take(), 'Calibrate socket', 'Push the U plate into + and −', 'all the way in, nothing in GUARD', 'Start', 'Exit')
+    for step, m in ((0, M_SPIC), (1, M_KALL)):
         go(rig, M_KRUN, KEY_OK)
-        check(rig.rd(V_CAL_TYPE) == (11 if step else 0), 'type %d' % rig.rd(V_CAL_TYPE))
-        tx.take()
-        rig.wr(OWN_CAL + 0x00, 0)                 # the sweep over, finished
-        rig.wr(V_CAL_RUN, 0)
-        rig.wr(V_CAL_STATUS, 2)
-        rig.run(0.5)
+        check(rig.rd(PSRAM_FIT + 4) == step and rig.rd(V_PROBES) == 2 and rig.rd8(OWN_AUI + AUI_SET) == 3, 'step %d not running' % step)
+        want(tx.take(), ("Don't touch the U plate", 'Hands away from the slots')[step])
+        clips_end(rig)
         check(mode(rig) == m and rig.rd8(OWN_AUI + AU_KDONE) == (3 if step else 1), 'step %d: mode %d' % (step, mode(rig)))
-        want(tx.take(), 'done')
-    tap(rig, KEY_OK, 1200)                        # long OK: Done, not Redo
-    rig.run(0.3)
-    check(mode(rig) == M_MENU, 'Done: mode %d' % mode(rig))
+        want(tx.take(), *(('Take the U plate out', 'leave all the slots empty') if not step else ('U plate in + and −', 'Slots empty', 'done', 'Both done and saved', 'Done', 'Redo')))
+    go(rig, M_SPIC, KEY_RIGHT, KEY_OK)            # Redo: its picture first
+    want(tx.take(), 'Take the U plate out')
+    back(rig, M_SPIC)                             # the Short
+    want(tx.take(), 'Push the U plate into + and −')
+    back(rig, M_MENU)
 
 
 @case
 def u05_whole_meter_start_pause():
-    rig = new_rig(1000.0)
+    rig = new_rig(1000.0, leads=(0, 2))
     tx = Texts(rig)
-    open_screen(rig, tx, 2)
+    rig.wr(V_PROBES, 1)
+    open_screen(rig, tx, 3)
     freq0 = rig.rd(V_FREQ)
-    go(rig, M_LIST, KEY_OK)
-    want(tx.take(), 'You need 7 resistors', '10 Ω', '2.2 MΩ', 'Got a precision one? Use it.')
+    go(rig, M_LIST, KEY_OK)                       # (the clips and the socket are from another day)
+    want(tx.take(), 'You need 7 resistors', '10 Ω', '2.2 MΩ', 'Also: a bare wire and the U plate')
+    go(rig, M_LEADS, KEY_OK)
+    want(tx.take(), 'Step 1 of 3: Kelvin clips')
     go(rig, M_KCHKS, KEY_OK)
-    want(tx.take(), 'Calibrate Kelvin clips', 'Skip')
+    want(tx.take(), 'Skip', 'done')
+    back(rig, M_LEADS)
+    back(rig, M_RESUME)                           # (the run has begun)
+    back(rig, M_MENU)
+    go(rig, M_RESUME, KEY_OK)
+    want(tx.take(), 'Welcome back', 'Clips and socket are done.', 'Next: 10 Ω')
+    go(rig, M_LIST, KEY_RIGHT, KEY_OK)            # Start over: no resistor stored, nothing to lose
+    go(rig, M_LEADS, KEY_OK)
+    go(rig, M_KCHKS, KEY_OK)
+    tx.take()
+    go(rig, M_SPICS, KEY_RIGHT, KEY_OK)           # Skip
+    want(tx.take(), 'Step 2 of 3: Socket', 'Unplug the clips, then push', 'the U plate all the way into + and −', 'Skip')
+    back(rig, M_KCHKS)                            # back to the clips
+    want(tx.take(), 'Step 1 of 3: Kelvin clips')
+    go(rig, M_SPICS, KEY_RIGHT, KEY_OK)
     go(rig, M_PASK, KEY_RIGHT, KEY_OK)
-    check(rig.rd(V_SCREEN) == 1, 'screen %d' % rig.rd(V_SCREEN))
+    check(rig.rd(V_SCREEN) == 1 and rig.rd8(OWN_AUI + AUI_SET) == 3, 'screen %d, leads %d' % (rig.rd(V_SCREEN), rig.rd8(OWN_AUI + AUI_SET)))
     want(tx.take(), 'Resistor 1 of 7: 10 Ω', 'Ordinary', 'Tight tolerance', 'Measured', 'Pause')
     go(rig, M_CLIP, KEY_OK)
     check(rig.rd(V_FREQ) == 1000 and rig.rd(OWN_AMP + AM_REC) == 1, 'CLIP: the sweep settings not set')
     rig.run(1.5)
-    want(tx.take(), 'Resistor 1 of 7', 'Clip in 10 Ω', '1.00 kΩ', 'Not 10 Ω')
+    want(tx.take(), 'Resistor 1 of 7: 10 Ω', 'Not 10 Ω: it reads 1000 Ω', 'Push in the 10 Ω one')
+    shot(rig)
     check(rig.rd(OWN_AMP + AM_ST) == 0, 'started with the wrong part')
-    rig.wr(OWN_AUI + 0x70, f2u(42.3))             # (the model of the circuit reads 10 Ω as open: 47 Ω
-    rig.wr(OWN_AUI + 0x74, f2u(51.7))             # and its window instead)
-    rig.meas.source.value = 47.0
+    rig.meas.source.value = 5e8
+    rig.run(3.0)
+    want(tx.take(), 'Push its leads into + and −', 'it starts by itself')
+    shot(rig)
+    rig.meas.source.value = 10.0
+    end = rig.m.run_for(seconds=8.0, until=lambda mm: any(t.startswith('Good') for t in tx.log))
+    shot(rig)
     wait_mode(rig, M_RUN, 8.0)
     check(rig.rd(OWN_AMP + AM_ST) != 0 and rig.rd(OWN_AMP + AM_KNOWN) == 0 and rig.rd(OWN_AMP + AM_KOPT) == 0
           and rig.rd(OWN_AUI + AU_NEW) == 0, 'RUN: AM_ST %d' % rig.rd(OWN_AMP + AM_ST))
     rig.run(1.0)
-    want(tx.take(), 'Good, starting by itself', 'Warming up', 'Please keep the leads still' if ENG else 'Hands off until it is done', 'Pause')
+    want(tx.take(), 'Good, starting by itself', 'Reads 10.0 Ω, hands off now', 'Warming up', 'Hands off until it is done', 'Pause')
     go(rig, M_RUN, KEY_LEFT, KEY_DOWN)            # other keys: nothing
     go(rig, M_ASKP, KEY_OK)
     want(tx.take(), 'Pause now?', 'will have to start over.')
     check(rig.rd(OWN_AMP + AM_ST) != 0, 'the question stopped it')
     go(rig, M_RUN, KEY_OK)
-    tap(rig, KEY_OK)
+    back(rig, M_ASKP)
     tap(rig, KEY_RIGHT)
     tx.take()
     tap(rig, KEY_OK)                              # Pause
     wait_mode(rig, M_PAUSED, 2.0)
     rig.run(0.2)
+    shot(rig)
     want(tx.take(), 'Paused', '0 of 7 resistors are saved.', '10 Ω will start over.')
     go(rig, M_PASK, KEY_OK)                       # Resume
     go(rig, M_PAUSED, KEY_LEFT, KEY_OK)           # Pause here: nothing to lose, no question
     want(tx.take(), 'Next: 10 Ω')
     go(rig, M_MENU, KEY_RIGHT, KEY_OK)
     check(rig.rd(V_FREQ) == freq0 and rig.rd(OWN_AMP + AM_REC) == 0, 'settings not back: %d Hz' % rig.rd(V_FREQ))
+    check(rig.rd(V_PROBES) == 1 and rig.rd8(OWN_AUI + AUI_SET) == 0, 'the setting: %d, screen %d' % (rig.rd(V_PROBES), rig.rd8(OWN_AUI + AUI_SET)))
     tap(rig, KEY_OK, 1200)
     left(rig)
+
+
+@case
+def u09_begun():
+    rig = new_rig(1000.0, leads=(0,), whole=True)
+    tx = Texts(rig)
+    open_screen(rig, tx, 3)
+    go(rig, M_RESUME, KEY_OK)
+    want(tx.take(), 'Welcome back', 'Kelvin clips are done.', 'Next: Socket', 'Resume', 'Start over', 'Exit')
+    go(rig, M_SPIC, KEY_OK)                       # not stored: no Skip
+    want(tx.take(), 'Step 2 of 3: Socket')
+    go(rig, M_MENU, KEY_RIGHT, KEY_OK)
 
 
 def signal(rig, what):
@@ -357,103 +447,117 @@ def signal(rig, what):
 
 @case
 def u10_done_signal():
-    rig = new_rig(1000.0)
+    rig = new_rig(0.02, leads=(0, 2), whole=True)
     tx = Texts(rig)
     led = lambda: rig.rd(OWN_FUNC + 0x70)
-    open_screen(rig, tx)
+
+    def over():
+        rig.wr(PSRAM_FIT + 12, 1)
+        rig.wr(PSRAM_FIT + 32, 2)
+        rig.wr(OWN_OCAL + _equ('OCS_LOCK', INC), 0)
+        rig.wr(OWN_AMP + AM_WHY, 33)
+        rig.wr(OWN_AMP + AM_ST, 0)
+    open_screen(rig, tx, 1)
     go(rig, M_KCHK, KEY_OK)
     go(rig, M_KRUN, KEY_OK)
-    rig.wr(OWN_CAL + 0x00, 0)                     # the sweep over, finished
-    rig.wr(V_CAL_RUN, 0)
-    rig.wr(V_CAL_STATUS, 2)
+    over()
     signal(rig, 'short')
     go(rig, M_KRUN, KEY_OK)                       # the open starts: light off
     check(led() == 0, 'open running: light %d' % led())
-    rig.wr(OWN_CAL + 0x00, 0)
-    rig.wr(V_CAL_RUN, 0)
-    rig.wr(V_CAL_STATUS, 2)
+    over()
     signal(rig, 'open')
-    tap(rig, KEY_OK, 1200)
-    rig.run(0.3)
-    check(mode(rig) == M_MENU and led() == 0, 'left: mode %d light %d' % (mode(rig), led()))
+    go(rig, M_MENU, KEY_OK)
+    check(led() == 0, 'left: light %d' % led())
     tap(rig, KEY_RIGHT)
     tap(rig, KEY_RIGHT)
-    go(rig, M_LIST, KEY_OK)
-    go(rig, M_KCHKS, KEY_OK)
-    go(rig, M_PASK, KEY_RIGHT, KEY_OK)
-
-    def clip():
-        go(rig, M_CLIP, KEY_OK)
-        rig.wr(OWN_AUI + 0x70, f2u(42.3))         # (47 Ω, as u05)
-        rig.wr(OWN_AUI + 0x74, f2u(51.7))
-        rig.meas.source.value = 47.0
-        wait_mode(rig, M_RUN, 8.0)
-        rig.run(0.1)
-        check(led() == 0, 'measuring: light %d' % led())
-    clip()
+    go(rig, M_RESUME, KEY_OK)
+    go(rig, M_PASK, KEY_OK)
+    go(rig, M_CLIP, KEY_OK)
+    rig.meas.source.value = 10.0
+    wait_mode(rig, M_RUN, 8.0)
+    rig.run(0.1)
+    check(led() == 0, 'measuring: light %d' % led())
+    tx.take()
     rig.wr(OWN_AMP + AM_WHY, 1)             # the resistor over, kept
     rig.wr(OWN_AMP + AM_ST, 0)
     wait_mode(rig, M_DONE, 2.0)
     signal(rig, 'resistor')
+    shot(rig)
+    want(tx.take(), '10 Ω done', 'Take it out of the socket.')
     go(rig, M_PASK, KEY_OK)
     check(led() == 1, 'the next resistor asked for: light %d' % led())
-    clip()
 
 
 @case
-def u11_leads_moved():
-    """make eng: a kept resistor whose leads moved: Redo / Keep, also when all 7 are stored (no fit by itself)."""
-    if not ENG:
-        return
+def u11_moved():
+    """A kept resistor that moved: Redo / Keep, also when all 7 are stored (no fit by itself)."""
     for ends, keep in ((0, M_PASK), (7, M_ENDF)):
-        rig = new_rig(1000.0)
+        rig = new_rig(1000.0, leads=(0, 2), whole=True)
         tx = Texts(rig)
         plant(rig, [(v, 0.0) for v in (10.0, 47.0, 1000.0, 10000.0, 120000.0, 470000.0, 2200000.0)][:ends])
-        open_screen(rig, tx, 2)
+        open_screen(rig, tx, 3)
         if ends:
             tap(rig, KEY_OK)
             wait_mode(rig, M_ENDF, 5.0)
             go(rig, M_REDO, KEY_RIGHT, KEY_OK)
             go(rig, M_PASK, KEY_UP, KEY_UP, KEY_OK)
         else:
-            go(rig, M_LIST, KEY_OK)
-            go(rig, M_KCHKS, KEY_OK)
-            go(rig, M_PASK, KEY_RIGHT, KEY_OK)
-        tx.take()
+            go(rig, M_RESUME, KEY_OK)
+            go(rig, M_PASK, KEY_OK)
         go(rig, M_CLIP, KEY_OK)
-        want(tx.take(), 'Please keep the leads still')
-        rig.wr(OWN_AUI + 0x70, f2u(900.0))
-        rig.wr(OWN_AUI + 0x74, f2u(1100.0))
         for again in (1, 0):
+            rig.wr(OWN_AUI + 0x70, f2u(900.0))
+            rig.wr(OWN_AUI + 0x74, f2u(1100.0))
             wait_mode(rig, M_RUN, 8.0)
             rig.run(0.1)
             check(not rig.rd(OWN_AMP + 0x7C) & 8, 'the flag stays from the last run')
-            want(tx.take(), 'Please keep the leads still')
+            tx.take()
             rig.wr(OWN_AMP + 0x7C, 8)
             rig.wr(OWN_AMP + AM_WHY, 1)
             rig.wr(OWN_AMP + AM_ST, 0)
             wait_mode(rig, M_MOVED, 2.0)
             rig.run(0.2)
+            shot(rig)
             got = tx.take()
-            want(got, 'The leads moved during this run.', 'Redo this resistor for best accuracy.', 'Redo', 'Keep')
+            want(got, 'The resistor moved during this run.', 'Redo this one for best accuracy.', 'Redo', 'Keep')
             check(not any(t.startswith('Next') or 'saved' in t for t in got), 'other lines under it: %r' % got)
             if again:
                 go(rig, M_CLIP, KEY_OK)
-                rig.wr(OWN_AUI + 0x70, f2u(900.0))
-                rig.wr(OWN_AUI + 0x74, f2u(1100.0))
         tap(rig, KEY_RIGHT)
         tap(rig, KEY_OK)
         wait_mode(rig, keep, 5.0)
 
 
 @case
-def u06_resume_precision():
+def u12_settings_probes():
     rig = new_rig(1000.0)
+    tx = Texts(rig)
+    tap(rig, KEY_OK, 1200)
+    seen = []
+    for key, to, q in ((KEY_RIGHT, 1, 'Use pointy probes?'), (KEY_OK, 2, 'Use the socket?'), (KEY_RIGHT, 0, 'Use Kelvin clips?'), (KEY_LEFT, 2, 'Use the socket?')):
+        tx.take()
+        tap(rig, key)
+        want(tx.take(), q)
+        shot(rig) if to == 2 else None
+        tap(rig, KEY_OK)                          # YES
+        rig.run(0.5)
+        check(rig.rd(V_PROBES) == to, 'probes %d, want %d' % (rig.rd(V_PROBES), to))
+        want(tx.take(), ('Kelvin', 'Pointy', 'Socket')[to])
+    shot(rig)
+    tap(rig, KEY_RIGHT)
+    tap(rig, KEY_LEFT)
+    tap(rig, KEY_OK)                              # CANCEL
+    check(rig.rd(V_PROBES) == 2, 'canceled: %d' % rig.rd(V_PROBES))
+
+
+@case
+def u06_resume_precision():
+    rig = new_rig(1000.0, leads=(0, 2))
     plant(rig, [(10.0, 0.0), (47.0, 0.0), (1001.0, 1000.5)])
     tx = Texts(rig)
-    open_screen(rig, tx, 2)
+    open_screen(rig, tx, 3)
     go(rig, M_RESUME, KEY_OK)
-    want(tx.take(), 'Welcome back', '3 of 7 resistors are saved.', 'Next: 10 kΩ', 'Resume', 'Start over', 'Exit')
+    want(tx.take(), 'Welcome back', 'Clips and socket are done,', '3 of 7 resistors are saved.', 'Next: 10 kΩ', 'Resume', 'Start over', 'Exit')
     go(rig, M_ASKN, KEY_RIGHT, KEY_OK)
     want(tx.take(), 'Start over?', 'The 3 stored measurements', 'will be erased.', 'saved calibration until you press', 'Go back')
     go(rig, M_PASK, KEY_RIGHT, KEY_OK)            # straight to the first resistor
@@ -470,7 +574,6 @@ def u06_resume_precision():
     want(tx.take(), '▲  0.05 %  ▼')
     rig.meas.source.value = 9990.0
     go(rig, M_CLIP, KEY_OK)
-    want(tx.take(), 'Clip in 10.0000 kΩ')
     wait_mode(rig, M_RUN, 8.0)
     known = struct.unpack('<f', struct.pack('<I', rig.rd(OWN_AMP + AM_KNOWN)))[0]
     check(abs(known - 10000.0) < 0.01 and rig.rd(OWN_AMP + AM_KOPT) == 2, 'known %r options %d' % (known, rig.rd(OWN_AMP + AM_KOPT)))
@@ -489,16 +592,16 @@ def u06_resume_precision():
 
 @case
 def u07_all_stored():
-    rig = new_rig(1000.0)
+    rig = new_rig(1000.0, leads=(0, 2))
     plant(rig, [(v, 0.0) for v in (10.0, 47.0, 1000.0, 10000.0, 120000.0, 470000.0, 2200000.0)])
     tx = Texts(rig)
-    open_screen(rig, tx, 2)
+    open_screen(rig, tx, 3)
     tap(rig, KEY_OK)
     wait_mode(rig, M_ENDF, 5.0)                   # no points: the fit refuses
     rig.run(0.2)
     want(tx.take(), 'Not finished', 'The 7 resistors stay saved.', 'Try again', 'Redo')
     go(rig, M_REDO, KEY_RIGHT, KEY_OK)
-    want(tx.take(), 'Redo a resistor', '▲  10 Ω  ▼', 'The old one is kept until the')
+    want(tx.take(), 'Redo a step', '▲  10 Ω  ▼', 'The old one is kept until the')
     tap(rig, KEY_DOWN)                            # around: all seven = Start over
     got = tx.take()
     want(got, '▲  All seven (start over)  ▼', 'Starts again from the first one.')
@@ -517,6 +620,17 @@ def u07_all_stored():
     tap(rig, KEY_OK)
     wait_mode(rig, M_REDO, 2.0)                   # paused: the old one is still there
     check(rig.rd(OWN_AUI + AU_DONE) == 0x7F, 'stored 0x%X' % rig.rd(OWN_AUI + AU_DONE))
+    tx.take()
+    for _ in range(5):
+        tap(rig, KEY_UP)
+    want(tx.take(), '▲  Kelvin clips  ▼', 'The old one is kept until the')
+    go(rig, M_LEADS, KEY_OK)
+    want(tx.take(), 'Step 1 of 3: Kelvin clips')
+    back(rig, M_REDO)
+    tap(rig, KEY_UP)
+    go(rig, M_SPIC, KEY_OK)                       # the socket alone, then the fit again
+    want(tx.take(), 'Step 2 of 3: Socket', 'Push the U plate into + and −')
+    back(rig, M_REDO)
 
 
 @case

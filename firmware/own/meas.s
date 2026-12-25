@@ -1295,12 +1295,15 @@ own_freq_step:
 	.type	meas_comp, %function
 meas_comp:
 	push	{r6, r8, r9, r10, r11, lr}
-	sub	sp, #48			@ b'_k at sp + 4 k, k = 1..10 (the layout meas_interp reads)
+	sub	sp, #48			@ b'_k at sp + 4 k, k = 1..10 (the layout meas_interp reads); at sp what
+	mov	r0, #0x3F800000		@   the window's Z is multiplied by first: 1.0
+	str	r0, [sp]
 	bl	ocal_gain_on
 	cbz	r0, 1f
-	bl	clip_act		@ the clips as eng_clips.c measured them
-	cmp	r0, #0
-	bne	.Lco_zdut
+	bl	clip_act		@ the leads as eng_clips.c measured them
+	cbz	r0, 1f
+	vstr	s28, [sp]		@ their cable
+	b	.Lco_zdut
 1:
 	bl	co_act			@ the set in use: s23..s27, r8
 	cmp	r0, #0
@@ -1373,8 +1376,9 @@ meas_comp:
 	movs	r0, #0			@ the neighbour by co_act, as this set
 	bl	co_cap			@ a corrected reading: the open's loss angle (1.02.38, 1.02.55)
 .Lco_zdut:
-	vmov.f32	s0, s16
-	vmov.f32	s1, s17
+	vldr	s2, [sp]
+	vmul.f32	s0, s16, s2
+	vmul.f32	s1, s17, s2
 	bl	meas_cz			@ Zdut of the window
 	cmp	r0, #0
 	bne	.Lco_ovl
@@ -1438,10 +1442,14 @@ meas_compl:
 	sub	sp, #48
 	vpush	{s0, s1}
 	push	{r0, r1, r2, r3}
-	bl	clip_act		@ the clips as eng_clips.c measured them
+	bl	clip_act		@ the leads as eng_clips.c measured them
+	mov	r12, #0x3F800000
 	cmp	r0, #0
 	pop	{r0, r1, r2, r3}
 	vpop	{s0, s1}
+	str	r12, [sp]
+	itt	ne
+	vstrne	s28, [sp]		@ their cable
 	bne	.Lco_zdut
 	bl	co_lead
 	cmp	r0, #0

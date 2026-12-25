@@ -460,7 +460,9 @@ class Ctl:
 
     def __init__(self, a=None, b=None, records=((REC0, cell(1, ST_OK, 1)),), chain=False, lsi=LSI,
                  core_hz=144_000_000, boot_target=None, usb=True, panel=False, named=None, ram=None,
-                 devices=(), slots=('F', 'A', 'B'), patch=None, cpi=5, source=None):
+                 devices=(), slots=('F', 'A', 'B'), patch=None, cpi=2, source=None):
+        # cpi 2: about 1.6 clocks an instruction on the meter (measured: 6000 clocks a batch); at 3 and more the engine's
+        # interrupt leaves the start too little time and the watchdog ends it
         m = OwnMeter(slots=slots, records=list(records), starter=True, flash_mode='app', boot_target=boot_target)
         m.load_own()
         self.m, self.s = m, m.app_sym

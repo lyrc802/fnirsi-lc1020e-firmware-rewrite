@@ -247,7 +247,7 @@ def settings(**words):
     return block_with(**{'0x%08x' % names[k]: v for k, v in words.items()})
 
 
-def own_rig(source, block=None, usb=False, keys_at_start=0, panel=False, keep_auto=False, cpi=5, **words):
+def own_rig(source, block=None, usb=False, keys_at_start=0, panel=False, keep_auto=False, cpi=2, **words):
     """Our build with the settings block (block or settings(**words)) in copies A and B, the table watch
     and the probe armed from reset, run to the main loop; panel: the panel model logs every RAMWR window
     (test_own_control.Panel). Func AUTO (0) in the block becomes Z (4) unless keep_auto: AUTO is the
@@ -474,6 +474,10 @@ class Probe:
         self.on_publish_entry = None          # callable(rig) at the entry of meas_publish
         self.capture = True
 
+        def on(name, f):                      # (the old engine's functions went with it, 2026-12-24)
+            if name in s:
+                m.uc.hook_add(UC_HOOK_CODE, f, begin=s[name] & ~1, end=s[name] & ~1)
+
         def words():
             d = {k: rig.rd(a) for k, a in WORDS.items()}
             d['t'] = m.now()
@@ -511,7 +515,7 @@ class Probe:
                     s1=struct.unpack('<ii', rig.rd(OWN_MEAS + MO['S1'], 8)),
                     codes=(rig.rd8(V_C5), rig.rd8(V_C6), rig.rd8(V_C8)), freq=rig.rd(V_FREQ),
                     start=self.half_t))
-            m.uc.hook_add(UC_HOOK_CODE, acq, begin=s['meas_win'] & ~1, end=s['meas_win'] & ~1)
+            on('meas_win', acq)
 
             def add(uc, a, size, u):
                 p = uc.reg_read(UC_ARM_REG_R0)
@@ -521,7 +525,7 @@ class Probe:
                          sig=(mof(rig, 'SIG'), mof(rig, 'SIG', 1)))
                 self.cur.append(d)
                 self.adds.append(d)
-            m.uc.hook_add(UC_HOOK_CODE, add, begin=s['meas_add'] & ~1, end=s['meas_add'] & ~1)
+            on('meas_add', add)
 
             # the true start of each acquisition (continuous capture, v1.02.20): the model's sample time of
             # every ADC1 item by its place in CAP_V (MeasurePath.idx), and at cap_take's copy (r8 = byte
@@ -538,35 +542,36 @@ class Probe:
 
             def took(uc, a, size, u):
                 self.half_t = self.itime.get(uc.reg_read(UC_ARM_REG_R8) // 2)
-            at = cap_second_read(rig)
-            m.uc.hook_add(UC_HOOK_CODE, took, begin=at, end=at)
+            if 'cap_take' in s:
+                at = cap_second_read(rig)
+                m.uc.hook_add(UC_HOOK_CODE, took, begin=at, end=at)
 
             def reset(uc, a, size, u):
                 self.cur = []
                 self.resets.append(m.now())
-            m.uc.hook_add(UC_HOOK_CODE, reset, begin=s['meas_reset'] & ~1, end=s['meas_reset'] & ~1)
+            on('meas_reset', reset)
 
             def rearm(uc, a, size, u):
                 if uc.reg_read(UC_ARM_REG_R0) == 0x40020008:
                     self.rearms.append((m.now(), (mo(rig, 'G') + 1) & 0xFFFFFFFF))
-            m.uc.hook_add(UC_HOOK_CODE, rearm, begin=s['own_dma_rearm'] & ~1, end=s['own_dma_rearm'] & ~1)
+            on('own_dma_rearm', rearm)
 
             def arm(uc, a, size, u):
                 self.arms.append((m.now(), mo(rig, 'G')))       # G_exp becomes G + 1
-            m.uc.hook_add(UC_HOOK_CODE, arm, begin=s['meas_arm'] & ~1, end=s['meas_arm'] & ~1)
+            on('meas_arm', arm)
 
             def change(uc, a, size, u):
                 self.changes.append(m.now())
-            m.uc.hook_add(UC_HOOK_CODE, change, begin=s['meas_change'] & ~1, end=s['meas_change'] & ~1)
+            on('meas_change', change)
 
             def pubentry(uc, a, size, u):
                 if self.on_publish_entry is not None:
                     self.on_publish_entry(rig)
-            m.uc.hook_add(UC_HOOK_CODE, pubentry, begin=s['meas_publish'] & ~1, end=s['meas_publish'] & ~1)
+            on('meas_publish', pubentry)
 
         def f10(uc, a, size, u):
             self.f10.append(m.now())
-        m.uc.hook_add(UC_HOOK_CODE, f10, begin=s['fn_08009f10'] & ~1, end=s['fn_08009f10'] & ~1)
+        on('fn_08009f10', f10)
 
     def rearm_time(self, g):
         for t, gg in reversed(self.rearms):

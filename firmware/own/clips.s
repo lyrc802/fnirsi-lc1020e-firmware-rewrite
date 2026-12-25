@@ -1,6 +1,6 @@
 @ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 @ clips.s - the clips' Short and Open of eng_clips.c for the assembly (registers C cannot name), and their
-@ pages in the flash, 0x08057000..0x08058FFF (own.inc CLIP_BASE; the gate: save.s).
+@ pages in the flash, 0x08056000..0x08058FFF (own.inc CLIP_BASE; the gate: save.s).
 	.syntax	unified
 	.cpu	cortex-m4
 	.fpu	fpv4-sp-d16
@@ -10,9 +10,10 @@
 	.section .text.own.clips,"ax",%progbits
 	.p2align 2
 
-@ clip_act - the clips of the reading on screen -> r0 = 1: s24 / s25 = Zs, s26 / s27 = Yo, r8 = 1 (meas_cz's inputs);
-@   r0 = 0: nothing measured for the leads in use, or switched off (the old Short / Open then). clip_fix - r0 = fi, r1 =
-@   cell of a point of the resistors: the same for the Kelvin clips. clip_fq - r0 = Hz: the same at gain 0. All change
+@ clip_act - the leads of the reading on screen -> r0 = 1: s24 / s25 = Zs, s26 / s27 = Yo, r8 = 1 (meas_cz's inputs),
+@   s28 = what the reading is to be multiplied by first (the cable, eng_clips.c nk_cable);
+@   the socket not measured yet: nothing in line, nothing across; r0 = 0: nothing measured for the other leads in use, or switched off (the old Short / Open then). clip_fix - r0 = fi, r1 =
+@   cell of a point of the resistors: the same for the socket, where the resistors are read. clip_fq - r0 = Hz: the same at gain 0. All change
 @   r0..r3, r12, s0..s15.
 	.global	clip_act
 	.thumb_func
@@ -26,47 +27,73 @@ clip_act:
 	ldr	r1, [r1, #OCS_RAW + RW_C5]	@ c5, c6, c8 as ocal_gain takes them
 	ubfx	r0, r1, #8, #8
 	ubfx	r1, r1, #16, #8
-	add	r0, r0, r1, lsl #3	@ 8 c8 + c6
-	ldr	r1, =V_PROBES
-	ldr	r1, [r1]
-	cmp	r1, #1
-	ite	eq
-	moveq	r1, #1
-	movne	r1, #0
-	b	clip_get
+	add	r4, r0, r1, lsl #3	@ 8 c8 + c6
+	bl	clip_set
+	mov	r1, r0
+	mov	r0, r4
+	mov	r4, r1			@ r4 = the set
+	bl	clip_get
+	cbnz	r0, 1f
+	cmp	r4, #2
+	bne	1f
+	vmov	s24, r0			@ the socket, not measured: as it reads, the Kelvin clips' old Short /
+	vmov	s25, r0			@   Open are not its own
+	vmov.f32	s28, #1.0
+	mov	r8, r0
+	movs	r0, #1
+1:	pop	{r4, pc}
+
+@ clip_set -> r0 = the leads in use: 0 = Kelvin clips, 1 = probes, 2 = socket; a calibration screen's (AUI_SET) before
+@   the setting. Changes r1.
+	.global	clip_set
+	.thumb_func
+	.type	clip_set, %function
+clip_set:
+	ldr	r1, =OWN_AUI
+	ldrb	r0, [r1, #AUI_SET]
+	cbz	r0, 1f
+	subs	r0, r0, #1
+	bx	lr
+1:	ldr	r1, =V_PROBES
+	ldr	r0, [r1]
+	cmp	r0, #2
+	it	hi
+	movhi	r0, #0
+	bx	lr
 
 	.global	clip_fq
 	.thumb_func
 	.type	clip_fq, %function
 clip_fq:
-	push	{r4, lr}
-	movs	r1, #0
+	movs	r1, #0			@ gain 0 of 100 ohm
 	b	1f
 
 	.global	clip_fix
 	.thumb_func
 	.type	clip_fix, %function
 clip_fix:
-	push	{r4, lr}
 	ldr	r2, =clip_fihz
 	ldr	r0, [r2, r0, lsl #2]
 	lsrs	r1, r1, #3
 1:	vmov	s0, r0
 	vcvt.f32.u32	s0, s0
 	mov	r0, r1
-	movs	r1, #0			@ (falls into clip_get)
+	movs	r1, #2			@ the socket (falls into clip_get)
 	.thumb_func
 	.type	clip_get, %function
 clip_get:				@ s0 = Hz, r0 = 8 c8 + c6, r1 = set
-	sub	sp, #16
+	push	{r4, lr}
+	sub	sp, #24
 	mov	r2, sp
 	bl	ne_clip_zy
-	vldmia	sp!, {s0-s3}
+	vldmia	sp, {s0-s4}
+	add	sp, #24
 	cbz	r0, 1f
 	vmov.f32	s24, s0
 	vmov.f32	s25, s1
 	vmov.f32	s26, s2
 	vmov.f32	s27, s3
+	vmov.f32	s28, s4
 	mov	r8, #1
 1:	pop	{r4, pc}
 
@@ -91,7 +118,7 @@ clip_dz:
 	vmov	s0, r4
 	vcvt.f32.u32	s0, s0
 	movs	r0, #0
-	movs	r1, #0
+	movs	r1, #2
 	mov	r2, sp
 	bl	ne_clip_zy
 	cbz	r0, 9f
@@ -100,7 +127,7 @@ clip_dz:
 	vmov	s0, r4
 	vcvt.f32.u32	s0, s0
 	mov	r0, r5
-	movs	r1, #0
+	movs	r1, #2
 	mov	r2, sp
 	bl	ne_clip_zy
 	cbz	r0, 9f
@@ -155,14 +182,27 @@ clip_gain:
 	vmov	s1, r0
 	pop	{r4, r5, r6, pc}
 
-@ clip_page - r0 = page 0..3 -> r0 = where it is. clip_write - r0 = page 0..3, r1 = source (words), r2 = bytes (a multiple of
+@ clip_exp - s0 / s1 -> s0 / s1 = e^(s0 + j s1) (ocal.s ocal_cexp for C).
+	.global	clip_exp
+	.thumb_func
+	.type	clip_exp, %function
+clip_exp:
+	push	{r4, lr}
+	bl	ocal_cexp
+	vmov.f32	s0, s2
+	vmov.f32	s1, s3
+	pop	{r4, pc}
+
+@ clip_page - r0 = page 0..5 (any other: 0) -> r0 = where it is. clip_write - r0 = page 0..5, r1 = source (words), r2 = bytes (a multiple of
 @   4, at most a page) -> r0 = 0, else FL_*: the page erased, its words from the second on written, then the first (the
 @   record's mark): a power loss before leaves no record in it.
 	.global	clip_page
 	.thumb_func
 	.type	clip_page, %function
 clip_page:
-	and	r0, r0, #3
+	cmp	r0, #5
+	it	hi
+	movhi	r0, #0
 	ldr	r1, =CLIP_BASE
 	add	r0, r1, r0, lsl #11
 	bx	lr

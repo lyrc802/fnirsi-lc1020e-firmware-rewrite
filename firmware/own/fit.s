@@ -79,7 +79,7 @@
 	.equ	FT_C6M,		0x28		@ pass: c6 codes with rows
 	.equ	FT_REF,		0x30		@ pass: nu gauge code
 	.equ	FT_G,		0x34		@ gauge shift (f32)
-	.equ	FT_GK,		0x38		@ gauge kind: 1 nominal, 2 factory readings, 3 known values, 4 FNIRSI's 10 kOhm
+	.equ	FT_GK,		0x38		@ gauge kind: 1 nominal, 2 factory readings, 3 known values, 4 FNIRSI's 10 kOhm, 5 eng_tab.c
 	.equ	FT_RES,		0x3C		@ detail of the end: validate r1 | r2 << 16, commit status | result << 8, n
 	.equ	FT_ZP,		0x40		@ address of z (after R)
 	.equ	FT_LEN,		0x44		@ body length
@@ -139,6 +139,7 @@
 	.equ	FG_SAVE,	5		@ the fit is ready: Save (amp_save_start) writes from here
 	.equ	FG_COVER,	6		@ the coverage scan after the passes (fit_r_cover)
 	.equ	FG_FQ,		7		@ after fit_save: the frequency fit of fq.s (not stoppable)
+	.equ	FG_TAB,		9		@ no resistors: eng_tab.c, a step a pass (not stoppable, under a second)
 	.equ	FG_RES,		8		@ how far the points lie from the solution
 	.equ	HB_RND,		2
 	.equ	HB_N,		64		@ bins, words
@@ -285,6 +286,26 @@ amp_save_start:
 .Lfs_out:
 	pop	{r4, pc}
 
+@ fit_tab_go - eng_tab.c begins: the state cleared, AM_ST = AS_FIT, stage FG_TAB. Changes r0..r3.
+	.global	fit_tab_go
+	.thumb_func
+	.type	fit_tab_go, %function
+fit_tab_go:
+	ldr	r0, =FIT_RAM
+	movs	r1, #0
+	ldr	r2, =FT_END
+1:	subs	r2, r2, #4
+	str	r1, [r0, r2]
+	bne	1b
+	movs	r2, #FG_TAB
+	str	r2, [r0, #FT_STG]
+	ldr	r0, =OWN_AMP
+	str	r1, [r0, #AM_KEY]
+	str	r1, [r0, #AM_WHY]
+	movs	r1, #AS_FIT
+	str	r1, [r0, #AM_ST]
+	bx	lr
+
 @ fit_free - r0 = AR_OK (no sweep or fit runs, nothing refuses), AR_BUSY or AR_NOTNOW. Changes
 @   r0..r3, r12.
 	.thumb_func
@@ -324,6 +345,8 @@ fit_step:
 	beq	.Lfp_save		@ not stoppable ("Saving...")
 	cmp	r6, #FG_FQ
 	beq	.Lfp_fq
+	cmp	r6, #FG_TAB
+	beq	.Lfp_tab
 	ldr	r0, [r5, #AM_KEY]
 	cmp	r0, #0
 	bne	.Lfp_stop
@@ -407,6 +430,15 @@ fit_step:
 	bl	fq_end
 	b	.Lfp_out
 7:	bl	fq_step
+	b	.Lfp_out
+.Lfp_tab:
+	ldr	r0, =OWN_CTL
+	ldr	r0, [r0, #CT_FLAGS]
+	tst	r0, #CF_OFF | CF_OFF_WAIT
+	bne	.Lfp_left
+	bl	ne_tab_step		@ r0 = 0: more to do, else AW_*
+	cmp	r0, #0
+	bne	.Lfp_end
 	b	.Lfp_out
 .Lfp_stop:
 	movs	r0, #AW_STOP
@@ -1693,7 +1725,7 @@ fit_givens:
 @   (110 ppm)^2 / (u^2 + e^2), u = 0.02 %, e = 2 mOhm / R + R x 0.1 nS (the leads). Without them the
 @   points say almost nothing about the ratio of the parts: a gain step doubles the signal, so the level
 @   curves can take any power of |Z| (2.2M / 10 Ohm moved by several % with the shape of the curves;
-@   0.05 % with the rows, owner 2026-12-23). Keeps r4..r11.
+@   0.05 % with the rows, owner 2026-12-23). Then the gain steps of the socket's Open (eng_tab.c). Keeps r4..r11.
 @ ----------------------------------------------------------------------------
 	.equ	F_TW,		0x324FE05D	@ (110e-6)^2
 	.equ	F_TU2,		0x332BCC77	@ (2e-4)^2
@@ -1757,6 +1789,7 @@ fit_ties:
 	bl	fit_givens
 2:	subs	r6, r6, #1
 	bpl	1b
+	bl	ne_fit_steps		@ eng_tab.c: the voltage gain steps
 3:	vpop	{s16, s17}
 	pop	{r4, r5, r6, r7, r8, pc}
 
@@ -2308,6 +2341,7 @@ fit_inrange:
 @ fit_save - the body built in OCAL_STG + 0x40 (META, GAIN, the copied sections, OFFS),
 @   ocal_validate, ocal_commit. r0 = AW_FITOK, AW_FITBAD or AW_FITWR (FT_RES the detail).
 @ ----------------------------------------------------------------------------
+	.global	fit_save
 	.thumb_func
 	.type	fit_save, %function
 fit_save:
@@ -2321,6 +2355,11 @@ fit_save:
 	movs	r0, #0
 	str	r0, [r5], #4
 	ldr	r1, =fit_note
+	ldr	r2, [r4, #FT_GK]
+	cmp	r2, #5
+	bne	7f
+	ldr	r1, =ne_tab_note	@ eng_tab.c
+7:
 	movs	r2, #0
 1:	ldr	r0, [r1, r2]
 	str	r0, [r5, r2]

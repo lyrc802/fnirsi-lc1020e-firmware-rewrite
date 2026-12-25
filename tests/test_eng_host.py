@@ -306,7 +306,7 @@ def h06():
     REG['cal'].value = 1
     usb(b'\4\0\0', 3)
     REG['cal'].value = 0
-    for bad in (b'', b'\0', b'\0\0\0\0', b'\12\0\0', b'\1\0'):
+    for bad in (b'', b'\0', b'\0\0\0\0', b'\13\0\0', b'\1\0'):
         usb(bad, 2)
 
 

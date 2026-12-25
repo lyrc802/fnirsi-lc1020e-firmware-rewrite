@@ -194,7 +194,7 @@ struct ne_eng {
     uint16_t ext[2][2][2];              /* of the samples of a batch: V, I; min, max (ne_peaks) */
     uint8_t  hurt[2], torn, pad3;       /* 1 = halves are missing in the batch: made, being filled */
     uint16_t dec[2][3][NE_BATCH] __attribute__((aligned(4)));   /* V, I, ADC3 */
-    uint8_t  clip[4];                   /* the clips' page in use, + 1, of the Kelvin set and the probes; 0 = look, 0xFF = none */
+    uint8_t  clip[4];                   /* the page in use, + 1, of each set of leads; 0 = look, 0xFF = none */
 };
 
 /* What the meter publishes, by whichever engine, for tests: no USB while it measures. In the work area of the calibration's
@@ -217,12 +217,15 @@ struct ne_clip {
     float    av, ai;                    /* amplitudes, counts */
     uint16_t n, ms10;                   /* frames; how long the point took, 10 ms */
 };
-/* a gain step, 1 kHz, the same drive at both: Short = current gains c6, Open = voltage gains c5. Entry 3 g + j: from g to
- * g + 1, the higher one filled to 1700, 1100, 700 counts (j) */
+/* a gain step, the same drive at both: Short = current gains c6, Open = voltage gains c5. Entry 3 g + j: from g to g + 1 at
+ * 1 kHz, the higher one filled to 1700, 1100, 700 counts (j): the sizes. Entry 21 + g: at 10 kHz, 1100 counts: the angles (a
+ * delay: at 1 kHz ten times smaller, too close to the noise) */
 struct ne_gstep {
     float    lo, hi;                    /* amplitudes, counts; 0 = not measured */
+    float    ang;                       /* the higher one against the lower, rad */
 };
-#define NE_CLIP_STEPS   21U
+#define NE_CLIP_STEPS1  21U             /* those at 1 kHz */
+#define NE_CLIP_STEPS   28U
 struct ne_clips {
     uint32_t magic, open;               /* 1 = the Open */
     uint32_t n;                         /* points done */
@@ -230,22 +233,31 @@ struct ne_clips {
     uint32_t t, t0, took;               /* ticks: this point, the run; ms up to the last point done */
     float    full;                      /* Short: V at which gain 0 is filled */
     uint32_t save;                      /* 1 = goes into the flash when done; then 2 = there, 0x100 + FL_.. = failed */
-    struct ne_clip p[33];
+    struct ne_clip p[35];
     uint32_t sn, sub;                   /* the gain steps: how many are done; of the next one: 0 low, 1 high, 2 low again */
-    float    sa, sh;                    /* of the next one: the amplitude at the low gain, at the high one */
-    struct ne_gstep st[21];
+    struct ne_cf sa, sh;                /* of the next one: the signal at the low gain, at the high one, counts */
+    struct ne_gstep st[28];
 };
 /* and what the flash keeps of a set of leads (clips.s: 2 pages a set, written in turn), all points as measured */
-#define NE_CLIP_NS      32U             /* Short: 100 Hz, 1 kHz at gain 0; 10, 20, 30, 50, 70, 100 kHz at gains 0..4 each */
-#define NE_CLIP_NO      10U             /* Open: 20, 50, 100 Hz, 1, 10, 20, 30, 50, 70, 100 kHz */
+#define NE_CLIP_NS      34U             /* Short: 100 Hz, 1 kHz at gain 0; 10, 20, 30, 50, 70, 100 kHz at gains 0..4 each; */
+#define NE_CLIP_SPT(j)  (2U + 5U * ((j) - 2U))  /*   where gain 0 of the frequency j >= 2 (10 kHz) stands */
+#define NE_CLIP_NSX     32U             /*   from here on range 1 kohm: 70, 100 kHz */
+#define NE_CLIP_NO      13U             /* Open: 20, 50, 100 Hz, 1, 10, 20, 30, 50, 70, 100 kHz; */
+#define NE_CLIP_NOX     10U             /*   from here on range 10 kohm: 50, 70, 100 kHz */
+struct ne_clippt {                      /* a point; its frequency follows from its place (eng_clips.c nk_short, nk_open) */
+    uint8_t  cell, pad;                 /* c5 | c6 << 3 | c8 << 6 */
+    uint16_t level;                     /* 0.1 mV */
+    struct ne_cf z;                     /* K V / I as measured, ohm */
+    float    av, ai;                    /* amplitudes, counts */
+};
 struct ne_cliprec {
     uint32_t magic, crc, seq;           /* crc: of what follows it */
     uint16_t ns, no;                    /* points there: all or 0 */
-    struct ne_clip s[NE_CLIP_NS], o[NE_CLIP_NO];
-    struct ne_gstep st[2][NE_CLIP_STEPS];       /* measured with the Short: I; with the Open: V. "CLP2" ends before them */
+    struct ne_clippt s[NE_CLIP_NS], o[NE_CLIP_NO];
+    struct ne_gstep st[2][NE_CLIP_STEPS];       /* measured with the Short: I; with the Open: V */
 };
-#define NE_CLIPREC_MAGIC 0x33504C43U    /* "CLP3" */
-#define NE_CLIPREC_OLD  0x32504C43U     /* "CLP2" */
+#define NE_CLIPREC_MAGIC 0x34504C43U    /* "CLP4" */
+#define NE_SETS         3U              /* Kelvin clips, probes, socket */
 #define NE_CLIPREC      ((struct ne_cliprec *)(PSRAM_FIT + 0x800U))
 #define NE_CLIPS        ((struct ne_clips *)PSRAM_FIT)
 #define NE_CLIPS_MAGIC  0x31504C43U     /* "CLP1" */
@@ -305,7 +317,11 @@ void ne_measure(void);                  /* own_measure: once per main-loop pass 
 int ne_mine(void);                      /* may it measure now? */
 void ne_point(void);                    /* amp.s: a point of the calibration sweep begins, its lock and test level set */
 int ne_clip_begin(uint32_t what);        /* the clips' Short (0) or Open (1), + 2 = keep it; 0 = not now */
-int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o);    /* the clips at f for 8 c8 + c6: Zs, Yo; 0 = not measured */
+int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o);    /* the leads at f for 8 c8 + c6: Zs, Yo, the cable's factor; 0 = not measured */
+const struct ne_cliprec *ne_clip_rec(uint32_t set);     /* the points of a set of leads, Short and Open; 0 = not both there */
+float ne_clip_k(const struct ne_cf *hi, const struct ne_cf *lo);        /* the cable, from the Open in two ranges */
+int ne_tab_begin(uint32_t set);         /* eng_tab.c: the meter's own correction from the factory table, a Short and an Open */
+uint32_t ne_tab_step(void);
 void ne_start_table(uint32_t freq);      /* measure_32.s fn_08009f10: the generator, */
 void ne_start_run(void);                /* then the capture and the timers (eng_hw.c) */
 uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out);    /* the USB command C_ENG: status | bytes << 32 */

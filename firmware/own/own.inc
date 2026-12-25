@@ -60,7 +60,7 @@
         .equ    V_WARN_SOUND,   0x20001170
         .equ    V_WARN_LED,     0x20001174
         .equ    V_CMP_TYPE,     0x20001178      @ compare quantity: 1 R, 2 C, 3 L
-        .equ    V_PROBES,       0x2000117C      @ ours: 1 = Pointy probes, any other value Kelvin clips
+        .equ    V_PROBES,       0x2000117C      @ ours: 1 = Pointy probes, 2 = the socket, any other value Kelvin clips
                                                 @ (v1.02.1; a block word no V1.1 code reads, 0 on the
                                                 @ meter before; save.s prb_*: the other set)
         .equ    V_SBEEP,        0x20001180      @ ours, flags: bit 0 Settle beep ON, bits 1..2 Screen saver
@@ -69,6 +69,7 @@
                                                 @ v1.02.18; 0 = 60 Hz); a block word no V1.1 code reads, saved
                                                 @ with the block
         .equ    SB_MAINS50,     0x20            @ V_SBEEP: mains 50 Hz (the low test frequency 120 Hz, else 100 Hz)
+        .equ    SB_WHOLE,       0x40            @ V_SBEEP: a whole-meter calibration has begun and is not saved yet (ampui.s)
         .equ    V_NOMINAL,      0x20001184      @ float, default 1000
         .equ    V_TOLERANCE,    0x20001188      @ float percent, default 5, at most 99.9
         .equ    V_PREV_SCREEN,  0x200011BC      @ screen before the settings screen
@@ -454,9 +455,9 @@
 @ record pool (below) uses them with the AMP pages (the OCAL slots are not in the pool).
 @ Size: the 7 resistors need at most 25 pages (lyrc802's tools/ppm/pool_bound.py), 26 are there.
         .equ    SPARE_BASE,     0x08059000
-@ The clips' Short and Open of the engine (eng_clips.c, clips.s): 4 pages below the pool, set (Kelvin,
-@ probes) x 2, written in turn. Kept by an update as the pool is (link_own.ld ASSERT).
-        .equ    CLIP_BASE,      0x08057000      @ also the only value that opens the gate
+@ The leads' Short and Open of the engine (eng_clips.c, clips.s): 6 pages below the pool, set (Kelvin,
+@ probes, socket) x 2, written in turn. Kept by an update as the pool is (link_own.ld ASSERT).
+        .equ    CLIP_BASE,      0x08056000      @ also the only value that opens the gate
         .equ    CLIP_END,       0x08059000      @ = SPARE_BASE
         .equ    SPARE_END,      0x08062000      @ = OCAL_BASE
         .if     SPARE_END != OCAL_BASE
@@ -472,7 +473,7 @@
         .equ    REC_HCHK,       0x7F8           @ = 12 x REC_SLOTS: ~run sequence, ~header word 2
         .equ    REC_NPART,      15              @ parts 0..14
         .equ    REC_NIDX,       15              @ page index 0..14 in a copy (0xFF = no page)
-        .equ    REC_MAGIC,      0x47504D41      @ "AMPG"
+        .equ    REC_MAGIC,      0x53504D41      @ "AMPS": resistors in the socket ("AMPG", in the clips, counts as free)
         .if     REC_HCHK != 12 * REC_SLOTS
         .error  "own.inc: REC_HCHK"
         .endif
@@ -743,6 +744,7 @@
         .equ    PCF_SIZE,       0x10            @ (v1.02.1; from the unused gap below O_OCAL)
         .equ    PC_OBJ,         0x0             @ the question panel (0: closed)
         .equ    PC_SEL,         0x4             @ its button: 0 CANCEL, 1 YES
+        .equ    PC_TO,          0x8             @ the leads asked about, as V_PROBES
         .equ    O_SVR,          0x4C30          @ keys.s: the screen saver (v1.02.3; from the unused
         .equ    SVR_SIZE,       0x10            @ gap below O_OCAL)
         .equ    OWN_SVR,        OWN_RAM + O_SVR
@@ -835,6 +837,8 @@
         .equ    O_AUI,          O_AMP + AMP_SIZE
         .equ    AUI_SIZE,       0xC8
         .equ    OWN_AUI,        OWN_RAM + O_AUI
+        .equ    AUI_SET,        0xB5            @ byte: the leads a calibration screen works with, + 1 (0: those of V_PROBES;
+                                                @ clips.s clip_set)
         .equ    AUI_SIG,        0xC4            @ word, last: 1 a calibration step is done: cmp.s shows the light
         .if     O_AUI + AUI_SIZE > O_OCAL + OCAL_SIZE
         .error  "own.inc: O_AUI does not fit the unused end of O_OCAL"

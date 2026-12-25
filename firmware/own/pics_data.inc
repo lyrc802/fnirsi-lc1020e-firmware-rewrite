@@ -278,7 +278,19 @@ pk_0804fce0:	.incbin	"assets/own/rle/0804fce0.bin"
 	.global	pk_cal_leads, pk_cal_leads_n
 	.p2align 2
 pk_cal_leads:	.incbin	"assets/own/rle/cal_leads.bin"
-	.set	pk_cal_leads_n, 4078
+	.set	pk_cal_leads_n, 3554
+	.global	pk_cal_none, pk_cal_none_n
+	.p2align 2
+pk_cal_none:	.incbin	"assets/own/rle/cal_none.bin"
+	.set	pk_cal_none_n, 2092
+	.global	pk_cal_plate, pk_cal_plate_n
+	.p2align 2
+pk_cal_plate:	.incbin	"assets/own/rle/cal_plate.bin"
+	.set	pk_cal_plate_n, 2234
+	.global	pk_cal_res, pk_cal_res_n
+	.p2align 2
+pk_cal_res:	.incbin	"assets/own/rle/cal_res.bin"
+	.set	pk_cal_res_n, 2458
 	.global	pk_let_H, pk_let_H_n
 	.p2align 2
 pk_let_H:	.incbin	"assets/own/rle/let_H.bin"

@@ -45,7 +45,6 @@
     KEEP(*(.text.own.lang))
     KEEP(*(.rodata.own.check))
     KEEP(*(.text.own.lvlE))
-    KEEP(*(.rodata.own.viewH))
     . = 0x080070DC - 0x08006198;
     KEEP(*(.text.copy_bytes_080070dc))
     KEEP(*(.text.fill_bytes_08007100))
@@ -220,7 +219,6 @@
     KEEP(*(.text.own.xtal))
     KEEP(*(.text.own.boot))
     KEEP(*(.rodata.own.xtal))
-    KEEP(*(.rodata.own.fit))
     KEEP(*(.text.own.lvlB))
     . = 0x0800A9EC - 0x08006198;
     KEEP(*(.text.fn_0800a9ec))
