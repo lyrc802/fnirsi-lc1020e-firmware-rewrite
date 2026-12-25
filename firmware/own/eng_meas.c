@@ -850,6 +850,13 @@ void ne_measure(void)
     m->sweep = NE_W(OWN_AMP + AM_ST) != 0U;
     e->core.still = m->sweep || NE_W(V_CAL_RUN);
     lock = NE_W(OWN_OCAL + OCS_LOCK);
+#ifndef NE_HOST
+    if (!e->tab0 && NE_TICK > 3000U && screen == 1U && !m->sweep && !lock && !NE_W(OWN_AUI)) {   /* (USB has got going: the flash holds it up); AU_MODE: no calibration screen is open */
+        e->tab0 = 1;                                    /* once a start: no correction stored -> FNIRSI's table as one curve */
+        if (!ne_tab_own() && ne_tab_begin(3))
+            return;
+    }
+#endif
     if (m->lock && !lock)                               /* released: ranging as for a new part */
         nm_new(m);
     m->lock = lock != 0U;

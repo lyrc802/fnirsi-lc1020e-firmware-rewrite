@@ -88,7 +88,7 @@ def new_rig(ohm=1000.0, leads=(), whole=False):
         for k in leads:
             m.put(CLIP_BASE + 0x1000 * k, clip_page(1))
     rig = Ctl(source=DutSource('R', ohm), patch=patch, panel=bool(SHOT)).up()
-    rig.m.app_pages = rig.m.app_pages | AMP_PAGES | OCAL_PAGES | CLIP_PAGES
+    rig.m.app_pages = rig.m.app_pages | AMP_PAGES | OCAL_PAGES | CLIP_PAGES | {0x08067000, 0x08067800}
     rig.fb, rig.nshot = [0] * (320 * 240), 0
     if whole:
         rig.wr(V_SBEEP, rig.rd(V_SBEEP) | SB_WHOLE)
@@ -201,7 +201,6 @@ def open_screen(rig, tx, tab=0):
     tap(rig, KEY_OK, 1200)                       # long OK: settings, item 9 (Probes)
     check(rig.rd(V_SCREEN) == 3 and rig.rd(V_MENU) == 9, 'settings: screen %d item %d' % (rig.rd(V_SCREEN), rig.rd(V_MENU)))
     tap(rig, KEY_DOWN)
-    tap(rig, KEY_DOWN)
     check(rig.rd(V_MENU) == 5, 'item %d, expected Calibration' % rig.rd(V_MENU))
     tx.take()
     tap(rig, KEY_OK)
@@ -261,7 +260,7 @@ def u01_menu():
     tap(rig, KEY_OK)                              # Exit
     left(rig)
     tap(rig, KEY_UP)                              # the menu goes on working
-    check(rig.rd(V_MENU) == 12, 'item %d' % rig.rd(V_MENU))
+    check(rig.rd(V_MENU) == 9, 'item %d' % rig.rd(V_MENU))
 
 
 @case
@@ -677,20 +676,15 @@ def u12_settings_probes():
     tx = Texts(rig)
     tap(rig, KEY_OK, 1200)
     seen = []
-    for key, to, q in ((KEY_RIGHT, 1, 'Use pointy probes?'), (KEY_OK, 2, 'Use the socket?'), (KEY_RIGHT, 0, 'Use Kelvin clips?'), (KEY_LEFT, 2, 'Use the socket?')):
+    for key, to in ((KEY_RIGHT, 2), (KEY_OK, 1), (KEY_RIGHT, 0), (KEY_LEFT, 1), (KEY_LEFT, 2)):
         tx.take()
         tap(rig, key)
-        want(tx.take(), q)
-        shot(rig) if to == 2 else None
-        tap(rig, KEY_OK)                          # YES
         rig.run(0.5)
         check(rig.rd(V_PROBES) == to, 'probes %d, want %d' % (rig.rd(V_PROBES), to))
-        want(tx.take(), ('Kelvin', 'Pointy', 'Socket')[to])
+        got = tx.take()
+        want(got, ('Kelvin', 'Pointy', 'Socket')[to])
+        check(not any(t.startswith(('Use ', 'CANCEL')) for t in got), 'a question: %r' % got)
     shot(rig)
-    tap(rig, KEY_RIGHT)
-    tap(rig, KEY_LEFT)
-    tap(rig, KEY_OK)                              # CANCEL
-    check(rig.rd(V_PROBES) == 2, 'canceled: %d' % rig.rd(V_PROBES))
 
 
 @case

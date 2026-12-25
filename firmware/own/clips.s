@@ -12,7 +12,8 @@
 
 @ clip_act - the leads of the reading on screen -> r0 = 1: s24 / s25 = Zs, s26 / s27 = Yo, r8 = 1 (meas_cz's inputs),
 @   s28 = what the reading is to be multiplied by first (the cable, eng_clips.c nk_cable);
-@   the socket not measured yet: nothing in line, nothing across; r0 = 0: nothing measured for the other leads in use, or switched off (the old Short / Open then). clip_fix - r0 = fi, r1 =
+@   the leads in use not measured yet: nothing in line, nothing across; r0 = 0: the clips or probes have an old Short / Open in the
+@   user table (its open is not FNIRSI's own of the factory table any more), or switched off (that one then). clip_fix - r0 = fi, r1 =
 @   cell of a point of the resistors: the same for the socket, where the resistors are read. clip_fq - r0 = Hz: the same at gain 0. All change
 @   r0..r3, r12, s0..s15.
 	.global	clip_act
@@ -34,10 +35,15 @@ clip_act:
 	mov	r4, r1			@ r4 = the set
 	bl	clip_get
 	cbnz	r0, 1f
-	cmp	r4, #2
+	cmp	r4, #2			@ (the socket: the Kelvin clips' old Short / Open are not its own)
+	beq	2f
+	ldr	r1, =V_FACTORY_TAB + 0x120 + 0x30 + 0x2C	@ 1 kHz, 0.3 V, the open
+	ldr	r2, [r1]
+	ldr	r1, [r1, #V_CAL_COPY - V_FACTORY_TAB]
+	cmp	r1, r2
 	bne	1f
-	vmov	s24, r0			@ the socket, not measured: as it reads, the Kelvin clips' old Short /
-	vmov	s25, r0			@   Open are not its own
+2:	vmov	s24, r0			@ not measured: as it reads
+	vmov	s25, r0
 	vmov.f32	s28, #1.0
 	mov	r8, r0
 	movs	r0, #1

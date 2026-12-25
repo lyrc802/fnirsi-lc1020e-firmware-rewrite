@@ -357,10 +357,10 @@ om_page:
 @ the menu order (owner 2026-12-02: System stays last; 2026-12-22: one Calibration): position ->
 @ vendor item, item -> position
 om_item:
-	.byte	9, 12, 5, 2, 3, 4, 0, 8, 11, 7, 13, 6	@ Probes, Mains, Calibration, Brightness, Volume |
+	.byte	9, 5, 12, 2, 3, 4, 0, 8, 11, 7, 13, 6	@ Probes, Calibration, Mains, Brightness, Volume |
 					@ Off Time, Sorting, Settle beep, Screen saver, Keys | Noise check, System
 om_pos:
-	.byte	6, 0, 3, 4, 5, 2, 11, 9, 7, 0, 0, 8, 1, 10	@ items 0..13 (1 Language, 10 none: position 0)
+	.byte	6, 0, 3, 4, 5, 1, 11, 9, 7, 0, 0, 8, 2, 10	@ items 0..13 (1 Language, 10 none: position 0)
 	.p2align 1
 
 @ menu_pos - r0 = menu item (word 0x200011A8) -> r0 = its position in the settings menu (om_pos; an item

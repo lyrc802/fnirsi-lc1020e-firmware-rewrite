@@ -1,7 +1,7 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
 /* eng_tab.c - the meter's own correction without a resistor (notes: calibration-flow.md, master file 23): from FNIRSI's
  * factory table and the Short and Open of eng_clips.c. A stage of fit.s (FG_TAB), started when a Short and an Open are both
- * there; what it writes is what the fit of the seven resistors writes (fit_save, the frequency terms of fcal.s), so a reading
+ * there, and at the first start with nothing there, from the table alone; what it writes is what the fit of the seven resistors writes (fit_save, the frequency terms of fcal.s), so a reading
  * knows no difference. A saved fit of the seven resistors goes first: then nothing here runs (ne_tab_begin).
  *   Ohms, 1 kHz: FNIRSI's references 10 ohm .. 1 Mohm at their three levels, each in the cell FNIRSI used, their own Short
  *     and Open taken out; and the gain steps. Unknown: nu[c5], one term a range, one a current gain, a curve over the
@@ -41,6 +41,7 @@ struct ne_cf clip_exp(struct ne_cf x);  /* clips.s: e^x */
 
 #define NT_REFS         18U             /* 10 ohm .. 1 Mohm at 0.1, 0.3, 0.6 V */
 #define NT_ANCHOR       10U             /* 10 kohm at 0.3 V */
+#define NT_ALIKE        1e-3f           /* a gain without its step measured: so near 2^n */
 #define NT_DROP         8U              /* at most so many are dropped */
 #define NT_RANGE        8U              /* unknowns: nu[8], range[4], c6[8], cv[8][2], ci[8][2] */
 #define NT_Z6           12U
@@ -62,6 +63,7 @@ static const uint8_t nt_cell[NT_REFS] = {
     C(3, 3, 2), C(1, 1, 2), C(0, 0, 2),  C(3, 3, 3), C(1, 1, 3), C(0, 0, 3),  C(3, 6, 3), C(1, 4, 3), C(0, 3, 3) };
 #undef C
 
+extern uint32_t ocal_blank(void);       /* ocal.s: 1 = no record stored in either slot */
 extern const char ne_tab_note[28];      /* the record's note (fit_save), known again by it */
 const char ne_tab_note[28] __attribute__((aligned(4))) = "factory table";
 
@@ -240,7 +242,7 @@ static int nt_solve(struct ne_tab *t)
             nt_ref(x, j);
             nt_add(t->y[j], t->u[j]);
         }
-    for (uint32_t j = 0; j < NE_CLIP_STEPS1; j++) {
+    for (uint32_t j = 0; t->r && j < NE_CLIP_STEPS1; j++) {
         const struct ne_gstep *i = &t->r->st[0][j], *v = &t->r->st[1][j];
         const uint32_t g = j / 3U;
 
@@ -257,7 +259,7 @@ static int nt_solve(struct ne_tab *t)
     }
     for (uint32_t j = 0; j < NT_N; j++) {       /* what nothing else tells is small; */
         x[j] = 1.0f;
-        nt_add(0.0f, j < NT_CV ? 1e-2f : 5e-3f);
+        nt_add(0.0f, j >= NT_CV ? 5e-3f : t->r || j - NT_RANGE < 4U ? 1e-2f : NT_ALIKE);   /* (no steps measured: the gains are what they should be) */
         if (j >= NT_CV && (j - NT_CV) % 16U > 1U) {     /*   the gains of a channel bend nearly alike */
             x[j] = 1.0f;
             x[j - 2U] = -1.0f;
@@ -446,32 +448,45 @@ static uint32_t nt_terms(const struct ne_tab *t)
     return fc_store((const void *)PSRAM_BASE, NT_NODES * sizeof *n);
 }
 
-/* ne_tab_begin - a Short or Open of the leads `set` has just been kept: if both are there, and no fit of resistors is saved, the
- * correction is made anew (AM_ST = AS_FIT, ne_tab_step). From the socket's points when it has them: they hold nothing but the
- * meter itself; then other leads change nothing any more. Returns 0 = nothing to do. */
-int ne_tab_begin(uint32_t set)
+/* ne_tab_own - the correction in use: 0 = none, 1 = made here, 2 = the fit of the resistors. */
+uint32_t ne_tab_own(void)
 {
     const volatile uint32_t *m = (const volatile uint32_t *)(uintptr_t)NE_W(OWN_OCAL + 0x24U);     /* OCS_META: time, note */
+
+    if (!NE_W(OWN_OCAL + 0x1CU))                                /* OCS_PRES: a record is in use */
+        return 0;
+    for (uint32_t j = 0; j < sizeof ne_tab_note; j++)
+        if (!m || ((const volatile char *)(m + 1))[j] != ne_tab_note[j])
+            return 2;
+    return 1;
+}
+
+/* ne_tab_begin - a Short or Open of the leads `set` has just been kept: if both are there, and no fit of resistors is saved, the
+ * correction is made anew (AM_ST = AS_FIT, ne_tab_step). From the socket's points when it has them: they hold nothing but the
+ * meter itself; then other leads change nothing any more. 3 = nothing measured, no correction there (a start): from the table
+ * alone, the gain steps and the delays then count as none. Returns 0 = nothing to do. */
+int ne_tab_begin(uint32_t set)
+{
+    const uint32_t own = ne_tab_own();
     const struct ne_cliprec *r = ne_clip_rec(2);
     struct ne_tab *t = NT;
-    uint32_t mine = 0;
 
-    if (NE_W(OWN_OCAL + 0x1CU)) {                                /* OCS_PRES: a record is in use */
-        mine = m != 0;
-        for (uint32_t j = 0; mine && j < sizeof ne_tab_note; j++)
-            mine = ((const volatile char *)(m + 1))[j] == ne_tab_note[j];
-        if (!mine)
-            return 0;
-    }
+    if (own == 2U || (set == 3U && !ocal_blank()))
+        return 0;                                               /* 3: nor where a record is stored but refused */
     if (r) {
-        if (mine && set != 2U)
+        if (own && set != 2U)
             return 0;
         set = 2;
-    } else {
+    } else if (set < 3U) {
         r = ne_clip_rec(set);
         if (!r)
             return 0;
     }
+    for (uint32_t j = 0; j < ND_N; j++)
+        t->d[j] = 0.0f;
+    for (uint32_t j = 0; j < NT_NODES; j++)
+        t->r3[j] = 0.0f;
+    t->k = 0.0f;
     t->r = r;
     t->set = set;
     t->stage = t->drop = 0;
@@ -497,6 +512,8 @@ uint32_t ne_tab_step(void)
     case 2: {
         struct ne_cf z[6];
 
+        if (!t->r)
+            break;
         nt_angles(t);
         for (uint32_t j = 0; j < 3U; j++) {
             z[j] = nt_true(t, &t->r->o[NE_CLIP_NOX - 3U + j], 4U + j);

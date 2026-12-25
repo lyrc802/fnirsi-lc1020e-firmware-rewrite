@@ -204,7 +204,8 @@ struct ne_eng {
     uint16_t rem[3];                    /* what the last divisions left */
     uint16_t dn;                        /* entries of the generator's table */
     uint16_t ext[2][2][2];              /* of the samples of a batch: V, I; min, max (ne_peaks) */
-    uint8_t  hurt[2], torn, pad3;       /* 1 = halves are missing in the batch: made, being filled */
+    uint8_t  hurt[2], torn;             /* 1 = halves are missing in the batch: made, being filled */
+    uint8_t  tab0;                      /* 1 = the factory curve was asked for since the start (ne_measure) */
     uint16_t dec[2][3][NE_BATCH] __attribute__((aligned(4)));   /* V, I, ADC3 */
     uint8_t  clip[4];                   /* the page in use, + 1, of each set of leads; 0 = look, 0xFF = none */
     struct ne_calm calm;
@@ -334,6 +335,7 @@ int ne_clip_begin(uint32_t what);        /* the clips' Short (0) or Open (1), + 
 int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o);    /* the leads at f for 8 c8 + c6: Zs, Yo, the cable's factor; 0 = not measured */
 const struct ne_cliprec *ne_clip_rec(uint32_t set);     /* the points of a set of leads, Short and Open; 0 = not both there */
 float ne_clip_k(const struct ne_cf *hi, const struct ne_cf *lo);        /* the cable, from the Open in two ranges */
+uint32_t ne_tab_own(void);              /* eng_tab.c: the correction in use: 0 none, 1 that of ne_tab_begin, 2 the fit of the resistors */
 int ne_tab_begin(uint32_t set);         /* eng_tab.c: the meter's own correction from the factory table, a Short and an Open */
 uint32_t ne_tab_step(void);
 void ne_start_table(uint32_t freq);      /* measure_32.s fn_08009f10: the generator, */

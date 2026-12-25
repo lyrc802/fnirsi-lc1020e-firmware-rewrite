@@ -1598,6 +1598,23 @@ ocal_fi_of:
 @ ocal_gain_on - r0 = 1 when the last publish applied the gain (MEASURE flags bit 0), else 0.
 @ Both change r1 only.
 @ ----------------------------------------------------------------------------
+	.global	ocal_blank
+@ ocal_blank -> r0 = 1: nothing is stored in either slot (their first words erased), else 0 (also a
+@   record that was refused at the start). Reads only; changes r1. For eng_tab.c ne_tab_begin.
+	.thumb_func
+	.type	ocal_blank, %function
+ocal_blank:
+	ldr	r1, =OCAL_BASE
+	ldr	r0, [r1]
+	add	r1, r1, #OCAL_SLOT
+	ldr	r1, [r1]
+	ands	r0, r0, r1
+	adds	r0, r0, #1
+	ite	eq
+	moveq	r0, #1
+	movne	r0, #0
+	bx	lr
+
 	.global	ocal_locked
 	.thumb_func
 	.type	ocal_locked, %function

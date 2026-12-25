@@ -10,7 +10,7 @@
 @   fn_08009974 (.ifdef OWN). With the panel open it takes every key event; closed, OK (event 1,
 @   mask 8) on item 7 with no dialog opens it; OK / LEFT / RIGHT on item 8 (Settle beep) switch
 @   V_SBEEP bit 0 (item 11, Screen saver: its timer, sv_step; item 12, Mains: LEFT / OK / RIGHT switch
-@   60 Hz <-> 50 Hz, V_SBEEP SB_MAINS50, v1.02.18), on item 9 (Probes, v1.02.1) Kelvin, Pointy, Socket (save.s own_probes_set: the
+@   60 Hz <-> 50 Hz, V_SBEEP SB_MAINS50, v1.02.18), on item 9 (Probes, v1.02.1) Kelvin, Socket, Pointy (save.s own_probes_set: the
 @   calibration sets change places, then a save), and draw the rows again (own_menu); RIGHT on items 0, 5, 6, 7 is turned into
 @   OK (K_MASK := 8) first; OK / RIGHT on item 5 (Calibration) opens our screens (ampui.s au_open);
 @   anything else goes on to fn_08009974.
@@ -72,10 +72,6 @@ own_keys_key:
 	ldr	r3, =V_BLOCK
 	ldrh	r1, [r3, #K_EVENT]
 	ldrh	r0, [r3, #K_MASK]
-	ldr	r4, =OWN_PCF
-	ldr	r2, [r4, #PC_OBJ]
-	cmp	r2, #0
-	bne	.Lk_pc			@ the Probes question is open: every key is ours
 	ldr	r4, =OWN_KEYS
 	ldr	r2, [r4, #KY_OBJ]
 	cmp	r2, #0
@@ -163,54 +159,20 @@ own_keys_key:
 	it	ne
 	blne	au_nopen
 	pop	{r4, pc}
-.Lk_probes:
-	ldr	r1, =V_PROBES		@ Probes (item 9): LEFT the one before, OK / RIGHT the next one
+.Lk_probes:				@ Probes (item 9): OK / RIGHT Kelvin -> Socket -> Pointy -> Kelvin,
+	ldr	r1, =V_PROBES		@   LEFT the other way round; in use (and saved) at once
 	ldr	r1, [r1]
 	cmp	r1, #2
 	it	hi
 	movhi	r1, #0
 	cmp	r0, #0x10
 	ite	eq
-	addeq	r1, r1, #2
-	addne	r1, r1, #1
-	cmp	r1, #3
+	addeq	r0, r1, #1
+	addne	r0, r1, #2
+	cmp	r0, #3
 	it	hs
-	subhs	r1, r1, #3
-	ldr	r4, =OWN_PCF
-	str	r1, [r4, #PC_TO]
-	movs	r0, #1			@ ask first (YES selected)
-	bl	pc_show
-	pop	{r4, pc}
-.Lk_pc:					@ the Probes question: r0 mask, r1 event
-	cmp	r1, #0xFE
-	beq	.Lpc_long
-	cmp	r1, #1
-	bne	.Lpc_eat
-	cmp	r0, #4
-	beq	.Lpc_flip
-	cmp	r0, #0x10
-	beq	.Lpc_flip
-	cmp	r0, #8
-	bne	.Lpc_eat
-	ldr	r0, [r4, #PC_SEL]
-	cmp	r0, #0
-	beq	.Lpc_close		@ CANCEL
-	bl	pc_close		@ YES: in use (and saved)
-	ldr	r0, [r4, #PC_TO]
+	subhs	r0, r0, #3
 	bl	own_probes_set
-	b	.Lk_rows
-.Lpc_long:
-	cmp	r0, #8			@ long OK: as CANCEL
-	bne	.Lpc_eat
-.Lpc_close:
-	bl	pc_close
-	b	.Lk_rows
-.Lpc_flip:
-	ldr	r0, [r4, #PC_SEL]
-	eor	r0, r0, #1
-	bl	pc_show
-.Lpc_eat:
-	pop	{r4, pc}
 .Lk_rows:
 	movs	r0, #0
 	movs	r1, #0
@@ -252,8 +214,6 @@ own_keys_reset:
 	ldr	r0, =OWN_KEYS
 	movs	r1, #0
 	str	r1, [r0, #KY_OBJ]
-	ldr	r0, =OWN_PCF		@ and the Probes question (the screen was built again)
-	str	r1, [r0, #PC_OBJ]
 	bx	lr
 
 @ ky_close - delete the panel, the title "SETTINGS" again.
@@ -765,75 +725,9 @@ ky_muted:
 
 
 @ ----------------------------------------------------------------------------
-@ The Probes question and the calibration screen (v1.02.1, owner 2026-12-03).
-@ pc_show - r0 = button (0 CANCEL, 1 YES): the question "Use Kelvin clips?" / "Use pointy
-@   probes?" / "Use the socket?" (PC_TO) built again over the menu: panel 288 x 156 on the
-@   settings screen, blue edge; "Make sure ... are attached."; CANCEL / YES, the chosen one blue.
-@   own_keys_key gives it every key: LEFT / RIGHT the button, OK does it (YES: own_probes_set),
-@   long OK cancels. pc_close deletes it. AAPCS.
-@ ----------------------------------------------------------------------------
-	.thumb_func
-	.type	pc_show, %function
-pc_show:
-	push	{r4, r5, r6, r7, r8, lr}
-	mov	r5, r0
-	ldr	r4, =OWN_PCF
-	str	r5, [r4, #PC_SEL]
-	bl	pc_close
-	ldr	r0, =T_SCREEN
-	ldr	r0, [r0]
-	ldr	r1, =pc_panel
-	bl	cs_box
-	mov	r6, r0
-	str	r6, [r4, #PC_OBJ]
-	ldr	r0, [r4, #PC_TO]
-	ldr	r7, =pc_text
-	add	r0, r0, r0, lsl #1
-	add	r7, r7, r0, lsl #2		@ r7 = the texts of the leads asked about
-	mov	r0, r6				@ the question
-	ldr	r1, [r7]
-	ldr	r2, =FONT_L
-	movs	r3, #12
-	bl	pc_line
-	mov	r0, r6
-	ldr	r1, [r7, #4]
-	ldr	r2, =FONT_S
-	movs	r3, #44
-	bl	pc_line
-	bl	ky_muted
-	mov	r0, r6
-	ldr	r1, [r7, #8]
-	ldr	r2, =FONT_S
-	movs	r3, #64
-	bl	pc_line
-	bl	ky_muted
-	mov	r0, r6				@ CANCEL, YES
-	ldr	r1, =pc_bno
-	bl	cs_box
-	ldr	r1, =own_s_cancel
-	cmp	r5, #0
-	ite	eq
-	ldreq	r3, =cs_dark
-	ldrne	r3, =cs_muted
-	bl	pc_btext
-	mov	r0, r6
-	ldr	r1, =pc_byes
-	bl	cs_box
-	ldr	r1, =pc_yes
-	cmp	r5, #0
-	ite	ne
-	ldrne	r3, =cs_dark
-	ldreq	r3, =cs_muted
-	bl	pc_btext
-	ldr	r0, [r4, #PC_OBJ]		@ the chosen button blue: the box of the label
-	pop	{r4, r5, r6, r7, r8, pc}
-
-@ pc_btext - r0 = button box, r1 = text, r3 = text colour; the box blue when r3 is cs_dark
-@   (chosen). pc_btext_f - the same with r2 = the font (ampui.s: the 18 px one). AAPCS.
-	.thumb_func
-	.type	pc_btext, %function
-pc_btext:
-	ldr	r2, =FONT_L
+@ The buttons and lines of the calibration screen (v1.02.1, owner 2026-12-03).
+@ pc_btext_f - r0 = button box, r1 = text, r2 = font, r3 = text colour; the box blue when r3 is
+@   cs_dark (chosen). For ampui.s. AAPCS.
 	.global	pc_btext_f			@ also ampui.s
 	.thumb_func
 	.type	pc_btext_f, %function
@@ -880,18 +774,6 @@ pc_line:
 	bl	fn_08023170
 	mov	r0, r4
 	pop	{r4, r5, r6, pc}
-
-	.thumb_func
-	.type	pc_close, %function
-pc_close:
-	ldr	r1, =OWN_PCF
-	ldr	r0, [r1, #PC_OBJ]
-	movs	r2, #0
-	str	r2, [r1, #PC_OBJ]
-	cmp	r0, #0
-	it	eq
-	bxeq	lr
-	b.w	fn_08023690			@ delete it and its children
 
 @ ----------------------------------------------------------------------------
 @ own_cal_show - item 5's own dialog (fn_0800e6c8 mode 5, ui_43.s 0x0800EF68, in place of the
@@ -1237,19 +1119,11 @@ s_updn:		.asciz	"value/menu"
 s_lr:		.asciz	"field/page"
 l_power:	.asciz	"power off"
 
-@ the Probes question and the calibration screen (v1.02.1)
 	.p2align 2
-pc_text:	.word	pc_qk, pc_mk, pc_att, pc_qp, pc_mp, pc_att, pc_qs, pc_ms, pc_ns	@ by V_PROBES
 @ boxes: w, h, x, y; fill; edge; radius, border
 sv_ms:		.word	0, 300000, 600000, 1200000	@ the timer levels, ms
 sv_box:		.hword	320, 240, 0, 0
 		.byte	0, 0, 0, 0, 0, 0, 0, 0
-pc_panel:	.hword	288, 156, 16, 42
-		.byte	0x10, 0x20, 0x39, 0x5C, 0xB8, 0xFF, 10, 2
-pc_bno:		.hword	114, 32, 22, 112
-		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 6, 1
-pc_byes:	.hword	114, 32, 152, 112
-		.byte	0x12, 0x22, 0x3A, 0x5A, 0x69, 0x7B, 6, 1
 cs_pill:	.hword	150, 30, 10, 20
 		.byte	0x5C, 0xB8, 0xFF, 0x5C, 0xB8, 0xFF, 15, 0
 	.global	cs_dark		@ also ampui.s
@@ -1259,14 +1133,5 @@ cs_orange:	.byte	0xFF, 0x9F, 0x1C
 	.global	cs_muted		@ also ampui.s
 cs_muted:	.byte	0x9D, 0xB3, 0xCC
 sv_name:	.asciz	"Reactance"
-pc_qk:		.asciz	"Use Kelvin clips?"
-pc_qp:		.asciz	"Use pointy probes?"
-pc_mk:		.asciz	"Make sure the Kelvin clips"
-pc_mp:		.asciz	"Make sure the pointy probes"
-pc_att:		.asciz	"are attached."
-pc_qs:		.asciz	"Use the socket?"
-pc_ms:		.asciz	"Unplug the leads. Parts go"
-pc_ns:		.asciz	"straight into the slots."
-pc_yes:		.asciz	"YES"
 	.global	cs_empty		@ also ampui.s
 cs_empty:	.asciz	""

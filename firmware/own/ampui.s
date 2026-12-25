@@ -84,7 +84,8 @@
 	.equ	AU_RSEL,	0xB8		@ REDO: 0..6 a resistor, RS_KEL, RS_SOCK, RS_ALL
 	.equ	AU_PCT,		0xBC		@ the percent the ring shows (-1: not drawn yet)
 	.equ	AU_TAB,		0xC0		@ byte: MENU's choice 0 Kelvin clips, 1 Probes, 2 Socket, 3 Whole meter
-	.equ	AU_FLOW,	0xC1		@ byte: the Short / Open 0 alone, 1 in the whole-meter run, 2 its Redo
+	.equ	AU_FLOW,	0xC1		@ byte: the Short / Open 0 alone, 1 in the whole-meter run, 2 its Redo; 3 the fit after the
+					@   socket's alone (all 7 stored, their fit in use): saved by itself when good
 	.equ	AU_KSTEP,	0xC2		@ byte: its step 0 short, 1 open
 	.equ	AU_KDONE,	0xC3		@ byte: bit i: step i done on this visit; bit 2: both from before
 	.equ	AU_END,		AUI_SIG + 4
@@ -1073,6 +1074,25 @@ ck_ended:
 	eorne	r1, r1, #1		@ the other step is next
 	strbne	r1, [r4, #AU_KSTEP]
 	bl	au_signal
+	ldrb	r0, [r4, #AU_KDONE]	@ the socket's, both anew, on their own: the resistors' fit in use
+	cmp	r0, #ST_LEADS		@   holds the old ones: made again from the stored resistors
+	bne	2f
+	ldrb	r0, [r4, #AU_KIND]
+	cmp	r0, #2
+	bne	2f
+	ldrb	r0, [r4, #AU_FLOW]
+	cbnz	r0, 2f
+	bl	ne_tab_own
+	cmp	r0, #2
+	bne	2f
+	bl	au_count
+	ldr	r0, [r4, #AU_DONE]
+	cmp	r0, #REQ_ALL
+	bne	2f
+	movs	r0, #3
+	strb	r0, [r4, #AU_FLOW]
+	pop	{r4, lr}
+	b	au_fit
 2:	pop	{r4, lr}
 	b	ck_list
 
@@ -1136,6 +1156,8 @@ au_welcome:
 	bl	au_scr1
 	movs	r0, #3
 	strb	r0, [r4, #AUI_SET]
+	movs	r0, #1
+	strb	r0, [r4, #AU_FLOW]
 	bl	au_has
 	cmp	r0, #0
 	pop	{r4, lr}
@@ -1580,11 +1602,17 @@ au_end:
 	movs	r0, #0
 	strb	r0, [r3, #AU_PSEL]
 	str	r0, [r3, #AU_RES]	@ ENDF: the reason is AM_WHY's
+	ldrb	r2, [r3, #AU_FLOW]
+	strb	r0, [r3, #AU_FLOW]
 	ldr	r1, =OWN_AMP
 	ldr	r1, [r1, #AM_WHY]
 	movs	r0, #M_END
 	cmp	r1, #AW_FITRDY
-	beq	au_mode
+	bne	1f
+	cmp	r2, #3
+	beq	au_save
+	b	au_mode
+1:
 	cmp	r1, #AW_FITCOV
 	itt	ne
 	movne	r0, #M_ENDF
