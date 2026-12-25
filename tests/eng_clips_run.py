@@ -1,3 +1,4 @@
+# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 """eng_clips_run.py [short|open] - the built app (make eng): the clips' run (eng_clips.c) goes through and gives the meter back."""
 import os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

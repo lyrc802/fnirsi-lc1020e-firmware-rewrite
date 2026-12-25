@@ -1,3 +1,4 @@
+# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 """eng_plan.py - make eng: own_fplan of the built app against the rule in Python (fold of the DAC staircase, 2026-12-23), and what it promises."""
 import os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

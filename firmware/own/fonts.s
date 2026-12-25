@@ -1,3 +1,4 @@
+@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 @ fonts.s - our fonts for the vendor font records F1 / F2 / F3 (2 bpp): glyph bitmaps, glyph
 @ entries, code list, one sparse range record. Part of the FNIRSI LC1020E firmware rewrite, our
 @ build. Drawn from Chakra Petch and Share Tech Mono (SIL Open Font License 1.1) by

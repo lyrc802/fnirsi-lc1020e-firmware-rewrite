@@ -1,3 +1,4 @@
+@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ vectors.s - exception and interrupt vector table of the application (102 words at 0x08006000)
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 @ Word 0 is the initial stack pointer, words 1..15 are the Cortex-M exception entries, words

@@ -570,6 +570,7 @@ def passes_theta(s, t):
     return 4 in path[:-1]
 
 
+OWN_AUI = 0x2001D580                            # own.inc: the calibration screens, +0 the mode, +4 the panel
 LV_SET = 0x20018000 + 0x4D34                    # own.inc OWN_LVL LV_SET: the level the user set
 
 
@@ -815,9 +816,8 @@ def screen_ref(target):
 @case
 def d03_screen_pairs_and_dialogs():
     """SCREEN between all screens (3 -> 1 / 2 with 0x200011BC = 1 and = 2) and from screen 3 with the
-    sorting dialog open (item 0), against the key path; the restore dialog (item 6): status 6, nothing changed; the calibration dialog (item 5) with
-    no calibration running (revision 10): status 0, the target screen, the
-    dialog closed, no calibration started, the calibration type as before."""
+    sorting dialog open (item 0), against the key path; the restore dialog (item 6): status 6, nothing changed; from our calibration screens (item 5): status 0,
+    the target screen, no calibration started, the power key goes home."""
     runs = 0
     s1 = first_result()
     s2 = at(((0x0400, LONG),))
@@ -870,20 +870,20 @@ def d03_screen_pairs_and_dialogs():
     for t in (1, 2):
         refused(rig, 'SCREEN', bytes([t]), S_SAFETY, STATE_SIZE, 'SCREEN from the item 6 dialog')
         check(rig.rd(V_SCREEN) == 3 and rig.rd(V_DIALOG) == 1, 'item 6 dialog left')
-    for t in (1, 2):
+    for t in (1, 2):                                         # our calibration screens (ampui.s): the panel stays on top of the new screen
         rig = base()
         nav_dialog(rig, 5)
-        rig.run(0.2)
+        rig.run(0.5)
         to_pass(rig)
-        check(rig.rd(V_DIALOG) == 1 and rig.rd(V_MENU) == 5 and rig.rd(V_CAL_RUN) == 0,
-              'dialog of item 5 not open, or a calibration runs (input)')
-        typ = rig.rd(V_CAL_TYPE)
+        check(rig.rd(OWN_AUI) == 1 and rig.rd(V_CAL_RUN) == 0, 'Calibration not open: mode %d' % rig.rd(OWN_AUI))
         st, s = rig.ask('SCREEN', bytes([t]))
-        check(st == S_OK and len(s) == STATE_SIZE and rig.rd(V_SCREEN) == t and rig.rd(V_DIALOG) == 0,
-              'SCREEN %d from the item 5 dialog: status %d screen %d dialog %d' % (t, st, rig.rd(V_SCREEN),
-                                                                                rig.rd(V_DIALOG)))
-        check(rig.rd(V_CAL_RUN) == 0 and rig.rd(V_CAL_TYPE) == typ, 'SCREEN %d from the item 5 dialog: running %d '
-              'type %d (was %d)' % (t, rig.rd(V_CAL_RUN), rig.rd(V_CAL_TYPE), typ))
+        rig.run(0.5)
+        check(st == S_OK and len(s) == STATE_SIZE and rig.rd(V_SCREEN) == t and rig.rd(V_CAL_RUN) == 0,
+              'SCREEN %d from Calibration: status %d, screen %d, running %d' % (t, st, rig.rd(V_SCREEN), rig.rd(V_CAL_RUN)))
+        rig.press(0x0001, 60)                                # the power key: Home
+        rig.run(1.0)
+        check(rig.rd(V_SCREEN) == 1 and rig.rd(OWN_AUI) == 0 and rig.rd(OWN_AUI + 4) == 0,
+              'Home after it: screen %d, mode %d, panel 0x%X' % (rig.rd(V_SCREEN), rig.rd(OWN_AUI), rig.rd(OWN_AUI + 4)))
         runs += 1
     NOTES.append('d03: %d runs' % runs)
     return True
