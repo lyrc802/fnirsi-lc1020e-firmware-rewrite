@@ -1,11 +1,8 @@
 @ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
-@ cmp.s - AUTO L / C / R with hysteresis (S2.5), the tolerance modes
-@ (S2.9) and the compare judgement with its non-blocking beeper / LED (stage 2G, S2.8).
+@ cmp.s - the tolerance modes (S2.9) and the compare judgement with its non-blocking beeper / LED (stage 2G, S2.8).
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
 @
 @ Entry points and their callers:
-@ - own_auto_class: fn_0800f854 (src/ui_44.s 0x0800F874, .ifdef OWN) in place of the vendor's
-@   AUTO decision block (ui_44.s 800-850), when Func 0x20001148 = 0;
 @ - own_cmp_judge: meas_tail (own/meas.s) at every publish, after the compare value 0x200050DC
 @   and before fn_0800f854; it replaces the vendor's 0.5-s routine fn_0800a7ec, whose call in the
 @   main loop (system_40.s 0x080281E2) is a nop.w in our build;
@@ -101,156 +98,15 @@
 	.equ	TOL_LEN,	15		@ TOLERANCE_SET payload bytes
 	.equ	MS_TICK,	0x20000480	@ GUI tick, +10 per 10-ms SysTick (ctl.inc V_TICK)
 @ offsets in the float table cmp_k
-	.equ	CK_180,		0
-	.equ	CK_T,		4
-	.equ	CK_TH,		8
-	.equ	CK_TL,		12
-	.equ	CK_100,		16
-	.equ	CK_1000,	20
-	.equ	CK_1EM3,	24
-	.equ	CK_10PF,	28
-	.equ	CK_9999P,	32
-	.equ	CK_99995,	36
+	.equ	CK_100,		0
+	.equ	CK_1000,	4
+	.equ	CK_1EM3,	8
+	.equ	CK_10PF,	12
+	.equ	CK_9999P,	16
+	.equ	CK_99995,	20
 
 	.section .text.own.cmp,"ax",%progbits
 	.p2align 2
-
-@ ----------------------------------------------------------------------------
-@ own_auto_class - S2.5 (D3: T = 10 degrees, H = 2). Class MF_AUTO: 0 undecided (after a setting
-@   change, meas.s), 1 R, 2 C, 3 L. Validity windows of the vendor (ui_44.s 800-846, kept): C when
-@   bits(Cs 0x200050A8) + 0xC5FCED90 < 0x133BA9B0 (0.5 pF <= Cs < 0.2 F), L when bits(L 0x200050C0)
-@   + 0xC0FFFFFF < 0x0DBEBC1F (0.5 uH < L < 1e8 uH). With theta 0x200050CC:
-@   |theta| > 180 (the -400 set): the class is kept (undecided: R);
-@   undecided: C when theta < -10 and C valid, L when theta > 10 and L valid, else R;
-@   R: C when theta < -11 and C valid, L when theta > 11 and L valid, else R;
-@   C: R when theta > -9 or C not valid, else C; L: R when theta < 9 or L not valid, else L
-@   (C and L change only through R). Then, when the class differs from the one before (a change, or
-@   the first decision after a setting change or restart, which leave it undecided) or the main row
-@   byte 0x200011E4 differs from the class's (the vendor's test, ui_44.s 817 / 833 / 842): the class
-@   picture (R d_0803d2fc, C d_0803d3d4, L d_0803d584, the vendor's) on the object [0x200001E8] by
-@   fn_08021c14, the main row byte = the class, and the secondary 0x200011E8 = the class's (R: 1 / 4
-@   theta, D3; C: 2 / 2 D; L: 3 / 3 Q) unless MF_SECPICK is 1. MF_SECPICK 1 means this call is the
-@   display update of the secondary key (own_sec_key) or of LCR_SET secondary (dset.s
-@   ds_secondary), which set the value the user picks: it is kept, also when this same call changes
-@   or first decides the class (revision 16: a first decision after a reset had undone the pick,
-@   d01c; revision 17 keeps this, as the revision-16 rule says). Otherwise, while the class and the
-@   row byte stay, nothing is drawn or stored, so a secondary picked earlier stays shown.
-@   AAPCS (fn_0800f854 keeps its r4..r7).
-@ ----------------------------------------------------------------------------
-	.global	own_auto_class
-	.thumb_func
-	.type	own_auto_class, %function
-own_auto_class:
-	push	{r4, r5, r6, lr}
-	ldr	r4, =OWN_FUNC
-	ldr	r5, =V_RES
-	ldr	r6, [r4, #MF_AUTO]	@ r6 = class now
-	vldr	s0, [r5, #VR_TH]
-	vabs.f32	s1, s0
-	ldr	r0, =cmp_k
-	vldr	s2, [r0, #CK_180]
-	vcmpe.f32	s1, s2
-	vmrs	APSR_nzcv, fpscr
-	ble	.Lac_valid
-	movs	r0, r6			@ no angle: kept
-	bne	.Lac_set
-	movs	r0, #1			@ undecided: R
-	b	.Lac_set
-.Lac_valid:
-	ldr	r1, [r5, #VR_CS]
-	ldr	r2, =0xC5FCED90
-	add	r1, r1, r2
-	ldr	r2, =0x133BA9B0
-	cmp	r1, r2
-	ite	lo
-	movlo	r2, #1
-	movhs	r2, #0			@ r2 = 1: C valid
-	ldr	r1, [r5, #VR_L]
-	ldr	r3, =0xC0FFFFFF
-	add	r1, r1, r3
-	ldr	r3, =0x0DBEBC1F
-	cmp	r1, r3
-	ite	lo
-	movlo	r3, #1
-	movhs	r3, #0			@ r3 = 1: L valid
-	ldr	r0, =cmp_k
-	cmp	r6, #2
-	beq	.Lac_from_c
-	cmp	r6, #3
-	beq	.Lac_from_l
-	vldr	s2, [r0, #CK_T]		@ undecided: T
-	cbz	r6, .Lac_from_r
-	vldr	s2, [r0, #CK_TH]	@ R: T + H / 2
-.Lac_from_r:
-	movs	r0, #1			@ R unless
-	vneg.f32	s3, s2
-	vcmpe.f32	s0, s3
-	vmrs	APSR_nzcv, fpscr
-	it	lt
-	movlt	r0, #2			@ theta < -threshold: C
-	cmp	r0, #2
-	bne	.Lac_r_l
-	cmp	r2, #0
-	it	eq
-	moveq	r0, #1			@ C not valid: R
-	b	.Lac_set
-.Lac_r_l:
-	vcmpe.f32	s0, s2
-	vmrs	APSR_nzcv, fpscr
-	ble	.Lac_set		@ R
-	cmp	r3, #0
-	it	ne
-	movne	r0, #3			@ theta > threshold and L valid: L
-	b	.Lac_set
-.Lac_from_c:
-	vldr	s2, [r0, #CK_TL]	@ T - H / 2
-	movs	r0, #2
-	cmp	r2, #0
-	it	eq
-	moveq	r0, #1			@ C no longer valid: R
-	vneg.f32	s3, s2
-	vcmpe.f32	s0, s3
-	vmrs	APSR_nzcv, fpscr
-	it	gt
-	movgt	r0, #1			@ theta > -(T - H / 2): R
-	b	.Lac_set
-.Lac_from_l:
-	vldr	s2, [r0, #CK_TL]
-	movs	r0, #3
-	cmp	r3, #0
-	it	eq
-	moveq	r0, #1			@ L no longer valid: R
-	vcmpe.f32	s0, s2
-	vmrs	APSR_nzcv, fpscr
-	it	lt
-	movlt	r0, #1			@ theta < T - H / 2: R
-.Lac_set:
-	str	r0, [r4, #MF_AUTO]
-	ldr	r1, =auto_sec
-	ldrb	r5, [r1, r0]		@ r5 = the class's secondary
-	cmp	r6, r0
-	ldr	r6, =V_BLOCK
-	bne	.Lac_draw		@ the class was (re)decided: its row and secondary
-	ldrsb	r1, [r6, #V_MAIN_ROW - V_BLOCK]
-	cmp	r1, r0
-	beq	.Lac_ret		@ shown already (the main row, the vendor's test; a secondary
-					@ the user chose with its key stays while the class stays)
-.Lac_draw:
-	mov	r4, r0			@ r4 = class
-	ldr	r1, =auto_pics
-	ldr	r1, [r1, r0, lsl #2]
-	ldr	r0, =OBJS
-	ldr	r0, [r0, #OB_AUTO]
-	bl	fn_08021c14
-	strb	r4, [r6, #V_MAIN_ROW - V_BLOCK]
-	ldr	r0, =OWN_FUNC
-	ldr	r1, [r0, #MF_SECPICK]
-	cbnz	r1, .Lac_ret		@ called for a secondary the user picks now: it stays
-	str	r5, [r6, #V_SECONDARY - V_BLOCK]
-.Lac_ret:
-	pop	{r4, r5, r6, pc}
-
-	.ltorg
 
 @ ----------------------------------------------------------------------------
 @ cmp_effective - the limits in force (header "Tolerance modes"): MF_EMODE (0 vendor %, 1 %,
@@ -940,7 +796,7 @@ own_cmp_key:
 @   `cmp r0, #0x40; beq .L08009784` (0x08009684, .L08009784 `b.n .L080097b8`), after fn_08009614
 @   itself read event code 1 (0x08009620) and mask 0x40 (0x0800962A), and fn_08009614 runs only
 @   for screens 1 and 2 (its two calls in fn_08009400, 0x0800943A and 0x08009484, follow the
-@   screen tests). MF_SECPICK = 1 (the press is the secondary key: own_auto_class keeps the value
+@   screen tests). MF_SECPICK = 1 (the press is the secondary key: ne_auto keeps the value
 @   it steps to), r0 = the word 0x200011E8 (the replaced load). The block ends in the tail call of
 @   fn_0800f854; key_step clears the mark after fn_08009400 (own_sec_pick). Uses r0, r12 and the
 @   flags (the block's next instructions set them again before they are read).
@@ -958,7 +814,7 @@ own_sec_key:
 
 @ ----------------------------------------------------------------------------
 @ own_sec_pick - MF_SECPICK = r0 (1 while a secondary the user picks is displayed, 0 after;
-@   read by own_auto_class). Callers: key_step (own/ctl.s, 0 after fn_08009400), ds_secondary
+@   read by ne_auto). Callers: key_step (own/ctl.s, 0 after fn_08009400), ds_secondary
 @   (own/dset.s, 1 before and 0 after its fn_0800f854). Changes r1.
 @ ----------------------------------------------------------------------------
 	.global	own_sec_pick
@@ -1207,10 +1063,6 @@ txt_warn_bad:
 
 @ floats (offsets CK_*, defined at the top)
 cmp_k:
-	.word	0x43340000		@ 180: |theta| above it is no angle (the -400 set)
-	.word	0x41200000		@ 10 = T (D3)
-	.word	0x41300000		@ 11 = T + H / 2
-	.word	0x41100000		@ 9 = T - H / 2
 	.word	0x42C80000		@ 100
 	.word	0x447A0000		@ 1000: nF -> pF
 	.word	0x3A83126F		@ 0.001: the 0.1 % stability floor
@@ -1218,11 +1070,6 @@ cmp_k:
 	.word	0x4479F99A		@ 999.9: the deviation display limit
 	.word	0x42C7FD71		@ 99.995: from here 1 decimal
 
-@ AUTO class -> secondary word (R theta, C D, L Q) and picture (ui_44.s .L0800fa30 / 20 / 2c)
-auto_sec:
-	.byte	4, 4, 2, 3
-auto_pics:
-	.word	d_0803d2fc, d_0803d2fc, d_0803d3d4, d_0803d584
 
 @ the IEC 60062 letters and their limits (lower, upper): % and, for B / C / D, pF
 tol_letters:

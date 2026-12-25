@@ -203,6 +203,7 @@ struct ne_eng {
     uint16_t ext[2][2][2];              /* of the samples of a batch: V, I; min, max (ne_peaks) */
     uint8_t  hurt[2], torn;             /* 1 = halves are missing in the batch: made, being filled */
     uint8_t  tab0;                      /* 1 = the factory curve was asked for since the start (ne_measure) */
+    uint32_t kind, kindn;               /* Func AUTO: another kind of part than before, seen first in this reading (ne_auto); 0 = none */
     uint16_t dec[2][3][NE_BATCH] __attribute__((aligned(4)));   /* V, I, ADC3 */
     uint8_t  clip[4];                   /* the page in use, + 1, of each set of leads; 0 = look, 0xFF = none */
     struct ne_calm calm;
@@ -324,6 +325,7 @@ uint32_t ne_calm(void);                 /* seconds in a row without a jump, at m
 int ne_core_fast(const struct ne_core *c, uint32_t n, struct ne_cf *z);         /* Z of the last n frames (0.1 s each), 0 = none */
 int ne_core_last(struct ne_core *c, uint32_t n, struct ne_cf *z);       /* Z of the last n frames of the window, 0 = not so many yet */
 uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se);     /* Z of the window; frames in it, 0 = none */
+uint32_t ne_kind(float z, float x, float hz);            /* 1 resistor, 2 capacitor, 3 coil */
 void ne_log(void);                      /* a reading published since the last call: into the log */
 void ne_measure(void);                  /* own_measure: once per main-loop pass */
 int ne_mine(void);                      /* may it measure now? */

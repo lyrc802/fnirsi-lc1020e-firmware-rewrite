@@ -430,7 +430,7 @@ func_text:
 	b.w	fn_080228d0		@ the text set (tail call)
 
 @ ds_secondary - secondary 0x200011E8 = r0; fn_0800f854 (app_01.s 604-613) with MF_SECPICK 1
-@   (cmp.s own_sec_pick: own_auto_class keeps the value, as for the key), then MF_SECPICK 0
+@   (cmp.s own_sec_pick: ne_auto keeps the value, as for the key), then MF_SECPICK 0
 @   (tail call). Stack: 8 bytes.
 	.thumb_func
 	.global	ds_secondary		@ also own/view.s (the mode cycle)

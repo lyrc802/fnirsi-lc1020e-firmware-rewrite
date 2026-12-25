@@ -367,7 +367,7 @@ PATCHES = [
     (0x0800D34C, 4, 'addw r3, r5, #0x354 for vldr s0, [r5, #0x354] (Q)'),
     (0x0800D406, 4, 'addw r3, r0, #0x348 for vldr s0, [r0, #0x348] (|Z|)'),
     (0x0800D432, 4, 'addw r3, r0, #0x33c for vldr s0, [r0, #0x33c] (R)'),
-    (0x0800F874, 0x78, 'bl own_auto_class, b.n, nop.n, the kept .L0800f8d6 b.n (AUTO block)'),
+    (0x0800F874, 0x78, 'bl ne_auto, b.n, nop.n, the kept .L0800f8d6 b.n (AUTO block)'),
     (0x0800DAE4, 10, 'bl own_range_ptr, 3 nop.n for the range name lookup (rlbl.s)'),
     (0x0800DB00, 4, 'own_sel_img for d_0803a114: the selected setting field flat blue (colors.s)'),
     # row colours (own/pal.inc, own/colors.s): the palettes of the eight letter images, and the

@@ -2416,13 +2416,13 @@ def k43_secondary_mark_follows_the_dispatched_event():
     0x080097B8), as fn_08009614 read the slot, not as key_step read it. On screen 1 in AUTO (Func 0),
     three presses written into the slot between two passes, the second and third replaced at the entry
     of fn_08009400 (a code hook, as the scan could store a new event in that window):
-    (1) 0x0040 dispatched as read: own_sec_key once, own_auto_class sees MF_SECPICK 1 during the
+    (1) 0x0040 dispatched as read: own_sec_key once, ne_auto sees MF_SECPICK 1 during the
         dispatch, the secondary steps by one;
     (2) key_step reads 0x0040, fn_08009400 gets 0x0008: own_sec_key not reached, MF_SECPICK 0 at every
-        own_auto_class call, the secondary unchanged;
+        ne_auto call, the secondary unchanged;
     (3) key_step reads 0x0008, fn_08009400 gets 0x0040: own_sec_key once, MF_SECPICK 1 during it, the
         secondary steps by one.
-    Outside the dispatches every own_auto_class call (the publishes, meas_tail) sees MF_SECPICK 0.
+    Outside the dispatches every ne_auto call (the publishes, meas_tail) sees MF_SECPICK 0.
     The other key is mask 8 because fn_08009614 returns at once for code 1 with it (app_01.s 389,
     0x08009670 cmp r0, #8). Mask 2 is no neutral key: fn_0800d940(1) changes the setting under the
     cursor (app_01.s 415-420), AUTO restarts and stores its class's own secondary (Run of 2026-11-24:
@@ -2453,7 +2453,7 @@ def k43_secondary_mark_follows_the_dispatched_event():
     m.uc.hook_add(UC_HOOK_CODE, enter, begin=rig.s['fn_08009400'] & ~1, end=rig.s['fn_08009400'] & ~1)
     ks = rig.s['key_step'] & ~1
     m.uc.hook_add(UC_HOOK_CODE, leave, begin=ks, end=ks + 0x200)
-    m.uc.hook_add(UC_HOOK_CODE, auto, begin=rig.s['own_auto_class'] & ~1, end=rig.s['own_auto_class'] & ~1)
+    m.uc.hook_add(UC_HOOK_CODE, auto, begin=rig.s['ne_auto'] & ~1, end=rig.s['ne_auto'] & ~1)
     m.uc.hook_add(UC_HOOK_CODE, sec, begin=rig.s['own_sec_key'] & ~1, end=rig.s['own_sec_key'] & ~1)
     for n, (read, sent, steps) in enumerate(((0x0040, None, 1), (0x0040, 0x0008, 0), (0x0008, 0x0040, 1)), 1):
         sec0, st['sec'], st['auto'] = rig.rd(V_SECONDARY), 0, []

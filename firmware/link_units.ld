@@ -42,6 +42,7 @@
     KEEP(*(.text.fn_08006c00))
     /* hole 0x08006308..0x080070DB (3540 B, dead code, discarded in link_own.ld): our sections */
     KEEP(*(.text.own.cmp))
+    KEEP(*(.text.own.kind))
     KEEP(*(.text.own.lang))
     KEEP(*(.rodata.own.check))
     KEEP(*(.text.own.lvlE))

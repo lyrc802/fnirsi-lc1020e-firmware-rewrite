@@ -809,9 +809,9 @@ fn_0800f854:
 	ldr.w	r0, [r4, #0xbcc]
 	cbnz	r0, .L0800f8d6
 .ifdef OWN
-	@ S2.5: the AUTO decision with hysteresis (own/cmp.s); the rest
+	@ resistor, capacitor or coil (own/eng_kind.c); the rest
 	@ of the vendor block is not reached (same size, the labels the code outside uses kept)
-	bl	own_auto_class		@ 0x0800F874
+	bl	ne_auto		@ 0x0800F874
 	bl	own_range_lbl		@ 0x0800F878: the RANGE field for the class (own/rlbl.s)
 	b.n	.L0800f8ec		@ 0x0800F87C
 	.rept	44			@ 0x0800F87E..0x0800F8D5: not reached

@@ -1083,7 +1083,7 @@
                                                 @ (key_step 0 after fn_08009400, dset.s
                                                 @ ds_secondary 1 / 0; revision 17): 1 while
                                                 @ the secondary key or LCR_SET secondary is handled
-                                                @ (own_auto_class keeps that secondary), else 0
+                                                @ (ne_auto keeps that secondary), else 0
         .equ    MF_RLBL,        0xA0            @ rlbl.s: the RANGE field text drawn last (0: none)
         .equ    MF_HYS0,        0xA4            @ fmt.s own_dfmt_*: the PREC display hold (v1.02.15), row 0 (main):
                                                 @ +0 quantity id (0 none), +4 value shown (float),

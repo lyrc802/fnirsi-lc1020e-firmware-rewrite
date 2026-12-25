@@ -28,6 +28,7 @@ of fmt.s fmt_spec (S2.1); the AUTO thresholds 10 / 11 / 9 degrees (D3); series /
 per case prefix, 12 cases.
 """
 
+import math
 import os
 import struct
 import sys
@@ -47,7 +48,7 @@ from measure_model import DutSource, TIM1, TIM8  # noqa: E402
 CASES = []
 NOTES = []
 
-OWN_FUNC = 0x20018000 + 0x5DE0
+OWN_FUNC, OWN_MEAS = 0x20018000 + 0x5DE0, 0x20018000 + 0x5EE0
 MF = dict(MARK=0x00, ROW0=0x04, ROW1=0x08, SP=0x0C, AUTO=0x10, HOLDP=0x14, HL=0x18, PSEQ=0x30, TMODE=0x34,
           TLO=0x38, THI=0x3C, TLET=0x40, SKIND=0x44, SVAL=0x48, TOLW=0x4C, RES=0x50, DEV=0x54, EMODE=0x58,
           ELO=0x5C, EHI=0x60, PREV=0x64, PVSEQ=0x68, PVOK=0x6C, LED=0x70, BEEPN=0x74, BEEPT=0x78, BEEPS=0x7C)
@@ -455,38 +456,47 @@ def f23_digits():
 
 @case
 def f24_auto():
-    """m24 (S2.5, D3): a theta sweep down and up through -T / +T: R -> C only below -11, C -> R only above
-    -9; R -> L only above 11, L -> R only below 9; undecided decides with T alone; C or L without its
-    validity window goes to R; the -400 set keeps the class; the main row / secondary / picture follow
-    (R 1 / 4 theta, C 2 / 2, L 3 / 3); a frequency change in the running rig resets the class."""
+    """own/eng_kind.c: Func AUTO tells resistor, capacitor and coil by the reactance X (part of |Z|, less what the clips and
+    the empty socket store); the first reading after a change of the settings decides, later two readings in a row that say
+    the same; no reading keeps the kind; main row / second value / picture follow (R 1 / 4 angle, C 2 / 2, L 3 / 3); a frequency
+    change in the running rig resets it."""
     rig = base_rig()
     pics = entry_hook(rig, 'fn_08021c14')
-    wf(rig, V_CS, 10.0)                       # 10 nF: inside 0.5 pF .. 0.2 F
-    wf(rig, V_L, 1000.0)                      # 1 mH: inside 0.5 uH .. 1e8 uH
     rig.wr(V_FUNC, 0)
+    w, seq = 2 * math.pi * 1000.0, OWN_MEAS + 0x2C
 
-    def step(th, cls=None):
+    def zx(r=0.0, c=0.0, l=0.0, stray=0.0):
+        z = complex(r, w * l - (1 / (w * c) if c else 0.0))
+        z = 1 / (1 / z + 1j * w * stray) if stray else z
+        return abs(z), z.imag
+
+    def step(part, cls=None, again=False):
         if cls is not None:
             rig.wr(OWN_FUNC + MF['AUTO'], cls)
-        wf(rig, V_TH, th)
-        fcall(rig, 'own_auto_class')
+        wf(rig, V_Z, part[0]); wf(rig, V_X, part[1])
+        if not again:
+            rig.wr(seq, rig.rd(seq) + 1)
+        fcall(rig, 'ne_auto')
         return mf(rig, 'AUTO')
-    seq = [(None, 0.0, 1), (None, -10.5, 1), (None, -11.5, 2), (None, -9.5, 2), (None, -8.5, 1),
-           (None, 10.5, 1), (None, 11.5, 3), (None, 9.5, 3), (None, 8.5, 1),
-           (0, -10.5, 2), (0, 10.5, 3), (0, 9.9, 1), (2, 50.0, 1), (3, -50.0, 1), (2, -400.0, 2), (0, -400.0, 1)]
-    for cls, th, want in seq:
-        got = step(th, cls)
-        check(got == want, 'theta %.1f from class %r: class %d, expected %d' % (th, cls, got, want))
-    sec = {1: 4, 2: 2, 3: 3}
-    for cls_from, th, want in ((1, -11.5, 2), (2, 0.0, 1), (1, 11.5, 3)):
+    r1k, c10n, l1m, none = zx(1000.0), zx(0.5, 10e-9), zx(1.0, l=1e-3), (1e10, 1e10)
+    parts = [('1 kohm', r1k, 1), ('0.01 ohm in clips of 0.3 uH', zx(0.01, l=3e-7), 1), ('10 Mohm, 1.5 pF across', zx(1e7, stray=1.5e-12), 1),
+             ('wire resistor 10 ohm, 20 uH', zx(10.0, l=2e-5), 1), ('closed clips', (2e-4, 5e-5), 1), ('1 pF', zx(1.0, 1e-12), 2),
+             ('10 nF', c10n, 2), ('1000 uF, 50 mohm', zx(0.05, 1e-3), 2), ('10 uH, 50 mohm', zx(0.05, l=1e-5), 3),
+             ('1 mH, 1 ohm', l1m, 3), ('10 H, 500 ohm', zx(500.0, l=10.0), 3)]
+    for name, part, want in parts:
+        got = step(part, 0)
+        check(got == want, '%s: kind %d, expected %d' % (name, got, want))
+    sec, pic = {1: 4, 2: 2, 3: 3}, {1: 'd_0803d2fc', 2: 'd_0803d3d4', 3: 'd_0803d584'}
+    for a, b, want in ((r1k, c10n, 2), (c10n, r1k, 1), (r1k, l1m, 3), (l1m, c10n, 2)):
+        was = step(a, 0)
         del pics[:]
-        step(th, cls_from)
-        check(rig.rd8(V_MAIN_ROW) == want and rig.rd(V_SECONDARY) == sec[want], 'class %d: main %d secondary %d'
-              % (want, rig.rd8(V_MAIN_ROW), rig.rd(V_SECONDARY)))
-        pic = {1: 'd_0803d2fc', 2: 'd_0803d3d4', 3: 'd_0803d584'}[want]
-        check(pics and pics[-1][2] == rig.s[pic], 'class %d: picture %r' % (want, pics[-1:]))
-    wf(rig, V_CS, 1.0e-4)                     # 0.1 pF: C not valid
-    check(step(-30.0, 2) == 1 and step(-30.0, 1) == 1, 'C without its validity window')
+        check(step(b) == was and step(b, again=True) == was and not pics, 'one reading of kind %d is not enough' % want)
+        check(step(b) == want, 'the second reading in a row: kind %d, expected %d' % (mf(rig, 'AUTO'), want))
+        check(rig.rd8(V_MAIN_ROW) == want and rig.rd(V_SECONDARY) == sec[want] and pics and pics[-1][2] == rig.s[pic[want]],
+              'kind %d: main %d second %d picture %r' % (want, rig.rd8(V_MAIN_ROW), rig.rd(V_SECONDARY), pics[-1:]))
+    step(r1k, 0)
+    check([step(c10n), step(r1k), step(c10n), step(r1k)] == [1] * 4, 'readings that disagree change nothing')
+    check(step(none, 2) == 2 and step(none, 0) == 1, 'no reading: the kind stays, undecided R')
     rig.watch.check(what='f24 direct')
     # the reset at a setting change, in a running rig (Func AUTO kept; AM_REC, as while a calibration has its own
     # settings in force, so that the finder does not set Func R once the class holds, view.s vw_finder)
