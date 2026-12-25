@@ -62,11 +62,11 @@ F1_ENTRIES = 'own_f1_glyphs'            # glyph entries of F1 (our font since th
 TABLES, FREED = P.TABLES, P.FREED
 ENTRY_BRANCH = 0x0800F294              # b.w own_menu (4 bytes; the target follows from the symbol)
 # the settings menu (lang.s om_item, three pages): item numbers in screen order, and their labels
-PAGES = [[9, 12, 5, 2, 3], [4, 0, 8, 11, 7], [6]]
+PAGES = [[9, 12, 5, 2, 3], [4, 0, 8, 11, 7], [13, 6]]
 VISIBLE = sum(PAGES, [])
 NAMES = {9: b'Probes', 12: b'Mains', 5: b'Calibration',
          2: b'Brightness', 3: b'Volume', 4: b'Off Time', 0: b'Sorting', 8: b'Settle beep',
-         11: b'Screen saver', 7: b'Keys', 6: b'System'}
+         11: b'Screen saver', 7: b'Keys', 13: b'Noise check', 6: b'System'}
 V_SBEEP, V_PROBES = 0x20001180, 0x2000117C
 
 
@@ -333,7 +333,7 @@ def l03_write_block_with_chinese_words():
 
 @case
 def l04_menu_items():
-    """own_menu: entered on Probes (item 9), down the 11 items of the three pages (PAGES), clamped at System;
+    """own_menu: entered on Probes (item 9), down the 12 items of the three pages (PAGES), clamped at System;
     back up, clamped at Probes; every redraw with the labels, the highlight, the shown rows and the values
     of the visible page; items 2, 3, 4 change their value with key 4; items 0, 6 open their dialog (title of the
     item) and the long key 8 closes it; item 5 opens the calibration screens (ampui.s, mode 1), the long key leaves."""

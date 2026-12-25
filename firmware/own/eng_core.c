@@ -469,7 +469,7 @@ uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se)
 static void nc_calm(struct ne_calm *q, const struct ne_core *c)
 {
     const struct ne_frame *f = &c->last[c->nl - 1U];
-    float z, d;
+    float z, v, d;
 
     if (q->mark != c->resets + c->wilds) {
         q->mark = c->resets + c->wilds;
@@ -480,11 +480,14 @@ static void nc_calm(struct ne_calm *q, const struct ne_core *c)
     q->seen = c->frames;
     if (!c->ready || !c->nl)
         return;
-    z = c->k * __builtin_sqrtf(nc_p(f->v) / nc_p(f->i));
+    v = __builtin_sqrtf(nc_p(f->v));
+    z = c->k * v / __builtin_sqrtf(nc_p(f->i));
     q->sum = q->n ? q->sum + z : z;
+    q->vsum = q->n ? q->vsum + v : v;
     if (++q->n < 1000U / NC_FRAME_MS)
         return;
     z = q->sum / (float)q->n;
+    v = q->vsum / (float)q->n;
     q->n = 0;
     if (q->have) {
         d = q->z[(q->at ? q->at : NE_CALM) - 1U];
@@ -492,24 +495,26 @@ static void nc_calm(struct ne_calm *q, const struct ne_core *c)
             q->at = q->have = 0;
     }
     q->z[q->at] = z;
+    q->v[q->at] = v;
     q->at = (uint16_t)(q->at + 1U == NE_CALM ? 0U : q->at + 1U);
     if (q->have < NE_CALM)
         q->have++;
 }
 
 /* ne_noise - how far apart the highest and the lowest second of the last NE_CALM are, ppm (at most 9999), | the seconds there
- * are << 16. Under NE_CALM_MIN seconds the ppm say nothing. */
-uint32_t ne_noise(void)
+ * are << 16. Under NE_CALM_MIN seconds the ppm say nothing. what: 0 of |Z|, 1 of the voltage alone, 2 of the current alone. */
+uint32_t ne_noise(uint32_t what)
 {
     const struct ne_calm *q = &NE->calm;
-    float lo = q->z[0], hi = lo;
+    float lo = 0.0f, hi = 0.0f, x;
 
-    for (uint32_t j = 1; j < q->have; j++) {
-        lo = q->z[j] < lo ? q->z[j] : lo;
-        hi = nc_max(hi, q->z[j]);
+    for (uint32_t j = 0; j < q->have; j++) {
+        x = what == 0U ? q->z[j] : what == 1U ? q->v[j] : q->v[j] / q->z[j];
+        lo = j && lo < x ? lo : x;
+        hi = j ? nc_max(hi, x) : x;
     }
     hi = (hi - lo) * 1e6f;
-    return (uint32_t)q->have << 16 | (hi < 9999.0f * lo ? (uint32_t)(hi / lo + 0.5f) : 9999U);
+    return (uint32_t)q->have << 16 | (hi < 9999.0f * lo ? (uint32_t)(hi / lo + 0.5f) : q->have ? 9999U : 0U);
 }
 
 /* ne_core_run - every slice made since the last call (main loop). Returns the frames it completed. */

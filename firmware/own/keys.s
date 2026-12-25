@@ -128,6 +128,8 @@ own_keys_key:
 	beq	.Lk_probes
 	cmp	r2, #12
 	beq	.Lk_mains
+	cmp	r2, #13
+	beq	.Lk_noise
 	cmp	r2, #11
 	bne	.Lk_sb8
 	cmp	r0, #0x10		@ Screen saver: LEFT the timer down, OK / RIGHT up (sv_step)
@@ -155,6 +157,11 @@ own_keys_key:
 	bl	au_open			@ Calibration (item 5): our screens, or the vendor's dialog
 	cmp	r0, #0
 	bne	.Lk_vendor
+	pop	{r4, pc}
+.Lk_noise:				@ Noise check (item 13): OK / RIGHT open it (ampui.s)
+	cmp	r0, #0x10
+	it	ne
+	blne	au_nopen
 	pop	{r4, pc}
 .Lk_probes:
 	ldr	r1, =V_PROBES		@ Probes (item 9): LEFT the one before, OK / RIGHT the next one

@@ -121,6 +121,7 @@
 	.equ	M_SPIC,		27		@ the socket's step: its picture (Start / Exit)
 	.equ	M_SPICS,	28		@   Short and Open stored: Start / Skip / Exit
 	.equ	M_RESUMN,	29		@ RESUME with no resistor stored: Resume / Exit
+	.equ	M_NOISE,	30		@ Settings -> "Noise check": the noise of any part
 	.equ	MT_SIZE,	20		@ mode table entry
 	.equ	A_EXIT,		0		@ button actions (.Lpr_tab)
 	.equ	A_MENU,		1
@@ -155,6 +156,7 @@
 	.equ	GO_KEL,		4		@ the checklist
 	.equ	GO_WHOLE,	5		@ Whole meter: its first step, or what is stored
 	.equ	GO_AMP,		6		@ the resistors, on the measuring screen
+	.equ	GO_NOISE,	7		@ Noise check
 	.equ	T_TEXT,		400		@ ms between live texts
 	.equ	T_CLIP,		250		@ ms between CLIP checks
 	.equ	N_STEADY,	5		@ s in the window before the start (owner 2026-12-24: pushing the leads in makes
@@ -178,6 +180,7 @@
 	.if	RING_SIZE > RING_ROOM
 	.error	"ampui.s: the ring does not fit RING_RAM"
 	.endif
+	.equ	ITEM_NOISE,	13		@ the menu item "Noise check"
 	.equ	ITEM_CAL,	5		@ the menu item (lang.s), the vendor's calibration dialog
 	.equ	ST_LEADS,	3		@ ne_clip_has: Short and Open
 	.equ	KEY_RIGHT,	0x04
@@ -250,7 +253,14 @@
 	.thumb_func
 	.type	au_open, %function
 au_open:
-	ldr	r0, =V_FACTORY
+	movs	r2, #GO_OPEN
+	b	3f
+	.global	au_nopen		@ the same for "Noise check"
+	.thumb_func
+	.type	au_nopen, %function
+au_nopen:
+	movs	r2, #GO_NOISE
+3:	ldr	r0, =V_FACTORY
 	ldr	r0, [r0]
 	cmp	r0, #2
 	beq	1f
@@ -263,8 +273,7 @@ au_open:
 1:	movs	r0, #1
 	bx	lr
 2:	ldr	r1, =OWN_AUI
-	movs	r0, #GO_OPEN
-	str	r0, [r1, #AU_GO]
+	str	r2, [r1, #AU_GO]
 	movs	r0, #0
 	bx	lr
 
@@ -721,7 +730,8 @@ au_step:
 	push	{r4, lr}
 	ldr	r4, =OWN_AUI
 	ldr	r0, [r4, #AU_GO]
-	cbz	r0, .Lst_mode
+	cmp	r0, #0
+	beq	.Lst_mode
 	movs	r1, #0
 	str	r1, [r4, #AU_GO]
 	cmp	r0, #GO_EXIT
@@ -732,6 +742,8 @@ au_step:
 	beq	.Lst_whole
 	cmp	r0, #GO_AMP
 	beq	.Lst_amp
+	cmp	r0, #GO_NOISE
+	beq	.Lst_noise
 	movs	r0, #0
 	strb	r0, [r4, #AUI_SET]	@ the leads of the setting again
 	movs	r0, #M_MENU
@@ -741,9 +753,23 @@ au_step:
 .Lst_to:
 	pop	{r4, lr}
 	b	au_mode
+.Lst_noise:				@ any part, read as the resistors are: 1 kHz, 0.2 V, range AUTO
+	bl	au_scr1
+	movs	r0, #0
+	strb	r0, [r4, #AUI_SET]
+	str	r0, [r4, #AU_T]
+	bl	amp_record
+	movs	r0, #M_NOISE
+	b	.Lst_to
 .Lst_exit:
+	ldr	r4, [r4, #AU_MODE]
 	bl	au_close
 	bl	au_scr3
+	cmp	r4, #M_NOISE		@ back on the item it came from
+	ittt	eq
+	ldreq	r1, =V_DISP_A8
+	moveq	r0, #ITEM_NOISE
+	streq	r0, [r1]
 	movs	r0, #0
 	movs	r1, #0
 	pop	{r4, lr}
@@ -767,6 +793,8 @@ au_step:
 .Lst_mode:
 	ldr	r0, [r4, #AU_MODE]
 	cmp	r0, #M_CLIP
+	beq	.Lst_clip
+	cmp	r0, #M_NOISE
 	beq	.Lst_clip
 	cmp	r0, #M_KRUN
 	beq	.Lst_krun
@@ -843,8 +871,11 @@ au_step:
 	bl	since
 	cmp	r0, #T_CLIP
 	blo	.Lst_out
+	ldr	r0, [r4, #AU_MODE]
 	pop	{r4, lr}
-	b	au_clip_tick
+	cmp	r0, #M_NOISE
+	bne	au_clip_tick
+	b	au_ncheck
 
 	.ltorg
 
@@ -1322,6 +1353,7 @@ au_clip_tick:
 	bgt	.Lck_out1
 	add	r0, r4, #AU_BUF		@ inside: the reading (s0) and its noise
 	bl	au_ohm
+	movs	r0, #0
 	bl	ne_noise
 	lsr	r8, r0, #16		@ r8 = seconds looked back, r5 = ppm, r7 = at most
 	uxth	r5, r0
@@ -2639,6 +2671,122 @@ x_pval:
 	b.w	fn_080228d0
 5:	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
 
+@ NOISE (Settings -> "Noise check"): four lines, filled by au_ncheck.
+	.thumb_func
+	.type	x_noise, %function
+x_noise:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =OWN_AUI
+	mov	r5, r0
+	movs	r2, #0
+	movw	r3, #50 | BIG
+	bl	au_mid
+	str	r0, [r4, #AU_L1]
+	mov	r0, r5
+	movs	r2, #0
+	movs	r3, #82
+	bl	au_mid
+	str	r0, [r4, #AU_L2]
+	mov	r0, r5
+	movs	r2, #0
+	movs	r3, #112
+	bl	au_mid
+	str	r0, [r4, #AU_L3]
+	mov	r0, r5
+	movw	r2, #MUTED
+	movs	r3, #142
+	bl	au_mid
+	str	r0, [r4, #AU_L4]
+	pop	{r4, r5, r6, pc}
+
+@ au_ncheck - every T_CLIP in NOISE: the noise of the part there (ne_noise: |Z|, voltage, current), green up to what a
+@   good resistor of its size shows (noise_lim), else orange; the reading. Nothing there (V_Z not finite, >= 5 MOhm):
+@   what to do. Any part, no start.
+	.thumb_func
+	.type	au_ncheck, %function
+au_ncheck:
+	push	{r4, r5, r6, r7, r8, lr}
+	ldr	r4, =OWN_AUI
+	bl	now
+	str	r0, [r4, #AU_T]
+	ldr	r0, =V_Z
+	vldr	s0, [r0]
+	ldr	r7, =noise_lim + 2 * 3	@ r7 -> its limit: up to 20k, 300k, 1M, above
+	adr	r0, .Lnc_z
+	movs	r1, #3
+1:	vldmia	r0!, {s1}
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	bmi	2f
+	adds	r7, r7, #2
+	subs	r1, r1, #1
+	bne	1b
+2:	vldr	s1, .Lnc_open
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	bmi	3f
+	ldr	r5, =s_nput		@ nothing there
+	ldr	r6, =cs_empty
+	b	.Lnc_wait
+3:	add	r0, r4, #AU_BUF
+	bl	au_ohm
+	add	r6, r4, #AU_BUF
+	movs	r0, #0
+	bl	ne_noise
+	uxth	r8, r0			@ r8 = ppm
+	lsrs	r0, r0, #16
+	ldr	r5, =s_nwait
+	cmp	r0, #N_NOISE
+	blo	.Lnc_wait
+	ldrh	r7, [r7]
+	ldr	r5, =au_green
+	cmp	r8, r7
+	it	hi
+	ldrhi	r5, =cs_orange
+	ldr	r0, [r4, #AU_L1]
+	ldr	r1, =f_noise
+	mov	r2, r8
+	bl	fn_080228d0
+	ldr	r0, [r4, #AU_L1]
+	mov	r1, r5
+	bl	cs_color
+	movs	r0, #1
+	bl	ne_noise
+	uxth	r5, r0
+	movs	r0, #2
+	bl	ne_noise
+	uxth	r3, r0
+	mov	r2, r5
+	ldr	r0, [r4, #AU_L3]
+	ldr	r1, =f_nvi
+	bl	fn_080228d0
+	ldr	r0, [r4, #AU_L4]
+	ldr	r1, =f_ngood
+	mov	r2, r7
+	b	.Lnc_out
+.Lnc_wait:				@ r5 = what to say
+	ldr	r0, [r4, #AU_L1]
+	mov	r1, r5
+	bl	fn_080228d0
+	ldr	r0, [r4, #AU_L1]
+	ldr	r1, =au_white
+	bl	cs_color
+	ldr	r0, [r4, #AU_L3]
+	ldr	r1, =cs_empty
+	bl	fn_080228d0
+	ldr	r0, [r4, #AU_L4]
+	ldr	r1, =cs_empty
+.Lnc_out:				@ r6 = the reading
+	bl	fn_080228d0
+	ldr	r0, [r4, #AU_L2]
+	mov	r1, r6
+	pop	{r4, r5, r6, r7, r8, lr}
+	b.w	fn_080228d0
+	.p2align 2
+.Lnc_z:		.float	2e4, 3e5, 1e6
+.Lnc_open:	.float	5e6
+	.ltorg
+
 @ CLIP: the title, the resistor going into the slots, two lines (L1, L2: au_clip_tick, the first at the next pass).
 	.thumb_func
 	.type	x_clip, %function
@@ -3055,6 +3203,7 @@ au_noise:
 	ldr	r0, [r5, #AM_ST]
 	cmp	r0, #AS_SETTLE
 	bne	1f
+	movs	r0, #0
 	bl	ne_noise
 	uxth	r5, r0
 	lsrs	r0, r0, #16
@@ -3238,6 +3387,7 @@ au_modes:
 	MODE	0, 0, x_spic, b_start, A_BACK, A_KSTART, A_MENU				@ SPIC
 	MODE	0, 0, x_spic, b_skip, A_BACK, A_KSTART, A_KDONE, A_MENU			@ SPICS
 	MODE	s_whole, ln_resume, x_resume, b_paused, A_MENU, A_NEXT, A_MENU		@ RESUMN
+	MODE	own_s_noise, ln_noise, x_noise, b_exit, A_EXIT, A_EXIT			@ NOISE
 b_start:	.word	2, s_bstart, s_bexit
 b_next:		.word	2, s_bnext, s_bexit
 b_skip:		.word	3, s_bstart, s_bskip, s_bexit
@@ -3352,6 +3502,8 @@ ln_menu:	LINE	s_left, 2 | MUTED, 46
 		LINE	s_up, 246 | MUTED, 199
 		LINE	s_down, 246 | MUTED, 217
 		LINE	s_usb, CEN | GREEN, 177
+		.word	0
+ln_noise:	LINE	s_nset, CEN | MUTED, 174
 		.word	0
 ln_leads:	LINE	s_leads1, CEN, 154
 		LINE	s_leads2, CEN | MUTED, 173
@@ -3659,6 +3811,11 @@ s_itself:	.asciz	"Take your time, it waits"
 f_reads:	.asciz	"Reads %s"
 f_rnoise:	.asciz	"%s, noise %d ppm"
 f_noise:	.asciz	"Noise: %d ppm"
+s_nput:		.asciz	"Put in any part"
+s_nwait:	.asciz	"Measuring..."
+f_nvi:		.asciz	"Voltage %d ppm, current %d ppm"
+f_ngood:	.asciz	"Good: %d ppm or less"
+s_nset:		.asciz	"Last 20 s, at 1 kHz and 0.2 V"
 f_count:	.asciz	"Please let go, starting in %d s"
 f_below:	.asciz	"Starts below %d ppm. Keep it still"
 f_push1:	.asciz	"Push in the %s one"

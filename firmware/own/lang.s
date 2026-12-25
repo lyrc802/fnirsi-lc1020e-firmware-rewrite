@@ -32,7 +32,7 @@
 @   stay objects: fn_0800e6c8 calls fn_08023050 on each).
 @   Rows: page 1 (positions 0..4) = items 9 (Probes), 12 (Mains: 60 Hz / 50 Hz, ours), 5 (Calibration:
 @   ampui.s), 2 (Brightness), 3 (Volume); page 2 (positions 5..9) = items 4 (Off Time), 0 (Sorting), 8
-@   (Settle beep), 11 (Screen saver), 7 (Keys); page 3 (position 10) = item 6 (System, last)
+@   (Settle beep), 11 (Screen saver), 7 (Keys); page 3 (positions 10, 11) = items 13 (Noise check: ampui.s), 6 (System, last)
 @   (om_item / om_pos, om_page). A new menu with item 0 (the vendor's entry value) starts on Probes. Per
 @   row r with item n:
 @   fn_080228d0(label r, word 0x20000054[9 language + n]; items 9, 11, 12: own_s_*),
@@ -55,10 +55,10 @@
 	.equ	MENU_ROWS,	0x200058F0	@ 5 row objects; +0x14 their labels, +0x28 their
 	.equ	MENU_LABELS,	0x14		@ value objects (fn_0800f294: r6, r9, r8)
 	.equ	MENU_VALUES,	0x28
-	.equ	MENU_LAST,	10		@ last position (items 7 Keys, 8 Settle beep, 9 Probes, 11 Screen saver, 12 Mains: ours)
+	.equ	MENU_LAST,	11		@ last position (items 7 Keys, 8 Settle beep, 9 Probes, 11 Screen saver, 12 Mains, 13 Noise check: ours)
 	.equ	MENU_PAGE2,	5		@ first position of page 2 (Off Time, Sorting, Settle beep, Screen saver, Keys)
-	.equ	MENU_PAGE3,	10		@ page 3: System
-	.equ	MENU_ITEMS,	12		@ highest item number (Mains)
+	.equ	MENU_PAGE3,	10		@ page 3: Noise check, System
+	.equ	MENU_ITEMS,	13		@ highest item number (Noise check)
 	.equ	V_UI_WORDS,	0x2000000C	@ +8: word 0x20000014, parent of the rows
 	.equ	T_MENU_TXT,	0x20000054	@ menu labels, 9 pointers per language
 	.equ	T_OFF_TXT,	0x20000174	@ off time texts, 4 pointers per language
@@ -191,7 +191,7 @@ own_menu:
 	movs	r4, #0			@ r4 = row
 .Lom_row:
 	ldr	r8, =om_item		@ r8 = item of the row: page 1 rows 0..4 = positions 0..4,
-	bl	om_page			@ page 2 rows 0..4 = positions 5..9, page 3 row 0 = 10
+	bl	om_page			@ page 2 rows 0..4 = positions 5..9, page 3 rows 0, 1 = 10, 11
 	add	r8, r8, r0
 	ldrb	r8, [r8, r4]
 	ldr.w	r0, [r5, #B_LANGUAGE]
@@ -208,6 +208,9 @@ own_menu:
 	cmp	r8, #12
 	it	eq
 	ldreq	r1, =own_s_mains	@ item 12: "Mains" (v1.02.18)
+	cmp	r8, #13
+	it	eq
+	ldreq	r1, =own_s_noise
 	ldr.w	r0, [r9, r4, lsl #2]
 	bl	fn_080228d0
 	ldr.w	r0, [r6, r4, lsl #2]
@@ -354,14 +357,14 @@ om_page:
 @ the menu order (owner 2026-12-02: System stays last; 2026-12-22: one Calibration): position ->
 @ vendor item, item -> position
 om_item:
-	.byte	9, 12, 5, 2, 3, 4, 0, 8, 11, 7, 6	@ Probes, Mains, Calibration, Brightness, Volume |
-					@ Off Time, Sorting, Settle beep, Screen saver, Keys | System
+	.byte	9, 12, 5, 2, 3, 4, 0, 8, 11, 7, 13, 6	@ Probes, Mains, Calibration, Brightness, Volume |
+					@ Off Time, Sorting, Settle beep, Screen saver, Keys | Noise check, System
 om_pos:
-	.byte	6, 0, 3, 4, 5, 2, 10, 9, 7, 0, 0, 8, 1	@ items 0..12 (1 Language, 10 none: position 0)
+	.byte	6, 0, 3, 4, 5, 2, 11, 9, 7, 0, 0, 8, 1, 10	@ items 0..13 (1 Language, 10 none: position 0)
 	.p2align 1
 
 @ menu_pos - r0 = menu item (word 0x200011A8) -> r0 = its position in the settings menu (om_pos; an item
-@   above 12 reads as 0, as own_menu). For the job's menu walk (ctl.s OP_PRESS on 0x200011A8, v1.02.20): the
+@   above 13 reads as 0, as own_menu). For the job's menu walk (ctl.s OP_PRESS on 0x200011A8, v1.02.20): the
 @   item numbers are not in screen order (page 1 = items 9, 12, 5, ...). Changes r1.
 	.global	menu_pos
 	.thumb_func
