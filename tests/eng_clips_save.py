@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import meter_model as MM
 MM.APP_END = 0x08056000                                 # what lies above is flash the firmware writes, not program
 import test_own_eng as T
+from test_own_ocal import OCAL_PAGES
 from measure_model import DutSource
 DutSource.RS = 136.0
 SET = ['kelvin', 'probes', 'socket'].index(sys.argv[1]) if len(sys.argv) > 1 else 0
@@ -18,7 +19,7 @@ def rec(m, k):
     return (seq, ns, no, d[16:]) if mg == 0x34504C43 and crc == binascii.crc32(d[8:]) else None
 def points(d, n): return [(c & 7, c >> 3 & 7, c >> 6, lv / 1e4, complex(zr, zi), av, ai) for c, _p, lv, zr, zi, av, ai in struct.iter_unpack('<2BH4f', d[:20 * n])]
 rig = T.own_rig(DutSource('R', 0.02, noise_lsb=.5), usb=True, freq=1000, cpi=2)
-rig.m.app_pages = rig.m.app_pages | frozenset(PAGES)
+rig.m.app_pages = rig.m.app_pages | frozenset(PAGES) | OCAL_PAGES | {0x08067000, 0x08067800}
 rig.run(1.0)
 if os.environ.get('TABLE'): rig.wr(0x20000580, open(os.environ['TABLE'], 'rb').read())      # a meter's factory table, 0x5A0 bytes
 rig.wr(0x2000117C, SET and SET or 0)
