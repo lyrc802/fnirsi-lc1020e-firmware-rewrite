@@ -8,8 +8,8 @@ Copyright (c) 2026 lyrc802, for the original additions and changes in this versi
 
 - Files whose first lines say "Added by lyrc802": the whole file.
 - Files whose first lines say "Modified by lyrc802": only the changes. The rest is zombu4's or comes from FNIRSI's firmware.
-- The pictures and screen layouts drawn for this version (`firmware/assets/own/`, `.github/assets/fork/`) and the text of
-  `README.md`.
+- The pictures and screen layouts drawn for this version (`firmware/assets/own/`, `.github/assets/fork/`), the user's
+  manual (`manual/`) and the text of `README.md`.
 
 **Terms**
 
