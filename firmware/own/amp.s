@@ -47,7 +47,7 @@
 @   step 14 it is read again (amp_ref), stored the same way; the fits smooth these (recs.s
 @   pool_rdc); every point after it is stored x AM_SCL = |Z0| / |Z now|, so the fits see a
 @   resistor that stands still. |Z| more than 1000 ppm from Z0 (or no reading) REF_TRY times in a
-@   row: a clip or the resistor moved, the sweep ends AW_MOVED. Never a start over by itself.
+@   row: a clip or the resistor moved, the sweep ends AW_MOVED (never a good one: AW_LOST). Never a start over by itself.
 @   The known value goes into the end record x the last AM_SCL (it is the settled resistor's).
 @ - per cell of a sweep: 0.2 V first (the probe). Usable: the lowest ladder
 @   drive k (not the probe's) whose predicted smaller amplitude min(A_V, A_I) x L[k] / 0.2 >=
@@ -68,9 +68,9 @@
 @   overload, one drive lower or the next entry; LOST_MAX in a row end the sweep AW_LOST. v1.02.75), overload flags 0 + 1 with N 0 for 1.5 s (overload) or T_BURST without a
 @   window taken but an overload noted (OCS_RFL bit 1: hum on top of the signal clips in bursts, each
 @   burst starts meas.s's settle time again and no window closes; 2.2 M at 30 kHz; v1.02.75), clip: ADC max >= 4094 or min
-@   <= 1, flags bit 0 / 2 (not on the first window taken: they cover the time before it), ADC3 p-p
-@   above A3_OV (the current amplifier overdriven, as by the DC offset: no ADC clips; 1.02.80), or
-@   A_V / A_I > 2047.5 counts. Kept (written) when ok and both A_V and A_I within 200..2047.5.
+@   <= 1, flags bit 0 / 2 (not on the first window taken: they cover the time before it), or
+@   A_V / A_I > 2047.5 counts. (No limit on ADC3's p-p: eng_meas.c's is mostly noise; its ranging
+@   works out the volts.) Kept (written) when ok and both A_V and A_I within 200..2047.5.
 @ - after the last step the factory-readings record (step 6), the end record, settings back, the coverage masks (amp_cover).
 @ - Stop: any key and a USB lock release (ocal_unlock sets AM_KEY), screen not 1, a
 @   calibration, the power-off path, no acquisition for 1.5 s (stall): the lock and the test
@@ -1586,16 +1586,6 @@ amp_point:
 	ldrh	r0, [r5, #RW_MIN2]
 	cmp	r0, #1
 	bls	.Lpt_clip
-@ measured by the engine, whose ranging works out the volts (nm_volts); its longer
-	ldr	r0, =NE_RAM + NE_OPT	@   pieces make this p-p mostly noise
-	ldr	r0, [r0]
-	tst	r0, #8			@ eng.h NE_O_ALL
-	bne	.Lpt_a3
-	ldr	r0, =V_PP3
-	ldrh	r0, [r0]
-	cmp	r0, #A3_OV
-	bhi	.Lpt_clip		@ the current amplifier overdriven, seen at its input only (meas.s rule 7)
-.Lpt_a3:
 	bl	amp_full		@ too near full scale: the same cell again at a lower level
 	cmp	r0, #1
 	beq	.Lpt_out
@@ -2163,7 +2153,11 @@ amp_refchk:
 	bhs	1f
 	bl	amp_ref
 	b	2f
-1:	movs	r0, #AW_MOVED
+1:	ldr	r1, [r4, #AM_PZR]	@ (never a good one: nothing to have moved from)
+	movs	r0, #AW_MOVED
+	cmp	r1, #0
+	it	eq
+	moveq	r0, #AW_LOST
 	bl	amp_end
 2:	movs	r0, #1
 	pop	{r4, pc}

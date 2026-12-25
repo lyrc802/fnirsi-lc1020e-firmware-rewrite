@@ -789,9 +789,9 @@ def a19_health_offset_stays_out():
 
 
 @case
-def a20_overdriven_is_refused():
-    """1.02.80: a window with readings in range but the current amplifier overdriven (ADC3 p-p above A3_OV, no ADC at a rail) counts as a clip:
-    the same points and records as a run where the same states clip; 26 counts, the most of normal use, change nothing."""
+def a20_amplifier_noise():
+    """Noise at the current amplifier's input (ADC3 p-p, 400 here) refuses no point (owner's meter 2026-12-24: a limit of 60 ended every
+    resistor at its first reading); states that clip do."""
     def run(kind):
         sim = Sim()
         hits = []
@@ -799,7 +799,7 @@ def a20_overdriven_is_refused():
         def f(freq, cell, drive):
             over = freq in (10000, 100000) and drive > 0.35 and not sim.refs[-1]
             hits.append(over)
-            sim.r.m.uc.mem_write(0x200011DE, struct.pack('<H', 61 if over and kind == 'adc3' else 26))
+            sim.r.m.uc.mem_write(0x200011DE, struct.pack('<H', 400 if kind == 'adc3' else 26))
             return 'clip' if over and kind == 'clip' else None
         sim.bad = f
         check(sim.start(1) == AR_OK, 'amp_start')
@@ -807,9 +807,8 @@ def a20_overdriven_is_refused():
         check(sim.am('WHY') == AW_DONE, '%s: end reason %d' % (kind, sim.am('WHY')))
         return [g for g, x in zip(sim.gos, sim.refs) if not x], sim.am('KEPT') - sum(sim.refs), sum(hits)
     clip, a3, none = run('clip'), run('adc3'), run('none')
-    check(a3[2] > 20 and clip[:2] == a3[:2], 'clip: %d points, %d kept; ADC3: %d, %d' % (len(clip[0]), clip[1], len(a3[0]), a3[1]))
-    check(none[1] > a3[1], 'nothing refused: %d kept with, %d without' % (a3[1], none[1]))
-    O.NOTES.append('a20: %d kept, %d without the overdriven states' % (none[1], a3[1]))
+    check(a3 == none, 'noise: %d points, %d kept; none: %d, %d' % (len(a3[0]), a3[1], len(none[0]), none[1]))
+    check(clip[2] > 20 and none[1] > clip[1], 'clipping refused nothing: %d kept with, %d without' % (clip[1], none[1]))
 
 
 def main():
