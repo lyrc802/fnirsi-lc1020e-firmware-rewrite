@@ -145,34 +145,41 @@ something is wrong in this version, please don't report it to zombu4.
 
 ## Who made what
 
-- **New:** written for this version.
-- **Substantially redesigned:** most of it is new, with some of zombu4's code still in it.
-- **Modified:** mostly zombu4's code, with changes.
-- **zombu4's:** used as zombu4 made it.
+- **New:** written for this version, all of it.
+- **Substantially modified:** most of it is new, the rest is zombu4's.
+- **Modified:** most of it is zombu4's, with changes.
+- **zombu4's:** all of it.
 
-| Part | | What comes from zombu4 |
+| Part | | What is zombu4's or FNIRSI's in it |
 |---|---|---|
 | Measuring engine, FAST and PREC (`eng_*.c`) | **New** | |
-| Whole-meter calibration: the run, the math, storing the resistors (`amp.s`, `fit.s`, `fq.s`, `recs.s`, `fcal.s`) | **New** | |
+| Short and Open for the socket, the clips and the probes, each with its own (`eng_clips.c`, `clips.s`) | **New** | |
+| Whole-meter calibration with seven resistors (`amp.s`, `fit.s`, `fq.s`, `recs.s`, `fcal.s`) | **New** | Its scale starts from FNIRSI's factory value at 10 kΩ |
+| Readings without a whole-meter calibration (`eng_tab.c`) | **New** | The numbers come from FNIRSI's factory table |
 | Calibration screens (`ampui.s`) | **New** | |
-| One large reading, part types, keys, safe test level, mains setting, settle beep, screen saver (`view.s`, `keys.s`, `rlbl.s`) | **New** | |
+| Your own frequency and level, and the safe test level (`view.s`, `meas.s`) | **New** | |
+| One large reading, part types, keys, mains setting, settle beep, screen saver (`view.s`, `keys.s`, `rlbl.s`) | **New** | |
 | Capacitor health check (`view.s`) | **New** | |
-| The look: layout, colors, fonts, pictures (`redraw.s`, `colors.s`, `fonts.s`, `pics.s`) | **New** | |
-| Short and Open for socket, clips and probes (`eng_clips.c`, `clips.s`, `meas.s`, `dset.s`) | **Substantially redesigned** | The math that takes the leads out of a reading |
-| Applying the whole-meter calibration to a reading (`ocal.s`) | **Substantially redesigned** | The correction table and part of its code |
-| Your own frequency and level (`view.s`, `meas.s`) | **Substantially redesigned** | The key handling and signal setup it is built into |
-| AUTO finds the part (`view.s`, `meas.s`) | **Substantially redesigned** | The rule that tells R, C and L apart |
-| Digits on the display (`fmt.s`) | **Substantially redesigned** | Part of the number formatting |
-| Settings: menus and storage (`lang.s`, `save.s`) | **Substantially redesigned** | Two saved copies, so a power cut loses nothing |
-| Checker (`cmp.s`) | **Modified** | Judging the parts, and the counters |
-| DC offset, automatic power-off (`ctl.s`, `power.s`) | **Modified** | Most of it |
-| USB control (`usb.s`, `cmd.s`, `tools/lc1020e.py`, [PROTOCOL.md](PROTOCOL.md)) | **Modified** | Most of it |
-| FNIRSI's firmware as source code (`firmware/src/`) | **zombu4's** | All of it, apart from small patches |
-| Bootloader and safe updates, starter, dumper, SWD tools, [GUIDE.md](GUIDE.md) | **zombu4's** | All of it |
+| DC offset: red warning, its own level limit, off by itself when the part comes off (`view.s`, `eng_meas.c`) | **New** | The 0.5 V offset itself and its key are FNIRSI's |
+| The look: layout, colors, pictures (`redraw.s`, `colors.s`, `fonts.s`, `pics.s`) | **New** | The fonts are Chakra Petch and Share Tech Mono, both free to use |
+| Taking the leads and the meter's own errors out of a reading (`meas.s`, `ocal.s`) | **Substantially modified** | The formula for the leads, and looking up some of the stored values |
+| AUTO finds the part, switches to it and comes back (`view.s`, `cmp.s`) | **Substantially modified** | The step that decides between R, C and L |
+| Digits on the display (`fmt.s`) | **Substantially modified** | Turning a value into digits and a unit, and when they turn orange |
+| Checker (`view.s`, `keys.s`, `cmp.s`) | **Substantially modified** | Judging a part, the kinds of tolerance, the counters |
+| Settings menu (`lang.s`) | **Modified** | The list and how it moves |
+| Storing settings and calibrations (`save.s`, `ocal.s`) | **Modified** | Two saved copies with checks, so a power cut loses nothing |
+| USB control (`usb.s`, `cmd.s`, `ctl.s`, `dset.s`, `cal.s`, `tools/lc1020e.py`, [PROTOCOL.md](PROTOCOL.md)) | **Modified** | Nearly all of it |
+| Automatic power-off, battery display (`power.s`), safe start-up (`boot.s`), SWD tools (`swd/`) | **Modified** | All but a few lines |
+| FNIRSI's firmware as source code (`firmware/src/`): drawing library, display, start-up | **Modified** | FNIRSI's program, turned into source code by zombu4. About 1,000 of its 87,500 lines are new |
+| Automatic tests (`tests/`) | **Modified** | More than half of them |
+| Bootloader with safe updates, starter, dumper, [GUIDE.md](GUIDE.md), fixes of FNIRSI's bugs (`fix.s`, `xtal.s`), screenshots over USB (`screen.s`) | **zombu4's** | |
 
-The new parts also call small services in zombu4's code, such as the clock and writing to the flash memory. Every file that was
-added or changed here says so in its first lines ("Added by lyrc802" or "Modified by lyrc802"). Files without such a line are
-zombu4's.
+Some ideas came first from zombu4 and live on in new code: 60 Hz as a test frequency, correcting size and angle together,
+waiting for a steady DC level, and not flipping back and forth between series and parallel.
+
+The new parts also call small services in zombu4's and FNIRSI's code, such as the clock, some math and writing to the flash
+memory. Every file that was added or changed here says so in its first lines ("Added by lyrc802" or "Modified by lyrc802").
+Files without such a line are zombu4's.
 
 ## License
 

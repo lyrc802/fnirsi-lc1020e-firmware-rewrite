@@ -8,14 +8,16 @@ AUTO finds the part and switches to R, C or L; whatever is pressed meanwhile (X 
 the part off goes back to AUTO with its own settings. Only the Func key makes a mode the user's own. RANGE does nothing
 before a part is found; FREQ, LEVEL, OFFSET by hand do not stop the search and are taken along.
 """
+import struct
 import sys
 
 import test_own_measure as M
 import test_own_level as L
 from test_own_level import (B5, DutSource, KEY_LEVEL, KEY_OFFSET, KEY_RANGE, MN_ON, OWN_PICK, Phases, V_BIAS, V_FREQ,
-                            V_FUNC, V_RANGE, check, rd, text)
+                            V_FUNC, V_LEVEL, V_RANGE, check, rd, text)
 
-KEY_FREQ, KEY_SEC, KEY_FUNC = 0x2000, 0x0040, 0x0200
+KEY_FREQ, KEY_SEC, KEY_FUNC, KEY_UP = 0x2000, 0x0040, 0x0200, L.K_UP
+LV_SET = L.OWN_LVL
 VW_CH, VW_SEC, VW_FIND, RL_OBJ = OWN_PICK + 4, OWN_PICK + 0x0, OWN_PICK + 0x1A8, 0x20005A04
 PNAME = 0x20018000 + 0x4D40              # OWN_ENG EN_PNAME: the part type picked by hand
 CASES = []
@@ -156,10 +158,36 @@ def a05_range_in_auto():
         rig.press(KEY_RANGE)
         rig.run(1.5)
         seen.append(rng(rig))
-    check(seen == ['CERAMIC', 'ELCO', 'TANTAL', 'CERAMIC', 'FILM'], 'C: %r' % seen)
+    check(seen == ['CERAMIC', 'FILM', 'ELCO', 'TANTAL', 'CERAMIC'], 'C: %r' % seen)
     check(rd(rig, PNAME) != 0, 'no part type by hand')
     lift(rig, src)
     check(state(rig) == HOME, 'lifted: %r' % (state(rig),))
+
+
+@case
+def a09_level_as_in_capacitor_mode():
+    """A capacitor AUTO found is capacitor mode itself (owner 2026-12-25): 1 V set in AUTO, 1 uF on: held at 0.2 V; LEVEL up: 1 V;
+    X / D / Q keeps CERAMIC; the lift: AUTO. Then the same without a level set before: LEVEL up goes to 0.6 V."""
+    F = lambda v: struct.unpack('<I', struct.pack('<f', v))[0]
+    rig, src = start()
+    for before in (True, False):
+        if before:
+            rig.press(KEY_LEVEL)                       # 0.6 V
+            rig.run(0.5)
+            rig.press(KEY_UP)                          # 1 V
+            rig.run(0.5)
+            check(rd(rig, LV_SET) == F(1.0) and rd(rig, V_FUNC) == 0, 'LEVEL in AUTO: %#x, Func %d' % (rd(rig, LV_SET), rd(rig, V_FUNC)))
+        clip(rig, src, DutSource('C', 1e-6), 8.0)
+        check((rd(rig, V_FUNC), rng(rig), rd(rig, V_LEVEL)) == (2, 'CERAMIC', F(0.2)), 'found: %r %r level %#x' % (state(rig), rng(rig), rd(rig, V_LEVEL)))
+        rig.press(KEY_UP if before else KEY_LEVEL)     # the cursor is on LEVEL after the hand change
+        rig.run(4.0)
+        want = F(1.0) if before else F(0.6)
+        check((rd(rig, V_FUNC), rd(rig, V_LEVEL)) == (2, want), 'LEVEL up: Func %d, level %#x, want %#x' % (rd(rig, V_FUNC), rd(rig, V_LEVEL), want))
+        rig.press(KEY_SEC)
+        rig.run(3.0)
+        check((rd(rig, V_FUNC), rng(rig)) == (2, 'CERAMIC'), 'X / D / Q: %r %r' % (state(rig), rng(rig)))
+        lift(rig, src)
+        check(state(rig) == HOME and rd(rig, V_LEVEL) == F(0.2), 'lifted: %r level %#x' % (state(rig), rd(rig, V_LEVEL)))
 
 
 @case

@@ -488,10 +488,10 @@ def f24_auto():
     wf(rig, V_CS, 1.0e-4)                     # 0.1 pF: C not valid
     check(step(-30.0, 2) == 1 and step(-30.0, 1) == 1, 'C without its validity window')
     rig.watch.check(what='f24 direct')
-    # the reset at a setting change, in a running rig (Func AUTO kept; MANUAL, so that the finder does not
-    # set Func R once the class holds, view.s vw_finder)
+    # the reset at a setting change, in a running rig (Func AUTO kept; AM_REC, as while a calibration has its own
+    # settings in force, so that the finder does not set Func R once the class holds, view.s vw_finder)
     r2 = own_rig(DutSource('R', 1000.0), keep_auto=True, usb=True)
-    r2.wr(0x20018000 + 0x4C40, 1)             # OWN_MAN MN_ON
+    r2.wr(0x20018000 + 0x4F00 + 0x380 + 0x98, 1)      # OWN_AMP AM_REC
     r2.run(2.5)
     check(r2.rd(OWN_FUNC + MF['AUTO']) == 1, 'AUTO class %d after the first readings' % r2.rd(OWN_FUNC + MF['AUTO']))
     seen, at = [], OWN_FUNC + MF['AUTO']

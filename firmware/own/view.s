@@ -160,7 +160,6 @@
 	.equ	VW_BT0,		0x19C		@ vw_busy: tick the dots count from
 	.equ	VW_BCHG,	0x1A0		@ vw_busy: tick of the last setting change
 	.equ	VW_FIND,	0x1A8		@ 1: Func set by the finder (lifting -> Func AUTO)
-	.equ	VW_FHINT,	0x1AC		@ 1: C chosen by the finder; the first RANGE goes to ELCO
 	.equ	VW_FN,		0x1B0		@ finder catch: N, |Z|, first tick (vw_stable)
 	.equ	VW_FZ,		0x1B4
 	.equ	VW_FT,		0x1B8
@@ -402,15 +401,12 @@ own_vw_key:
 	str	r0, [r4, #VW_HPG]
 	bl	own_vw_paint
 	b	.Lk_eat
-.Lk_sec:
-	movs	r0, #0			@ (a mode AUTO found goes back to AUTO on a lift all the same, owner
-	str	r0, [r4, #VW_FHINT]	@   2026-12-25: only the Func key makes a mode the user's own)
-	bl	vw_sec_next
+.Lk_sec:				@ (a mode AUTO found goes back to AUTO on a lift all the same, owner
+	bl	vw_sec_next		@   2026-12-25: only the Func key makes a mode the user's own)
 	b	.Lk_eat
 .Lk_func:
 	movs	r0, #0
 	str	r0, [r4, #VW_FIND]	@ the user's own pick: it stays
-	str	r0, [r4, #VW_FHINT]
 	str	r0, [r4, #VW_SEC]	@ a new Func starts with its value alone
 	ldr	r0, [r4, #VW_LIST]
 	str	r0, [r4, #VW_OLDL]
@@ -422,18 +418,6 @@ own_vw_key:
 	movs	r1, #1
 	cmp	r0, #0
 	beq	.Lk_rnext		@ no part list: our range cycle
-	ldr	r1, [r4, #VW_FHINT]
-	cbz	r1, .Lk_rstep
-	movs	r1, #0			@ found by AUTO: the first press goes to ELCO (owner)
-	str	r1, [r4, #VW_FHINT]
-	push	{r0}
-	bl	vw_item
-	pop	{r0}
-	ldr	r1, [r0, #L_N]
-	subs	r1, r1, #1
-	str	r1, [r4, #VW_CH]	@ the last item: the step lands on item 0
-.Lk_rstep:
-	movs	r1, #1
 	bl	vw_step
 	b	.Lk_eat
 .Lk_up:
@@ -446,8 +430,6 @@ own_vw_key:
 	ldr	r0, [r0]
 	cmp	r0, #3
 	bne	.Lk_pass		@ the cursor not on RANGE
-	movs	r0, #0
-	str	r0, [r4, #VW_FHINT]
 	bl	vw_list
 	mov	r1, r7
 	cmp	r0, #0
@@ -4025,9 +4007,8 @@ vw_dlimit:
 
 @ vw_finder - Func AUTO is a finder (owner 2026-12-02): once its class (MF_AUTO 1 R, 2 C, 3 L) has
 @   held over a settled reading (vw_stable, catch VW_FN), Func is set to it (ds_func) as the Func
-@   key would: R -> R AUTO (vw_rfind), L -> L AUTO (list item 0, vw_lfind), C -> CERAMIC (auto
-@   frequency, no bias; never ELCO's bias on a part of unknown polarity); the first RANGE press then
-@   goes to ELCO (VW_FHINT, .Lk_range). VW_FIND marks
+@   key would: R -> R AUTO (vw_rfind), L -> L AUTO (list item 0, vw_lfind), C -> CERAMIC as picked
+@   with RANGE (EN_PNAME; auto frequency, no bias: the polarity is unknown). VW_FIND marks
 @   the mode as the finder's: lifting the part (two open publishes in a row, 1 s or more after the
 @   switch) returns to Func AUTO with the finder's settings (vi_find: 1 kHz, 0.6 V, no bias, range
 @   AUTO), whatever was set by hand meanwhile (owner 2026-12-25: AUTO is the gate); only another Func (key,
@@ -4078,8 +4059,9 @@ vw_finder:
 	ldr	r1, =OWN_MAN
 	str	r0, [r1, #MN_ON]
 	str	r0, [r4, #VW_FIND]
-	str	r0, [r4, #VW_FHINT]
 	str	r0, [r4, #VW_SEC]
+	ldr	r1, =OWN_ENG
+	str	r0, [r1, #EN_PNAME]	@ C left: its part type forgotten (vw_enter)
 	bl	ds_func			@ Func AUTO
 	ldr	r0, =vi_find
 	str	r0, [r4, #VW_LIST]	@ AUTO entered (vw_enter does not apply it again)
@@ -4114,6 +4096,8 @@ vw_finder:
 	str	r0, [r4, #VW_SEC]	@ as the Func key: the value alone
 	ldr	r0, [r4, #VW_LIST]
 	str	r0, [r4, #VW_OLDL]
+	ldr	r5, =OWN_LVL
+	ldr	r5, [r5, #LV_SET]
 	mov	r0, r6
 	bl	ds_func			@ Func = the class
 	bl	vw_item			@ C / L: the list in force (VW_CH 0); R: none
@@ -4122,8 +4106,11 @@ vw_finder:
 	bne	1f
 	movs	r0, #IDX_CERAMIC
 	str	r0, [r4, #VW_CH]	@ so vw_enter keeps it (no ELCO)
-	movs	r0, #1
-	str	r0, [r4, #VW_FHINT]
+	ldr	r0, =vn_ceramic		@ as picked with RANGE: the same capacitor mode, the type stays for
+	ldr	r1, =OWN_ENG		@   X / D / Q (vw_pmatch; owner 2026-12-25)
+	str	r0, [r1, #EN_PNAME]
+	ldr	r0, =OWN_LVL
+	str	r5, [r0, #LV_SET]	@ the level set by hand (ds_func went through ELCO, which cuts it: lvl_apply)
 1:	ldr	r1, =OWN_MAN
 	ldr	r1, [r1, #MN_ON]
 	cbz	r1, .Lfd_enter
@@ -5784,8 +5771,8 @@ vw_utoa:
 @ ----------------------------------------------------------------------------
 @ The level by the part (owner 2026-12-22): a capacitor from about 0.1 uF up counts as an ELCO / TANTAL in every Func:
 @   at most 0.2 V, 0.35 V once the 0.5 V offset has settled, so it never gets more reverse voltage than that. Until
-@   two readings say the part is something else (or nothing is clipped in), 0.2 V too. FILM / CERAMIC in Func C chosen by
-@   hand (not by the finder): no limit; ELCO / TANTAL there: a higher level cannot be set at all. OWN_LVL: LV_SET the level set, LV_EFF the one put out last (0: a setter ran),
+@   two readings say the part is something else (or nothing is clipped in), 0.2 V too. FILM / CERAMIC in force in Func C
+@   (by hand or by AUTO): no limit once LEVEL is pressed with the part on; ELCO / TANTAL there: a higher level cannot be set at all. OWN_LVL: LV_SET the level set, LV_EFF the one put out last (0: a setter ran),
 @   LV_CLS bits 0-1 the part: 0 not known, 1 capacitor, 2 capacitor and the offset settled, 3 other; bit 2 one
 @   reading of another part; bits 3.. for 1, 2 since when (V_TICK), for 3 its frequency (a lower one: not known again, a large ELCO looks like a resistor high up).
 @   V_LEVEL is always the level in force.
@@ -5862,7 +5849,7 @@ lvl_ulim:
 	cbnz	r1, .Lll_o		@ the offset on
 	blo	.Lll_c			@ ELCO / TANTAL
 	mov	r1, lr
-	bl	lvl_cer			@ CERAMIC / FILM by hand: any (held until lvl_rel)
+	bl	lvl_cer			@ CERAMIC / FILM: any (held until lvl_rel)
 	mov	lr, r1
 	bne	.Lll_free
 	ldr	r3, =OWN_LVL
@@ -5919,7 +5906,7 @@ lvl_pol:
 	bx	lr
 
 	.section .text.own.view,"ax",%progbits
-@ lvl_cer - r0 = 1 (ne): Func C with CERAMIC / FILM chosen by hand (EN_PNAME; not by the finder), else 0 (eq). r2 = V_FUNC. Changes r3.
+@ lvl_cer - r0 = 1 (ne): the type in force is CERAMIC / FILM (Func C), whoever set it (owner 2026-12-25), else 0 (eq). r2 = V_FUNC. Changes r3.
 	.thumb_func
 	.type	lvl_cer, %function
 lvl_cer:
@@ -5931,9 +5918,6 @@ lvl_cer:
 	ldr	r0, [r3, #VW_CH]
 	cmp	r0, #IDX_CERAMIC
 	blo	1f
-	ldr	r3, =OWN_ENG
-	ldr	r0, [r3, #EN_PNAME]
-	cbz	r0, 1f
 	movs	r0, #1
 	bx	lr
 1:	movs	r0, #0
@@ -5951,7 +5935,7 @@ lvl_open:
 	cmp	r0, #0
 1:	pop	{pc}
 
-@ lvl_held - r0 = 1 (ne): CERAMIC / FILM by hand, a capacitor (LV_CLS 1, 2) on, the offset off, not released. Changes r1..r3.
+@ lvl_held - r0 = 1 (ne): CERAMIC / FILM, a capacitor (LV_CLS 1, 2) on, the offset off, not released. Changes r1..r3.
 	.thumb_func
 	.type	lvl_held, %function
 lvl_held:
@@ -5987,6 +5971,7 @@ lvl_rel:
 	ldr	r1, [r1]
 	ldr	r2, =OWN_PICK
 	str	r1, [r2, #VW_LCT]	@ an open publish right after the restart is no lift
+	str	r1, [r2, #VW_FTICK]	@   (nor for the finder)
 	ldr	r1, =OWN_LVL
 	ldr	r1, [r1, #LV_SET]
 	ldr	r2, =F_LVL02
@@ -5995,7 +5980,7 @@ lvl_rel:
 	movls	r0, #0
 1:	pop	{pc}
 
-@ lvl_keep - vw_apply: r0 = the item's level -> the level set for CERAMIC / FILM by hand on the measure screen (not HEALTH);
+@ lvl_keep - vw_apply: r0 = the item's level -> the level set for CERAMIC / FILM on the measure screen (not HEALTH);
 @   r4 = the item. Keeps r1. Changes r2, r3.
 	.thumb_func
 	.type	lvl_keep, %function
