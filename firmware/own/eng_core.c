@@ -466,56 +466,38 @@ uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se)
 }
 
 /* nc_calm - the frame just made, if any, into the second being filled. Apart from the window, which drops what has drifted
- * away: here a slow wander has to show. Starts over with every change of the settings, the cell or the contact. */
+ * away. Starts over with every change of the settings, the cell or the contact, and after a jump. */
 static void nc_calm(struct ne_calm *q, const struct ne_core *c)
 {
     const struct ne_frame *f = &c->last[c->nl - 1U];
-    float z, v, d;
+    float z;
 
     if (q->mark != c->resets + c->wilds) {
         q->mark = c->resets + c->wilds;
-        q->n = q->at = q->have = 0;
+        q->n = q->have = 0;
     }
     if (q->seen == c->frames)
         return;
     q->seen = c->frames;
     if (!c->ready || !c->nl)
         return;
-    v = __builtin_sqrtf(nc_p(f->v));
-    z = c->k * v / __builtin_sqrtf(nc_p(f->i));
+    z = c->k * __builtin_sqrtf(nc_p(f->v) / nc_p(f->i));
     q->sum = q->n ? q->sum + z : z;
-    q->vsum = q->n ? q->vsum + v : v;
     if (++q->n < 1000U / NC_FRAME_MS)
         return;
     z = q->sum / (float)q->n;
-    v = q->vsum / (float)q->n;
     q->n = 0;
-    if (q->have) {
-        d = q->z[(q->at ? q->at : NE_CALM) - 1U];
-        if (!(nc_abs(z - d) <= NE_CALM_JUMP * d))
-            q->at = q->have = 0;
-    }
-    q->z[q->at] = z;
-    q->v[q->at] = v;
-    q->at = (uint16_t)(q->at + 1U == NE_CALM ? 0U : q->at + 1U);
+    if (q->have && !(nc_abs(z - q->z) <= NE_CALM_JUMP * q->z))
+        q->have = 0;
+    q->z = z;
     if (q->have < NE_CALM)
         q->have++;
 }
 
-/* ne_noise - how far apart the highest and the lowest second of the last NE_CALM are, ppm (at most 9999), | the seconds there
- * are << 16. Under NE_CALM_MIN seconds the ppm say nothing. what: 0 of |Z|, 1 of the voltage alone, 2 of the current alone. */
-uint32_t ne_noise(uint32_t what)
+/* ne_calm - the seconds in a row without a jump of 0.2 %, at most NE_CALM. */
+uint32_t ne_calm(void)
 {
-    const struct ne_calm *q = &NE->calm;
-    float lo = 0.0f, hi = 0.0f, x;
-
-    for (uint32_t j = 0; j < q->have; j++) {
-        x = what == 0U ? q->z[j] : what == 1U ? q->v[j] : q->v[j] / q->z[j];
-        lo = j && lo < x ? lo : x;
-        hi = j ? nc_max(hi, x) : x;
-    }
-    hi = (hi - lo) * 1e6f;
-    return (uint32_t)q->have << 16 | (hi < 9999.0f * lo ? (uint32_t)(hi / lo + 0.5f) : q->have ? 9999U : 0U);
+    return NE->calm.have;
 }
 
 /* ne_core_run - every slice made since the last call (main loop). Returns the frames it completed. */
