@@ -21,6 +21,8 @@
 #define HW_16BIT        0x2580U                 /* DMA CHCFG: halfwords, memory counts up, priority high */
 #define HW_CTRL2        0x00040100U             /* ADC: DMA, triggered by TIM1 CC3 */
 
+void fn_080079ac(uint32_t mode, uint32_t value);       /* periph_34.s, periph_35.s: the clock of all ADCs; their 1 MHz one */
+void fn_0800b290(uint32_t source, uint32_t divider);
 float lvl_apply(void);                          /* view.s: the level, within the limit of the part */
 float sine_radians(float x);
 uint32_t own_dac_null(uint16_t *table, uint32_t n, uint32_t k);        /* meas.s: folding overtones out -> entries */
@@ -125,6 +127,10 @@ void ne_start_run(void)
     REG(HW_TIM1 + 0x1CU) = 0x70;                /* channel 3 marks the sample */
     REG(HW_TIM1 + 0x3CU) = 1;
     REG(HW_TIM1 + 0x20U) = 0x100;
+    /* the ADCs from the 144 MHz bus / 2, as the vendor's start (fn_08007bdc) had it: after a reset it is / 1, twice what they
+     * are made for, and every sample is noisy (2026-12-24, 25). Nothing else sets it. */
+    fn_080079ac(0, 1);
+    fn_0800b290(0x400, 0x3800);
     hw_adc(HW_ADC1, 1U << 12, 3);
     hw_adc(HW_ADC2, 1U << 13, 4);
     hw_adc(HW_ADC3, 1U << 14, 1);
