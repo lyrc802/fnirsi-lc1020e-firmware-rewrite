@@ -473,6 +473,10 @@
         .equ    REC_HCHK,       0x7F8           @ = 12 x REC_SLOTS: ~run sequence, ~header word 2
         .equ    REC_NPART,      15              @ parts 0..14
         .equ    REC_NIDX,       15              @ page index 0..14 in a copy (0xFF = no page)
+@ A paused resistor (recs.s pool_hold): one more free page of the pool, not a page of records (they need REC_MAGIC): magic,
+@ run sequence, header word 2 of the copy's last page, then OWN_AMP and OWN_AUI as they were.
+        .equ    HOLD_MAGIC,     0x31444C48      @ "HLD1": another layout of OWN_AMP / OWN_AUI = another number
+        .equ    HD_RAM,         12
         .equ    REC_MAGIC,      0x53504D41      @ "AMPS": resistors in the socket ("AMPG", in the clips, counts as free)
         .if     REC_HCHK != 12 * REC_SLOTS
         .error  "own.inc: REC_HCHK"
@@ -821,11 +825,12 @@
         .equ    DR_C0,          0x04            @ cursor of its first record
         .equ    DR_J,           0x08            @ reference readings passed since DR_C0 (segment)
         .equ    DR_N,           0x0C            @ segments (readings kept, 1..DR_MAX)
-        .equ    DR_MAX,         48
+        .equ    DR_MAX,         96              @ a run has 41 at most, each pause adds 2
         .equ    DR_U,           0x10            @ f32 x DR_MAX: R_j / R_0 - 1
         .equ    DR_S,           DR_U + 4 * DR_MAX       @ f32 x DR_MAX: the same smoothed
         .equ    DR_F,           DR_S + 4 * DR_MAX       @ f32 x DR_MAX: factor of the segment's points
-        .equ    DR_SIZE,        DR_F + 4 * DR_MAX
+        .equ    DR_B,           DR_F + 4 * DR_MAX       @ byte x DR_MAX: 1 a pause after this reading
+        .equ    DR_SIZE,        DR_B + DR_MAX
         .if     DR_RAM + DR_SIZE > BOOT_PREV
         .error  "own.inc: DR_RAM runs into the boot words"
         .endif
@@ -839,6 +844,7 @@
         .equ    OWN_AUI,        OWN_RAM + O_AUI
         .equ    AUI_SET,        0xB5            @ byte: the leads a calibration screen works with, + 1 (0: those of V_PROBES;
                                                 @ clips.s clip_set)
+        .equ    HD_SIZE,        AMP_SIZE + AUI_SIZE     @ kept of a paused resistor: OWN_AMP, then OWN_AUI (recs.s pool_hold)
         .equ    AUI_SIG,        0xC4            @ word, last: 1 a calibration step is done: cmp.s shows the light
         .if     O_AUI + AUI_SIZE > O_OCAL + OCAL_SIZE
         .error  "own.inc: O_AUI does not fit the unused end of O_OCAL"

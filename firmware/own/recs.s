@@ -26,6 +26,8 @@
 @   special (end F0, factory F1): two slots. A: X0 = byte 0 | byte 2 << 8 | 3 << 16 | byte 3
 @     << 18, X1 = w1, X2 = w2; B: X0 = w3, X1 = 0, X2 = 0 (programmed last: 0 = complete).
 @   Byte 1 (the part) is the page's. A record never crosses a page.
+@ A paused resistor: its incomplete copy stays, its place in one more page (pool_hold; HOLD_MAGIC, own.inc). It can go on
+@ (pool_held, pool_reopen) until another copy is begun: that one's number is higher, and the pages count as free again.
 @ Readers: pool_scan (the table), then pool_first / pool_read (the fits: pool_rdc) with a cursor (a slot address; 0 = end):
 @ the winning copies part by part, each in its order.
 @
@@ -467,7 +469,9 @@ pool_read:
 @   sum (u - s)^2 / r + sum (s_j+1 - s_j)^2 / q, r = the readings' variance (mean second difference^2
 @   / 6; none below 4 readings), q = (30 ppm)^2 a step: quiet readings pass unchanged. The known value
 @   in the end record gets the last segment's. A reading beyond 2000 ppm (never stored by amp.s): no
-@   correction. Registers and answers as pool_read; also changes s0..s7.
+@   correction. A reading stored without amplitudes is the last one before a pause once more (amp.s amp_hold): the curve ends
+@   there and begins anew with the next (no s_j - s_j+1 term, no second difference across it): what the resistor changed
+@   meanwhile is a step, not noise. Registers and answers as pool_read; also changes s0..s7.
 @ pool_rdrst - no factors yet (before a first pool_rdc: the pool may have changed). Changes r0, r1.
 @ ----------------------------------------------------------------------------
 	.global	pool_rdrst
@@ -587,6 +591,11 @@ pool_drift:
 	vdiv.f32	s0, s0, s7	@ u_j
 	add	r1, r9, r7, lsl #2
 	vstr	s0, [r1]
+	ldr	r2, [r0, #4]		@ no amplitudes: a pause after it
+	clz	r2, r2
+	lsrs	r2, r2, #5
+	add	r1, r4, #DR_B
+	strb	r2, [r1, r7]
 	adds	r7, r7, #1
 	vabs.f32	s0, s0
 	vldr	s1, .Ldr_2000
@@ -602,44 +611,56 @@ pool_drift:
 	vmov	s6, r0			@ s6 = L = r / q
 	cmp	r7, #4
 	blo	4f
-	subs	r2, r7, #2		@ r2 = second differences
-	mov	r1, r9
-	mov	r3, r2
-3:	vldr	s0, [r1]
+	movs	r2, #0			@ r2 = second differences
+	movs	r3, #0
+3:	add	r1, r4, #DR_B
+	ldrh	r0, [r1, r3]
+	cbnz	r0, 12f			@ a pause in it
+	add	r1, r9, r3, lsl #2
+	vldr	s0, [r1]
 	vldr	s1, [r1, #4]
 	vldr	s2, [r1, #8]
 	vsub.f32	s0, s0, s1
 	vsub.f32	s2, s2, s1
 	vadd.f32	s0, s0, s2
 	vmla.f32	s6, s0, s0
-	adds	r1, r1, #4
-	subs	r3, r3, #1
-	bne	3b
+	adds	r2, r2, #1
+12:	adds	r3, r3, #1
+	adds	r0, r3, #2
+	cmp	r0, r7
+	blo	3b
+	movs	r0, #0
+	cbz	r2, 4f
 	vmov	s0, r2
 	vcvt.f32.u32	s0, s0
 	vdiv.f32	s6, s6, s0
 	vldr	s0, .Ldr_6q
 	vdiv.f32	s6, s6, s0
-4:	@ (1 + L neighbours) s_i - L s_i-1 - L s_i+1 = u_i: forward (e_i = L / m_i in DR_F), then back
+4:	@ (1 + L neighbours) s_i - L s_i-1 - L s_i+1 = u_i: forward (e_i = L / m_i in DR_F), then back; L 0 across a pause
 	add	r2, r4, #DR_S
 	add	r3, r4, #DR_F
 	vmov.f32	s5, #1.0
 	vmov	s3, r0			@ e_i-1 = 0
 	vmov	s4, r0			@ s_i-1 = 0
+	vmov	s7, r0			@ s7 = the L to the one before
 	movs	r1, #0
-5:	vmov.f32	s1, s5		@ m = 1 + L (neighbours) - L e_i-1
-	cbz	r1, 6f
-	vadd.f32	s1, s1, s6
-6:	adds	r12, r1, #1
-	cmp	r12, r7
-	bhs	7f
-	vadd.f32	s1, s1, s6
-7:	vmls.f32	s1, s6, s3
+5:	vadd.f32	s1, s5, s7	@ m = 1 + L (neighbours) - L e_i-1
+	vmls.f32	s1, s7, s3
 	add	r12, r9, r1, lsl #2
 	vldr	s0, [r12]
-	vmla.f32	s0, s6, s4
+	vmla.f32	s0, s7, s4
+	vmov	s7, r0			@ the L to the next: none after the last one or before a pause
+	adds	r12, r1, #1
+	cmp	r12, r7
+	bhs	7f
+	add	r12, r4, #DR_B
+	ldrb	r12, [r12, r1]
+	cmp	r12, #0
+	it	eq
+	vmoveq.f32	s7, s6
+7:	vadd.f32	s1, s1, s7
 	vdiv.f32	s4, s0, s1	@ s_i (forward)
-	vdiv.f32	s3, s6, s1	@ e_i
+	vdiv.f32	s3, s7, s1	@ e_i
 	add	r12, r2, r1, lsl #2
 	vstr	s4, [r12]
 	add	r12, r3, r1, lsl #2
@@ -696,16 +717,15 @@ pool_drift:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ pool_free - r0 = a page the copy being written may take, or REC_NPG: first one of no winning
-@   copy (not the copy's own); else one of the part's own winning
+@ pool_spare - r4 = OWN_REC -> r0 = a page of no winning copy (not the copy's own), or REC_NPG; r1 = RC_OWN,
+@   r12 = RC_BUSY. Changes r2.
+@ pool_free - r0 = a page the copy being written may take, or REC_NPG: pool_spare's; else one of the part's own winning
 @   copy (the redo: that copy is given up, its RC_OWN entries and RC_FIN bit cleared).
 @   Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.thumb_func
-	.type	pool_free, %function
-pool_free:
-	push	{r4, r5}
-	ldr	r4, =OWN_REC
+	.type	pool_spare, %function
+pool_spare:
 	ldr	r12, [r4, #RC_BUSY]	@ r12 = bit page: not to take
 	add	r1, r4, #RC_OWN
 	movs	r0, #0
@@ -714,10 +734,21 @@ pool_free:
 	bne	3f
 	ldrb	r2, [r1, r0]
 	cmp	r2, #0xFF
-	beq	.Lfr_out		@ free
+	it	eq
+	bxeq	lr			@ free
 3:	adds	r0, r0, #1
 	cmp	r0, #REC_NPG
 	blo	2b
+	bx	lr
+
+	.thumb_func
+	.type	pool_free, %function
+pool_free:
+	push	{r4, r5, lr}
+	ldr	r4, =OWN_REC
+	bl	pool_spare
+	cmp	r0, #REC_NPG
+	blo	.Lfr_out
 	ldr	r5, [r4, #RC_PART]
 	movs	r0, #0
 4:	lsr	r2, r12, r0
@@ -751,8 +782,7 @@ pool_free:
 	bic	r2, r2, r3
 	str	r2, [r4, #RC_FIN]
 .Lfr_out:
-	pop	{r4, r5}
-	bx	lr
+	pop	{r4, r5, pc}
 
 @ ----------------------------------------------------------------------------
 @ pool_newpage - the next page of the copy being written (index RC_WIDX + 1; 0 while RC_WP is 0):
@@ -1069,5 +1099,185 @@ pool_put:
 .Lpt_gate:
 	movs	r0, #FL_GATE
 	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
+
+	.ltorg
+
+@ ----------------------------------------------------------------------------
+@ A paused resistor.
+@ pool_hold - the copy being written stays as it is and OWN_AMP / OWN_AUI go into a free page (the magic last). No free
+@   page or a flash error: nothing held, the resistor starts over. The caller calls pool_end after it. Keeps r4..r11.
+@ pool_held - r0 = part -> r0 = the page (address) of its paused run, 0 none: its copy is the newest one and all there;
+@   r1 = bit page: the copy's pages, r2 = its last page. Reads the table again (pool_scan). Keeps r4..r11.
+@ pool_reopen - r0 = part -> r0 as pool_held; its copy is open again after its last record, the held page is not taken.
+@ pool_unhold - r0 = the held page: erased, free to take. Both keep r4..r11.
+@ ----------------------------------------------------------------------------
+	.global	pool_hold
+	.thumb_func
+	.type	pool_hold, %function
+pool_hold:
+	push	{r4, r5, r6, r7, r8, lr}
+	ldr	r4, =OWN_REC
+	ldr	r0, [r4, #RC_WP]
+	cbz	r0, .Lho_out
+	ldr	r0, [r4, #RC_WPG]
+	bl	pool_hdr
+	cbz	r0, .Lho_out
+	mov	r6, r1			@ r6 = the run, r7 = word 2 of the copy's last page
+	mov	r7, r2
+	bl	pool_spare
+	cmp	r0, #REC_NPG
+	bhs	.Lho_out
+	bl	pool_pg
+	mov	r5, r0			@ r5 = the page
+	ldr	r0, =AMP_BASE
+	bl	flash_amp_gate
+	mov	r0, r5
+	bl	flash_erase_page
+	cmp	r0, #FL_OK
+	bne	.Lho_close
+	adds	r0, r5, #4
+	mov	r1, r6
+	bl	flash_word
+	cmp	r0, #FL_OK
+	bne	.Lho_close
+	adds	r0, r5, #8
+	mov	r1, r7
+	bl	flash_word
+	movs	r8, #0
+1:	cmp	r0, #FL_OK
+	bne	.Lho_close
+	ldr	r1, =OWN_AMP
+	ldr	r1, [r1, r8]
+	add	r0, r5, #HD_RAM
+	add	r0, r0, r8
+	bl	flash_word
+	add	r8, r8, #4
+	cmp	r8, #HD_SIZE
+	bls	1b			@ (one word more: the last one's result)
+	ldr	r1, =HOLD_MAGIC
+	mov	r0, r5
+	bl	flash_word
+.Lho_close:
+	movs	r0, #0
+	bl	flash_amp_gate		@ closed
+.Lho_out:
+	pop	{r4, r5, r6, r7, r8, pc}
+
+	.global	pool_held
+	.thumb_func
+	.type	pool_held, %function
+pool_held:
+	push	{r4, r5, r6, r7, r8, r9, r10, lr}
+	mov	r7, r0
+	bl	pool_scan
+	ldr	r4, =OWN_REC
+	movs	r5, #0
+1:	mov	r0, r5
+	bl	pool_pg
+	mov	r6, r0			@ r6 = the page
+	ldm	r6, {r0, r1, r8}	@ r8 = word 2 of the copy's last page
+	ldr	r2, =HOLD_MAGIC
+	cmp	r0, r2
+	bne	2f
+	ldr	r2, [r4, #RC_SEQ]
+	cmp	r1, r2
+	bne	2f
+	ldr	r2, [r4, #RC_GEN]	@ no copy begun after it
+	cmp	r2, r8, lsr #8
+	bne	2f
+	and	r1, r8, #15
+	cmp	r1, r7
+	beq	3f
+2:	adds	r5, r5, #1
+	cmp	r5, #REC_NPG
+	blo	1b
+	b	.Lhe_none
+3:	ubfx	r7, r8, #4, #4		@ r7 = pages still to be found - 1
+	movs	r9, #0			@ r9 = bit page
+	movs	r5, #0
+4:	mov	r0, r5
+	bl	pool_hdr
+	cbz	r0, 5f
+	ldr	r0, [r4, #RC_SEQ]
+	cmp	r0, r1
+	bne	5f
+	eors	r2, r2, r8
+	it	eq
+	moveq	r10, r5			@ r10 = the last page
+	bics	r2, r2, #0xF0
+	bne	5f
+	movs	r0, #1
+	lsls	r0, r0, r5
+	orr	r9, r9, r0
+	subs	r7, r7, #1
+5:	adds	r5, r5, #1
+	cmp	r5, #REC_NPG
+	blo	4b
+	adds	r7, r7, #1
+	bne	.Lhe_none		@ a page is missing
+	mov	r0, r6
+	mov	r1, r9
+	mov	r2, r10
+	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
+.Lhe_none:
+	movs	r0, #0
+	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
+
+	.global	pool_reopen
+	.thumb_func
+	.type	pool_reopen, %function
+pool_reopen:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =OWN_REC
+	str	r0, [r4, #RC_PART]
+	bl	pool_held
+	movs	r6, r0			@ r6 = the held page
+	beq	3f
+	str	r2, [r4, #RC_WPG]
+	mov	r5, r2
+	ldr	r3, [r6, #8]
+	ubfx	r2, r3, #4, #4
+	str	r2, [r4, #RC_WIDX]
+	lsrs	r3, r3, #8
+	str	r3, [r4, #RC_CGEN]
+	mov	r3, r1
+	bl	pool_apg
+	movs	r1, #1
+	lsls	r1, r1, r0
+	orrs	r3, r3, r1
+	str	r3, [r4, #RC_BUSY]
+	mov	r0, r5
+	bl	pool_pg
+	add	r2, r0, #REC_HCHK
+1:	adds	r0, r0, #12		@ the first empty slot (an open copy holds points only: one slot each)
+	cmp	r0, r2
+	bhs	2f
+	ldr	r1, [r0]
+	adds	r1, r1, #1
+	bne	1b
+2:	str	r0, [r4, #RC_WP]
+3:	mov	r0, r6
+	pop	{r4, r5, r6, pc}
+
+	.global	pool_unhold
+	.thumb_func
+	.type	pool_unhold, %function
+pool_unhold:
+	push	{r4, r5, r6, lr}
+	mov	r5, r0
+	bl	pool_apg
+	movs	r1, #1
+	lsls	r1, r1, r0
+	ldr	r4, =OWN_REC
+	ldr	r0, [r4, #RC_BUSY]
+	bics	r0, r0, r1
+	str	r0, [r4, #RC_BUSY]
+	ldr	r0, =AMP_BASE
+	bl	flash_amp_gate
+	mov	r0, r5
+	bl	flash_erase_page
+	movs	r0, #0
+	bl	flash_amp_gate		@ closed
+	pop	{r4, r5, r6, pc}
 
 	.ltorg

@@ -45,7 +45,8 @@ RND = random.Random(16)
 RFL = O.OWN_OCAL + _equ('OCS_RFL', INC)
 AM = dict(CELLS=0x238, ACELL=0xCC, KEY=0x00, ST=0x04, WHY=0x08, PART=0x0C, NPART=0x10, WP=0x14, PG=0x18, FSTEP=0x1C, NC=0x20,
           K=0x28, PH=0x2C, DRV=0x40, KEPT=0x78, FL=0x7C, REC=0x98, COV6=0xD8, COV5=0xDC, LINK=0xE0, FIN=0xE4,
-          KNOWN=0x1CC, KOPT=0x1E4, DROP=0x1E8, REF=0x108)
+          KNOWN=0x1CC, KOPT=0x1E4, DROP=0x1E8, REF=0x108, OP=0x100, CI=0x24, RES=0x1F8, PB=0x1F4)
+AW_DIFF = 18
 AW_DONE, AW_STOP, AW_LEFT, AW_STALL, AW_LOST, AW_NOAUTO, AW_NOPART, AW_FLASH, AW_FULL = range(1, 10)
 AR_OK, AR_BUSY, AR_NOTNOW, AR_NONEW, AR_FULL = range(5)
 AS_SETTLE, AS_AUTO, AS_POINT = 1, 2, 3
@@ -809,6 +810,180 @@ def a20_amplifier_noise():
     clip, a3, none = run('clip'), run('adc3'), run('none')
     check(a3 == none, 'noise: %d points, %d kept; none: %d, %d' % (len(a3[0]), a3[1], len(none[0]), none[1]))
     check(clip[2] > 20 and none[1] > clip[1], 'clipping refused nothing: %d kept with, %d without' % (clip[1], none[1]))
+
+
+def off_on(sim):
+    """The meter off and on again: our RAM is gone, the flash stays."""
+    sim.r.wr(OWN_AMP, bytes(0x300 + 0xC8 + 0x50))
+    sim.key = None
+
+
+def resume(sim, part=0):
+    sim.r.wr(OWN_AMP + AM['NPART'], part)
+    return sim.r.call('amp_resume')
+
+
+def points(sim):
+    """The finished copy: (word 0, re, im) of every point but the references, and the references' |Z|."""
+    recs = [w for w in pool(sim, 'pool_read') if w[0] >> 24 < 0xF0]
+    return [(w[0], w[2], w[3]) for w in recs if not is_ref(w)], [u2f(w[2]) for w in recs if is_ref(w)]
+
+
+@case
+def a21_pause_resume():
+    """Paused anywhere, off, on, resumed with the same resistor: the finished run has the very same points (the offset pass: its step
+    again), the known value and the place in the list kept; a pause before the first reference keeps nothing."""
+    sim = Sim()
+    check(sim.start(1) == AR_OK, 'start')
+    sim.run()
+    whole, _ = points(sim)
+    ngo = len(sim.gos)
+    spots = {
+        'point': lambda s: s.am('ST') == AS_POINT and s.am('FSTEP') == 0 and s.am('CI') == 3 and s.am('PH') == 1 and s.am('K') == 9 and not s.am('REF'),
+        'down': lambda s: s.am('ST') == AS_POINT and s.am('FSTEP') == 1 and s.am('CI') == 2 and s.am('PH') == 2 and not s.am('REF'),
+        'reference': lambda s: s.am('REF') and s.am('FSTEP') == 2,
+        'search': lambda s: s.am('ST') == AS_AUTO and s.am('FSTEP') == 4,
+        'node': lambda s: s.am('ST') == AS_POINT and s.am('FSTEP') == 6 and s.am('CI') == 5 and not s.am('REF'),
+        'offset': lambda s: s.am('ST') == AS_POINT and s.am('FSTEP') == 11 and s.am('OP') == 1 and s.am('CI') == 1,
+        'last': lambda s: s.am('REF') and s.am('FSTEP') == 14,
+    }
+    for name, at in spots.items():
+        for how in ('stop', 'power'):
+            sim = Sim()
+            sim.r.wr(OWN_AMP + AM['KNOWN'], f2u(999.5))
+            sim.r.wr(OWN_AMP + AM['KOPT'], 3)
+            check(sim.start(1) == AR_OK, 'start')
+            sim.run(until=at)
+            if how == 'stop':
+                sim.r.call('ocal_unlock')
+                sim.step()
+            else:
+                sim.r.call('amp_left')
+            check(sim.am('ST') == 0 and sim.am('WHY') == (AW_STOP if how == 'stop' else AW_LEFT), '%s: not ended' % name)
+            sim.settings_back()
+            check(sim.r.rd(AMP_GATE) == 0, 'gate left open')
+            before = len(sim.gos)
+            off_on(sim)
+            check(resume(sim) == AR_OK, '%s: not resumed' % name)
+            check(sim.am('RES') != 0 and sim.r.rd(O.V_FREQ) == 1000, 'the settle check')
+            sim.run()
+            check(sim.am('WHY') == AW_DONE and sim.am('FIN') == 1, '%s: end %d' % (name, sim.am('WHY')))
+            got, _ = points(sim)
+            if name == 'offset':
+                check(set(got) == set(whole) and len(got) - len(whole) <= 9, 'offset: %d points, whole %d' % (len(got), len(whole)))
+            else:
+                check(got == whole, '%s: %d points, whole %d, first difference %s' % (name, len(got), len(whole), next(
+                    (i for i, (a, b) in enumerate(zip(got, whole)) if a != b), None)))
+            end = [w for w in pool(sim, 'pool_read') if w[0] >> 24 == 0xF0]
+            check(len(end) == 1 and end[0][3] == f2u(999.5) and end[0][0] >> 20 & 7 == 3, '%s: end record %r' % (name, end))
+            check(resume(sim) == AR_NONEW, '%s: still held after the end' % name)
+            check(ngo - 2 <= len(sim.gos) <= ngo + 40, '%s: %d + %d points measured, whole %d' % (name, before, len(sim.gos) - before, ngo))
+    sim = Sim()
+    sim.start(1)
+    sim.run(until=lambda s: s.am('ST') == AS_AUTO)
+    sim.r.call('ocal_unlock')
+    sim.step()
+    check(resume(sim) == AR_NONEW, 'held without a reference')
+    return True
+
+
+@case
+def a22_resume_same_or_not():
+    """After a pause: 0.03 % more (another day) goes on, scaled out; 0.08 % does not, and the place stays held: later the same one goes
+    on; no part, or one that wanders: neither; paused again on the way: held; another resistor begun: gone."""
+    def held(sim):
+        sim.start(1)
+        sim.run(until=lambda s: s.am('ST') == AS_POINT and s.am('FSTEP') == 1 and s.am('CI') == 4 and not s.am('REF'))
+        sim.r.call('ocal_unlock')
+        sim.step()
+        off_on(sim)
+    whole = Sim()
+    whole.start(1)
+    whole.run()
+    sim = Sim()
+    held(sim)
+    for z in (1.0008, 0.9992):
+        sim.zmul = z
+        check(resume(sim) == AR_OK, 'resume')
+        sim.run()
+        check(sim.am('WHY') == AW_DIFF, '%g: end %d' % (z, sim.am('WHY')))
+        sim.settings_back()
+    sim.zmul, sim.valid = 1.0, False                    # nothing in the socket
+    check(resume(sim) == AR_OK, 'resume')
+    sim.run()
+    check(sim.am('WHY') == AW_DIFF, 'no part: end %d' % sim.am('WHY'))
+    sim.valid, sim.drift = True, 2e-6                   # never steady
+    check(resume(sim) == AR_OK, 'resume')
+    sim.run()
+    check(sim.am('WHY') == AW_DIFF, 'wanders: end %d' % sim.am('WHY'))
+    sim.drift, sim.win = 0.0, 0
+    check(resume(sim) == AR_OK, 'resume')
+    for _ in range(5):
+        sim.step()
+    sim.r.call('ocal_unlock')                           # paused again before it was sure
+    sim.step()
+    check(sim.am('WHY') == AW_STOP, 'paused again')
+    off_on(sim)
+    sim.zmul = 1.0003
+    check(resume(sim) == AR_OK, 'held no more after a second pause')
+    sim.run()
+    check(sim.am('WHY') == AW_DONE, 'the same one: end %d' % sim.am('WHY'))
+    sim.r.call('pool_rdrst')
+    a = [w for w in pool(whole, 'pool_read') if not is_ref(w)]
+    b = [w for w in pool(sim, 'pool_rdc') if not is_ref(w)]
+    check(len(a) == len(b), '%d points, whole %d' % (len(b), len(a)))
+    off = max(abs(u2f(y[2]) / u2f(x[2]) - 1) for x, y in zip(a, b) if x[0] >> 24 < 0xF0)
+    O.NOTES.append('a22: 300 ppm between: points off by %.1f ppm at most' % (off * 1e6))
+    check(off < 25e-6, 'points off by %.0f ppm' % (off * 1e6))
+    sim = Sim()
+    held(sim)
+    sim.r.wr(OWN_AMP + AM['NPART'], 1)
+    check(sim.start(0) == AR_OK, 'another resistor')
+    sim.r.call('ocal_unlock')
+    sim.step()
+    check(resume(sim) == AR_NONEW, 'held although another one was begun')
+    return True
+
+
+@case
+def a23_resume_stray_and_redo():
+    """From 50 k up the stray capacitance counts: 0.1 pF more after the pause = not the same, 0.02 pF goes on. A redo paused: the
+    old copy stays in force until the resumed one is done."""
+    global zof
+    was, w = zof, 2 * math.pi * 1000
+    for dc, why in ((0.1e-12, AW_DIFF), (0.02e-12, AW_DONE)):
+        c = [0.5e-12]
+        zof = lambda f: (lambda z: (f32(z.real / 1000), f32(z.imag / 1000)))(1 / (1 / 1e6 + 1j * w * c[0]))
+        try:
+            sim = Sim()
+            sim.zmul = 1000.0
+            sim.start(1)
+            sim.run(until=lambda s: s.am('ST') == AS_POINT and s.am('FSTEP') == 1 and s.am('CI') == 4 and not s.am('REF'))
+            sim.r.call('ocal_unlock')
+            sim.step()
+            off_on(sim)
+            c[0] += dc
+            check(resume(sim) == AR_OK, 'resume')
+            sim.run()
+            check(sim.am('WHY') == why, '%g pF: end %d' % (dc * 1e12, sim.am('WHY')))
+        finally:
+            zof = was
+    sim = Sim()
+    sim.start(1)
+    sim.run()
+    one, _ = points(sim)
+    sim.r.wr(OWN_AMP + AM['NPART'], 0)
+    check(sim.start(0) == AR_OK, 'redo')
+    sim.zmul = 1.002
+    sim.run(until=lambda s: s.am('FSTEP') == 5)
+    sim.r.call('ocal_unlock')
+    sim.step()
+    check(points(sim)[0] == one, 'the old copy went at the pause')
+    off_on(sim)
+    check(resume(sim) == AR_OK, 'resume the redo')
+    sim.run()
+    check(sim.am('WHY') == AW_DONE and len(points(sim)[0]) == len(one) and points(sim)[0] != one, 'the new copy is not in force')
+    return True
 
 
 def main():

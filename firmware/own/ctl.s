@@ -1128,6 +1128,7 @@ own_off_save:
 	bne	.Los_save
 	orr	r0, r0, #CF_OFF_WAIT
 	str	r0, [r4, #CT_FLAGS]
+	bl	amp_left		@ a calibration resistor in progress keeps its place (amp.s)
 	bl	now
 	str	r0, [r4, #CT_OFF_T]
 .Los_save:

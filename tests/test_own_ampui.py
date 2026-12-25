@@ -17,7 +17,8 @@ are taken from the label calls (fn_0802285c text, fn_080228d0 format + arguments
   u07 all 7 stored: the fit by itself (no points: not finished, why); Redo of one, of the clips, of all.
   u08 the CALIBRATE screen of factory mode is still the vendor's dialog.
   u09 the run begun, clips stored: Welcome back; clips from another day: Skip.
-  u10 the signal of a step done. u11 the resistor moved: Redo / Keep. u12 Settings: Probes, three choices. u15 the noise.
+  u10 the signal of a step done. u11 the resistor moved: Redo / Keep. u12 Settings: Probes, three choices. u15 no noise shown.
+  u16 paused after the first reference: goes on where it was; another resistor: Try again / Start over.
 
 SHOT=folder: the screen after every step as a picture there.
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_ampui.py [case prefixes]
@@ -45,6 +46,7 @@ OWN_AUI = OWN_OCAL + 0x380 + 0x300
 OWN_CAL, CAO_QUICK = _equ('OWN_RAM', INC) + _equ('O_CAL', INC), _equ('CAO_QUICK', INC)
 OWN_FUNC = 0x20018000 + 0x5DE0
 AM_ST, AM_WHY, AM_REC, AM_KNOWN, AM_KOPT = 0x04, 0x08, 0x98, 0x1CC, 0x1E4
+AM_FSTEP, AM_RES, AM_PZR, AU_PG, M_DIFF = 0x1C, 0x1F8, 0x200, 0xB0, 31
 AU_MODE, AU_SEL, AU_NEW, AU_DONE, AU_IDX, AU_TAB, AU_KSTEP, AU_KDONE = 0x00, 0x10, 0x18, 0x24, 0x6C, 0xC0, 0xC2, 0xC3
 (M_MENU, M_LIST, M_KCHK, M_KCHKN, M_KRUN, M_KASK, M_KFAIL, M_RESUME, M_ASKN, M_PASK, M_PVAL,
  M_CLIP, M_RUN, M_ASKP, M_PAUSED, M_DONE, M_FAIL, M_FIT, M_SAVING, M_END, M_ENDF, M_SAVED, M_NOSAVE,
@@ -351,7 +353,7 @@ def u04_socket():
 
 @case
 def u05_whole_meter_start_pause():
-    rig = new_rig(1000.0, leads=(0, 2))
+    rig = new_rig(1200.0, leads=(0, 2))
     tx = Texts(rig)
     rig.wr(V_PROBES, 1)
     open_screen(rig, tx, 3)
@@ -383,7 +385,7 @@ def u05_whole_meter_start_pause():
     go(rig, M_CLIP, KEY_OK)
     check(rig.rd(V_FREQ) == 1000 and rig.rd(OWN_AMP + AM_REC) == 1, 'CLIP: the sweep settings not set')
     rig.run(1.5)
-    want(tx.take(), 'Resistor 1 of 7', '10 Ω', 'Not 10 Ω: it reads 1000 Ω', 'Push in the 10 Ω one')
+    want(tx.take(), 'Resistor 1 of 7', '10 Ω', 'Not 10 Ω: it reads 1.20 kΩ', 'Push in the 10 Ω one')
     shot(rig)
     check(rig.rd(OWN_AMP + AM_ST) == 0, 'started with the wrong part')
     rig.meas.source.value = 5e8
@@ -405,7 +407,7 @@ def u05_whole_meter_start_pause():
     check(rig.rd(OWN_AMP + AM_ST) != 0 and rig.rd(OWN_AMP + AM_KNOWN) == 0 and rig.rd(OWN_AMP + AM_KOPT) == 0
           and rig.rd(OWN_AUI + AU_NEW) == 0, 'RUN: AM_ST %d' % rig.rd(OWN_AMP + AM_ST))
     rig.run(1.0)
-    want(tx.take(), 'Reads 10.0 Ω', 'Please let go, starting in 5 s', 'Warming up', 'Please keep your hands away', 'Pause')
+    want(tx.take(), 'Starting in 5 s, reads 10.0 Ω', 'Please let go and keep it still', 'Warming up', 'Please keep your hands away', 'Pause')
     go(rig, M_RUN, KEY_LEFT, KEY_DOWN)            # other keys: nothing
     go(rig, M_ASKP, KEY_OK)
     want(tx.take(), 'Pause now?', 'will have to start over.')
@@ -463,8 +465,9 @@ def u13_steady_wait():
 
 
 @case
-def u15_noise():
-    """The noise: a part that wanders (30 ppm a second) does not start and says why, still again it does; the run shows it too."""
+def u15_no_noise_shown():
+    """The calibration shows no noise (owner 2026-12-25): a part that drifts slowly (30 ppm a second, no jump) starts after its 5 s, and no
+    screen of the run says ppm."""
     rig = new_rig(5e8, leads=(0, 2), whole=True)
     tx = Texts(rig)
     open_screen(rig, tx, 3)
@@ -472,22 +475,75 @@ def u15_noise():
     go(rig, M_PASK, KEY_OK)
     go(rig, M_CLIP, KEY_OK)
     rig.run(1.0)
-    tx.take()
     for k in range(120):
         rig.meas.source.value = 10.0 * (1 + 3e-6 * k)
         rig.run(0.1)
-        check(mode(rig) == M_CLIP or k < 1, 'started while it wandered, after %.1f s' % (k / 10))
-    shot(rig)
-    got = tx.take()
-    want(got, 'Starts below 50 ppm. Keep it still')
-    n = [int(m.group(1)) for m in (re.match(r'10\.0 Ω, noise (\d+) ppm', x) for x in got) if m]
-    print('   noise shown: %s ppm' % n[-1:], flush=True)
-    check(n and 200 <= n[-1] <= 400, 'noise %s' % n[-3:])
-    wait_mode(rig, M_RUN, 25.0)
+        if mode(rig) == M_RUN:
+            break
+    check(mode(rig) == M_RUN and k > 45, 'mode %d after %.1f s' % (mode(rig), k / 10))
     rig.run(6.0)
     shot(rig)
-    n = [int(m.group(1)) for m in (re.match(r'Noise: (\d+) ppm', x) for x in tx.take()) if m]
-    check(n and n[-1] <= 50, 'noise in the run %s' % n[-3:])
+    bad = [t for t in tx.take() if 'ppm' in t or 'oise' in t]
+    check(not bad, 'noise shown: %r' % bad[:3])
+
+
+@case
+def u16_pause_goes_on():
+    """Paused after the first reference: it goes on where it was, with the value typed in; another resistor: Try again / Start over."""
+    rig = new_rig(10.0, leads=(0, 2), whole=True)
+    tx = Texts(rig)
+
+    def pause(after):
+        rig.m.run_for(seconds=400.0, until=lambda mm: after() or mode(rig) != M_RUN)
+        check(mode(rig) == M_RUN and after(), 'mode %d, end reason %d' % (mode(rig), rig.rd(OWN_AMP + AM_WHY)))
+        tx.take()
+        go(rig, M_ASKP, KEY_OK)
+        want(tx.take(), 'Pause now?', 'will go on from there.')
+        go(rig, M_PAUSED, KEY_RIGHT, KEY_OK)
+        got = tx.take()
+        check(any(re.match(r'10(\.0000)? Ω will go on from \d+ %\.', t) for t in got), 'PAUSED: %r' % got)
+        want(got, 'Best leave it in the socket.')
+
+    open_screen(rig, tx, 3)
+    go(rig, M_RESUMN, KEY_OK)
+    go(rig, M_PASK, KEY_OK)
+    go(rig, M_PVAL, KEY_DOWN, KEY_OK)             # tight tolerance, 0.1 %
+    go(rig, M_CLIP, KEY_OK)
+    wait_mode(rig, M_RUN, 14.0)
+    pause(lambda: rig.rd(OWN_AMP + AM_PZR) and rig.rd(OWN_AMP + AM_FSTEP) >= 1)
+    step, pg = rig.rd(OWN_AMP + AM_FSTEP), rig.rd(OWN_AUI + AU_PG)
+    go(rig, M_MENU, KEY_RIGHT, KEY_OK)            # Exit; the words of the resistor lost as by the power key
+    rig.wr(OWN_AMP + AM_KNOWN, 0)
+    rig.wr(OWN_AUI + AU_PG, 0)
+    go(rig, M_RESUMN, KEY_OK)
+    go(rig, M_CLIP, KEY_OK)                       # Resume: no questions about it again
+    wait_mode(rig, M_RUN, 14.0)
+    rig.run(1.0)
+    want(tx.take(), 'Still the same?')
+    check(rig.rd(OWN_AUI + AU_PG) == pg, 'progress %d, was %d' % (rig.rd(OWN_AUI + AU_PG), pg))
+    known = struct.unpack('<f', struct.pack('<I', rig.rd(OWN_AMP + AM_KNOWN)))[0]
+    check(abs(known - 10.0) < 1e-4 and rig.rd(OWN_AMP + AM_KOPT) == 1, 'known %r options %d' % (known, rig.rd(OWN_AMP + AM_KOPT)))
+    pause(lambda: rig.rd(OWN_AMP + AM_RES) == 0 and rig.rd(OWN_AMP + AM_FSTEP) == step and rig.rd(OWN_AMP + AM_ST) == 3)
+    rig.meas.source.value = 10.05
+    go(rig, M_CLIP, KEY_OK)
+    wait_mode(rig, M_RUN, 14.0)
+    wait_mode(rig, M_DIFF, 400.0)
+    rig.run(0.3)
+    shot(rig)
+    want(tx.take(), '10.0000 Ω reads different', 'Not the same as before the pause', 'Try again', 'Start over', 'Exit')
+    rig.meas.source.value = 10.0
+    go(rig, M_CLIP, KEY_OK)                       # Try again, now the right one
+    wait_mode(rig, M_RUN, 14.0)
+    rig.m.run_for(seconds=400.0, until=lambda mm: rig.rd(OWN_AMP + AM_RES) == 0 or mode(rig) != M_RUN)
+    check(mode(rig) == M_RUN and rig.rd(OWN_AMP + AM_FSTEP) == step, 'the same one: mode %d step %d' % (mode(rig), rig.rd(OWN_AMP + AM_FSTEP)))
+    pause(lambda: rig.rd(OWN_AMP + AM_ST) == 3)
+    rig.meas.source.value = 10.05
+    go(rig, M_CLIP, KEY_OK)
+    wait_mode(rig, M_DIFF, 420.0)
+    go(rig, M_PASK, KEY_RIGHT, KEY_OK)            # Start over: from its kind, nothing held
+    go(rig, M_CLIP, KEY_OK)
+    wait_mode(rig, M_RUN, 14.0)
+    check(rig.rd(OWN_AMP + AM_RES) == 0 and rig.rd(OWN_AMP + AM_KNOWN) == 0, 'not from the start')
 
 
 @case
