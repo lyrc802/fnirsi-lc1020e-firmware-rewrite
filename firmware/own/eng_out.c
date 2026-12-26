@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng_out.c - the log of the readings in RAM (C_ENG 6 / 7). */
 #include "eng.h"
 

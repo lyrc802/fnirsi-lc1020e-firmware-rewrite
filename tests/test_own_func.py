@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+# Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 """test_own_func.py - the instrument functions of our build (revision 6: stage 2
 S2.1..S2.7, S2.9; stage 2F S2.12 (60 Hz); stage 2G S2.8; firmware/own/fmt.s, cmp.s and the stage-2 parts
 of meas.s), in the emulator. Cases f20..f29 are the lists m20..m28 and the F60 list; the

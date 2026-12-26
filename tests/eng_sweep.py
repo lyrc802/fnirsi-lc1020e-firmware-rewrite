@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """eng_sweep.py - the calibration sweep of one resistor (own/amp.s) on the emulated meter, with the old or the new engine.
 
   PYTHONPATH=$PWD/tests venv/bin/python tests/eng_sweep.py OHM old|new [points a step (12)] [steps, e.g. 0,1,2,3,10]

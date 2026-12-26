@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """eng_full.py - a whole sweep on the model meter of test_own_amp: points above 1900 counts are taken again at a lower level (amp.s amp_full).
 
   PYTHONPATH=$PWD/tests OWN_BUILD=own|eng venv/bin/python tests/eng_full.py OUT.json     then    ... eng_full.py --cmp own.json eng.json

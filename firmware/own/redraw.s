@@ -1,4 +1,4 @@
-@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 @ redraw.s - texts and code of the "Reactance" look (our build): see ~/projects/lc1020e/notes/redraw.md.
 @ Part of the FNIRSI LC1020E firmware rewrite, our build.
 	.syntax	unified

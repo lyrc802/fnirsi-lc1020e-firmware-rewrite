@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng_host.h - eng_*.c on the Mac (tests/test_eng_host.py), included by eng.h: the registers they read as
  * plain variables (they live in eng_isr.c, which defines NH as nothing), the DSP instructions in plain C.
  * Not part of the firmware. */

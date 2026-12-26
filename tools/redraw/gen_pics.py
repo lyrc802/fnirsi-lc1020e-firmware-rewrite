@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """Our own pictures for the "Reactance" look (notes/redraw.md), drawn at each vendor picture's size.
 
 Run in the clone's firmware/ folder:  ../venv/bin/python -I <this> [--sheet out.png]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """eng_host.py - the new engine's C sources (firmware/own/eng_*.c) as a library on this computer.
 
 load() compiles them with -DNE_HOST (own/eng_host.h stands in for the registers) and returns the ctypes

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """The checker (hold HOLD, own/view.s ck_*): opened from every capacitor type, and TYPE stepped through all six:
 each type's Func, frequency, circuit and tolerance are the ones of ck_types.
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_checker.py"""

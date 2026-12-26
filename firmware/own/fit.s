@@ -1,4 +1,4 @@
-@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 @ fit.s - the amplitude fit on the meter (idea 2, step 5): from the points the sweep engine amp.s
 @ stored in the record pool (recs.s), per frequency the gains nu[c5], zeta[c8][c6] and per gain code
 @ a quadratic amplitude curve, magnitude and phase, fitted by a streaming Givens QR in float32;

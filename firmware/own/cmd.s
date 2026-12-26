@@ -1,4 +1,4 @@
-@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+@ Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 @ cmd.s - the commands of the control channel: dispatch, device, state and key, measurement,
 @ settings, diagnostics and update commands, the records (STATE, MEASURE, COMPARE), the option
 @ tables, and the reading and appending of the starter's records for the BOOT_* writer.

@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """The vendor pictures of the LC1020E firmware source: descriptor label, format, size and pixels.
 Run from the clone's firmware/ folder (reads src/rodata_0*.s and assets/vendor/)."""
 import glob, os, re, struct

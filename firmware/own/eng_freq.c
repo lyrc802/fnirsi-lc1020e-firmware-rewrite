@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng_freq.c - how a frequency is made and sampled. Notes: measuring/03-making-and-sampling.md.
  *
  * The generator plays a table of m entries with per whole periods, the converters take n samples over k whole periods,

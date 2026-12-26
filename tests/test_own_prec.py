@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_prec.py - speed 1 = PREC (own/meas.s, v1.02.13; AVG before, MEDIUM in the vendor's), in the
 emulator:
   - the helpers: prec_push (a ring of 9), prec_hampel (median, MAD, the limit and its 1 % floor);

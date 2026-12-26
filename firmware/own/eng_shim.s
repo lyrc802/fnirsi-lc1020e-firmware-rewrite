@@ -1,4 +1,4 @@
-@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 @ eng_shim.s - the corrections of fcal.s / meas.s take and give their values in registers C
 @ cannot name; these carry them (eng_meas.c, eng_cal.c). Each keeps every register AAPCS requires.
 	.syntax	unified

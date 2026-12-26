@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+# Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 """test_own_dset.py - the direct changes of SCREEN, LCR_SET, HOLD, SETTINGS_SET and COMPARE_SET
 (firmware/own/dset.s, revision 2), in the emulator.
 

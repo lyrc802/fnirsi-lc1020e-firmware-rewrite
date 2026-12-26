@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_fit.py - the amplitude fit on the meter (firmware/own/fit.s, idea 2 step 5), emulator
 tests f01..f13. Sweep records are made from lyrc802's one-clip runs of 2026-12-15 (JSON files in
 LC_AMP_DATA, default ~/projects/lc1020e/tools/ppm; the cases are skipped without them), written into

@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng_kind.c - Func AUTO: resistor, capacitor or coil? From the reading Z = R + jX alone:
  *
  *   X is the part of Z that stores energy instead of using it up: below 0 a capacitor, above 0 a coil, next to nothing a

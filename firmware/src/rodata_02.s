@@ -1,4 +1,4 @@
-@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+@ Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 @ rodata_02.s - read-only data part 2 of 4: image descriptors and image data, 0x080371f4..0x0804bbf7
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 @ The part holds 84484 bytes. Most of it is image data: 12-byte image descriptors (header word,

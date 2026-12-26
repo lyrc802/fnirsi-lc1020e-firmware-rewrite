@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """Contact sheet of pictures: python sheet.py out.png [own] (run in firmware/; own = our renders)."""
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

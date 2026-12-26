@@ -1,4 +1,4 @@
-@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+@ Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 @ ctl.inc - private constants of the control core (own/ctl.s, own/cmd.s and own/dset.s),
 @ included after own/own.inc by those three files, by own/power.s and own/eng_shim.s (which read words of the
 @ control core, never writes them). Part of the FNIRSI LC1020E firmware rewrite (assembly).

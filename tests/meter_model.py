@@ -1,4 +1,4 @@
-# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+# Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 """meter_model.py - emulator model of the LC1020E (N32G455) for the bootloader and application tests.
 
 Used by test_chain.py, test_uf2.py and the tests of our application build (Unicorn 2.1.4,

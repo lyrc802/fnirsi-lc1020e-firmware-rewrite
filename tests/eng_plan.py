@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """eng_plan.py - the rule of firmware/own/eng_freq.c in Python: which samples, periods and generator table make a frequency (wave, made).
 plan, order: the rule before it (2026-12-23), which chose the plans of the FREQ key and of the calibration; test_own_freq.py checks that they are still the same."""
 import math, struct

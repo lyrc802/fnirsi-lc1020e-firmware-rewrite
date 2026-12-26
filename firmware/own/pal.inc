@@ -1,4 +1,4 @@
-@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 @ pal.inc - recolored palettes of the letter images (our build). Included by src/rodata_02.s
 @ (.ifdef OWN) and own/colors.s.
 @ pal16 file, r, g, b: the 16 palette entries (B, G, R, A; LVGL indexed 4-bit, cf 9) of the image

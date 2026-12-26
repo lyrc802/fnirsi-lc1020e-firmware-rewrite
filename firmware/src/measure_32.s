@@ -1,4 +1,4 @@
-@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+@ Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 @ measure_32.s - measurement module part 32: DMA/ADC/timer start-up routine and the helpers after it.
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 	.syntax unified

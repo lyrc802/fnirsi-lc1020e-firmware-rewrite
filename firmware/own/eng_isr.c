@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng_isr.c - the measurement engine, capture side (engine-plan.md A and B).
  *
  * The DMA fills 2 nb samples of V, I and ADC3 in a circle; at every half (nb samples = one batch = k

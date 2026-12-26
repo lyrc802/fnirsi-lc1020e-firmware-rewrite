@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_eng_host.py - the new engine's capture side on this computer, against double precision.
 
   h01 the sine and cosine tables (ne_plan) worked out again, typed frequencies too (all of them: eng_wave.py)

@@ -1,6 +1,6 @@
 # FNIRSI LC1020E USB control protocol (protocol version 1)
 
-> Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+> Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 
 This document specifies the control channel of our firmware for the FNIRSI LC1020E: a USB serial
 port (CDC ACM) through which a host reads and controls every function of the meter, reads and

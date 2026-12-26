@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """eng_moved.py - make eng: whole sweeps on the model meter of test_own_amp with leads whose capacitance steps halfway (amp.s amp_refchk).
 The run always finishes; flag bit 3 (AM_FL and the end record) only from 50 kOhm up and for a step above 0.05 pF.
 

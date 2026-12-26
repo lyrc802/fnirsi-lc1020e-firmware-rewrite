@@ -1,4 +1,4 @@
-@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+@ Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 @ dset.s - the direct changes of SCREEN, LCR_SET, HOLD, SETTINGS_SET and COMPARE_SET: the value
 @ requested by the host is set at once, with the follow-up work of the meter's key handler for
 @ the press that lands on that value, without key presses, beeps or intermediate values.

@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng_clips.c - the Short and Open of the leads in use (Kelvin clips, probes, socket: "clips" below), measured by the engine
  * (notes: clips-calibration.md, calibration-flow.md). A state of amp.s (AM_ST = AS_CLIP), so stop, stall, leaving the screen
  * and the settings are handled as for the resistors.

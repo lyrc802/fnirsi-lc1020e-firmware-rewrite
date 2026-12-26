@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """own_img_row (own/pics.s) on every packed picture of the built image, against assets/own/pic: each row whole and
 from many x / counts, nothing written past the output. Prints the instructions per pixel of both row readers.
     venv/bin/python -I tests/test_own_pics.py"""

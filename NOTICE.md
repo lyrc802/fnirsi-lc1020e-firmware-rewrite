@@ -1,6 +1,6 @@
 # Copyright notice for lyrc802's additions
 
-> Added by lyrc802 (2026), with Claude: not in zombu4's original.
+> Added by lyrc802 (2026): not in zombu4's original.
 
 Copyright (c) 2026 lyrc802, for the original additions and changes in this version.
 
@@ -22,4 +22,4 @@ share them, modified or not, keep this notice, credit lyrc802, mark what you cha
 - Anything that comes from FNIRSI's firmware. Nobody here can license that.
 - The fonts Chakra Petch and Share Tech Mono: SIL Open Font License, included next to the fonts.
 
-These additions were designed and directed by lyrc802 and written with Claude, an AI tool.
+How these additions were made is said at the top of the [README](README.md).

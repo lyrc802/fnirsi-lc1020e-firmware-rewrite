@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+# Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 """test_own_comp.py - stage 4 of our build's measurement core (firmware/own/meas.s meas_comp, meas_cz,
 meas_bias_wait; S4.1 with S4.2 option (K), S4.4; the cases m40..m45 and the
 cases revision 7 adds), in the emulator.

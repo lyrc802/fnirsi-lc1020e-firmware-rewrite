@@ -1,4 +1,4 @@
-# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+# Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 """usb_host.py - the N32G455 USB full-speed device peripheral and a USB host, for the emulator tests.
 
 Used with tests/meter_model.py (Meter.set_timing() is required: the host drives the chip in emulated

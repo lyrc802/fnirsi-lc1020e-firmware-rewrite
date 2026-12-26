@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng_q.c - a high Q on the display (owner 2026-12-25): Q = 1 / D of a good capacitor hangs on an angle so near 90 degrees that the meter
  * knows it only to within NQ. Up to 10 % of doubt: the number. More: ">" and the least Q can be, 1 / (D + doubt), two digits, rounded down.
  *

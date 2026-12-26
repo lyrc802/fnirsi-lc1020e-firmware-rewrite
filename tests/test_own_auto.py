@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_auto.py - Func AUTO as the gate (view.s vw_finder, owner 2026-12-25), in the emulator.
 
 Usage (from the repository root, after `make -C firmware own`):

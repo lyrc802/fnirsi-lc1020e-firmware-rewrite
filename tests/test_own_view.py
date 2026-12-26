@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_view.py - own/view.s (the one-reading screen) and the display digit rules of own/fmt.s.
 
 Checks, in a stopped own_rig (test_own_measure), calling the functions of the built image:

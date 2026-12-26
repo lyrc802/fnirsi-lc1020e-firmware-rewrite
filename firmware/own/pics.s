@@ -1,4 +1,4 @@
-@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 @ pics.s - the pictures of our build, packed without loss (tools/redraw/pack_pics.py has the format), and the
 @ row reader for them: see ~/projects/lc1020e/notes/pictures.md
 @ Part of the FNIRSI LC1020E firmware rewrite, our build.

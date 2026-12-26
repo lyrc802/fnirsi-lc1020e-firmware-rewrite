@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_eng.py - the build with the new measurement engine (`make -C firmware own`), emulator tests.
 
   e01 the meter starts with the 36 KiB GUI heap and measures 1 k; only the engine writes its RAM

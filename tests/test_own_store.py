@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_store.py [case ..] - the calibration kept in the flash and what a reading gets out of it (own/eng_cal.c), on the built app.
 
 Bench: the whole app in the emulator, its functions called one by one, nothing else running. The other calibration tests

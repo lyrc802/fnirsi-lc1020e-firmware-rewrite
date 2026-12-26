@@ -1,5 +1,5 @@
 #!/bin/sh
-# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+# Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 # install_sudo_rule.sh - one-time setup on macOS: a root-owned copy of tools/iap_raw.py (raw read /
 # write of the LC1020E update drive only) and a sudoers rule that lets only that copy run as root
 # without a password. The install procedure itself lives in non-root scripts (tools/iap_write.py)

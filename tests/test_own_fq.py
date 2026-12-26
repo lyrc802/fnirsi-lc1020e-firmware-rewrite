@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_fq.py - the frequency-terms fit on the meter (firmware/own/fq.s), emulator case q01.
 Synthetic resistor points (decoded record form) with known terms V[c5], I[cell], a leak g and own C
 per part >= 3 kOhm go through fq_rec node by node (the record pool itself is not used: fit_chunk is

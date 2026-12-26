@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_dfmt.py - the display-row formatters of fmt.s (own_dfmt_*), in the emulator.
 
 The two display rows call own_dfmt_*: the own_fmt_* of the same name with MF_DISP 1. Since v1.02.12

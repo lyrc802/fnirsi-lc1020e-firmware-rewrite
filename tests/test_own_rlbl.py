@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_rlbl.py - own/rlbl.s: own_range_ptr returns the RANGE field text.
 
 Runs own_range_ptr of firmware/build/own/app_own.elf under Unicorn for every Func (and AUTO

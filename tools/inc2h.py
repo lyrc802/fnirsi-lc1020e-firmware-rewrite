@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """inc2h.py - the constants of an assembler include file as a C header.
 
 Usage (from firmware/): python3 -I ../tools/inc2h.py own/own.inc out.h [as flags]

@@ -1,4 +1,4 @@
-@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+@ Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 @ meas.s - what surrounds the measurement engine (own/eng_*.c). Part of the FNIRSI LC1020E firmware rewrite.
 @
 @ - own_measure: the call of the main loop (system_40.s 0x080281D4, in place of fn_0800a068): the engine's pass;

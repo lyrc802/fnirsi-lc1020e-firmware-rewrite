@@ -1,4 +1,4 @@
-@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 @ fq.s - the frequency-terms fit on the meter (on-meter calibration B5): from the resistor points
 @ in the record pool (recs.s), per node frequency the terms T = V[c5] - I[8 c8 + c6] of
 @ tools/ppm/cal_terms.py / leak_fit.py (the reading at f vs the same cell at 1 kHz), written as the

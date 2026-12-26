@@ -1,4 +1,4 @@
-# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+# Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 """measure_model.py - the LC1020E measurement path for the emulator (tests/meter_model.py with timing).
 
 One device (attach with Meter.attach(MeasurePath(source))) for the peripherals the application's

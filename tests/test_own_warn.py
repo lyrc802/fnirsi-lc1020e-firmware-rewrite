@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_warn.py - the sorting WarnType BOTH (own/cmp.s), calling the functions of the built image:
   - own_warn_up / own_warn_down: NG 0 -> OK 1 -> BOTH 2 and back, no wrap, a value above 2 counts as 2;
   - own_warn_text and own_warn_names: "BAD", "OK", "BOTH";

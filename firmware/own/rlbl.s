@@ -1,4 +1,4 @@
-@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 @ rlbl.s - the RANGE field as a capacitance or inductance band.
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
 @

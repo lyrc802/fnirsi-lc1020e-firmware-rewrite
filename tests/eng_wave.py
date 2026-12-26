@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """eng_wave.py [step] - eng_freq.c on this computer (tests/eng_host.py) for every whole frequency 20 .. 100000 Hz: the same plan as the rule in Python (eng_plan.py), its limits, how near it comes, and that the
 core's tables (ne_plan) are exact with it: each adds up to 0, the squares of both to the same, sine times cosine to 0, half a turn on = the exact negative. Python 3, no packages."""
 import os, sys

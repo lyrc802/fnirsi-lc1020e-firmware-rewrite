@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """eng_load.py F,F,.. - the built app: how much of the time the interrupts of the measurement take at typed frequencies, and that no batch is lost. At 2 clocks an instruction (counted on the
 real processor's own timer: see notes); above LIMIT the main loop starves and the watchdog restarts the meter (seen on the meter at 5089 Hz, 5088 batches a second, 2026-12-25)."""
 import os, sys

@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng_range.c - RANGE as on a multimeter: a step means "up to this value" (owner 2026-12-23), not the meter's own
  * resistor. The meter ranges by itself inside every step (V_RANGE 0): a step by hand only decides what is too large (OL).
  *

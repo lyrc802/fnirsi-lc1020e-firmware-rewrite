@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_freq.py - the custom frequency (owner 2026-12-01): eng_freq.c ne_wave (the plan), meas.s own_fact / own_fcal /
 own_open_lim / own_freq_step and view.s vw_fed* / vw_ftext / own_freq_label.
 

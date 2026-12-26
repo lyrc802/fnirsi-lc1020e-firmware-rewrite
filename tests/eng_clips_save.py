@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """eng_clips_save.py [kelvin|probes|socket] - the built app: Short, then Open measured by the meter and kept (C_ENG 8, + 2): every point and gain
 step, the record in the flash, the two pages of its set in turn, the other sets' pages untouched. TABLE=file: and
 the table fit that follows. Some minutes."""

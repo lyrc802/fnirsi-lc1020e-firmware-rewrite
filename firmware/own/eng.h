@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng.h - the measurement engine: its state, shared by own/eng_*.c.
  * Written from notes engine-plan.md / engine-spec.md, not from meas.s.
  *

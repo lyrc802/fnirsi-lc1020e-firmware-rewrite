@@ -1,4 +1,4 @@
-@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 @ view.s - the measure screen as one reading (owner's design, 2026-12-01): one big value in the
 @ middle, its name top left ("[C]", "C:D", "C:ESR" ...), RANGE picks the kind of part, the ESR
 @ health check of an electrolytic, and the compare screen reached from the settings.

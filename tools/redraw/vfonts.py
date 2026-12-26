@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """The three vendor fonts as our build holds them: metrics, code -> glyph id, glyph entries.
 Reads build/own/APP_OWN.bin and the ELF symbols (run in the clone's firmware/ folder)."""
 import json, os, struct, subprocess, sys

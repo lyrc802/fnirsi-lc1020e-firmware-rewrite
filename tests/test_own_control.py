@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+# Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 """test_own_control.py - the USB control channel of our application build, in the emulator.
 
 Usage (from the repository root, after `make -C starter`, `make -C bootloader slot` and

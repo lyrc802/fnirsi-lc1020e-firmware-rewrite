@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """Our glyphs for the vendor fonts F1 (18 px), F2 (22 px), F3 (27 px digits), "Reactance" look.
 
 Run in the clone's firmware/ folder after a build (reads the font tables of build/own/APP_OWN.bin):

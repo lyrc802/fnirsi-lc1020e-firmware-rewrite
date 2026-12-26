@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+# Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 """test_own_cal.py - the calibration sweep of our build (firmware/own/cal.s, stage 3), in the emulator.
 
 Usage (from the repository root, after `make -C firmware own`):

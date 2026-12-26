@@ -1,4 +1,4 @@
-@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+@ Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 @ own.inc - shared constants of our own modules (firmware/own/*.s), included by every one of them.
 @ Part of the FNIRSI LC1020E firmware rewrite (assembly).
 @

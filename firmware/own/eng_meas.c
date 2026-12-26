@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng_meas.c - the measurement engine measures by itself (engine-plan.md G and H; notes engine-measure.md):
  * ranging, changes of settings and parts, hold, corrections, publishing. On screens
  * 1 and 2, the calibration sweep of the resistors too (amp.s: it locks the cell and sets a test level) and cells

@@ -1,4 +1,4 @@
-@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 @ amp.s - the amplitude sweep engine (idea 2, step 4): with one resistor clipped in, the meter
 @ sweeps the drive level inside locked gain cells at 1 kHz, 10 kHz, 100 kHz and 100 Hz and stores
 @ every usable point in the record pool of recs.s (12-byte records), for the fit on the meter (step 5).

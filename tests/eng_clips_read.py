@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """eng_clips_read.py terms.bin store.bin - the built app: readings with a Short / Open in the flash (clips.s, eng_clips.c ne_clip_zy) against the sum
 in Python: true = (D - Zs) / (1 - (D - Zs) Yo), D = the same part read in the socket without a record. Socket and Kelvin set;
 the planted points: 20 mohm / 50 nH, 3.5 pF, the same in every range, so the clips' cable factor is 1. The two files: a stored correction of a meter

@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng_tab.c - the meter's own correction without a resistor (notes: calibration-flow.md, master file 23): from FNIRSI's
  * factory table and the Short and Open of eng_clips.c. A stage of fit.s (FG_TAB), started when a Short and an Open are both
  * there, and at the first start with nothing there, from the table alone; what it writes is what the fit of the seven resistors writes (fit_save, the frequency terms of fcal.s), so a reading

@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng_hw.c - the measurement engine starts the generator and the capture: fn_08009f10 (every restart, whoever asks)
  * calls ne_start_table and ne_start_run. Registers: N32G45x user manual.
  *

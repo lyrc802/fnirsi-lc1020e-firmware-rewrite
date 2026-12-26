@@ -1,4 +1,4 @@
-@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+@ Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 @ ui_42.s - user-interface code: screen builders fn_0800d50c, fn_0800d6e4, fn_0800d850 and the units that follow in the address range 0x0800d50c..0x0800e224
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 	.syntax unified

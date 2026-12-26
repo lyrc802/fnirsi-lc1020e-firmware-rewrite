@@ -1,4 +1,4 @@
-# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+# Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 # unprotect.tcl - read protection L1 -> L0 over SWD. IRREVERSIBLE for the flash contents: the chip
 # erases all of main flash when RDP1 is rewritten to 0xA5 (user manual V3.5.0 p.58). Run only after
 # the backup of GUIDE.md section 5 or 6 exists and has been verified (GUIDE.md section 7).

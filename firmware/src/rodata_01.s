@@ -1,4 +1,4 @@
-@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+@ Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 @ rodata_01.s - read-only data part 1 of 4: number and lookup tables, USB descriptors, font and descriptor data blocks (0x0802ae94..0x080371f3)
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 @ Every pointer word of the data is a label (.word d_<address>), so the linker sets it. The

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_amp.py - the amplitude sweep engine of our build (firmware/own/amp.s, idea 2 step 4),
 emulator tests a01..a23. The engine's functions are called directly (DRig of test_own_store); a small
 model stands in for the measurement: at every pass one acquisition closes a window in the raw record from

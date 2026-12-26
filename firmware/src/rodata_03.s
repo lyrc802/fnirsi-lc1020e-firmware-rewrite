@@ -1,4 +1,4 @@
-@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+@ Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 @ rodata_03.s - read-only data 0x0804bbf8..0x0805113b: image records, class records, FFT and sine tables, double-precision math tables, strings
 @ Part of the FNIRSI LC1020E firmware rewrite: port of the application V1.1 (Thumb-2 assembly).
 @ Every pointer word is a label. The addresses in labels and comments are those of V1.1; in our

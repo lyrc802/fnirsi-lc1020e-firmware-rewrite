@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_ampui.py - the calibration screens of our build (firmware/own/ampui.s; notes
 lc1020e/notes/calibration-screens.md), emulator tests u01..u08 on the full rig of test_own_control.py
 (keys pressed, main loop and the measurement path running, DutSource the part clipped in). The texts

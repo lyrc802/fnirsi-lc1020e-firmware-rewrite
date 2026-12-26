@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """fit_model.py - Python model of the amplitude fit on the meter (firmware/own/fit.s, idea 2 step 5),
 float32 step for step as the firmware computes it (double results rounded once to float32: exact for
 + - * / sqrt). Input: the 16-byte records of the sweep area (amp.s); output: the calibration as it is

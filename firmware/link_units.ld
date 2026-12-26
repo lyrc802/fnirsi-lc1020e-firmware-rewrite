@@ -1,4 +1,4 @@
-/* Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md. */
+/* Modified by lyrc802 (2026): changed from zombu4's original; see README.md. */
 /* link_units.ld - the code sections of the application in their original address order, one KEEP
  * line per function section .text.<symbol> (a section can also hold the next functions of its
  * group; their own lines then match nothing).  Included by link.ld and link_own.ld.

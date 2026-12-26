@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_level.py - the one measuring mode (v1.02.17) and the Mains setting (v1.02.18), in the emulator.
 
 Usage (from the repository root, after `make -C firmware own`):

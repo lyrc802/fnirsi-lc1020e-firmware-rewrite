@@ -1,4 +1,4 @@
-/* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
+/* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
 /* eng_cal.c - the calibration of the whole meter: kept in the flash, taken out of every reading; and holding one gain and one
  * test level, which the calibration and the tools on the Mac need.
  *

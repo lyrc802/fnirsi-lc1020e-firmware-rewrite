@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+# Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 """lc1020e.py - host library and command-line tool for the USB control channel of the FNIRSI LC1020E
 firmware rewrite. The protocol is specified in PROTOCOL.md (protocol version 1).
 

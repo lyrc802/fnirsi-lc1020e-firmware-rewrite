@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+# Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 """iap_write.py - install an application image through the LC1020E update drive.
 
 Usage (no sudo; meter in update mode, drive "LC1020E-IAP" attached):

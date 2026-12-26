@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_ptype.py - own/view.s: a part type picked by hand stays across the C readings (v1.02.45).
 
 Checks, in a stopped own_rig (test_own_measure), calling the functions of the built image:

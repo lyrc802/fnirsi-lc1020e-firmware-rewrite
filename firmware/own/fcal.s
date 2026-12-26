@@ -1,4 +1,4 @@
-@ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+@ Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 @ fcal.s - the frequency terms (full coverage P2 "apply"): per cell, how much the reading at a
 @ frequency f differs from the reading at 1 kHz, computed on the PC from logged resistor runs
 @ (lyrc802's tools/ppm/cal_terms.py --bin) and written over USB (FCAL_WRITE) into the 2 free

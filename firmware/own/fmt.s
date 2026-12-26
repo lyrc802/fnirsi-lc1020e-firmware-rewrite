@@ -1,4 +1,4 @@
-@ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
+@ Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
 @ fmt.s - the measured-value formatters of our build (stage 2: S2.1 OL
 @ and the specified range, S2.2 signs, S2.4 digits).
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).

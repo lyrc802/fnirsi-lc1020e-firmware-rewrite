@@ -1,4 +1,4 @@
-# Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
+# Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """Point the vendor fonts F1 / F2 / F3 at our glyphs (gen_fonts.py) under .ifdef OWN. Idempotent.
 
 Run in the clone root after gen_fonts.py: venv/bin/python -I <this>
