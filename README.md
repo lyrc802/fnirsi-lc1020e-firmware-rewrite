@@ -158,34 +158,41 @@ something is wrong in this version, please don't report it to zombu4.
 This version is built on what zombu4 published. The table only says how the two differ. What zombu4 changed in FNIRSI's own
 firmware is explained in [their README](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite#readme).
 
-- **New:** not in zombu4's version. Where it uses an idea of theirs, the last column says so.
+- **New:** a feature zombu4's version doesn't have.
+- **Redesigned:** zombu4's version has the feature, too; here it's designed and written anew.
 - **Substantially modified:** most of it is new.
 - **Modified:** most of it is as in zombu4's version.
 - **Unchanged:** as in zombu4's version.
 
+Where a new or redesigned part uses an idea of zombu4's, the last column says so.
+
 | Part | | What's different here | From zombu4's version |
 |---|---|---|---|
 | **Measuring** | | | |
-| Measuring engine (`eng_*.c`) | **New** | Samples without gaps, goes to the right range at once, PREC averages for as long as the part stays connected, mains hum cancels out | Idea: starting the test signal and the sampling together, so a reading doesn't jump at every restart. The clock that does it is their code (`meas.s`) |
-| AUTO (`eng_kind.c`, `view.s`) | **New** | Finds out what the part is, switches to it, and comes back when the part is off | |
-| Frequency and level (`view.s`, `meas.s`) | **New** | Any whole frequency from 20 Hz to 100 kHz, any level from 0.05 to 1.1 V, and a safe level for larger capacitors | |
-| DC offset (`view.s`, `eng_meas.c`) | **New** | Red warning, its own level limit, goes off by itself | |
+| Measuring engine (`eng_*.c`) | **Redesigned** | Samples without gaps, and goes to the right range at once | Idea: starting the test signal and the sampling together, so a reading doesn't jump at every restart. The clock that does it is their code (`meas.s`) |
+| PREC (`eng_core.c`, `eng_meas.c`) | **New** | Averages for as long as the part stays connected | |
+| Canceling mains hum (`eng_isr.c`, `eng_core.c`) | **New** | Also at 50 or 60 Hz itself and its multiples | |
+| Your own frequency and level (`view.s`, `eng_freq.c`) | **New** | Any whole frequency from 20 Hz to 100 kHz, any level from 0.05 to 1.1 V | |
+| Kinds of capacitors (`view.s`, `rlbl.s`) | **New** | Electrolytic, tantalum, ceramic or film, each with the right test, and a safe level for larger ones | |
+| AUTO (`eng_kind.c`, `view.s`) | **Redesigned** | Tells the parts apart in a new way, and comes back when the part is off | |
+| DC offset (`view.s`, `eng_meas.c`) | **Redesigned** | Red warning, its own level limit, goes off by itself | |
 | Correcting every reading for leads, gain and frequency (`meas.s`, `eng_cal.c`, `fcal.s`) | **Substantially modified** | Curves instead of straight lines, at any frequency | The math for Short and Open when there is no whole-meter calibration |
 | **Calibration** | | | |
-| Short and Open (`eng_clips.c`, `clips.s`) | **New** | A set each for the socket, the clips and the probes | |
-| Whole-meter calibration (`amp.s`, `fit.s`, `fq.s`, `recs.s`, `fcal.s`) | **New** | Runs on the meter itself, with seven ordinary resistors, at many frequencies and levels, with and without the offset, and fits its own curves. It takes the place of their calibration with a computer | Idea: a gain's error changes with the size of the signal, measured by holding each gain at 15 levels |
-| Storing the finished calibration and using it (`eng_cal.c`) | **New** | Made for the new curves | Idea: two copies, so a power cut loses nothing |
-| Readings without a whole-meter calibration (`eng_tab.c`) | **New** | Curves worked out from the factory table | |
-| Calibration screens (`ampui.s`) | **New** | Every step explained on the screen, with Pause | |
+| Short and Open (`eng_clips.c`, `clips.s`) | **Redesigned** | A set each for the socket, the clips and the probes, at many more frequencies | |
+| Whole-meter calibration on the meter itself (`amp.s`, `fit.s`, `fq.s`, `recs.s`, `fcal.s`) | **New** | No computer, seven ordinary resistors. Measures at many frequencies and levels, with and without the offset, and fits its own curves. Takes the place of zombu4's calibration from a computer | Idea: a gain's error changes with the size of the signal, measured by holding each gain at 15 levels |
+| Storing the finished calibration and using it (`eng_cal.c`) | **Redesigned** | Made for the new curves | Idea: two copies, so a power cut loses nothing |
+| Readings without a whole-meter calibration (`eng_tab.c`) | **Redesigned** | Curves worked out from the factory table | |
+| Calibration screens (`ampui.s`) | **Redesigned** | Every step explained on the screen, with Pause | |
 | Short and Open started over USB (`cal.s`) | **Modified** | Uses the new engine, averages longer, tests at 0.2 V | About 60 % of it |
 | **Screen and keys** | | | |
-| The look (`redraw.s`, `colors.s`, `fonts.s`, `pics.s`) | **New** | Layout, colors, pictures and fonts | |
-| Measuring screen and keys (`view.s`, `keys.s`, `rlbl.s`) | **New** | One large reading, part types, what the keys do | |
+| The look (`redraw.s`, `colors.s`, `fonts.s`, `pics.s`) | **Redesigned** | Layout, colors, pictures and fonts | |
+| Measuring screen and keys (`view.s`, `keys.s`) | **Redesigned** | One large reading, and what the keys do | |
 | Digits on the display (`fmt.s`) | **Substantially modified** | Digits appear as they become certain; the words OVER and SHORT | Just under half of it: turning a value into digits and a unit |
-| Settings menu (`keys.s`, `redraw.s`, `view.s`) | **New** | Look, order and pages; the items Probes, Mains, Settle beep, Screen saver and Keys | |
+| Settings menu (`keys.s`, `redraw.s`, `view.s`) | **Redesigned** | Look, order and pages | |
+| Probes, Mains, Settle beep, Screen saver and Keys in the settings (`keys.s`) | **New** | Which leads are in use, 50 or 60 Hz mains, a beep when the reading is steady, a screen saver, and help for every key | |
 | Moving through the settings list (`lang.s`) | **Modified** | Pages and the new items | About 60 % of it: drawing the rows, moving up and down |
-| Capacitor health check (`view.s`) | **New** | All of it | |
-| Checker: the screen (`view.s`, `keys.s`) | **New** | Setting it up on the screen itself, light and beeps | |
+| Capacitor health check (`view.s`) | **New** | Says GOOD, CHECK or BAD, and why | |
+| Checker: the screen (`view.s`, `keys.s`) | **Redesigned** | Setting it up on the screen itself, light and beeps | |
 | Checker: judging a part (`cmp.s`) | **Modified** | Alarm for good parts, bad ones or both | Nearly all of it: kinds of tolerance, counters |
 | **Storage, USB and power** | | | |
 | Storing the settings (`save.s`) | **Modified** | The new settings, and a calibration for each kind of leads | About three quarters of it. Idea: two copies, so a power cut loses nothing |
@@ -194,12 +201,12 @@ firmware is explained in [their README](https://github.com/zombu4/fnirsi-lc1020e
 | Automatic power-off, battery display (`power.s`) | **Modified** | The screen saver; stays on during a whole-meter calibration | All but a few lines |
 | Start-up and the crystal check (`boot.s`, `init.s`, `xtal.s`) | **Unchanged** | | |
 | Bug fixes (`fix.s`) | **Modified** | Without the ones for the old measuring code | All that's left |
-| Starting without a logo (`logo.s`) | **New** | Straight to the measuring screen | |
+| The start (`logo.s`) | **Redesigned** | No logo, straight to the measuring screen | |
 | **The rest** | | | |
 | The meter's main program (`firmware/src/`) | **Modified** | About 800 of its 68,000 lines | Everything else |
 | Bootloader, starter, dumper, [GUIDE.md](GUIDE.md) | **Unchanged** | | |
 | SWD tools (`swd/`) | **Modified** | One line | Everything else |
-| Tools for the pictures and fonts (`tools/redraw/`) | **New** | All of them | |
+| Tools for the pictures and fonts (`tools/redraw/`) | **New** | They draw this version's pictures and letters | |
 | Building the firmware (`Makefile`, `link_*.ld`, `tools/`) | **Modified** | The new files and where they go | Nearly all of it |
 | Automatic tests (`tests/`) | **Modified** | Tests for the new parts | About 60 % of it |
 
