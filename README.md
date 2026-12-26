@@ -172,7 +172,7 @@ Where a new or redesigned part uses an idea of zombu4's, the last column says so
 | Measuring engine (`eng_*.c`) | **Redesigned** | Samples without gaps, and goes to the right range at once | Idea: starting the test signal and the sampling together, so a reading doesn't jump at every restart. The clock that does it is their code (`meas.s`) |
 | PREC (`eng_core.c`, `eng_meas.c`) | **New** | Averages for as long as the part stays connected | |
 | Canceling mains hum (`eng_isr.c`, `eng_core.c`) | **New** | Also at 50 or 60 Hz itself and its multiples | |
-| Your own frequency and level (`view.s`, `eng_freq.c`) | **New** | Any whole frequency from 20 Hz to 100 kHz, any level from 0.05 to 1.1 V | |
+| Custom frequency and level (`view.s`, `eng_freq.c`) | **New** | A custom frequency between 20 Hz and 100 kHz, a custom level between 0.05 and 1.1 V | |
 | Kinds of capacitors (`view.s`, `rlbl.s`) | **New** | Electrolytic, tantalum, ceramic or film, each with the right test, and a safe level for larger ones | |
 | AUTO (`eng_kind.c`, `view.s`) | **Redesigned** | Tells the parts apart in a new way, and comes back when the part is off | |
 | DC offset (`view.s`, `eng_meas.c`) | **Redesigned** | Red warning, its own level limit, goes off by itself | |
