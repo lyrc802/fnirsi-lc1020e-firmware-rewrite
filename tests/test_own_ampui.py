@@ -12,7 +12,7 @@ are taken from the label calls (fn_0802285c text, fn_080228d0 format + arguments
   u04 Socket: the pictures; a Short and an Open that end well: done, the other next; both: Done; Redo; back by long OK.
   u05 Whole meter, nothing stored: list, clips, socket (planted as done), resistor 1: the wrong part does not start, the
       right one does; Pause asks; Pause -> PAUSED; the leads of the setting are never changed.
-  u06 3 stored: Welcome back; Start over asks, erases nothing before the next start; Resume -> resistor
+  u06 3 stored: Welcome back; Start over asks, the socket first (back, measured, Skip), erases nothing before the next start; Resume -> resistor
       4: tight tolerance (0.05 %) and measured (6 digits, refused outside 10 %) reach amp.s.
   u07 all 7 stored: the fit by itself (no points: not finished, why); Redo of one, of the clips, of all.
   u08 the CALIBRATE screen of factory mode is still the vendor's dialog.
@@ -827,7 +827,30 @@ def u06_resume_precision():
     want(tx.take(), 'Welcome back', 'Clips and socket are done,', '3 of 7 resistors are saved.', 'Next: 10 kΩ', 'Resume', 'Start over', 'Exit')
     go(rig, M_ASKN, KEY_RIGHT, KEY_OK)
     want(tx.take(), 'Start over?', 'The 3 stored measurements', 'will be erased.', 'saved calibration until you press', 'Go back')
-    go(rig, M_PASK, KEY_RIGHT, KEY_OK)            # straight to the first resistor
+    go(rig, M_SPICS, KEY_RIGHT, KEY_OK)           # the socket first
+    want(tx.take(), 'Step 2 of 3: Socket', 'Unplug the clips, then push', 'the U plate into HCUR and LCUR', 'Start', 'Skip', 'Exit')
+    back(rig, M_RESUME)                           # one screen back: the start over is off, nothing lost
+    want(tx.take(), 'Welcome back', '3 of 7 resistors are saved.', 'Next: 10 kΩ')
+    check(rig.rd(OWN_AUI + AU_NEW) == 0, 'still a start over')
+    go(rig, M_ASKN, KEY_RIGHT, KEY_OK)
+    go(rig, M_SPICS, KEY_RIGHT, KEY_OK)
+    for step, m in ((0, M_SPICS), (1, M_KCHKN)):  # measured anew
+        go(rig, M_KRUN, KEY_OK)
+        check(rig.rd(PSRAM_FIT + 4) == step, 'step %d not running' % step)
+        clips_end(rig)
+        check(mode(rig) == m, 'step %d: mode %d' % (step, mode(rig)))
+    tx.take()
+    go(rig, M_LIST, KEY_OK)
+    want(tx.take(), 'Step 3 of 3: 7 resistors')
+    go(rig, M_PASK, KEY_OK)
+    want(tx.take(), 'Resistor 1 of 7', '10 Ω')
+    check(rig.rd(OWN_AUI + AU_NEW) == 1 and rig.rd(OWN_AUI + AU_DONE) == 0, 'no start over any more')
+    go(rig, M_MENU, KEY_UP, KEY_OK, KEY_RIGHT, KEY_OK)    # Pause, Exit
+    go(rig, M_RESUME, KEY_OK)                     # nothing erased
+    go(rig, M_ASKN, KEY_RIGHT, KEY_OK)
+    go(rig, M_SPICS, KEY_RIGHT, KEY_OK)
+    go(rig, M_LIST, KEY_RIGHT, KEY_OK)            # Skip
+    go(rig, M_PASK, KEY_OK)
     want(tx.take(), 'Resistor 1 of 7', '10 Ω')
     check(rig.m.uc.mem_read(AMP_BASE, 4) != b'\xff' * 4, 'erased before the start')
     go(rig, M_PAUSED, KEY_UP, KEY_OK)             # Pause, Exit: nothing lost
@@ -871,7 +894,7 @@ def u07_all_stored():
     want(tx.take(), 'Redo a step', '▲  10 Ω  ▼', 'The old one is kept until the')
     tap(rig, KEY_DOWN)                            # around: all seven = Start over
     got = tx.take()
-    want(got, '▲  All seven (start over)  ▼', 'Starts again from the first one.')
+    want(got, '▲  All seven (start over)  ▼', 'The socket first, then all seven.')
     check(not any('kept until' in s for s in got), '"kept" with all seven')
     go(rig, M_ASKN, KEY_OK)
     want(tx.take(), 'Measure all 7 again?', 'The 7 stored measurements')

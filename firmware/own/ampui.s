@@ -29,7 +29,7 @@
 @   Kelvin checklist again (AU_FLOW 2), or NOSAVE why.
 @   the stray capacitance stepped during a run (amp.s amp_refchk): MOVED (Redo / Keep) in place of DONE.
 @   REDO: UP / DOWN choose a resistor (recs.s keeps the old copy until the new one is complete) or
-@   "All seven" (= Start over).
+@   "All seven" (= Start over: the socket, with Skip, then the resistors).
 @ 120k / 470k / 2.2M are link parts (their own 1 kHz phase in fit.s, amp.s KO_LINK). Which resistors
 @ are stored is read from the flash (au_count): the end records' part numbers 0..6; an end record
 @ without flags bit 7 (written before 1.02.68) makes the run an old one: nothing counts.
@@ -519,6 +519,7 @@ au_act:
 	ldrb	r0, [r4, #AU_TAB]
 	cmp	r0, #NTABS - 1
 	bne	2f
+.Lpr_whole:
 	movs	r0, #GO_WHOLE
 	b	.Lpr_go
 2:	movs	r1, #0
@@ -629,6 +630,9 @@ au_act:
 	b	.Lpr_mode
 4:	cmp	r3, #1
 	bne	1b
+	ldr	r1, [r4, #AU_NEW]	@ Start over: it is off again, nothing was erased
+	cmp	r1, #0
+	bne	.Lpr_whole
 	strb	r0, [r4, #AU_KIND]	@ in the run: the clips' checklist, both done
 	movs	r1, #ST_LEADS
 	strb	r1, [r4, #AU_KDONE]
@@ -644,13 +648,13 @@ au_act:
 .Lpr_paused:
 	movs	r0, #M_PAUSED
 	b	.Lpr_mode
-.Lpr_new:				@ Start over: erased at the next start
-	movs	r0, #1
-	str	r0, [r4, #AU_NEW]
-	bl	au_begun
+.Lpr_new:				@ Start over: erased when the first resistor starts; the socket
+	movs	r1, #1			@   first (Skip: what is stored of it stays), then the resistors
+	str	r1, [r4, #AU_NEW]
 	bl	au_cnt0
-	movs	r0, #GO_AMP		@ straight to the first resistor
-	b	.Lpr_go
+	movs	r0, #2
+	movs	r1, #1
+	b	.Lpr_leads
 .Lpr_next:
 	pop	{r4, lr}
 	b	au_next
@@ -3734,7 +3738,7 @@ s_redot:	.asciz	"Redo a step"
 s_rd1:		.asciz	"Measure again:"
 s_rd3:		.asciz	"The old one is kept until the"
 s_rd4:		.asciz	"new one is done."
-s_rd5:		.asciz	"Starts again from the first one."
+s_rd5:		.asciz	"The socket first, then all seven."
 s_rall:		.asciz	"All seven (start over)"
 s_busy:		.asciz	"The meter is busy"
 s_nonew:	.asciz	"No resistor is stored"
