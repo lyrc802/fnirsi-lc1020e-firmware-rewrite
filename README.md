@@ -160,65 +160,65 @@ something is wrong in this version, please don't report it to zombu4.
 This version is built on what zombu4 published. The table only says how the two differ. What zombu4 changed in FNIRSI's own
 firmware is explained in [their README](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite#readme).
 
-- **New:** a feature zombu4's version doesn't have.
-- **Redesigned:** zombu4's version has the feature, too; here it's designed and written anew.
-- **Substantially modified:** most of it is new.
-- **Modified:** most of it is as in zombu4's version.
-- **Unchanged:** as in zombu4's version.
+Design and code don't always change together, so each has its own column.
 
-Where a new or redesigned part uses an idea of zombu4's, the last column says so.
+- **Design** is what a feature does, how its screen looks and how you use it. **New:** zombu4's version doesn't have it.
+  **Redesigned:** it does, and here it's done differently. The rest is **the same** or **mostly the same**.
+- **Code:** **New** was written for this version. In **Substantially modified** most of it is new, in **Modified** most of it is
+  as in zombu4's version, and **Unchanged** is exactly as there.
 
-| Part | | What's different here | From zombu4's version |
-|---|---|---|---|
-| **Measuring** | | | |
-| Measuring engine, as a whole (`eng_*.c`) | **Redesigned** | Written from scratch, and in C instead of assembly. The next rows say what it does differently | |
-| Sampling (`eng_isr.c`, `eng_hw.c`) | **Redesigned** | Goes on without pauses in the background, whatever the screen or USB is doing, instead of one block at a time | Idea: starting the test signal and the sampling together, so a reading doesn't jump at every restart. The clock that does it is their code (`meas.s`) |
-| Finding the right range (`eng_meas.c`) | **Redesigned** | Works out the range and the gains from the first moments of the signal and goes there at once, instead of step by step | |
-| Noticing another part (`eng_core.c`) | **Redesigned** | Compares with how much the readings scatter by themselves: one odd moment is left out, after a slow drift the old readings are dropped, and a new part starts over | |
-| Waiting for a steady DC level (`eng_core.c`) | **Redesigned** | Works out how much is still to come, and whether that still matters for the reading | |
-| Taking out spikes (`eng_isr.c`) | **New** | Single samples thrown off by a spike from the mains are left out | |
-| Taking out the generator's own errors (`eng_isr.c`) | **New** | The generator makes its wave in small steps, and those disturb the reading of small capacitors. The moment of sampling keeps moving a little, so the errors cancel out | |
-| Canceling mains hum (`eng_isr.c`, `eng_core.c`) | **New** | Also at 50 or 60 Hz itself and its multiples | |
-| PREC (`eng_core.c`, `eng_meas.c`) | **New** | Averages for as long as the part stays connected, and works out how certain the reading is. That decides how many digits you see | |
-| Custom frequency and level (`view.s`, `eng_freq.c`) | **New** | A custom frequency between 20 Hz and 100 kHz: within 0.5 Hz nearly everywhere, and never more than about 2 Hz off. A custom level between 0.05 and 1.1 V, in steps of 0.01 V | |
-| Kinds of capacitors (`view.s`, `rlbl.s`) | **New** | Electrolytic, tantalum, ceramic or film, each with the right test, and a safe level for larger ones | |
-| AUTO (`eng_kind.c`, `view.s`) | **Redesigned** | Tells the parts apart in a new way, and comes back when the part is off | |
-| DC offset (`view.s`, `eng_meas.c`) | **Redesigned** | Red warning, its own level limit, goes off by itself | |
-| Correcting every reading for leads, gain and frequency (`meas.s`, `eng_cal.c`, `fcal.s`) | **Substantially modified** | Curves instead of straight lines, at any frequency | The math for Short and Open when there is no whole-meter calibration |
-| **Calibration** | | | |
-| A calibration of its own for the socket, the Kelvin clips and the probes (`clips.s`, `save.s`) | **New** | Switch between them at any time, without calibrating again | |
-| Measuring Short and Open (`eng_clips.c`) | **Redesigned** | With the new engine, at many more frequencies | |
-| Whole-meter calibration on the meter itself (`amp.s`, `fit.s`, `fq.s`, `recs.s`, `fcal.s`) | **New** | No computer, seven ordinary resistors. Measures at many frequencies and levels, with and without the offset, and fits its own curves. Takes the place of zombu4's calibration from a computer | Idea: a gain's error changes with the size of the signal, measured by holding each gain at 15 levels |
-| Storing the finished calibration and using it (`eng_cal.c`) | **Redesigned** | Made for the new curves | Idea: two copies, so a power cut loses nothing |
-| Readings without a whole-meter calibration (`eng_tab.c`) | **Redesigned** | Curves worked out from the factory table | |
-| Calibration screens for the whole meter, the socket and the probes (`ampui.s`) | **New** | Every step explained on the screen; the whole-meter run can be paused | |
-| Calibration screen for the Kelvin clips (`ampui.s`) | **Redesigned** | Every step explained on the screen | |
-| Short and Open started over USB (`cal.s`) | **Modified** | Uses the new engine, averages longer, tests at 0.2 V | About 60 % of it |
-| **Screen and keys** | | | |
-| The look (`redraw.s`, `colors.s`, `fonts.s`, `pics.s`) | **Redesigned** | Layout, colors, pictures and fonts | |
-| Measuring screen and keys (`view.s`, `keys.s`) | **Redesigned** | One large reading, and what the keys do | |
-| Digits on the display (`fmt.s`) | **Substantially modified** | Digits appear as they become certain; the words OVER and SHORT | Just under half of it: turning a value into digits and a unit |
-| Settings menu (`keys.s`, `redraw.s`, `view.s`) | **Redesigned** | Look, order and pages | |
-| Probes, Mains, Settle beep, Screen saver and Keys in the settings (`keys.s`) | **New** | Which leads are in use, 50 or 60 Hz mains, a beep when the reading is steady, a screen saver, and help for every key | |
-| Moving through the settings list (`lang.s`) | **Modified** | Pages and the new items | About 60 % of it: drawing the rows, moving up and down |
-| Capacitor health check (`view.s`) | **New** | Says GOOD, CHECK or BAD, and why | |
-| Checker: the screen (`view.s`, `keys.s`) | **Redesigned** | Setting it up on the screen itself, light and beeps | |
-| Checker: judging a part (`cmp.s`) | **Modified** | Alarm for good parts, bad ones or both | Nearly all of it: kinds of tolerance, counters |
-| **Storage, USB and power** | | | |
-| Storing the settings (`save.s`) | **Modified** | The new settings, and a calibration for each kind of leads | About three quarters of it. Idea: two copies, so a power cut loses nothing |
-| USB commands (`usb.s`, `cmd.s`, `ctl.s`, `dset.s`, [PROTOCOL.md](PROTOCOL.md)) and the computer tool (`tools/lc1020e.py`) | **Modified** | Commands for the new engine; the ones for calibrating from a computer are gone | Nearly all of it |
-| Screenshots over USB (`screen.s`) | **Unchanged** | | |
-| Automatic power-off, battery display (`power.s`) | **Modified** | The screen saver; stays on during a whole-meter calibration | All but a few lines |
-| Start-up and the crystal check (`boot.s`, `init.s`, `xtal.s`) | **Unchanged** | | |
-| Bug fixes (`fix.s`) | **Modified** | Without the ones for the old measuring code | All that's left |
-| The start (`logo.s`) | **Redesigned** | No logo, straight to the measuring screen | |
-| **The rest** | | | |
-| The meter's main program (`firmware/src/`) | **Modified** | About 800 of its 68,000 lines | Everything else |
-| Bootloader, starter, dumper, [GUIDE.md](GUIDE.md) | **Unchanged** | | |
-| SWD tools (`swd/`) | **Modified** | One line | Everything else |
-| Tools for the pictures and fonts (`tools/redraw/`) | **New** | They draw this version's pictures and letters | |
-| Building the firmware (`Makefile`, `link_*.ld`, `tools/`) | **Modified** | The new files and where they go | Nearly all of it |
-| Automatic tests (`tests/`) | **Modified** | Tests for the new parts | About 60 % of it |
+The overall look changed everywhere, so it has one row of its own and isn't counted again for every feature. Where an idea or code
+of zombu4's is in use, the last column says so.
+
+| Part | Design | Code | What's different here | From zombu4's version |
+|---|---|---|---|---|
+| **Measuring** | | | | |
+| Measuring engine, as a whole (`eng_*.c`) | **Redesigned** | New | Written from scratch, and in C instead of assembly. The next rows say what it does differently | |
+| Sampling (`eng_isr.c`, `eng_hw.c`) | **Redesigned** | New | Goes on without pauses in the background, whatever the screen or USB is doing, instead of one block at a time | Idea: starting the test signal and the sampling together, so a reading doesn't jump at every restart. The clock that does it is their code (`meas.s`) |
+| Finding the right range (`eng_meas.c`) | **Redesigned** | New | Works out the range and the gains from the first moments of the signal and goes there at once, instead of step by step | |
+| Noticing another part (`eng_core.c`) | **Redesigned** | New | Compares with how much the readings scatter by themselves: one odd moment is left out, after a slow drift the old readings are dropped, and a new part starts over | |
+| Waiting for a steady DC level (`eng_core.c`) | **Redesigned** | New | Works out how much is still to come, and whether that still matters for the reading | |
+| Taking out spikes (`eng_isr.c`) | **New** | New | Single samples thrown off by a spike from the mains are left out | |
+| Taking out the generator's own errors (`eng_isr.c`) | **New** | New | The generator makes its wave in small steps, and those disturb the reading of small capacitors. The moment of sampling keeps moving a little, so the errors cancel out | |
+| Canceling mains hum (`eng_isr.c`, `eng_core.c`) | **New** | New | Also at 50 or 60 Hz itself and its multiples | |
+| PREC (`eng_core.c`, `eng_meas.c`) | **New** | New | Averages for as long as the part stays connected, and works out how certain the reading is. That decides how many digits you see | |
+| Custom frequency and level (`view.s`, `eng_freq.c`) | **New** | New | A custom frequency between 20 Hz and 100 kHz: within 0.5 Hz nearly everywhere, and never more than about 2 Hz off. A custom level between 0.05 and 1.1 V, in steps of 0.01 V | |
+| Kinds of capacitors (`view.s`, `rlbl.s`) | **New** | New | Electrolytic, tantalum, ceramic or film, each with the right test, and a safe level for larger ones | |
+| AUTO (`eng_kind.c`, `view.s`) | **Redesigned** | New | Tells the parts apart in a new way, and comes back when the part is off | |
+| DC offset (`view.s`, `eng_meas.c`) | **Redesigned** | New | Red warning, its own level limit, goes off by itself | |
+| Correcting every reading for leads, gain and frequency (`meas.s`, `eng_cal.c`, `fcal.s`) | **Redesigned** | Substantially modified | Curves instead of straight lines, at any frequency | The math for Short and Open when there is no whole-meter calibration |
+| **Calibration** | | | | |
+| A calibration of its own for the socket, the Kelvin clips and the probes (`clips.s`, `save.s`) | **New** | New | Switch between them at any time, without calibrating again | |
+| Measuring Short and Open (`eng_clips.c`) | **Redesigned** | New | With the new engine, at many more frequencies | |
+| Whole-meter calibration on the meter itself (`amp.s`, `fit.s`, `fq.s`, `recs.s`, `fcal.s`) | **New** | New | No computer, seven ordinary resistors. Measures at many frequencies and levels, with and without the offset, and fits its own curves. Takes the place of zombu4's calibration from a computer | Idea: a gain's error changes with the size of the signal, measured by holding each gain at 15 levels |
+| Storing the finished calibration and using it (`eng_cal.c`) | **Redesigned** | New | Made for the new curves | Idea: two copies, so a power cut loses nothing |
+| Readings without a whole-meter calibration (`eng_tab.c`) | **Redesigned** | New | Curves worked out from the factory table | |
+| Calibration screens for the whole meter, the socket and the probes (`ampui.s`) | **New** | New | Every step explained on the screen; the whole-meter run can be paused | |
+| Calibration screen for the Kelvin clips (`ampui.s`) | **Redesigned** | New | Every step explained on the screen | |
+| Short and Open started over USB (`cal.s`) | Mostly the same | Modified | Uses the new engine, averages longer, tests at 0.2 V | About 60 % of it |
+| **Screen and keys** | | | | |
+| The look (`redraw.s`, `colors.s`, `fonts.s`, `pics.s`) | **Redesigned** | New | Layout, colors, pictures and fonts | |
+| Measuring screen and keys (`view.s`, `keys.s`) | **Redesigned** | New | One large reading, and what the keys do | |
+| Digits on the display (`fmt.s`) | **Redesigned** | Substantially modified | Digits appear as they become certain; the words OVER and SHORT | Just under half of it: turning a value into digits and a unit, and orange digits outside FNIRSI's accuracy table |
+| Settings menu (`keys.s`, `lang.s`, `redraw.s`) | **Redesigned** | Substantially modified | A new order, on pages, starting with what you need most | Drawing the rows, moving up and down |
+| Probes, Mains, Settle beep, Screen saver and Keys in the settings (`keys.s`) | **New** | New | Which leads are in use, 50 or 60 Hz mains, a beep when the reading is steady, a screen saver, and help for every key | |
+| Capacitor health check (`view.s`) | **New** | New | Says GOOD, CHECK or BAD, and why | |
+| Checker (`view.s`, `keys.s`, `cmp.s`) | **Redesigned** | Substantially modified | You set everything on the checker's own screen: the kind of part, which also picks the right test, the value, the tolerance and the counters. In zombu4's version the value and the tolerance are on a page in the settings. The alarm can sound for bad parts, good ones or both | Judging a part, the counters, the beeper and the light |
+| **Storage, USB and power** | | | | |
+| Storing the settings (`save.s`) | Mostly the same | Modified | The new settings, and a calibration for each kind of leads | About three quarters of it. Idea: two copies, so a power cut loses nothing |
+| USB commands (`usb.s`, `cmd.s`, `ctl.s`, `dset.s`, [PROTOCOL.md](PROTOCOL.md)) and the computer tool (`tools/lc1020e.py`) | Mostly the same | Modified | Commands for the new engine; the ones for calibrating from a computer are gone | Nearly all of it |
+| Screenshots over USB (`screen.s`) | The same | Unchanged | | |
+| Automatic power-off, battery display (`power.s`) | Mostly the same | Modified | The screen saver; stays on during a whole-meter calibration | All but a few lines |
+| Start-up and the crystal check (`boot.s`, `init.s`, `xtal.s`) | The same | Unchanged | | |
+| Bug fixes (`fix.s`) | Mostly the same | Modified | Without the ones for the old measuring code | All that's left |
+| The start (`logo.s`) | **Redesigned** | Substantially modified | No logo, straight to the measuring screen | A few lines |
+| **The rest** | | | | |
+| The meter's main program (`firmware/src/`) | Mostly the same | Modified | About 800 of its 68,000 lines | Everything else |
+| Bootloader, starter, dumper, [GUIDE.md](GUIDE.md) | The same | Unchanged | | |
+| SWD tools (`swd/`) | The same | Modified | One line | Everything else |
+| Tools for the pictures and fonts (`tools/redraw/`) | **New** | New | They draw this version's pictures and letters | |
+| Building the firmware (`Makefile`, `link_*.ld`, `tools/`) | Mostly the same | Modified | The new files and where they go | Nearly all of it |
+| Automatic tests (`tests/`) | Mostly the same | Modified | Tests for the new parts | About 60 % of it |
 
 The fonts are Chakra Petch and Share Tech Mono, both under the SIL Open Font License 1.1; its text is next to them in
 [`tools/redraw/fonts/`](tools/redraw/fonts/).
