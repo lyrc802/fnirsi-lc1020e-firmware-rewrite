@@ -145,7 +145,7 @@ simulated parts.
 
 - The version number is in two places: `firmware/src/rodata_03.s` and near the top of this README.
 - The USB commands are in [PROTOCOL.md](PROTOCOL.md). Speed 1 is PREC and 2 is FAST.
-- [FEATURES.md](FEATURES.md) is zombu4's description of their own version, unchanged.
+- [FEATURES.md](FEATURES.md) is zombu4's description of their own version; only its calibration section is rewritten for this one.
 
 </details>
 
@@ -158,24 +158,25 @@ something is wrong in this version, please don't report it to zombu4.
 - **Substantially modified:** most of it is new, the rest is zombu4's.
 - **Modified:** most of it is zombu4's, with changes.
 - **zombu4's:** all of it.
-- **FNIRSI's:** the meter's own program, turned into source code by zombu4.
+- **FNIRSI's:** the meter's own program and its bootloader, turned into source code by zombu4.
 
 The last two columns say what comes from zombu4 and what comes from FNIRSI.
 
 | Part | | From zombu4 | From FNIRSI |
 |---|---|---|---|
 | **Measuring** | | | |
-| Measuring engine: sampling, ranges, FAST and PREC (`eng_*.c`) | **New** | Ideas: starting the generator and the converters in step, waiting for a steady DC level, not flipping back and forth between series and parallel | |
-| AUTO: tells resistor, capacitor and coil apart, switches to it, and comes back when the part is off (`eng_kind.c`, `view.s`) | **New** | | AUTO as a function |
+| Measuring engine: sampling, ranges, FAST and PREC (`eng_*.c`) | **New** | Ideas: sampling whole waves only, starting the generator and the converters in step, taking the noise from beside the signal, when to change range, waiting for a steady DC level, not flipping back and forth between series and parallel. The clock that starts everything in step is their code (`meas.s`) | |
+| AUTO: tells resistor, capacitor and coil apart, switches to it, and comes back when the part is off (`eng_kind.c`, `view.s`) | **New** | How the screen changes over to the kind it found | AUTO as a function |
 | Your own frequency and level, and the safe test level (`view.s`, `meas.s`) | **New** | Idea: 60 Hz as a test frequency | The fixed frequencies and levels |
 | DC offset: red warning, its own level limit, off by itself (`view.s`, `eng_meas.c`) | **New** | | The 0.5 V offset and its key |
-| Correcting every reading for leads, gain and frequency (`meas.s`, `eng_cal.c`, `fcal.s`) | **Substantially modified** | The formulas from the raw reading to R, C, L, D and Q | |
+| Correcting every reading for leads, gain and frequency (`meas.s`, `eng_cal.c`, `fcal.s`) | **Substantially modified** | Taking out Short and Open with the factory table, working out the angle | Short and Open, and the factory table |
 | **Calibration** | | | |
 | Short and Open, a set each for the socket, the clips and the probes (`eng_clips.c`, `clips.s`) | **New** | | Short and Open as a function, one set for all |
-| Whole-meter calibration on the meter itself: measures seven ordinary resistors at many frequencies and levels, with and without the offset, and fits its own curves to them (`amp.s`, `fit.s`, `fq.s`, `recs.s`, `fcal.s`) | **New** | Ideas: holding each gain and stepping the test voltage through 15 levels, a correction of its own for each voltage gain and each current gain, correcting size and angle together | Idea: calibrating at more than one voltage. Its scale starts from the factory value at 10 kΩ |
+| Whole-meter calibration on the meter itself: measures seven ordinary resistors at many frequencies and levels, with and without the offset, and fits its own curves to them (`amp.s`, `fit.s`, `fq.s`, `recs.s`, `fcal.s`) | **New** | Ideas: holding each gain and stepping the test voltage through 15 levels, up and then down; a correction of its own for each voltage gain and each current gain, which changes with the size of the signal; correcting size and angle together | Idea: calibrating at more than one voltage. Its scale starts from the factory value at 10 kΩ |
 | Storing the finished calibration, and taking the errors it found out of every reading (`eng_cal.c`) | **New** | Idea: two copies, so a power cut loses nothing | |
 | Readings without a whole-meter calibration (`eng_tab.c`) | **New** | | The numbers: the factory table |
 | Calibration screens (`ampui.s`) | **New** | | |
+| Short and Open the factory way, started over USB (`cal.s`) | **Modified** | About 60 % of it | The 15 points it measures and where they are stored |
 | **Screen and keys** | | | |
 | The look: layout, colors, pictures (`redraw.s`, `colors.s`, `fonts.s`, `pics.s`) | **New** | | |
 | One large reading, part types, what the keys do (`view.s`, `keys.s`, `rlbl.s`) | **New** | | |
@@ -187,24 +188,26 @@ The last two columns say what comes from zombu4 and what comes from FNIRSI.
 | Checker: judging a part, kinds of tolerance, counters (`cmp.s`) | **Modified** | Nearly all of it | |
 | **Storage, USB and power** | | | |
 | Storing the settings (`save.s`) | **Modified** | Two checked copies, so a power cut loses nothing | |
-| USB commands (`usb.s`, `cmd.s`, `ctl.s`, `dset.s`, `cal.s`, [PROTOCOL.md](PROTOCOL.md)) and the computer tool (`tools/lc1020e.py`) | **Modified** | Nearly all of it | |
+| USB commands (`usb.s`, `cmd.s`, `ctl.s`, `dset.s`, [PROTOCOL.md](PROTOCOL.md)) and the computer tool (`tools/lc1020e.py`) | **Modified** | Nearly all of it | |
 | Screenshots over USB (`screen.s`) | **zombu4's** | All of it | |
 | Automatic power-off, battery display (`power.s`) | **Modified** | All but a few lines | |
 | Start-up (`boot.s`, `init.s`, `xtal.s`), fixes of FNIRSI's bugs (`fix.s`) | **zombu4's** | All of it | |
+| Starting without a logo (`logo.s`) | **Substantially modified** | The place where it starts, and a few lines | |
 | **The rest** | | | |
-| The meter's own program (`firmware/src/`): drawing library, display, keys | **FNIRSI's** | Turning it into source code | The program. About 800 of its 73,000 lines are new here |
-| Bootloader (`bootloader/`) | **zombu4's** | Updates that can't break the meter | The bootloader it is built from |
+| The meter's own program (`firmware/src/`): drawing library, display, keys | **FNIRSI's** | Turning it into source code, and about 1,200 lines of changes | The program, with the drawing library LVGL in it. About 800 of its 68,000 lines of code are new here |
+| Bootloader (`bootloader/`) | **FNIRSI's** | Turning it into source code, and about 1,700 lines of changes: updates that can't break the meter | The bootloader it is built from |
 | Starter, dumper, [GUIDE.md](GUIDE.md) | **zombu4's** | All of it | |
 | SWD tools (`swd/`) | **Modified** | All but one line | |
 | Tools for the pictures and fonts (`tools/redraw/`) | **New** | | |
 | Building the firmware (`Makefile`, `link_*.ld`, `tools/`) | **Modified** | Nearly all of it | |
 | Automatic tests (`tests/`) | **Modified** | About two thirds | |
 
-The fonts are Chakra Petch and Share Tech Mono, both free to use.
+The fonts are Chakra Petch and Share Tech Mono, both under the SIL Open Font License 1.1; its text is next to them in
+[`tools/redraw/fonts/`](tools/redraw/fonts/). LVGL, the drawing library in FNIRSI's program, is © LVGL Kft, under the MIT license.
 
 The new parts also call small services in zombu4's and FNIRSI's code, such as the clock, some math and writing to the flash
 memory. Every file that was added or changed here says so in its first lines ("Added by lyrc802" or "Modified by lyrc802").
-Files without such a line are zombu4's.
+Files without such a line are zombu4's or, as zombu4's source code, FNIRSI's.
 
 ## License
 
