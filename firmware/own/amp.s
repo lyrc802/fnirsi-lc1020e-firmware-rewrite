@@ -10,7 +10,7 @@
 @   view.s during the sweep), fn_08009f10, and takes vw_msnap's snapshot after every change of its
 @   own (so view.s never takes one for a change by hand). The resistor's records go to a new copy
 @   in the record pool (recs.s pool_begin: its first page erased; a new calibration = a new run).
-@ - settle: the window's |Z_nom| (OCAL_RAW, unlocked, 1 kHz) averaged over 5 s blocks; a block
+@ - settle: the window's |Z_nom| (the raw record, unlocked, 1 kHz) averaged over 5 s blocks; a block
 @   with no usable window, or a change of the cell, starts again. Settled when the newest block
 @   differs from the one 20 s before by < 30 ppm, or (1.02.76) by less than the blocks' own scatter
 @   and 300 ppm; from F_ZHI (50 k) up at 1 V, from the first block on; after 5 min it starts anyway with flag bit 0
@@ -62,8 +62,8 @@
 @   end; then down on every third drive from the top - 3 while k >= that lowest drive (the
 @   script's down pass, owner's choice B 2026-12-15). Probe overloaded / clipped: from the
 @   ladder's first drive up, down to it, like the script. The ladder: 0.05 x 2^(m / 3), m 0..13,
-@   then 1.1 V (zombu4's ocal_run LADDER, rounded to 6 decimals as the script).
-@ - one point: OCS_LOCK = the cell, OCS_DAMP = the drive (meas_restart_dac when the drive
+@   then 1.1 V (zombu4's ocal_run LADDER, rounded to 6 decimals as the script); step 8 is 0.3 V, FNIRSI's own (owner, 2026-12-25; was 0.31748).
+@ - one point: GC_LOCK = the cell, GC_DAMP = the drive (meas_restart_dac when the drive
 @   changes; both before the next acquisition, so no other state is ever driven). A window is the
 @   point's when its number is above the one at the change, RW_TAMP = the drive and its codes are
 @   the cell. Started when its N is not above the N before (a window only grows until it restarts;
@@ -73,13 +73,13 @@
 @   per-sample variance; done when 8 blocks say the window mean is within ~10 ppm / 10 urad,
 @   amp_seacc / amp_seok), 12 s after the change (ok with a window taken, else lost: treated as an
 @   overload, one drive lower or the next entry; LOST_MAX in a row end the sweep AW_LOST. v1.02.75), overload flags 0 + 1 with N 0 for 1.5 s (overload) or T_BURST without a
-@   window taken but an overload noted (OCS_RFL bit 1: hum on top of the signal clips in bursts, each
+@   window taken but an overload noted (GC_RFL bit 1: hum on top of the signal clips in bursts, each
 @   burst starts meas.s's settle time again and no window closes; 2.2 M at 30 kHz; v1.02.75), clip: ADC max >= 4094 or min
 @   <= 1, flags bit 0 / 2 (not on the first window taken: they cover the time before it), or
 @   A_V / A_I > 2047.5 counts. (No limit on ADC3's p-p: eng_meas.c's is mostly noise; its ranging
 @   works out the volts.) Kept (written) when ok and both A_V and A_I within 200..2047.5.
 @ - after the last step the factory-readings record (step 6), the end record, settings back, the coverage masks (amp_cover).
-@ - Stop: any key and a USB lock release (ocal_unlock sets AM_KEY), screen not 1, a
+@ - Stop: any key and a USB lock release (gc_key sets AM_KEY), screen not 1, a
 @   calibration, the power-off path, no acquisition for 1.5 s (stall): the lock and the test
 @   amplitude released, the settings back, AM_WHY says why. Every test runs at every pass and no
 @   step waits inside a pass, so a Stop takes effect at the next main-loop pass.
@@ -90,10 +90,10 @@
 @   point: byte 0 cell c5 | c6 << 3 | c8 << 6, byte 1 part, byte 2 fi (0 100 Hz, 2 1 kHz, 3
 @   10 kHz, 4 100 kHz, 5..10 20 Hz, 50 Hz, 20 kHz, 30 kHz, 50 kHz, 70 kHz, 11..14 offset 0.5 V on at
 @   100 Hz, 1 kHz, 10 kHz, 100 kHz), byte 3 ladder index | phase << 4 (0 probe, 1 up, 2 down); word 1 A_V2 << 3
-@   | A_I2 << 19 (A_V2, A_I2 = OCAL_RAW's window means in counts x 2, rounded: word 1 / 16 = the
-@   counts, the axis of ocal_offs); words 2, 3 Z_nom re, im (f32, OCAL_RAW). end of a resistor:
+@   | A_I2 << 19 (A_V2, A_I2 = the raw record's means in counts x 2, rounded: word 1 / 16 = the
+@   counts, the axis of the curves); words 2, 3 Z_nom re, im (f32, the raw record's). end of a resistor:
 @   byte 1 part, byte 2 flags (bit 0 not settled, bit 1 a GAIN was applied at the settle end, bit 2
-@   a link part, bit 3 unused (1.02.60..70: moved > 100 ppm; ignored), bits 4..6 the tolerance code of a known value: 0 measured, 1..4 = 0.1 / 0.05 /
+@   a link part, bit 3 ladder step 8 was 0.3 V (before 2026-12-25 0.31748), bits 4..6 the tolerance code of a known value: 0 measured, 1..4 = 0.1 / 0.05 /
 @   0.02 / 0.01 %, bit 7 always set since 1.02.68: parts of older runs lack it), byte 3 0xF0; word 1 the points kept; word 2 the |Z| shown at the settle end
 @   (V_Z, f32); word 3 the known value AM_KNOWN (f32, 0 none).
 @   A precision part (word 3 not 0) is one of the 7 resistors, swept like any other (1.02.71).
@@ -106,7 +106,7 @@
 
 @ Never-brick: this file erases and programs nothing itself; recs.s does it through the save.s
 @ gate (check_never_brick A7 covers both files).
-@ RAM written: OWN_AMP (own.inc; inside OWN_OCAL's unused end), OCS_LOCK / OCS_DAMP of OWN_OCAL,
+@ RAM written: OWN_AMP (own.inc; inside OWN_GC's unused end), GC_LOCK / GC_DAMP of OWN_GC,
 @ the vendor words of the frequency, level, bias, speed and range, OWN_MAN MN_ON, OWN_STAGE
 @ (amp_stage_fix, inside a save). Calling convention: AAPCS; r0..r3, r12, s0..s15 clobbered.
 
@@ -261,6 +261,7 @@
 	.equ	KO_LINK,	16		@ AM_KOPT: a link part (end record flags bit 2)
 	.equ	FL_LINK,	4		@ end record flags: a link part
 	.equ	FL_LEADS,	8		@ AM_FL and end record flags: the leads moved (amp_refchk)
+	.equ	FL_03V,		8		@ end record flags: ladder step 8 was 0.3 V
 	.equ	FL_W7,		0x80		@ end record flags: written by 1.02.68 or later (7-part wizard)
 	.equ	E_C50,		NDELTA - 1	@ the last entry: kept only when it lands on c5 0
 	.equ	E_C4U,		8		@ the entry c8 -1 c6 +4: not from c8 3
@@ -319,8 +320,8 @@
 @ amp_start - r0 = 1: a new calibration (a new run in the pool); 0: the next resistor of the run
 @   in force. AM_NPART = its part (0..14, set by the caller; a part already stored is replaced
 @   once the new copy is complete). Returns AR_OK (running), AR_BUSY (already running),
-@   AR_NOTNOW (off screen 1, ocal_busy refuses: a calibration, powered off, a job other than KEY,
-@   a pending rewrite; a USB OCAL_LOCK holds; the first page could not be written), AR_NONEW
+@   AR_NOTNOW (off screen 1, gc_busy refuses: a calibration, powered off, a job other than KEY,
+@   a pending rewrite; USB holds a gain; the first page could not be written), AR_NONEW
 @   (the next resistor without a run in the pool), AR_FULL (no page left, a bad part).
 @ ----------------------------------------------------------------------------
 	.global	amp_start
@@ -370,10 +371,11 @@ amp_ready:
 	ldr	r0, [r0]
 	cmp	r0, #1
 	bne	7f
-	bl	ocal_busy_key		@ the KEY job of a press over USB may still be active
+	movs	r0, #1
+	bl	gc_busy			@ the KEY job of a press over USB may still be active
 	cbnz	r0, 7f
-	ldr	r0, =OWN_OCAL
-	ldr	r0, [r0, #OCS_LOCK]
+	ldr	r0, =OWN_GC
+	ldr	r0, [r0, #GC_LOCK]
 	cbz	r0, 9f
 7:	movs	r0, #AR_NOTNOW		@ (also: a USB lock holds)
 	pop	{r3, pc}
@@ -461,7 +463,7 @@ amp_begin:
 	ldr	r1, =OWN_MEAS
 	ldr	r0, [r1, #MO_TARM]
 	str	r0, [r4, #AM_TG]
-	ldr	r1, =OWN_OCAL + OCS_RAW
+	ldr	r1, =OWN_GC + GC_RAW
 	ldr	r0, [r1, #RW_WIN]
 	str	r0, [r4, #AM_LASTW]
 	movs	r0, #AS_SETTLE
@@ -697,15 +699,15 @@ amp_step:
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ amp_newwin - r0 = 1 when OCAL_RAW holds a window not looked at yet (AM_LASTW updated), else 0.
-@ amp_valid - r0 = 1 when OCAL_RAW's window is a reading: N > 0, no overload since the previous
+@ amp_newwin - r0 = 1 when the raw record holds a window not looked at yet (AM_LASTW updated), else 0.
+@ amp_valid - r0 = 1 when the raw record is a reading: N > 0, no overload since the previous
 @   close (flags bit 1), Z re and im finite. Both change r0..r2 only.
-@ amp_wcell - r0 = OCAL_RAW's codes c5 | c6 << 8 | c8 << 16. Changes r0, r1.
+@ amp_wcell - r0 = the raw record's codes c5 | c6 << 8 | c8 << 16. Changes r0, r1.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	amp_newwin, %function
 amp_newwin:
-	ldr	r1, =OWN_OCAL + OCS_RAW
+	ldr	r1, =OWN_GC + GC_RAW
 	ldr	r0, [r1, #RW_WIN]
 	ldr	r1, =OWN_AMP
 	ldr	r2, [r1, #AM_LASTW]
@@ -721,7 +723,7 @@ amp_newwin:
 	.thumb_func
 	.type	amp_valid, %function
 amp_valid:
-	ldr	r1, =OWN_OCAL + OCS_RAW
+	ldr	r1, =OWN_GC + GC_RAW
 	ldrh	r0, [r1, #RW_N]
 	cbz	r0, .Lva_no
 	ldrb	r0, [r1, #RW_FL]
@@ -744,7 +746,7 @@ amp_valid:
 	.thumb_func
 	.type	amp_wcell, %function
 amp_wcell:
-	ldr	r1, =OWN_OCAL + OCS_RAW
+	ldr	r1, =OWN_GC + GC_RAW
 	ldr	r0, [r1, #RW_C5]	@ c5, c6, c8, lock
 	bic	r0, r0, #0xFF000000
 	bx	lr
@@ -773,7 +775,7 @@ amp_settle:
 	bl	now
 	str	r0, [r4, #AM_TB]
 .Lse_add:
-	ldr	r1, =OWN_OCAL + OCS_RAW
+	ldr	r1, =OWN_GC + GC_RAW
 	vldr	s0, [r1, #RW_ZR]
 	vldr	s1, [r1, #RW_ZI]
 	vmul.f32	s0, s0, s0
@@ -892,9 +894,9 @@ amp_settle:
 1:
 	ldr	r0, =V_Z
 	ldr	r0, [r0]
-	str	r0, [r4, #AM_FAC]	@ the reading shown now (factory path: ocal_gain applies no GAIN while a sweep runs, 1.02.39)
-	ldr	r0, =OWN_OCAL
-	ldr	r0, [r0, #OCS_GFL]
+	str	r0, [r4, #AM_FAC]	@ the reading shown now (factory path: gc_gain applies no GAIN while a sweep runs, 1.02.39)
+	ldr	r0, =OWN_GC
+	ldr	r0, [r0, #GC_FL]
 	and	r0, r0, #1
 	ldr	r1, [r4, #AM_FL]
 	orr	r1, r1, r0, lsl #1	@ flag bit 1: a GAIN was applied
@@ -1070,7 +1072,7 @@ amp_rlow:
 amp_arm:
 	push	{r4, lr}
 	ldr	r4, =OWN_AMP
-	ldr	r1, =OWN_OCAL + OCS_RAW
+	ldr	r1, =OWN_GC + GC_RAW
 	ldr	r0, [r1, #RW_WIN]
 	str	r0, [r4, #AM_REFW]
 	str	r0, [r4, #AM_LASTW]
@@ -1154,16 +1156,16 @@ amp_dcw:
 9:	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ amp_unlock - OCS_LOCK = 0, OCS_DAMP = 0, AM_DRV = 0 (ocal_step rebuilds a test table; not
-@   ocal_unlock, which would set AM_KEY). Changes r0, r1.
+@ amp_unlock - GC_LOCK = 0, GC_DAMP = 0, AM_DRV = 0 (gc_step rebuilds a test table; not
+@   gc_key, which would set AM_KEY). Changes r0, r1.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	amp_unlock, %function
 amp_unlock:
-	ldr	r1, =OWN_OCAL
+	ldr	r1, =OWN_GC
 	movs	r0, #0
-	str	r0, [r1, #OCS_LOCK]
-	str	r0, [r1, #OCS_DAMP]
+	str	r0, [r1, #GC_LOCK]
+	str	r0, [r1, #GC_DAMP]
 	ldr	r1, =OWN_AMP
 	str	r0, [r1, #AM_DRV]
 	bx	lr
@@ -1187,7 +1189,7 @@ amp_auto:
 	bl	amp_newwin
 	cmp	r0, #0
 	beq	.Lau_out
-	ldr	r1, =OWN_OCAL + OCS_RAW
+	ldr	r1, =OWN_GC + GC_RAW
 	ldr	r0, [r1, #RW_WIN]
 	ldr	r1, [r4, #AM_REFW]
 	subs	r0, r0, r1
@@ -1220,8 +1222,8 @@ amp_auto:
 	ldr	r0, [r0]
 	add	r2, r4, r1, lsl #2
 	str	r0, [r2, #AM_FV]
-	ldr	r0, =OWN_OCAL
-	ldr	r0, [r0, #OCS_GFL]
+	ldr	r0, =OWN_GC
+	ldr	r0, [r0, #GC_FL]
 	and	r0, r0, #1
 	lsls	r0, r0, r1
 	ldr	r2, [r4, #AM_FG]
@@ -1432,7 +1434,7 @@ amp_cadd:
 @ amp_cell_start - entry AM_CI: a sweep (steps 0..2) from its probe (0.2 V), else its one point at
 @   the entry's k (AM_LOW = the entry's low). amp_go_k - the point of AM_K on entry AM_CI.
 @   amp_go - r0 = cell, r1 = drive (f32 bits): the lock and the test amplitude, the point's state
-@   from OCAL_RAW's window (AS_POINT). Keep r4..r11.
+@   from the raw record (AS_POINT). Keep r4..r11.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	amp_cell_start, %function
@@ -1489,20 +1491,20 @@ amp_go_k:
 amp_go:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_AMP
-	ldr	r5, =OWN_OCAL
+	ldr	r5, =OWN_GC
 	str	r0, [r4, #AM_CELL]
 	orr	r0, r0, #LOCK_ON
-	str	r0, [r5, #OCS_LOCK]	@ meas.s applies the codes at the next acquisition
+	str	r0, [r5, #GC_LOCK]	@ meas.s applies the codes at the next acquisition
 	ldr	r2, [r4, #AM_DRV]
 	cmp	r1, r2
 	beq	.Lgo_same
 	str	r1, [r4, #AM_DRV]
-	str	r1, [r5, #OCS_DAMP]
+	str	r1, [r5, #GC_DAMP]
 	bl	meas_restart_dac	@ the test table now
 .Lgo_same:
 @ the engine (when it measures) begins the point anew
 	bl	ne_point
-	add	r5, r5, #OCS_RAW
+	add	r5, r5, #GC_RAW
 	ldr	r0, [r5, #RW_WIN]
 	str	r0, [r4, #AM_REFW]
 	str	r0, [r4, #AM_LASTW]
@@ -1529,7 +1531,7 @@ amp_go:
 amp_point:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_AMP
-	ldr	r5, =OWN_OCAL + OCS_RAW
+	ldr	r5, =OWN_GC + GC_RAW
 	ldr	r0, [r4, #AM_T0]
 	bl	since
 	ldr	r1, [r4, #AM_NREC]
@@ -1537,8 +1539,8 @@ amp_point:
 	movw	r1, #T_BURST
 	cmp	r0, r1
 	blo	.Lpt_win
-	ldr	r1, =OWN_OCAL
-	ldr	r1, [r1, #OCS_RFL]
+	ldr	r1, =OWN_GC
+	ldr	r1, [r1, #GC_RFL]
 	tst	r1, #2
 	itt	ne
 	movne	r0, #P_OVL		@ overload in bursts: no window closes between them
@@ -2089,7 +2091,7 @@ amp_nstep:
 	tst	r2, #KO_LINK
 	it	ne
 	orrne	r1, r1, #FL_LINK	@ a link part: its own 1 kHz phase (fit.s)
-	orr	r1, r1, #FL_W7		@ stored by the 7-part wizard (ampui.s au_count)
+	orr	r1, r1, #FL_W7 | FL_03V	@ stored by the 7-part wizard (ampui.s au_count)
 	orr	r0, r0, r1, lsl #16
 	orr	r0, r0, #REC_END_TAG << 24
 	ldr	r1, [r4, #AM_KEPT]
@@ -2666,10 +2668,10 @@ amp_cover:
 @ ============================================================================
 	.section .rodata.own.amp,"a",%progbits
 	.p2align 2
-@ zombu4's ocal_run LADDER as amp_sweep.py: round(0.05 x 2^(m / 3), 6), m 0..13, then 1.1 (f32)
+@ zombu4's ocal_run LADDER as amp_sweep.py: round(0.05 x 2^(m / 3), 6), m 0..13, then 1.1 (f32); step 8 = 0.3
 amp_ladder:
 	.word	0x3D4CCCCD, 0x3D81040C, 0x3DA28CBD, 0x3DCCCCCD, 0x3E01040C
-	.word	0x3E228CBD, 0x3E4CCCCD, 0x3E81040C, 0x3EA28CBD, 0x3ECCCCCD
+	.word	0x3E228CBD, 0x3E4CCCCD, 0x3E81040C, 0x3E99999A, 0x3ECCCCCD
 	.word	0x3F01040C, 0x3F228CBD, 0x3F4CCCCD, 0x3F810414, 0x3F8CCCCD
 @ the frequency steps: Hz and frequency index
 amp_freqs:

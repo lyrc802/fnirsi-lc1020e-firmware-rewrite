@@ -760,7 +760,7 @@ def h15():
     """100 kHz, USB busy: every 7th slice is too small by up to a tenth, V and I alike; the size the corrections see stays."""
     H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
          if w[:1] == ['#define'] and len(w) == 3}
-    raw, sizes = H['OWN_OCAL'] + H['OCS_RAW'], []
+    raw, sizes = H['OWN_GC'] + H['GC_RAW'], []
     b = Bench(1000 + 0j)
     keep, E.hz = E.hz, 100000.0                         # (the bench has no timers)
     b.run(2)
@@ -852,7 +852,7 @@ def h17():
 def h18():
     H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
          if w[:1] == ['#define'] and len(w) == 3}
-    raw, st, lock = H['OWN_OCAL'] + H['OCS_RAW'], H['OWN_AMP'] + H['AM_ST'], H['OWN_OCAL'] + H['OCS_LOCK']
+    raw, st, lock = H['OWN_GC'] + H['GC_RAW'], H['OWN_AMP'] + H['AM_ST'], H['OWN_GC'] + H['GC_LOCK']
     put = lambda a, v: struct.pack_into('<I', LIB.ram, a - 0x20000000, v)
 
     def point(b, cell, level, secs):
@@ -890,7 +890,7 @@ def h18():
         # too large for the cell: an overload record every 0.25 s, the cell stays; then a good point again
         r = point(b, (7, auto[1], auto[2]), 0.2, 2.0)
         check(b.codes()[0] == 7 and len(r) >= 6 and all(x[2] == 0 and x[3] == 3 and cmath.isnan(x[6]) for x in r), 'h18: overload %r' % r[:2])
-        check(b.word(H['OWN_OCAL'] + H['OCS_RFL']) & 2, 'h18: the overload is not noted')
+        check(b.word(H['OWN_GC'] + H['GC_RFL']) & 2, 'h18: the overload is not noted')
         r = point(b, auto, 0.2, 2.0)
         check(r[0][3] == 0 and abs(r[-1][6] / 1000 - 1) < 2e-4, 'h18: after an overload %r' % r[:1])
         check(E.core.parts == parts, 'h18: a part change inside the sweep')

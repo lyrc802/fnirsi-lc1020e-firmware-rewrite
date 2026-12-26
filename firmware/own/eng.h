@@ -283,9 +283,21 @@ _Static_assert(sizeof(struct ne_slice) == 60, "ne_slice: a hole in the layout");
 _Static_assert(__builtin_offsetof(struct ne_eng, opt) == NE_OPT, "meas.s looks for opt elsewhere");
 _Static_assert(sizeof(struct ne_eng) <= NE_RAM_SIZE, "the engine's state does not fit NE_RAM");
 
-/* settle times after a change, ms (the defaults of ocal_settle: engine-spec.md 4) */
+/* settle times after a change, ms (engine-spec.md 4) */
 #define NE_MS_SET       26U             /* restart, frequency, level, offset */
 #define NE_MS_CODES     5U              /* a gain or range code */
+
+/* what the fit found (fit.s; eng_tab.c), and eng_cal.c keeps */
+#define FT_RNGS         ((uint16_t (*)[4][8])(FIT_RAM + 0xFA0U))        /* a frequency: lo, hi of c5, lo, hi of c6, counts x 16 */
+struct ne_sol {                         /* CS_*: ln Z is too large by nu + z + cv(a_V) - ci(a_I) */
+    float    nu[8], z[32], cv[8][2], ci[8][2];
+    uint8_t  nuok, cvok, ciok, pad;
+    uint32_t zok;
+};
+#define FT_SETS         ((struct ne_sol (*)[2])(FIT_RAM + 0x660U))      /* a frequency (100 Hz, 1, 10, 100 kHz): size, angle */
+#define AW_FITOK        10U
+#define AW_FITBAD       13U             /* what it found makes no sense */
+#define AW_FITWR        14U             /* it did not get into the flash */
 
 #ifdef NE_HOST                          /* on the Mac: the tests own the memory */
 #define NE              (&ne_host)

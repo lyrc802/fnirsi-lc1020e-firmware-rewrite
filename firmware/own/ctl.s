@@ -141,7 +141,7 @@ own_pa8_level:
 @   own RAM 0x20018000..0x2001DFFF cleared (every module's
 @   area: own_load at 0x08028030 then writes save.s's words); the parity SRAM PSRAM_BASE
 @   0x20020000..0x20023FFF cleared (idea 2, lyrc802 2026: a word there must be written before
-@   it is read; OCAL_STG and the fit's work area live there); RCC_CTRLSTS read once into
+@   it is read; the fit's work area lives there); RCC_CTRLSTS read once into
 @   CT_RSTF, then its reset flags cleared (written with the flags 0 and RMRSTF 1, then once more
 @   with RMRSTF 0; the other bits as read: manual 6.3.11); the
 @   hand-over word 0x2001FFF8
@@ -152,7 +152,7 @@ own_pa8_level:
 @   complement): a valid one is kept in RAM for INFO, and the word stays until an INFO answer
 @   is queued whole (ans_step; so a start that stops before that leaves it to the next start,
 @   revision 17, 17.3), any other
-@   value is cleared; the request word 0x2001FFF4 cleared; ocal_load (ocal.s). USB is started by ctl_loop's first
+@   value is cleared; the request word 0x2001FFF4 cleared; gc_start (eng_cal.c). USB is started by ctl_loop's first
 @   pass, not here: the vendor start-up after this call took 2 s on a meter, and a port
 @   present before requests are served leaves a host's first request unanswered. Last: when
 @   the system clock is not the PLL (the crystal did not start), xtal_fault (xtal.s, F4), which
@@ -211,8 +211,7 @@ own_start:
 	bl	own_feed		@ trial start: the slot's watchdog runs (uses r0, r1)
 .Lst_slot:
 	str	r2, [r4, #CT_HAND_SLOT]
-	bl	ocal_load		@ the own calibration record: flash reads
-					@ only, writes OWN_OCAL only; before the first own_measure call
+	bl	gc_start		@ the calibration kept (eng_cal.c): before the first reading
 	ldr	r0, =RESULT_WORD
 	ldr	r1, [r0]
 	movs	r2, #0			@ r2 = result, none
@@ -290,7 +289,7 @@ ctl_loop:
 	bl	off_step
 	bl	cal_step		@ the calibration sweep (cal.s, stage 3)
 	bl	amp_step		@ the amplitude sweep (amp.s, idea 2)
-	bl	ocal_step		@ the OCAL_LOCK release rules (ocal.s)
+	bl	gc_step			@ a gain or level held, let go when it has no place any more (eng_cal.c)
 	bl	ne_step			@ the generator restart asked for over USB (eng_usb.c)
 	bl	job_step		@ (1)
 	bl	pwr_step		@ Off Time and low-voltage power-off (power.s); here, before
@@ -961,7 +960,7 @@ inj_post:
 @ key_step - step (3). With PRIMASK set the slot is read: when it holds the posted code with
 @   the injected mask, the event is the injected one and own_injected = 1 (unless the guard is
 @   off for it); a different event in its place ends the injection (result 1). With an event
-@   in the slot: event KEY, the OCAL_LOCK released (ocal_unlock; au_holds), own_cmp_key, own_save's
+@   in the slot: event KEY, what is held let go (gc_key; au_holds), own_cmp_key, own_save's
 @   count noted, 0x08009400 runs, MF_SECPICK = 0 (own_sec_pick), own_injected = 0; a save
 @   refused by the guard during the call marks the job (status 6). With the slot empty
 @   0x08009400 is not called (with code 0 it does nothing, app_01.s 0x08009406): a press the
@@ -975,7 +974,7 @@ inj_post:
 @   stores between the read here and the reads of fn_08009400 / fn_08009614 is the one
 @   dispatched; then the KEY event names the event read here, own_injected follows it (an
 @   injection is posted only while no key is down, and a physical key ends it), and
-@   ocal_unlock has run in this pass all the same (17.4).
+@   gc_key has run in this pass all the same (17.4).
 @   Direct change (CT_DS_OP != 0): when the slot is empty and no key is down (0x20000008 = 0),
 @   both read with PRIMASK set, dset.s ds_run makes the change; otherwise the change waits.
 @   Powered-off mode: 0x08009400 is not run; a power key event restarts the meter
@@ -1043,12 +1042,12 @@ key_step:
 					@ here on stays in the slot for the next pass
 .Lk_event:
 	cpsie	i			@ interrupts on again
-	tst	r8, #KEY_POWER		@ any key event that reaches the key handler ends OCAL_LOCK (2.2)
+	tst	r8, #KEY_POWER		@ any key event that reaches the key handler lets go what is held
 	bne	.Lk_unlock		@ and a sweep (amp.s); with the calibration screens open only
 	bl	au_holds		@ their Stop / Pause does (ampui.s), or the power key
 	cbnz	r0, .Lk_held
 .Lk_unlock:
-	bl	ocal_unlock
+	bl	gc_key
 .Lk_held:
 	strh	r8, [sp, #0]		@ event KEY: mask, code, source
 	strb	r7, [sp, #2]

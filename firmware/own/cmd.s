@@ -35,12 +35,7 @@
 @   parallel u8 (0x200011EC: 0 series, 1 parallel); |Z| f32 (0x200050C4); theta f32
 @   (0x200050CC); frequency u32, level f32, bias f32, range u8, speed u8, circuit mode u8;
 @   markers u8 (bit 0 main, bit 1 secondary: the value lies outside the manual's accuracy
-@   table, fmt.s MF_MARK, S2.1); OCAL flags u8 (bit 0 the gain
-@   correction applied, bit 1 GAIN present for the frequency but not at this cell, bit 2
-@   OCAL_LOCK active, bit 3 OF_RETAKE; with capability bit 29: bit 4 the amplitude correction
-@   of section id 6 applied, bit 5 id 6 covers the frequency but not this reading, bit 6 the
-@   published window's class where the gain is applied at the cell and id 6 covers the
-@   frequency; ocal.s ocal_meas_flags).
+@   table, fmt.s MF_MARK, S2.1); correction u8 (own.inc GF_*, eng_cal.c gc_flags).
 @   Value block (15 bytes): value f32, the word the display formats, as read (R ohm, C nF, L
 @   uH, Z / X ohm, D / Q none, theta degree; fmt_value stores it before the formatter runs, so
 @   a negative R, C, L, D or Q keeps its sign here while its text is 0 or OL, revision 14),
@@ -66,8 +61,7 @@
 @ Never-brick: no access to the flash controller here. Settings are written only by the
 @ save.s functions; the BOOT_* writer writes the free slot and the record pages only through
 @ flash_word / flash_erase_page (save.s), with flash_boot_gate opened for that slot around
-@ each command and closed after it. The own calibration area is written only by ocal.s (OCAL_WRITE,
-@ OCAL_ROLLBACK, its handlers h_ocal_*), through the same primitives and flash_ocal_gate.
+@ each command and closed after it. The calibration of the whole meter is not written over USB.
 
 	.syntax unified
 	.arch armv7e-m
@@ -90,7 +84,7 @@
 	.equ	FK_Q,		8		@ Q (no unit; a negative OL)
 	.equ	VB_SIZE,	15		@ value block of MEASURE
 	.equ	STATE_SIZE,	32
-	.equ	MEASURE_SIZE,	66		@ 64 + the marker byte (S2.1) + the OCAL flags byte
+	.equ	MEASURE_SIZE,	66		@ 64 + the marker byte (S2.1) + the correction byte
 	.equ	COMPARE_SIZE,	50		@ 29 + the S2.8 / S2.9 tail
 	.equ	INFO_SIZE,	58		@ 46 + the start-up diagnostics (capability bit 27)
 	.equ	LCR_LISTS,	8
@@ -629,9 +623,10 @@ h_lcr_set:
 	ldrb	r0, [r6, #0]		@ number of values
 	cmp	r5, r0			@ index below it
 	bhs	h_bad			@ else status 2
-	cmp	r4, #5			@ range (0x2000114C) while OCAL_LOCK holds the codes:
-	bne	.Llr_go			@ status 3, nothing changed (OCAL_LOCK)
-	bl	ocal_locked
+	cmp	r4, #5			@ range (0x2000114C) while the gains are held:
+	bne	.Llr_go			@ status 3, nothing changed
+	ldr	r0, =OWN_GC + GC_LOCK
+	ldr	r0, [r0]
 	cmp	r0, #0
 	bne	h_notnow
 .Llr_go:
@@ -647,111 +642,6 @@ h_lcr_set:
 	movs	r1, #AN_MEASURE		@ its answer kind
 	bl	ds_request		@ refused or nothing to do: answered now; else a job
 	b	h_ret			@ r0 = ST_DEFER, r1 = 0
-
-@ MONITOR - the DUT level monitor, 25 bytes: V rms f32, I rms f32,
-@   A_V,ref f32, A_I,ref f32, flags u8 (bit 0 kV calibrated at the window's frequency, bit 1
-@   gain applied, bit 2 no reading or overload, bit 3 OCAL_LOCK), DC midpoint ADC1 u16, ADC2 u16
-@   (0x200011D0 / 0x200011D8, counts), window u32. From the window MEASURE published last
-@   (ocal_mon_get): A_V,ref = A_V |nu| / G[c5], A_I,ref = A_I / (G[c6] R[c8] |zeta|) with G from
-@   d_0802aee4 (bytes 1..128) and R from d_0802aeec (words, ohm), |nu| = |zeta| = 1 where the gain
-@   was not applied; with the amplitude correction of id 6 applied (revision 8) |nu| and |zeta|
-@   are |nu g_V| and |zeta g_I| (ocal.s ocal_offs);
-@   V = kV A_V,ref, I = kV A_I,ref (ocal_kv). NaN (0x7FC00000) for V and I
-@   without kV or outside the six frequencies; NaN for all four when no window was published
-@   or the published |Z| 0x200050C4 is 1e10 (the overload and no-reading sets).
-	.thumb_func
-	.type	h_monitor, %function
-h_monitor:
-	push	{r4, r5, r6, r7, r8, lr}
-	mov	r6, r2			@ r6 = answer
-	bl	ocal_mon_get		@ r0 codes, r1 fi, r2 window, r3 bits; s0 A_V, s1 A_I, s2 |nu|,
-	str	r2, [r6, #21]		@ s3 |zeta|
-	mov	r4, r0			@ r4 = codes
-	mov	r5, r1			@ r5 = fi
-	movs	r7, #0			@ r7 = flags
-	tst	r3, #1
-	it	ne
-	orrne	r7, r7, #2		@ gain applied
-	ldr	r0, =V_Z
-	ldr	r0, [r0]
-	ldr	r1, =0x501502F9		@ 1e10: the overload / no-reading set
-	cmp	r0, r1
-	it	eq
-	biceq	r3, r3, #2
-	tst	r3, #2
-	bne	.Lmon_ref
-	orr	r7, r7, #4		@ no reading or overload: all NaN
-	ldr	r0, =0x7FC00000
-	str	r0, [r6, #0]
-	str	r0, [r6, #4]
-	str	r0, [r6, #8]
-	str	r0, [r6, #12]
-	b	.Lmon_tail
-.Lmon_ref:
-	ldr	r1, =d_0802aee4		@ gains 1, 2 .. 128 (bytes)
-	uxtb	r0, r4			@ c5
-	cmp	r0, #8
-	bhs	.Lmon_nan4
-	ldrb	r0, [r1, r0]
-	vmov	s4, r0
-	vcvt.f32.u32	s4, s4		@ G[c5]
-	vmul.f32	s5, s0, s2	@ A_V |nu|
-	vdiv.f32	s5, s5, s4	@ A_V,ref
-	ubfx	r0, r4, #8, #8		@ c6
-	cmp	r0, #8
-	bhs	.Lmon_nan4
-	ldrb	r0, [r1, r0]
-	vmov	s4, r0
-	vcvt.f32.u32	s4, s4		@ G[c6]
-	ubfx	r0, r4, #16, #8		@ c8
-	cmp	r0, #4
-	bhs	.Lmon_nan4
-	ldr	r1, =d_0802aeec		@ range resistors 100, 1k, 10k, 100k (words)
-	ldr	r0, [r1, r0, lsl #2]
-	vmov	s6, r0
-	vcvt.f32.u32	s6, s6		@ R[c8]
-	vmul.f32	s4, s4, s6
-	vmul.f32	s4, s4, s3	@ G[c6] R[c8] |zeta|
-	vdiv.f32	s6, s1, s4	@ A_I,ref
-	vmov	r0, s5
-	str	r0, [r6, #8]
-	vmov	r0, s6
-	str	r0, [r6, #12]
-	mov	r0, r5
-	bl	ocal_kv			@ r0 = 1 and s0 = kV (changes r1, r2 only; s5, s6 kept)
-	cmp	r0, #0
-	beq	.Lmon_nan2
-	orr	r7, r7, #1
-	vmul.f32	s1, s0, s5	@ V
-	vmul.f32	s2, s0, s6	@ I
-	vmov	r0, s1
-	str	r0, [r6, #0]
-	vmov	r0, s2
-	str	r0, [r6, #4]
-	b	.Lmon_tail
-.Lmon_nan4:
-	orr	r7, r7, #4
-	ldr	r0, =0x7FC00000
-	str	r0, [r6, #8]
-	str	r0, [r6, #12]
-.Lmon_nan2:
-	ldr	r0, =0x7FC00000
-	str	r0, [r6, #0]
-	str	r0, [r6, #4]
-.Lmon_tail:
-	bl	ocal_locked
-	cmp	r0, #0
-	it	ne
-	orrne	r7, r7, #8
-	strb	r7, [r6, #16]
-	ldr	r1, =0x200011D0		@ ADC1 midpoint (fn_08007fd4)
-	ldrh	r0, [r1]
-	strh	r0, [r6, #17]
-	ldrh	r0, [r1, #8]		@ 0x200011D8 ADC2 midpoint (fn_08007f38)
-	strh	r0, [r6, #19]
-	movs	r0, #S_OK
-	movs	r1, #25
-	b	h_ret
 
 @ MEASURE - the MEASURE record.
 	.thumb_func
@@ -2032,8 +1922,8 @@ rec_measure:
 	ldr	r0, =V_CIRCUIT
 	ldr	r0, [r0]
 	strb	r0, [r4, #63]
-	bl	ocal_meas_flags		@ OCAL flags: gain applied, GAIN not at this cell, lock,
-	strb	r0, [r4, #65]		@ OF_RETAKE, id-6 bits 4..6 (ocal.s)
+	bl	gc_flags		@ how the reading was corrected (own.inc GF_*)
+	strb	r0, [r4, #65]
 	movs	r0, #MEASURE_SIZE
 	pop	{r4, r5, r6, pc}
 
@@ -2750,27 +2640,11 @@ cmd_table:
 	.word	h_calibrate
 	.short	C_TOL_SET, 0
 	.word	h_tol_set
-	.short	C_OCAL_INFO, 0
-	.word	h_ocal_info
-	.short	C_OCAL_READ, 0
-	.word	h_ocal_read
-	.short	C_OCAL_WRITE, 0
-	.word	h_ocal_write
-	.short	C_OCAL_ROLLBACK, 0
-	.word	h_ocal_rollback
-	.short	C_OCAL_LOCK, 0
-	.word	h_ocal_lock
-	.short	C_OCAL_RAW, 0
-	.word	h_ocal_raw
-	.short	C_OCAL_LEVEL, 0
-	.word	h_ocal_level
 	.short	C_FCAL_WRITE, 0
 	.word	h_fcal_write
 @ the slices of the measurement engine (eng_usb.c)
 	.short	C_ENG, 0
 	.word	ne_cmd
-	.short	C_MONITOR, 0
-	.word	h_monitor
 	.short	C_SET_TABLES, 0
 	.word	h_set_tables
 	.short	C_SET_SET, 0

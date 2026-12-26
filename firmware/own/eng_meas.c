@@ -49,8 +49,8 @@
 typedef struct ne_cf cf;
 
 #ifndef NE_HOST
-uint32_t ne_a_gain(float re, float im, struct ne_cf *f);        /* eng_shim.s */
-void ne_a_fcal(uint32_t freq, uint32_t *w);
+uint32_t gc_gain(struct ne_cf z, struct ne_cf *f);              /* eng_cal.c */
+void ne_a_fcal(uint32_t freq, uint32_t *w);                     /* eng_shim.s */
 uint32_t ne_a_cal(uint32_t freq, float *x);
 uint32_t ne_a_lead(uint32_t a, uint32_t b, uint32_t level, float *x, float w, float f);
 float meas_deg(float y, float x);
@@ -345,7 +345,7 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
         m->over++;
 }
 
-/* nm_locked - one slice in a cell that amp.s or USB (OCAL_LOCK) has locked: nothing ranges. A slice at a rail is not used anyway, so its extremes
+/* nm_locked - one slice in a cell that amp.s or USB holds: nothing ranges. A slice at a rail is not used anyway, so its extremes
  * do not count against the point; ADC3 only when two in a row say so (a spike comes near the limit, an overdriven amplifier
  * stays far above it). */
 static void nm_locked(struct ne_meas *m, const struct ne_slice *s)
@@ -416,18 +416,18 @@ static void nm_none(struct ne_meas *m)
 /* nm_raw - the raw record (engine-spec.md 6): the corrections take the amplitudes and codes from it. */
 static void nm_raw(const struct ne_eng *e, cf z, float av, float ai, float in, uint32_t n)
 {
-    const uint32_t r = OWN_OCAL + OCS_RAW, w = NE_W(OWN_MEAS + NM_MO_SEQ) + 1U;
+    const uint32_t r = OWN_GC + GC_RAW, w = NE_W(OWN_MEAS + NM_MO_SEQ) + 1U;
 
     NE_W(OWN_MEAS + NM_MO_SEQ) = w;
     NE_W(r + RW_WIN) = w;
-    NE_W(r + RW_C5) = e->w_codes | (NE_W(OWN_OCAL + OCS_LOCK) & LOCK_ON);
+    NE_W(r + RW_C5) = e->w_codes | (NE_W(OWN_GC + GC_LOCK) & LOCK_ON);
     NE_W(r + RW_FREQ) = e->m.freq;
     NE_W(r + RW_LEVEL) = e->m.level;
     NE_W(r + RW_BIAS) = e->m.bias;
     NE_H(r + RW_N) = (uint16_t)(n < 0xFFFFU ? n : 0xFFFFU);
     NE_B(r + RW_CLS) = 3;                               /* resolved; the reference is I */
     NE_B(r + RW_FL) = (uint8_t)((n ? 0U : 3U) | (e->m.clamped ? RFL_DCLAMP : 0U));     /* n 0: overloaded */
-    NE_W(OWN_OCAL + OCS_RFL) = 0;
+    NE_W(OWN_GC + GC_RFL) = 0;
     NE_F(r + RW_ZR) = z.r;
     NE_F(r + RW_ZI) = z.i;
     NE_F(r + RW_AV) = av;
@@ -463,7 +463,7 @@ static int nm_correct(cf z, float *x)
     float y[6];
     cf f;
     uint32_t r = 0;
-    const uint32_t gain = ne_a_gain(z.r, z.i, &f);
+    const uint32_t gain = gc_gain(z, &f);
 
     if (gain)
         z = nm_mul(z, f);
@@ -644,7 +644,7 @@ static void nm_publish(struct ne_eng *e)
     struct ne_core *c = &e->core;
     const uint32_t t = NE_TICK, prec = m->speed == SPEED_PREC;
     const int same = c->state == (uint16_t)e->state;
-    const uint32_t held = NE_W(OWN_OCAL + OCS_LOCK), locked = m->sweep && held;     /* held: over USB, or by the sweep */
+    const uint32_t held = NE_W(OWN_GC + GC_LOCK), locked = m->sweep && held;     /* held: over USB, or by the sweep */
     cf z, se = { 0.0f, 0.0f };
     float av = 0.0f, ai = 0.0f, in = 0.0f;
     uint32_t n;
@@ -670,7 +670,7 @@ static void nm_publish(struct ne_eng *e)
                 nm_none(m);
             }
         }
-        NE_W(OWN_OCAL + OCS_RFL) |= 2U;
+        NE_W(OWN_GC + GC_RFL) |= 2U;
         return;
     }
     if (m->over >= 3U) {
@@ -726,8 +726,8 @@ static void nm_publish(struct ne_eng *e)
     m->pub = 1;
     nm_put(e, z, av, ai, in, n * (!m->sweep ? e->fm : e->hz < NE_TURN_HZ ? NM_SWEEP_LOW : NM_SWEEP_N));
     if (NE_W(OWN_AMP + AM_ST) == AS_SETTLE && ne_core_fast(c, 3, &z)) {    /* has the resistor settled? The window lags behind; what */
-        NE_F(OWN_OCAL + OCS_RAW + RW_ZR) = z.r;                         /*   is shown (the factory's reading) is the window's */
-        NE_F(OWN_OCAL + OCS_RAW + RW_ZI) = z.i;
+        NE_F(OWN_GC + GC_RAW + RW_ZR) = z.r;                         /*   is shown (the factory's reading) is the window's */
+        NE_F(OWN_GC + GC_RAW + RW_ZI) = z.i;
     }
 }
 
@@ -849,7 +849,7 @@ void ne_measure(void)
     m->tset = 0;
     m->sweep = NE_W(OWN_AMP + AM_ST) != 0U;
     e->core.still = m->sweep || NE_W(V_CAL_RUN);
-    lock = NE_W(OWN_OCAL + OCS_LOCK);
+    lock = NE_W(OWN_GC + GC_LOCK);
 #ifndef NE_HOST
     if (!e->tab0 && NE_TICK > 3000U && screen == 1U && !m->sweep && !lock && !NE_W(OWN_AUI)) {   /* (USB has got going: the flash holds it up); AU_MODE: no calibration screen is open */
         e->tab0 = 1;                                    /* once a start: no correction stored -> FNIRSI's table as one curve */
@@ -881,6 +881,12 @@ void ne_measure(void)
 }
 
 #ifdef NE_HOST
+/* ne_tab_own - eng_tab.c's, as if the seven resistors were stored. */
+uint32_t ne_tab_own(void)
+{
+    return 2;
+}
+
 /* nh_restart - meas_restart_dac as the tests need it. */
 void nh_restart(void)
 {

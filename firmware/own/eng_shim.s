@@ -1,26 +1,69 @@
 @ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
-@ eng_shim.s - the corrections of ocal.s / meas.s take and give their values in registers C
-@ cannot name; these four carry them (eng_meas.c). Each keeps every register AAPCS requires.
+@ eng_shim.s - the corrections of fcal.s / meas.s take and give their values in registers C
+@ cannot name; these carry them (eng_meas.c, eng_cal.c). Each keeps every register AAPCS requires.
 	.syntax	unified
 	.cpu	cortex-m4
 	.fpu	fpv4-sp-d16
 	.thumb
 	.include "own/own.inc"
+	.include "own/ctl.inc"
 	.section .text.own.engshim,"ax",%progbits
 	.p2align 2
 
-@ ne_a_gain - s0 / s1 = V / I with K, not corrected; r0 = where F goes (2 floats) -> r0 = 1: the gain applies.
-	.global	ne_a_gain
+@ ne_a_term - r0 = c5, r1 = 8 c8 + c6, r2 = Hz, r3 = 2 floats -> r0 = 1, the frequency term there (fcal.s); 0 = none.
+	.global	ne_a_term
 	.thumb_func
-	.type	ne_a_gain, %function
-ne_a_gain:
+	.type	ne_a_term, %function
+ne_a_term:
 	push	{r4, lr}
-	mov	r4, r0
-	vmov.f32	s5, s0		@ ocal_gain looks at the angle of s5 / s6
-	vmov.f32	s6, s1
-	bl	ocal_gain
+	mov	r4, r3
+	bl	fcal_term_f
 	vstmia	r4, {s0-s1}
 	pop	{r4, pc}
+
+@ ne_a_ofs - r0 = c5, r1 = c8, r2 = c6, r3 = 2 floats -> the same for the offset's term at the frequency set.
+	.global	ne_a_ofs
+	.thumb_func
+	.type	ne_a_ofs, %function
+ne_a_ofs:
+	push	{r4, lr}
+	mov	r4, r3
+	bl	fcal_ofs
+	vstmia	r4, {s0-s1}
+	pop	{r4, pc}
+
+@ ne_a_ctl -> r0 = NC_.. (own.inc): what the control core is doing (ctl.inc). Changes r1, r2.
+	.global	ne_a_ctl
+	.thumb_func
+	.type	ne_a_ctl, %function
+ne_a_ctl:
+	ldr	r1, =OWN_CTL
+	movs	r0, #0
+	ldr	r2, [r1, #CT_FLAGS]
+	tst	r2, #CF_OFF | CF_OFF_WAIT
+	it	ne
+	movne	r0, #NC_OFF
+	ldr	r2, [r1, #CT_J_ACTIVE]
+	cbz	r2, 1f
+	orr	r0, r0, #NC_JOB
+	ldr	r2, [r1, #CT_J_CMD]
+	cmp	r2, #C_KEY
+	it	eq
+	orreq	r0, r0, #NC_KEY
+	cmp	r2, #C_CALIBRATE
+	it	eq
+	orreq	r0, r0, #NC_CAL
+1:	bx	lr
+
+@ gc_on -> r0 = 1: the reading shown is corrected (meas.s). Changes nothing else.
+	.global	gc_on
+	.thumb_func
+	.type	gc_on, %function
+gc_on:
+	ldr	r0, =OWN_GC + GC_FL
+	ldr	r0, [r0]
+	and	r0, r0, #GF_ON
+	bx	lr
 
 @ ne_a_fcal - r0 = the frequency word, r1 = 5 words: A, B, 1 = an entry of its own, w, the frequency made (not
 @   written by own_fcal when it has its own entry).

@@ -54,8 +54,8 @@ static void nk_go(struct ne_clips *k)
     union { float f; uint32_t u; } l = { p->level };
 
     NE_W(V_FREQ) = p->f;
-    NE_W(OWN_OCAL + OCS_LOCK) = p->c5 | (uint32_t)p->c6 << 8 | (uint32_t)p->c8 << 16 | LOCK_ON;
-    NE_W(OWN_OCAL + OCS_DAMP) = l.u;
+    NE_W(OWN_GC + GC_LOCK) = p->c5 | (uint32_t)p->c6 << 8 | (uint32_t)p->c8 << 16 | LOCK_ON;
+    NE_W(OWN_GC + GC_DAMP) = l.u;
     meas_restart_dac();
     ne_point();
     k->t = NE_TICK;
@@ -355,7 +355,7 @@ int ne_clip_begin(uint32_t what)
 {
     struct ne_clips *k = NE_CLIPS;
 
-    if (NE_W(V_SCREEN) != 1U || NE_W(OWN_OCAL + OCS_LOCK) || !ne_mine())
+    if (NE_W(V_SCREEN) != 1U || NE_W(OWN_GC + GC_LOCK) || !ne_mine())
         return 0;
     NE->log = 0;
     amp_clip_start();
@@ -425,7 +425,7 @@ void ne_clip_step(void)
             nk_done(k);
         return;
     }
-    if (!e->m.own || c->state != (uint16_t)e->state || NE_F(OWN_OCAL + OCS_RAW + RW_TAMP) != p->level) {
+    if (!e->m.own || c->state != (uint16_t)e->state || NE_F(OWN_GC + GC_RAW + RW_TAMP) != p->level) {
         if (ms > NK_MS)
             amp_clip_end(k->why = 2);
         return;

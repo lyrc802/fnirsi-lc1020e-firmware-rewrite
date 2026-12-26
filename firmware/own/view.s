@@ -1078,7 +1078,7 @@ vw_lbg:
 @   only ever set by hand (OFFSET key) or by the health check (vw_hbias). An offset set by hand goes back
 @   to 0 when the part comes off: a publish of a part (MN_BPART), then a publish of open probes (vw_is_open; the overload /
 @   no-reading set counts as open, 1.02.50); during the bias wait (MF_BIASP != 0) only clean ones count, an open BA_N in a row; publishes with a DC
-@   midpoint more than BA_MIDOFF counts off 2048 while the codes are locked (OCAL_LOCK, 1.02.51) count as neither (v1.02.49),
+@   midpoint more than BA_MIDOFF counts off 2048 while the codes are locked (held, 1.02.51) count as neither (v1.02.49),
 @   also in MANUAL (the one automatic change MANUAL allows); never while the amplitude sweep runs (AM_ST, B4). The health check with its Bias ON sets its own
 @   (B5 while the check runs). Each change: measurement restart, the values redrawn. Changes r0..r3, r12, s0..s2.
 	.thumb_func
@@ -1145,8 +1145,8 @@ vw_bauto:
 	cmp	r0, r1			@   a lift with the offset took 3-4 s; 1.02.19 made it neutral for a large
 	beq	.Lba_open		@   ELCO charging after the offset went on: that is inside the bias wait)
 .Lba_lock:
-	ldr	r0, =OWN_OCAL		@ only with the codes locked (OCAL_LOCK, 1.02.51: a lift moves the DC
-	ldr	r0, [r0, #OCS_LOCK]	@   off center too, and autorange steps down when the offset lacks room;
+	ldr	r0, =OWN_GC		@ only with the codes locked (held, 1.02.51: a lift moves the DC
+	ldr	r0, [r0, #GC_LOCK]	@   off center too, and autorange steps down when the offset lacks room;
 	tst	r0, #LOCK_ON		@   on 1.02.50 a lift still took 3-4 s, owner 2026-12-20):
 	beq	.Lba_judge
 	ldr	r2, =0x200011D0		@ neither with a channel's DC midpoint off center (a locked high gain
@@ -5325,9 +5325,12 @@ own_freq_label:
 	mov	r4, r0
 	mov	r5, r1
 	mov	r6, r2
-	bl	ocal_freq_index		@ 0..5, 0xFF for a custom frequency
-	cmp	r0, #0xFF
-	bne	.Lfl_vendor
+	ldr	r1, =V_FREQ
+	ldr	r0, [r1]
+	cmp	r0, #60
+	beq	.Lfl_vendor
+	bl	own_fcal		@ r2 = 1: one with an entry of its own
+	cbnz	r2, .Lfl_vendor
 	ldr	r1, =V_FREQ
 	ldr	r1, [r1]
 	mov	r0, sp
@@ -5787,8 +5790,8 @@ lvl_off:
 	ldr	r1, =OWN_AMP
 	ldr	r1, [r1, #AM_ST]
 	orrs	r0, r0, r1
-	ldr	r1, =OWN_OCAL
-	ldr	r1, [r1, #OCS_LOCK]
+	ldr	r1, =OWN_GC
+	ldr	r1, [r1, #GC_LOCK]
 	orrs	r0, r0, r1
 	pop	{r2, pc}
 

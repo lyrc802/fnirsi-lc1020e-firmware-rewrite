@@ -1,6 +1,6 @@
 @ Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 @ clips.s - the clips' Short and Open of eng_clips.c for the assembly (registers C cannot name), and their
-@ pages in the flash, 0x08056000..0x08058FFF (own.inc CLIP_BASE; the gate: save.s).
+@ pages in the flash, 0x08056000..0x08058FFF (own.inc CLIP_BASE; the gate: save.s), and the calibration's (STORE_BASE).
 	.syntax	unified
 	.cpu	cortex-m4
 	.fpu	fpv4-sp-d16
@@ -24,8 +24,8 @@ clip_act:
 	ldr	r0, =V_FREQ
 	ldr	r0, [r0]
 	bl	own_fact		@ s0 = the frequency made
-	ldr	r1, =OWN_OCAL
-	ldr	r1, [r1, #OCS_RAW + RW_C5]	@ c5, c6, c8 as ocal_gain takes them
+	ldr	r1, =OWN_GC
+	ldr	r1, [r1, #GC_RAW + RW_C5]	@ c5, c6, c8 as gc_gain takes them
 	ubfx	r0, r1, #8, #8
 	ubfx	r1, r1, #16, #8
 	add	r4, r0, r1, lsl #3	@ 8 c8 + c6
@@ -151,55 +151,7 @@ clip_dz:
 	vpop	{s16-s18}
 	pop	{r4, r5, pc}
 
-@ clip_gain - r0 = c5, r1 = 8 c8 + c6, r2 = Hz -> s0 / s1 = the correction F of that cell as a reading has it (1 kHz's own
-@   times the frequency term), without its level part; 0 / 0 when the cell has none.
-	.global	clip_gain
-	.thumb_func
-	.type	clip_gain, %function
-clip_gain:
-	push	{r4, r5, r6, lr}
-	mov	r4, r0
-	mov	r5, r1
-	mov	r6, r2
-	cmp	r2, #1000
-	beq	1f
-	bl	fcal_term_f
-	cbz	r0, 9f
-	b	2f
-1:	movs	r0, #0
-	vmov	s0, r0
-	vmov	s1, r0
-2:	vneg.f32	s0, s0
-	vneg.f32	s1, s1
-	bl	ocal_cexp		@ s2 / s3 = exp(-T)
-	vpush	{s2, s3}
-	mov	r0, r4
-	mov	r1, r5
-	bl	ocal_g1k		@ s10 / s11 = zeta nu
-	vpop	{s2, s3}
-	beq	9f
-	vmul.f32	s0, s10, s2
-	vmls.f32	s0, s11, s3
-	vmul.f32	s1, s10, s3
-	vmla.f32	s1, s11, s2
-	pop	{r4, r5, r6, pc}
-9:	movs	r0, #0
-	vmov	s0, r0
-	vmov	s1, r0
-	pop	{r4, r5, r6, pc}
-
-@ clip_exp - s0 / s1 -> s0 / s1 = e^(s0 + j s1) (ocal.s ocal_cexp for C).
-	.global	clip_exp
-	.thumb_func
-	.type	clip_exp, %function
-clip_exp:
-	push	{r4, lr}
-	bl	ocal_cexp
-	vmov.f32	s0, s2
-	vmov.f32	s1, s3
-	pop	{r4, pc}
-
-@ clip_page - r0 = page 0..5 (any other: 0) -> r0 = where it is. clip_write - r0 = page 0..5, r1 = source (words), r2 = bytes (a multiple of
+@ clip_page - r0 = page 0..5 of the leads or 24..27 of the calibration (eng_cal.c; any other: 0) -> r0 = where it is. clip_write - r0 = page, r1 = source (words), r2 = bytes (a multiple of
 @   4, at most a page) -> r0 = 0, else FL_*: the page erased, its words from the second on written, then the first (the
 @   record's mark): a power loss before leaves no record in it.
 	.global	clip_page
@@ -207,9 +159,12 @@ clip_exp:
 	.type	clip_page, %function
 clip_page:
 	cmp	r0, #5
+	bls	1f
+	sub	r1, r0, #24
+	cmp	r1, #3
 	it	hi
 	movhi	r0, #0
-	ldr	r1, =CLIP_BASE
+1:	ldr	r1, =CLIP_BASE
 	add	r0, r1, r0, lsl #11
 	bx	lr
 

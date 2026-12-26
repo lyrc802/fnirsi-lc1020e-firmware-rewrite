@@ -122,7 +122,6 @@ is 1 ms.
 | CALIBRATE | job, 360 000 ms with capability bit 25 (15 points of at most 20 s each, 30 s for the bias wait after the start, which is not counted as a point's time, plus 30 s for the menu steps); 120 000 ms without it | 366 s with bit 25, 126 s without it |
 | BOOT_BEGIN | job, 10 000 ms (12 pages, one erase per pass) | 13 s |
 | BOOT_INSTALL | one record write (with a page erase when the record page is full) | 4 s |
-| the last OCAL_WRITE chunk, OCAL_ROLLBACK | one commit inside the pass: up to 1.0 s (two page erases and up to 0x2000 bytes programmed, one retry; or two revoke words), the watchdog fed inside | 4 s |
 
 Actions after an answer (RESET, UPDATE_MODE, POWER_OFF, BOOT_INSTALL, a restart after a settings
 recovery): the action runs once the answer has left and the send buffer is empty, or 200 ms after
@@ -133,7 +132,7 @@ the answer left, or at the latest 1000 ms after the request (when the host stops
 Request = the request payload; Answer = the answer data after the status byte. "Confirmation" is
 the u16 `0x4F4B` (bytes `4B 4F`, "OK") at the place given; POWER_OFF takes `0x4F46` (bytes `46 4F`).
 A missing or wrong confirmation gives status 2. A payload longer than a command needs is accepted
-and the extra bytes are ignored, except for PING, SETTINGS_WRITE_BLOCK, OCAL_WRITE and BOOT_DATA, whose length
+and the extra bytes are ignored, except for PING, SETTINGS_WRITE_BLOCK and BOOT_DATA, whose length
 is their data length. RESET, UPDATE_MODE and the BOOT_* commands take no confirmation.
 
 ### 5.1 Device
@@ -162,7 +161,7 @@ is their data length. RESET, UPDATE_MODE and the BOOT_* commands take no confirm
 |---|---|---|---|
 | 0x20 | LCR_TABLES | list id u8 (0..7), or nothing | with an id: the list (section 8.1); without: the number of lists u8 (8) |
 | 0x21 | LCR_SET | setting u8 (0 Func, 1 secondary, 2 frequency, 3 level, 4 bias, 5 range, 6 speed, 7 circuit mode), value index u8 (below the list's count) | MEASURE (section 6.2). Screens 1 and 2 only (else status 3). Direct (table below, section 5.3.4); a value the meter's keys do not reach is refused with status 3 and nothing changed: level 0.6 V while the bias is 0.1 V or more (the bias float's bits 0x3DCCCCCD or above), Func AUTO or Z in the compare screen |
-| 0x22 | MEASURE | - | MEASURE record, 66 bytes (65 before capability bit 26, 64 before capability bit 24) |
+| 0x22 | MEASURE | - | MEASURE record, 66 bytes (64 before capability bit 24) |
 | 0x23 | MEASURE_STREAM | u16: 0 = a frame for every new result, 0xFFFF = stop, else period in ms | none; MEASURE records follow as stream frames cmd 0x22 |
 | 0x24 | COMPARE | - | COMPARE record (section 6.3), 50 bytes (29 before capability bit 23) |
 | 0x25 | COMPARE_SET | nominal f32, tolerance f32 (percent), warn type u8, warn sound u8, warn LED u8 (11 bytes, all required) | COMPARE. Direct, in screens 1..3 (section 5.3.1): the values as the sorting editor stores them; the screen stays; RAM only. A changed tolerance returns the tolerance mode of TOLERANCE_SET to 0 |
@@ -336,18 +335,16 @@ resets both counters (once per press).
 | 0x59 | SETTINGS_ACCEPT_B | confirmation | as 0x55; section 9.3 |
 | 0x5A | SETTINGS_ACCEPT_DEFAULTS | confirmation | as 0x55; section 9.3 |
 
-### 5.7 Own calibration area (capability bit 26)
+### 5.7 Gains and test level held (lyrc802)
 
 | cmd | Name | Request | Answer |
 |---|---|---|---|
-| 0x30 | OCAL_INFO | - | OCAL_INFO record (section 16.2), 64 bytes |
-| 0x31 | OCAL_READ | slot u8 (0 at 0x08062000, 1 at 0x08064000), offset u16, length u16 (1..256), offset + length <= 0x2000 (5 bytes) | the bytes of that slot as they are in flash |
-| 0x32 | OCAL_WRITE | confirmation u16, offset u16, total u16 (body length 8..0x1FA0 with capability bit 29, 8..0x9C0 before it, a multiple of 4), CRC-32 u32 of the whole body (the same in every chunk), chunk bytes (1..502); at least 11 bytes; the chunk is every byte after byte 10 | a chunk that does not complete the body: the next expected offset u16. The last chunk: commit result u8 (0 OK, else the flash result of section 9.1), active slot u8, sequence u32. Section 16.4 |
-| 0x33 | OCAL_ROLLBACK | confirmation u16, mode u8 (0 the active record, 1 every own format-1 record in force, the older first); 3 bytes | active slot u8 (0xFF none), sequence u32, flags u32 (section 16.2). Status 3 when no record qualifies, 5 when a revoke word failed; the refusals of section 16.4 |
-| 0x34 | OCAL_LOCK | c5 u8 (0..7), c6 u8 (0..7), c8 u8 (0..3), or FF FF FF to release; 3 bytes | the OCAL_RAW record of the last window. Status 2 for a code out of range, 6 while a calibration runs, 3 powered off, after the power-off path ran or off screen 1. Section 16.3 |
-| 0x35 | OCAL_RAW | - | the raw record of the last closed window, 64 bytes (section 16.3) |
-| 0x37 | MONITOR | - | V rms f32 (V), I rms f32 (A), A_V,ref f32, A_I,ref f32, flags u8 (bit 0 V calibrated at this frequency, bit 1 gain applied, bit 2 no reading or overload, bit 3 lock), DC midpoint ADC1 u16, ADC2 u16 (counts, no scale), window u32; 25 bytes. Section 16.5 |
-| 0x38 | OCAL_LEVEL | test amplitude f32 (+0.0 ends it, else 0.05 .. 2.34); 4 bytes; capability bit 28 | the OCAL_RAW record of the last window. Status 2 for another length or value, 6 while a calibration runs, 3 powered off, after the power-off path, off screen 1 or without OCAL_LOCK. Section 16.6 |
+| 0x3A | ENG 11 | u8 = 11, c5 u8 (0..7), c6 u8 (0..7), c8 u8 (0..3), or FF FF FF to let go; 4 bytes | the raw record of the last reading, 64 bytes (section 16) |
+| 0x3A | ENG 12 | u8 = 12, u16 = 0, test level f32 (0.05 .. 2.34, 0 = the one on the screen); 7 bytes | the same |
+| 0x3A | ENG 13 | u8 = 13, u16 = 0; 3 bytes | the same; nothing changes |
+
+Status 2 for a value out of range, 4 while the whole-meter calibration runs, 6 while another calibration runs, 3 powered off, off
+the measuring screen, or a level without gains held.
 
 ### 5.6 English only
 
@@ -413,7 +410,7 @@ or done, 4 last save failed, 5 backup differs, 6 calibration running (0x200050E4
 mode (0x200011C0 = 2), 8 saves held, 9 restart pending (flash differs from RAM), 10 powered-off
 mode (section 7.5).
 
-### 6.2 MEASURE (66 bytes; 65 before capability bit 26, 64 before capability bit 24)
+### 6.2 MEASURE (66 bytes; 64 before capability bit 24)
 
 | Offset | Type | Field |
 |---|---|---|
@@ -433,7 +430,7 @@ mode (section 7.5).
 | 62 | u8 | speed |
 | 63 | u8 | circuit mode |
 | 64 | u8 | markers (capability bit 24): bit 0 the main value, bit 1 the secondary value lies outside the manual's accuracy table for the frequency (the meter shows the digits in amber); 60 Hz has no table column (always marked); theta, D and Q are never marked |
-| 65 | u8 | OCAL flags (capability bit 26): bit 0 the gain correction of the own calibration area applied to this result, bit 1 a GAIN section calibrates this frequency but not this range / gain cell, bit 2 OCAL_LOCK holds the codes, bit 3 OF_RETAKE (section 16.2); capability bit 29: bit 4 the amplitude correction of section id 6 applied, bit 5 id 6 covers this frequency but not this reading (bias, excluded range, a gain code without its table, or an amplitude outside the code's extent: zeta nu with the reference term (1 +- b) of section 16.1, without the amplitude correction), bit 6 the class of the published window (1 resolved, 0 noise-limited), set only where the gain is applied at the cell and id 6 covers the frequency; elsewhere bits 4..6 are 0 (section 16.1) |
+| 65 | u8 | calibration: bit 0 the whole-meter calibration corrected this result, bit 1 it does not know these gains, bit 2 gains are held (section 5.7), bit 4 corrected for the size of the signal too, bit 7 with the frequency term |
 
 Value block (15 bytes):
 
@@ -473,10 +470,8 @@ published a negative |Z| with the uncorrected theta). On the settings screen the
 calibration's store quantity (|Zbar| for the short, |Zbar| minus the short entry for the other
 types), which can be negative.
 
-With capability bit 26 the result can carry the gain correction of the own calibration area
-(section 16): where a GAIN section calibrates the frequency and the range / gain cell (all four
-mask bits), |Z| and theta are K zeta nu sum V' / sum I' and the vendor decade interpolation is not
-applied; everywhere else the result is the one without the area.
+The whole-meter calibration, where it knows the gains in use (byte 65), corrects |Z| and theta; the vendor's lines between its
+references are then not used.
 
 ### 6.3 COMPARE (50 bytes; 29 before capability bit 23)
 
@@ -795,7 +790,6 @@ come then.
 | 0x95 | MEASURE_DONE | result number u32 (as MEASURE offset 0) |
 | 0x96 | SAVE_RESULT | save status u32, save flags u32 (section 9.1): when the meter's save counter changed (saves and recovery commands) |
 | 0x97 | CALIBRATION | status u8 (0x200050EC), step u8 (0x200050E8), type u8 (0x200050E0): when status or step changed. Step with capability bit 25: 3 x the points done + the windows held for the point in progress (0..2), 45 at the store; without it the vendor's seconds 0..45 |
-| 0x98 | OCAL_CHANGED | active slot u8 (0xFF none), sequence u32, flags u32 (section 16.2): after every OCAL_WRITE commit and OCAL_ROLLBACK (not at the start) |
 
 SETTING_CHANGED ids: for every changed 32-bit word of the settings block, its byte offset in the
 block (address - 0x2000057C) with the new word; for the calibration tables (offsets 0x04..0xB43)
@@ -920,19 +914,10 @@ section 4.3 by this bit: firmware without it runs these commands as jobs of key 
 64, the display rules of its value texts (section 6.2) and the save result 9 (section 9.1).
 25 the calibration sweep of section 5.3.3: CALIBRATE answers 8 bytes (failed point and reason),
 waits up to 360 000 ms in the meter, and the CALIBRATION step counts windows and points.
-26 the own calibration area: OCAL_INFO .. OCAL_RAW and MONITOR (section 5.7), event OCAL_CHANGED, the MEASURE OCAL flags byte 65 (section 16).
+26 not used.
 27 the start-up diagnostics: INFO bytes 46..57 (the previous start's progress word, this start's,
 RCC_CTRLSTS as read at start; section 6.4), and the update result kept until an INFO answer is
 queued (section 6.4).
-28 OCAL_LEVEL (section 5.7, 16.6): a DAC test amplitude while OCAL_LOCK holds; OCAL_RAW bytes
-60..63 carry the amplitude in use and its flags bit 2 a clamped DAC table (section 16.3).
-29 the amplitude correction of the own calibration area (section 16.1, id 6 OFFS): OCAL_WRITE
-bodies up to 0x1FA0 bytes, OCAL_INFO byte 26, MEASURE byte 65 bits 4..6, OCAL_RAW class byte
-bit 1. A host sends a body with id 6 only to firmware with this bit: firmware without it refuses
-a body above 0x9C0 bytes (status 2) and skips id 6 in a record, applying id 1 alone.
-In the lyrc802 build id 6 is applied as in zombu4's (OCAL_RAW A_V / A_I, the reference term
-1 +- b), so records written by either firmware work in both; only the staging buffer differs
-(the parity SRAM 0x20020000..0x20021FDF, OCAL_WRITE in section 16).
 
 Rules: the protocol version changes only when the frame format or the meaning of an existing field
 changes. Within a version, records and answers grow only at the end, new commands and events get
@@ -964,184 +949,13 @@ Frames in hex, as on the wire (CRC last, low byte first).
 Reading the first one: `a5` sync, `03 00` length 3 (seq, type, cmd, no payload), `01` seq, `01`
 request, `00` INFO, `df fb` CRC-16 0xFBDF over `03 00 01 01 00`.
 
-## 16. Own calibration area (capability bit 26)
+## 16. The raw record (lyrc802)
 
-Flash 0x08062000..0x08065FFF, two slots of 0x2000 bytes (slot 0 at
-0x08062000, slot 1 at 0x08064000), written by nothing but the application's ocal.s through the
-settings gate; neither bootloader, the starter nor V1.1 reach it. With both slots erased or
-invalid every reading is the one without the area.
+What the meter measured before anything is corrected, with the gains it used; taken at every reading, also under hold (section 5.7).
+64 bytes: reading u32, c5 u8 (voltage gain), c6 u8 (current gain), c8 u8 (range), held u8, frequency u32, level f32, bias f32, N u16,
+class u8 (3), flags u8 (bit 0 a saturated signal, bit 1 no reading, bit 2 the generator's table was cut off at its ends), Z re f32,
+im f32, A_V f32, A_I f32 (signals, counts), 0 f32, noise power of the current f32, ADC1 largest / smallest / middle u16, ADC2 the same,
+test level held f32 (0 = the one on the screen).
 
-### 16.1 Record
-
-Header (0x40 bytes): magic u32 0x4C41434F ("OCAL"), format u16 = 1, header size u16 = 0x40,
-length u32 (header + body, 0x40..0x2000, a multiple of 4), sequence u32 (1..0xFFFFFFFE), chip UID
-3 x u32 (the serial, 0x1FFFF7F0), short / open CRC u32 (CRC-32 of the user table's short and open
-entries at the write: for each of the 15 points the magnitude of type 0, of type 11, the phase of
-type 0, of type 11), reserved 0x20..0x37 = 0, revoke word u32 at 0x38 (0xFFFFFFFF in force, any
-other value revoked; not in the CRC), CRC-32 u32 at 0x3C over bytes 0x00..0x37 and 0x40..length-1
-(written last). The meter fills the whole header; the host sends the body only.
-
-Body: sections {id u16, length u16, body}, ids strictly ascending, each length a multiple of 4:
-
-| Id | Section | Body | Without it |
-|---|---|---|---|
-| 0 | META | host time u32 (Unix seconds), note 28 bytes ASCII, zero-padded (32) | - |
-| 1 | GAIN | per frequency index fi 0..5 (100, 120, 1000, 10000, 100000, 60 Hz): zeta magnitude mask u32 (bit 8 c8 + c6), zeta phase mask u32, nu magnitude mask u8 (bit c5), nu phase mask u8, pad u16 = 0, zeta[c8][c6] 32 x (re f32, im f32), nu[c5] 8 x (re, im): 332 bytes, 1992 in all | no correction |
-| 2 | CLIP | [channel 0 V, 1 I][gain code 0..7] {lo u16, hi u16} (64) | lo 0, hi 4095 |
-| 3 | SETTLE | [kind 0 restart, 1 frequency, 2 level, 3 bias, 4 speed, 5 screen, 6 range or gain code][fi] u16 ms (84) | 26 ms for kinds 0..4, 5 ms for 5, 6 |
-| 4 | MONITOR | mask u32 (bit fi), kV[6] f32 (V rms per count of peak amplitude at V gain 1) (28) | uncalibrated |
-| 5 | BIAS | DC-midpoint limit u16 counts, pad u16 = 0 (4) | 4 counts |
-| 6 | OFFS | capability bit 29: the amplitude correction, below (5848) | id 1 alone |
-
-Id 6 OFFS (capability bit 29). Header (64 bytes): K u8 = 15, gauge index u8 = 2, u16 = 0, node
-amplitudes A[0..14] f32 (counts; strictly decreasing, A[0] <= 2047.5, A[2] = 1141 exactly,
-A[14] >= 0.5). Then per frequency index fi 0..5, 964 bytes: valid u8 (bit 0 fi written, bit 1
-bias 0.5 V allowed, bits 2, 3 = 0, bits 4..7: range c8 0..3 excluded), mV u8 (bit c5: the V table
-of gain code c5 present), mI u8 (bit c6), u8 = 0; then 16 entries of 60 bytes, the V tables of c5
-0..7 and then the I tables of c6 0..7: A_lo u16, A_hi u16 (the amplitude range of the code the
-table holds, in 1 / 16 count), 14 nodes {re i16, im i16}. Node k (amplitude A[k]) is stored at
-index k for k 0, 1 and at k - 1 for k 3..14; node 2 (1141 counts) is 0 and not stored. Stored
-indices 0..3 (nodes at 2047.5 .. 620 counts) are in units of 1e-6, indices 4..13 (310 .. 0.605
-counts) in 1e-5. re is the ln-magnitude part and im the phase part (radians) of d.
-Id 6 needs id 1 in the same body (write: status 2, section 6, index 0xFFFC). Every mV bit c5 of
-fi needs both nu bits of c5 in GAIN at fi, every mI bit c6 some range c8 whose zeta[c8][c6] has
-both bits (index 0xFFFB). At a start an id 6 that breaks a rule, or comes without a GAIN section
-in use, is rejected (bit 6 of sections rejected, flag 5) and GAIN alone applies.
-Firmware without capability bit 29 skips id 6 in a record (GAIN applies alone) and refuses a
-body above 0x9C0 bytes.
-
-Other ids are skipped by this firmware (format stays 1). Value rules (the meter checks them at
-the write, status 2 with the section and entry, and at every start, where a failing section keeps
-its default): GAIN pad 0; every factor with a mask bit: re and im finite, 0.25 <= re^2 + im^2 <= 4,
-re > 0, 4 re^2 >= re^2 + im^2 (entry index 41 fi + k: k 0..31 zeta, 32..39 nu, 40 the pad);
-CLIP hi <= 4095, lo < hi, hi - lo > 3600 (index 8 channel + code); SETTLE 1..500 (index 6 kind +
-fi); MONITOR mask bits 0..5 only (index 6), each kV with its bit finite and 1e-6..1 (index fi);
-BIAS 1..4095, pad 0 (index 0 / 1); OFFS (capability bit 29) the header rules above (index
-0xFFFA), per fi (index 17 fi + k): k 0 the four bytes (pad 0, valid bits 2, 3 clear, without
-valid bit 0 neither bit 1 nor a mask bit), k 1 + c the V entry c, 9 + c the I entry c: with its
-mask bit A_lo < A_hi, 16 A[14] <= A_lo, A_hi <= 16 A[0] and every stored re, im within
--30000..30000; without it all 60 bytes 0. A structure fault (a header crossing the end: id 0xFF, a
-length past the end, ids not ascending, a known id with another length) gives index 0xFFFF.
-
-The gain is applied to a reading only when the cell (c8, c6, c5) of the window has all four mask
-bits: Z = K zeta[fi][c8][c6] nu[fi][c5] sum V' / sum I'; the vendor decade interpolation and the
-S4.2 (K) references are then skipped, the short subtraction and the open / short compensation stay.
-
-With an id 6 in use whose valid byte of fi has bit 0 (capability bit 29), such a reading gets
-Z = K (zeta g_I) (nu g_V) (1 +- b) sum V' / sum I', MEASURE byte 65 bits 0 and 4, when all of
-these hold: the bias is 0 V, or 0.5 V with valid bit 1; the range c8 is not excluded; mV has
-bit c5 and mI bit c6; A_V (OCAL_RAW) lies in A_lo / 16 .. A_hi / 16 of the V entry c5 and A_I in
-that of the I entry c6. Then g_V = exp(-d_V(A_V)), g_I = exp(+d_I(A_I)), where d of an entry is
-linear in s = 1000 / A between the two nodes around s (complex: re and im each), and exp is the
-series 1 + v + v^2 / 2 + .. + v^7 / 5040. Otherwise the reading gets zeta nu (1 +- b) and bits
-0 and 5. b is the reference-channel term of the window estimator, b = sigma_ref^2 / (64
-A_ref^2), computed as sigma_ref^2 (1000 / A_ref)^2 x 1e-6 / 64, with sigma_ref^2 and A_ref of the
-window's reference channel (OCAL_RAW class bit 1: I, else V; its sigma^2 and A fields);
-1 + b with I the reference, 1 - b with V; no term when b > 1 / 16 (the reference's S/N
-8 A / sigma below 4) or b is not finite. The amplitude correction is fitted by the host from
-the meter's own amplitude sweeps; its physical source is not known.
-
-### 16.2 OCAL_INFO (64 bytes)
-
-flags u32 (bit 0 a record active, 1 slot 0 CRC-valid, 2 slot 1 CRC-valid, 3 a newer own record of
-another format in force (none applied), 4 a CRC-valid record of another meter (UID), 5 a section
-rejected or the section walk stopped, 6 OF_RETAKE: the active GAIN was written with the short /
-open entries still the same (take them again), 7 OCAL_LOCK, 8 an OCAL_WRITE transfer open, 9 the
-trace not idle), active slot u8 (0xFF none), format u8, active length u16, active sequence u32,
-other slot's sequence u32 (0 when CRC-invalid; with no active record the higher CRC-valid
-sequence of both slots), active CRC u32, sections present u8 (bit = id), gain frequencies u8 (bit
-fi: some cell with all four bits), monitor frequencies u8, sections rejected u8, T_max u16 (the
-longest settle in use, at least 26 ms), OFFS frequencies u8 (capability bit 29: bit fi, valid
-bit 0 of fi in the id 6 in use; 0 before it), pad u8, META time u32, META note 28 bytes, pad 4.
-
-Choice of the active record at every start and after every write: the own records (this chip's
-UID) in force; the higher sequence wins (slot 0 on equal ones); of format 1 it is active, of
-another format none is (flag 3).
-
-### 16.3 OCAL_LOCK, OCAL_RAW
-
-OCAL_LOCK fixes the codes c5 (V gain), c6 (I gain), c8 (range): the ranging calls stop and the
-codes are set at the next acquisition (a settle of kind 6 follows). Released by FF FF FF, any key
-event that reaches the meter's key handler (physical or injected), a screen change, DTR clear or
-a USB reset, a calibration start, the power-off path, and 30 s without OCAL_LOCK, OCAL_RAW or
-OCAL_LEVEL.
-LCR_SET keeps the lock (frequency, level, bias and speed are set, the settle of their kind runs);
-LCR_SET of the range (id 5) answers status 3 while locked.
-
-OCAL_RAW (64 bytes), taken at every window close, also under hold: window u32, c5 u8, c6 u8, c8
-u8, lock u8, frequency u32, level f32, bias f32, N u16, class u8 (bit 0: 0 noise-limited, 1
-resolved; bit 1, capability bit 29: the window's reference channel is I, else V),
-flags u8 (bit 0 a saturated acquisition since the previous close, bit 1 the overload set
-published since then, bit 2 (capability bit 28) the DAC table in use has entries clamped to
-0..4095), Z_nom re f32, im f32 (K sum V' / sum I', no gain, no compensation; NaN for
-sum I' = 0), A_V f32, A_I f32 (the window's mean amplitude in counts: |sum V'| / (64 N),
-|sum I'| / (64 N) in zombu4's firmware; in the lyrc802 build the sums carry each acquisition's noise
-weight w since 1.02.19 (sum w V', sum w I'), and since idea 2 they are divided by 64 sum w instead,
-which gives the same counts),
-sigma^2 V f32, sigma^2 I f32 (noise power of the last acquisition), ADC1 max / min / midpoint u16,
-ADC2 max / min / midpoint u16 (of the last acquisition), test amplitude f32 (capability bit 28:
-the OCAL_LEVEL amplitude the DAC table in use was built with, 0 = the level; before bit 28: pad 4,
-0).
-
-### 16.4 OCAL_WRITE, OCAL_ROLLBACK
-
-A chunk at offset 0 starts a new transfer; another chunk must start at the offset the previous
-answer named and carry the same total and CRC-32, else status 2 (no data) and the transfer stays
-as it was; a chunk ending beyond the total: status 2. With the last chunk: CRC-32 of the body
-(status 7), the structure and value rules (status 2 with data: section id u8 and entry index u16,
-the only status-2 answer with data), then the refusals, then the commit. Refusals of the last
-chunk and of OCAL_ROLLBACK, in this order, nothing written: 3 powered-off mode or the power-off
-path ran; 6 a calibration runs (0x200050E4 != 0) or the CALIBRATE job is active; 4 another job
-runs (BOOT_BEGIN's erase included) or a rewrite of copy A is pending (flag 6 of section 9.1). A
-refused last chunk leaves the transfer open at its offset. With capability bit 29 the total is
-8..0x1FA0 (record up to 0x1FE0 bytes, 4 pages), staged in RAM 0x2001E000..0x2001FFDF, outside
-the meter's RAM areas (lyrc802 build: in the parity SRAM 0x20020000..0x20021FDF, cleared at every
-start); that buffer is not cleared at a start, so a transfer always begins with
-the chunk at offset 0, and the CRC-32 of the whole body decides.
-
-Commit: the target slot is the one not active (with no active record: an empty or invalid slot,
-else one of another meter, else a revoked one, else the lower sequence); sequence = the highest
-CRC-valid one + 1 (status 3 when that cannot win: the other slot holds this meter's in-force
-record with 0xFFFFFFFE). The target's pages are erased, the record programmed with the CRC word
-last, read back, once more on a failure, then status 5 with the flash result (the previous record
-still active). After a success the new record is the active one (else status 5, result 1), the
-measurement restarts, and event OCAL_CHANGED follows. A power cut before the CRC word leaves the
-previous record active; the record that a write replaces is never erased by that write.
-
-Rollback: mode 0 programs the revoke word of the active record (the other slot's record becomes
-active if it qualifies); mode 1 revokes every own format-1 record in force, the older first.
-Revoked records are never brought back; a backup body is written again instead.
-
-### 16.5 MONITOR
-
-From the window MEASURE published last: A_V,ref = A_V |nu| / G[c5], A_I,ref = A_I / (G[c6] R[c8]
-|zeta|) (G = 1, 2, .. 128 by code, R = 100 ohm .. 100 kohm by range; |nu| = |zeta| = 1 where the
-gain was not applied; with the amplitude correction applied, capability bit 29, |nu| is |nu g_V|
-and |zeta| is |zeta g_I|, the reference term not included); V rms = kV A_V,ref, I rms = kV A_I,ref = V / |Z| (Z before the open / short
-compensation). V and I are NaN (0x7FC00000) without kV at the frequency or at a frequency outside
-the six; all four are NaN with no reading or the overload set (flag bit 2). The midpoints are
-counts only (no DC scale is claimed). Since 1.02.19 A_V and A_I carry the noise weight (16.3), so V
-rms and I rms are scaled by it as well; their ratio V / I = |Z| is unaffected.
-
-### 16.6 OCAL_LEVEL (capability bit 28; zombu4's, ported in 1.02.29)
-
-A test amplitude for the DAC sine in place of the level float, for measurements of the signal
-chain (amplitude sweeps, the clipping point). Same scale as the level: the sine's peak is 2047.5 x
-amplitude / 2.34 counts below 100 kHz (2.1 from 100 kHz) around mid-scale, plus the bias offset;
-2.34 reaches the DAC's whole range below 100 kHz. Every table entry is clamped to 0..4095 and a
-clamped table sets OCAL_RAW flags bit 2 (from 100 kHz values above 2.1, or with bias, clamp).
-
-- Arguments: f32, 4 bytes; +0.0 ends the test amplitude; else 0.05 .. 2.34 (status 2 otherwise,
-  NaN and -0.0 included).
-- A non-zero value needs OCAL_LOCK: status 6 while a calibration runs, 3 powered off, after the
-  power-off path or off screen 1, 3 without the lock. It rebuilds the DAC table, re-initialises the
-  ADCs (with their self-calibration) and restarts the measurement (settle of kind 0), and renews the
-  lock timeout.
-- Answer: the OCAL_RAW record of the last window, from before the change. A host takes only
-  windows with a higher number whose test amplitude is the value sent.
-- The amplitude is used only while the lock holds on screen 1 with no calibration and not powered
-  off. Every release (FF FF FF, a key, a screen change, 30 s, DTR clear, a calibration, the power-off
-  path) ends it, and the next main-loop pass rebuilds the table with the level; during a
-  calibration its own restarts do. LCR_SET keeps it (a frequency or bias change rebuilds the table
-  with it).
-- Nothing is written to flash; the calibration tables, the settings and the serial are not touched.
+Held gains and level are let go by FF FF FF, by any key, another screen, DTR clear, a calibration, the power-off path, and after 30 s
+without a command of section 5.7. Nothing is written to flash.

@@ -99,7 +99,7 @@ meas_cal:
 	vsub.f32	s22, s22, s0	@ minus the short entry
 	cmp	r0, #3
 	beq	.Lmc_ok			@ screen 3: no interpolation
-	bl	ocal_gain_on		@ the gain applied: no decade interpolation (2.1)
+	bl	gc_on		@ the gain applied: no decade interpolation (2.1)
 	cbnz	r0, .Lmc_polar
 	vmov.f32	s0, s22
 	mov	r0, r7
@@ -328,7 +328,7 @@ meas_interp:
 @ ----------------------------------------------------------------------------
 @ meas_polar - the stage-1 chain of meas_publish on screens 1 and 2
 @   (revision 10): s22 = |Z|c (|Zbar| minus the short entry, then the decade
-@   interpolation unless the OCAL gain was applied), s19 =
+@   interpolation unless the calibration's gain was applied), s19 =
 @   theta, s20 / s21 = cos / sin of Zbar. The chain's value is the complex number s22 (s20 + j
 @   s21); with |Zbar| below the short entry s22 is negative, and the same number is written with
 @   a magnitude >= 0: s22 = -s22, s20 = -s20, s21 = -s21 (Rs, Xs, Rp, Xp and all that follows
@@ -881,18 +881,16 @@ own_metro_setup:
 @   TIM6 did, so AR = d - 1 = P / n - 1 is unchanged for every plan (own_fplan, d up to 65536;
 @   zombu4's PSC 0 with AR 2 d - 1 would overflow 16 bits for d > 32768). From the start on, TIM8
 @   update j (j >= 1) puts entry j - 1 out.
-@   OCAL_LEVEL (zombu4's revision 7, ported): the amplitude is ocal_damp_now's test amplitude
-@   when it gives one (only under OCAL_LOCK on screen 1, no calibration, not powered off), else
-@   the level float; every entry is clamped to 0..4095 (usat; the normal levels never reach it),
-@   and ocal_dac_note gets the amplitude used and the clamp count.
+@   The amplitude is the test level held (eng_cal.c gc_drive), if there is one, else the level float;
+@   every entry is clamped to 0..4095 (the normal levels never reach it).
 @   Idea 2 (lyrc802 2026): after the table, own_dac_null repeats the period M times where it fits
 @   and moves single entries by one code so that the harmonics and DAC images that fold onto the
 @   measured bin cancel (every plan; one period where k is 1: 1 kHz / 100 / 120 / 60 Hz).
 @ ============================================================================
-@ meas_restart_dac - for ocal.s (which calls no vendor routine): fn_08009f10, the DAC table
+@ meas_restart_dac - for eng_cal.c: fn_08009f10, the DAC table
 @   rebuilt (ne_start_table), the ADCs re-initialised, the measurement restarted (the marker
-@   0x200011FC cleared: meas_watch applies a settle of kind 0). Main loop only (ocal_step,
-@   h_ocal_level), as the key paths and LCR_SET call it. AAPCS.
+@   0x200011FC cleared: meas_watch applies a settle of kind 0). Main loop only,
+@   as the key paths and LCR_SET call it. AAPCS.
 @ ============================================================================
 	.global	meas_restart_dac
 	.thumb_func
@@ -1282,8 +1280,8 @@ own_freq_step:
 @     with the pointy probes in use (V_PROBES 1) comp and |t0| here are the Kelvin set's (co_kel;
 @     with the probes' 29 pF open the 1 and 10 Mohm references came out not increasing, so every
 @     reading at 10 kHz 0.6 V and 100 kHz fell back to the magnitude chain, v1.02.2). One not finite, a guard at one, or b'_k not
-@     strictly increasing: r0 = 0 (the stage-1 chain for this reading); skipped where the OCAL
-@     gain was applied (ocal_gain_on): |Z|c = |Zdut| then;
+@     strictly increasing: r0 = 0 (the stage-1 chain for this reading); skipped where the calibration's
+@     gain was applied (gc_on): |Z|c = |Zdut| then;
 @   - Zdut = comp(Zbar): the guard |1 - (Zm - Zs) Yo| < 1e-6, or Zdut not finite: r0 = 2 (the
 @     overload set). Else |Z|c = the decade interpolation (meas_interp) of |Zdut| against b'_k
 @     (every reference reads its nominal by construction), theta = atan2(Im, Re) of Zdut in
@@ -1298,7 +1296,7 @@ meas_comp:
 	sub	sp, #48			@ b'_k at sp + 4 k, k = 1..10 (the layout meas_interp reads); at sp what
 	mov	r0, #0x3F800000		@   the window's Z is multiplied by first: 1.0
 	str	r0, [sp]
-	bl	ocal_gain_on
+	bl	gc_on
 	cbz	r0, 1f
 	bl	clip_act		@ the leads as eng_clips.c measured them
 	cbz	r0, 1f
@@ -1309,7 +1307,7 @@ meas_comp:
 	cmp	r0, #0
 	beq	.Lco_none		@ its short unusable
 .Lco_refs:
-	bl	ocal_gain_on		@ the gain applied: no S4.2 (K) references
+	bl	gc_on		@ the gain applied: no S4.2 (K) references
 	cmp	r0, #0
 	bne	.Lco_gain
 	bl	co_kel			@ pointy probes: the references by the Kelvin set (owner
@@ -1392,7 +1390,7 @@ meas_comp:
 	cmp	r0, #0
 	beq	.Lco_ovl
 	vmov.f32	s0, s28
-	bl	ocal_gain_on		@ changes r0, r1 only
+	bl	gc_on		@ changes r0, r1 only
 	cmp	r0, #0
 	bne	.Lco_noint		@ the gain applied: |Z|c = |Zdut|
 	vmov.f32	s0, s28

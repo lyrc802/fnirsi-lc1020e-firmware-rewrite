@@ -9,7 +9,8 @@
  *   Degrees (FNIRSI's do not fit a reading): the meter's error is a delay, one a gain and range: the gain steps' angles at
  *     10 kHz; ranges 100 ohm and 1 kohm from the Short (a pure inductance beside its 1 kHz ohms), 10 kohm from the Open (its
  *     angle at 1 kHz is its own); range 100 kohm the same at every frequency by itself, it is no plain delay.
- *   Ohms at other frequencies: those of 1 kHz; from the socket's own Open also what the input's capacitance takes (nk_cable). */
+ *   Ohms at other frequencies: those of 1 kHz; from the socket's own Open also what the input's capacitance takes (nk_cable).
+ * The same ohms at 1 kHz also say how large the seven resistors are, before their own fit (ne_val_step). */
 #include "eng.h"
 
 #ifndef NE_HOST
@@ -17,27 +18,24 @@
 #define FT_N            NE_W(FIT_RAM + 0x0CU)
 #define FT_GK           NE_W(FIT_RAM + 0x38U)
 #define FT_ZP           NE_W(FIT_RAM + 0x40U)
+#define FT_FAC          ((float *)(FIT_RAM + 0x240U))
 #define FT_X            ((float *)(FIT_RAM + 0x340U))
 #define FT_B            ((const float *)(FIT_RAM + 0x4A0U))
-#define FT_RNGS         ((uint16_t (*)[4][8])(FIT_RAM + 0xFA0U))        /* a frequency: lo, hi of c5, lo, hi of c6, counts x 16 */
-struct ft_set {                         /* CS_*: ln Z is too large by nu + z + cv(a_V) - ci(a_I) */
-    float    nu[8], z[32], cv[8][2], ci[8][2];
-    uint8_t  nuok, cvok, ciok, pad;
-    uint32_t zok;
-};
-#define FT_SETS         ((struct ft_set (*)[2])(FIT_RAM + 0x660U))      /* a frequency (100 Hz, 1, 10, 100 kHz): size, angle */
-#define FT_KIND_TAB     5U              /* FT_GK: fit_save notes "factory table" */
-#define AW_FITOK        10U
+#define FT_KIND_TAB     5U              /* FT_GK: made from FNIRSI's table, not by the fit of resistors */
 #define AW_FITNONE      11U
 #define AW_TABFQ        18U             /* the frequency terms did not get into the flash */
 void fit_givens(float y);
 void fit_solve(void);
-uint32_t fit_save(void);
 float fit_ln(float x);
 float fit_atan(float x);
 void fit_tab_go(void);
+float fit_ymag(const void *point);                              /* ln |Z| of a stored point */
+float fit_fix(const void *point, uint32_t phase, float y);      /* the same without the leads */
 uint32_t fc_store(const void *body, uint32_t bytes);
-struct ne_cf clip_exp(struct ne_cf x);  /* clips.s: e^x */
+struct ne_cf ne_exp(struct ne_cf x);    /* eng_cal.c */
+uint32_t gc_save(uint32_t kind);
+uint32_t gc_kind(void);
+uint32_t gc_none(void);
 
 #define NT_REFS         18U             /* 10 ohm .. 1 Mohm at 0.1, 0.3, 0.6 V */
 #define NT_ANCHOR       10U             /* 10 kohm at 0.3 V */
@@ -63,15 +61,22 @@ static const uint8_t nt_cell[NT_REFS] = {
     C(3, 3, 2), C(1, 1, 2), C(0, 0, 2),  C(3, 3, 3), C(1, 1, 3), C(0, 0, 3),  C(3, 6, 3), C(1, 4, 3), C(0, 3, 3) };
 #undef C
 
-extern uint32_t ocal_blank(void);       /* ocal.s: 1 = no record stored in either slot */
-extern const char ne_tab_note[28];      /* the record's note (fit_save), known again by it */
-const char ne_tab_note[28] __attribute__((aligned(4))) = "factory table";
+
+struct nt_pt {                          /* a stored point (amp.s) */
+    uint32_t w0;                        /* cell, part << 8, frequency << 16, ladder step << 24 */
+    uint16_t av, ai;                    /* counts x 16 */
+    float    re, im;
+};
+#define NT_PARTS        8U
+#define NT_LAD          8U              /* the ladder's 0.3 V */
+#define NT_PMAX         (1600U * 16U)   /* counts: more is near the end of FNIRSI's own ranges */
 
 struct ne_tab {
     const struct ne_cliprec *r;
     uint32_t set, stage, drop;          /* drop: bit reference */
     float    x[NT_N], d[ND_N], r3[NT_NODES], k;    /* the solutions; range 100 kohm's angles; the socket's capacitance */
     float    y[NT_REFS], u[NT_REFS];    /* the references, ln (read / true), and how sure */
+    struct nt_pt p[NT_PARTS];           /* the resistors' points at 0.3 V, w0 = 0: none */
 };
 #define NT              ((struct ne_tab *)(PSRAM_FIT + 0x1000U))
 struct ne_fcnode {                      /* fcal.s FN_* */
@@ -79,7 +84,7 @@ struct ne_fcnode {                      /* fcal.s FN_* */
     struct ne_cf v[8], i[32];
     uint32_t mask[8];
 };
-_Static_assert(sizeof(struct ne_fcnode) == FN_SIZE && sizeof(struct ft_set) == 296, "layout");
+_Static_assert(sizeof(struct ne_fcnode) == FN_SIZE && sizeof(struct ne_sol) == 296, "layout");
 _Static_assert(sizeof(struct ne_cliprec) <= 0x800 && sizeof(struct ne_tab) <= 0x1000, "ne_tab");
 
 /* ---- the solver ---- */
@@ -183,7 +188,7 @@ static struct ne_cf nt_tab(uint32_t q, uint32_t l, uint32_t t)
 {
     const volatile float *p = (const volatile float *)(V_BLOCK + 4U + q * 0x90U + l * 0x30U);
     const float m = p[t] + (t ? p[0] : 0.0f);
-    const struct ne_cf e = clip_exp((struct ne_cf){ 0.0f, p[t + 0x2D0U / 4U] * 0.017453293f });
+    const struct ne_cf e = ne_exp((struct ne_cf){ 0.0f, p[t + 0x2D0U / 4U] * 0.017453293f });
 
     return (struct ne_cf){ m * e.r, m * e.i };
 }
@@ -304,8 +309,8 @@ static float nt_off(const struct ne_tab *t, uint32_t c, float av, float ai)
     return s;
 }
 
-/* nt_sets - the solution for fit_save, exact at the anchor; the same at every frequency (the rest: the frequency terms). */
-static void nt_sets(struct ne_tab *t)
+/* nt_exact - the solution, moved so that it is exact at the anchor. */
+static void nt_exact(struct ne_tab *t)
 {
     float s = -t->y[NT_ANCHOR];
 
@@ -321,9 +326,15 @@ static void nt_sets(struct ne_tab *t)
     if (!(t->drop >> NT_ANCHOR & 1U))
         for (uint32_t j = 0; j < 4U; j++)
             t->x[NT_RANGE + j] -= s;
+}
+
+/* nt_sets - the solution for gc_save; the same at every frequency (the rest: the frequency terms). */
+static void nt_sets(struct ne_tab *t)
+{
+    nt_exact(t);
     for (uint32_t q = 0; q < 4U; q++) {
         for (uint32_t k = 0; k < 2U; k++) {
-            struct ft_set *o = &FT_SETS[q][k];
+            struct ne_sol *o = &FT_SETS[q][k];
 
             for (uint32_t j = 0; j < 32U; j++)
                 o->z[j] = k ? 0.0f : t->x[NT_RANGE + (j >> 3)] + t->x[NT_Z6 + (j & 7U)];
@@ -343,6 +354,63 @@ static void nt_sets(struct ne_tab *t)
         }
     }
     FT_GK = FT_KIND_TAB;
+}
+
+/* ---- the seven resistors ---- */
+
+/* ne_val_open - fit.s, the fit of the resistors begins. */
+void ne_val_open(void)
+{
+    struct ne_tab *t = NT;
+
+    t->r = ne_clip_rec(2);
+    t->stage = t->drop = 0;
+    for (uint32_t j = 0; j < NT_PARTS; j++)
+        t->p[j].w0 = 0;
+}
+
+/* ne_val_pt - a point at 1 kHz: of those at 0.3 V the one with the largest signals stays, the cell FNIRSI's autorange takes. */
+void ne_val_pt(const struct nt_pt *q)
+{
+    const uint32_t part = q->w0 >> 8 & 0xFFU;
+    struct nt_pt *p = &NT->p[part];
+
+    if (part >= NT_PARTS || q->w0 >> 28 == 15U || (q->w0 >> 24 & 15U) != NT_LAD || q->av > NT_PMAX || q->ai > NT_PMAX)
+        return;
+    if (!p->w0 || (uint32_t)q->av * q->ai > (uint32_t)p->av * p->ai)
+        *p = *q;
+}
+
+/* ne_val_step - fit.s, once per main-loop pass, after the first scan: FT_FAC, what each resistor is by FNIRSI's curve: its point
+ * at 0.3 V, the leads out, corrected as a meter without resistors would. None: 0. Returns 1 = done. */
+uint32_t ne_val_step(void)
+{
+    struct ne_tab *t = NT;
+
+    if (!t->stage) {
+        t->stage = 1;
+        if (nt_refs(t))
+            return 0;
+        for (uint32_t j = 0; j < NT_PARTS; j++)
+            t->p[j].w0 = 0;
+    } else {
+        if (!nt_solve(t))
+            return 0;
+        nt_exact(t);
+    }
+    for (uint32_t j = 0; j < NT_PARTS; j++) {
+        const struct nt_pt *p = &t->p[j];
+        float v = 0.0f;
+
+        if (p->w0) {
+            const float y = fit_ymag(p), d = fit_fix(p, 0, y) - y
+                        - nt_off(t, p->w0 & 0xFFU, (float)p->av * 0.0625f, (float)p->ai * 0.0625f);
+
+            v = __builtin_sqrtf(p->re * p->re + p->im * p->im) * ne_exp((struct ne_cf){ d, 0.0f }).r;    /* (d is small, as ne_exp wants it) */
+        }
+        FT_FAC[j] = v;
+    }
+    return 1;
 }
 
 /* ---- degrees ---- */
@@ -422,7 +490,7 @@ static void nt_angles(struct ne_tab *t)
 static struct ne_cf nt_true(const struct ne_tab *t, const struct ne_clippt *p, uint32_t j)
 {
     const float a = nt_delay(t->d, p->cell, (float)nt_hz[j] * 1e-4f) + (p->cell >> 6 == 3U ? t->r3[j] : 0.0f);
-    const struct ne_cf g = clip_exp((struct ne_cf){ -nt_off(t, p->cell, p->av, p->ai), -a }), z = p->z;
+    const struct ne_cf g = ne_exp((struct ne_cf){ -nt_off(t, p->cell, p->av, p->ai), -a }), z = p->z;
 
     return (struct ne_cf){ z.r * g.r - z.i * g.i, z.r * g.i + z.i * g.r };
 }
@@ -451,14 +519,9 @@ static uint32_t nt_terms(const struct ne_tab *t)
 /* ne_tab_own - the correction in use: 0 = none, 1 = made here, 2 = the fit of the resistors. */
 uint32_t ne_tab_own(void)
 {
-    const volatile uint32_t *m = (const volatile uint32_t *)(uintptr_t)NE_W(OWN_OCAL + 0x24U);     /* OCS_META: time, note */
+    const uint32_t k = gc_kind();
 
-    if (!NE_W(OWN_OCAL + 0x1CU))                                /* OCS_PRES: a record is in use */
-        return 0;
-    for (uint32_t j = 0; j < sizeof ne_tab_note; j++)
-        if (!m || ((const volatile char *)(m + 1))[j] != ne_tab_note[j])
-            return 2;
-    return 1;
+    return !k ? 0U : k == FT_KIND_TAB ? 1U : 2U;
 }
 
 /* ne_tab_begin - a Short or Open of the leads `set` has just been kept: if both are there, and no fit of resistors is saved, the
@@ -471,7 +534,7 @@ int ne_tab_begin(uint32_t set)
     const struct ne_cliprec *r = ne_clip_rec(2);
     struct ne_tab *t = NT;
 
-    if (own == 2U || (set == 3U && !ocal_blank()))
+    if (own == 2U || (set == 3U && !gc_none()))
         return 0;                                               /* 3: nor where a record is stored but refused */
     if (r) {
         if (own && set != 2U)
@@ -523,7 +586,7 @@ uint32_t ne_tab_step(void)
         break;
     }
     case 3: {
-        const uint32_t w = fit_save();
+        const uint32_t w = gc_save(FT_KIND_TAB);
 
         if (w != AW_FITOK)
             return w;

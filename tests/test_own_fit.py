@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 """test_own_fit.py - the amplitude fit on the meter (firmware/own/fit.s, idea 2 step 5), emulator
-tests f01..f11. Sweep records are made from lyrc802's one-clip runs of 2026-12-15 (JSON files in
+tests f01..f13. Sweep records are made from lyrc802's one-clip runs of 2026-12-15 (JSON files in
 LC_AMP_DATA, default ~/projects/lc1020e/tools/ppm; the cases are skipped without them), written into
 the record pool by the firmware (recs.s pool_begin / pool_put), then amp_fit_start, amp_save_start and
 amp_step run until the fit is saved. The committed record's body is compared byte for byte with
-tests/fit_model.py (its input: the records as recs.s pool_rdc gives them, the drift smoothed).
+tests/fit_model.py (its input: the records as recs.s pool_rdc gives them, the drift smoothed, and the parts' values
+by FNIRSI's curve as the firmware has them, FT_FAC: f12 checks those for themselves).
 
 Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_fit.py [case prefixes]
 """
@@ -17,22 +18,24 @@ import re
 import struct
 import sys
 import time
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from unicorn.arm_const import UC_ARM_REG_R1  # noqa: E402
-import test_own_ocal as O  # noqa: E402
-from test_own_ocal import check, _equ, INC  # noqa: E402
+import test_own_store as O  # noqa: E402
+from test_own_ampui import clip_page  # noqa: E402
+from test_own_store import check, _equ, INC  # noqa: E402
 import fit_model as M  # noqa: E402
 
 DATA = os.environ.get('LC_AMP_DATA', os.path.expanduser('~/projects/lc1020e/tools/ppm'))
 AMP_BASE, AMP_END = _equ('AMP_BASE', INC), _equ('AMP_END', INC)
 FIT_RAM = _equ('FIT_RAM', INC)
 V_CAL_COPY, V_PROBES = _equ('V_CAL_COPY', INC), _equ('V_PROBES', INC)
-OWN_AMP = O.OWN_OCAL + 0x380
-STG = _equ('OCAL_STG', INC)
+FACTORY = _equ('V_BLOCK', INC) + 4               # FNIRSI's own table
+OWN_AMP = O.OWN_AMP
 AM_KEY, AM_ST, AM_WHY = 0x00, 0x04, 0x08
-FT = dict(PASS=0x04, G=0x34, GK=0x38, RES=0x3C, LEN=0x44, P=0x140, CK=0x10A0)
+FT = dict(STG=0x00, PASS=0x04, FAC=0x240, G=0x34, GK=0x38, RES=0x3C, LEN=0x44, P=0x140, CK=0x10A0)
 FR_POOR = 0x100
 AW_STOP, AW_FITOK, AW_FITNONE, AW_FITRDY = 2, 10, 11, 15
 SPARE = _equ('SPARE_BASE', INC)
@@ -47,9 +50,15 @@ def case(fn):
     return fn
 
 
-def sweep_records(fac=lambda first: first * 1.001, known=None, fac3=None, kcode=None):
+def step_of(drive):
+    """The ladder step of a drive; 0.3175 V is step 8 (amp.s amp_ladder; 0.3 V since 2026-12-25)."""
+    return min(range(14), key=lambda m: abs(0.05 * 2 ** (m / 3.0) - drive))
+
+
+def sweep_records(known=None, fac3=None, kcode=None, at03=False, anchor=False):
     """The 2026-12-15 runs as sweep records: per physical part 1k, 10k, 100k, 100 Hz points (both
-    channels 200..2047.5 counts, as the engine keeps), then its end record."""
+    channels 200..2047.5 counts, as the engine keeps), then its end record. at03: the end says step 8 was 0.3 V.
+    anchor: the 10k part's point at step 8 in the cell 1 1 2, made from step 7 in 1 2 2 (these runs lack that cell)."""
     parts = {}
     for f in sorted(glob.glob(os.path.join(DATA, '2026-12-15-amp-*-fi*.json'))):
         m = re.search(r'amp-(\w+?)-fi(\d)(b?)\.json$', f)
@@ -60,14 +69,18 @@ def sweep_records(fac=lambda first: first * 1.001, known=None, fac3=None, kcode=
                 if m.group(3) or (fi == 0 and abs(p['drive'] - 0.2) > 1e-6):
                     continue        # repeat runs out; 100 Hz: one 0.2 V point per cell (the engine)
                 if r and 200.0 <= r['cv'] <= 2047.5 and 200.0 <= r['ci'] <= 2047.5:
-                    parts.setdefault(tag, {}).setdefault((fi, m.group(3)), []).append((tuple(c['cell']), r))
+                    parts.setdefault(tag, {}).setdefault((fi, m.group(3)), []).append((tuple(c['cell']), r, step_of(p['drive'])))
     recs = []
     for pn, (tag, fs) in enumerate(sorted(parts.items())):
         first = None
         for key in sorted(fs, key=lambda k: ([2, 3, 4, 0].index(k[0]), k[1])):
-            for (c5, c6, c8), r in fs[key]:
-                recs.append((c5 | c6 << 3 | c8 << 6 | pn << 8 | key[0] << 16,
+            for (c5, c6, c8), r, k in fs[key]:
+                recs.append((c5 | c6 << 3 | c8 << 6 | pn << 8 | key[0] << 16 | k << 24 | 1 << 28,
                              int(r['cv'] * 2 + 0.5) << 3 | int(r['ci'] * 2 + 0.5) << 19, M.f2u(r['re']), M.f2u(r['im'])))
+                if anchor and tag == '10k' and key[0] == 2 and k == 7 and (c5, c6, c8) == (1, 2, 2):
+                    u = (0.3 if at03 else 0.31748) / 0.251984
+                    recs.append((1 | 1 << 3 | 2 << 6 | pn << 8 | 2 << 16 | 8 << 24 | 1 << 28,
+                                 int(r['cv'] * u * 2 + 0.5) << 3 | int(r['ci'] * u + 0.5) << 19) + recs[-1][2:])
                 if first is None and key[0] == 2:
                     first = math.hypot(r['re'], r['im'])
         kv = known.get(pn, 0.0) if known else 0.0
@@ -75,7 +88,7 @@ def sweep_records(fac=lambda first: first * 1.001, known=None, fac3=None, kcode=
             fl, r10, r100, r1 = fac3(pn, first)
             recs.append((fl | pn << 8 | 0xFF << 16 | 0xF1 << 24, M.f2u(r10), M.f2u(r100), M.f2u(r1)))
         kc = kcode.get(pn, 0) if kcode else 0     # 1.02.34: the tolerance code in flags bits 4..6
-        recs.append((pn << 8 | kc << 20 | 0xF0 << 24, 0, M.f2u(fac(first)), M.f2u(kv)))
+        recs.append((pn << 8 | kc << 20 | at03 << 19 | 0xF0 << 24, 0, M.f2u(first), M.f2u(kv)))
     return recs
 
 
@@ -96,9 +109,24 @@ def clip_table(cp=2.4e-12, rp=1.2e6, zs=0.02, th0=30.0):
     return bytes(b)
 
 
+def factory_table(read=lambda ohm, level: ohm * (1.0061 - 0.0005 * level)):
+    """FNIRSI's own table: how each reference (10 mohm .. 10 Mohm) read; their Short 3.3 mohm, already out of the sizes, their Open 2.35 pF.
+    read: ohms, complex when the Open is in it."""
+    b = bytearray(0x5A0)
+    for fi, f in enumerate((100.0, 120.0, 1e3, 1e4, 1e5)):
+        for li in range(3):
+            z = [complex(read(0.01 * 10 ** k, li)) for k in range(10)]
+            v = [0.0033] + [abs(x) for x in z] + [1 / (2 * math.pi * f * 2.35e-12)]
+            struct.pack_into('<12f', b, 0x90 * fi + 0x30 * li, *v)
+            struct.pack_into('<12f', b, 0x90 * fi + 0x30 * li + 0x2D0, 0.0, *[math.degrees(math.atan2(x.imag, x.real)) for x in z], -90.0)
+    return bytes(b)
+
+
 class Rig:
-    def __init__(self, recs, table=None):
+    def __init__(self, recs, table=None, factory=factory_table()):
         self.r = r = O.DRig()
+        if factory is not None:
+            r.wr(FACTORY, factory)
         if table is not None:
             r.wr(V_CAL_COPY, table)
             r.wr(V_PROBES, 0)
@@ -140,6 +168,15 @@ class Rig:
     def ft(self, name):
         return self.r.rd(FIT_RAM + FT[name])
 
+    def fac(self):
+        """What the parts are by FNIRSI's curve (after a run)."""
+        return struct.unpack('<8f', self.r.rd(FIT_RAM + FT['FAC'], 32))
+
+    def model(self):
+        """fit_model.py on the same records (after a run)."""
+        return M.fit(self.recs, table=self.r.rd(V_CAL_COPY, 0x5A0), cs=self.co_sets(), fac=self.fac(),
+                     tab10k=M.u2f(self.r.rd(FACTORY + 2 * 0x90 + 0x30 + 7 * 4)))
+
     def run(self, key_at=None, limit=20000, save=False):
         r = self.r
         check(r.call('amp_fit_start' if not save else 'amp_save_start') == 0, 'the fit or Save refused')
@@ -152,12 +189,12 @@ class Rig:
         raise AssertionError('the fit did not end in %d passes' % limit)
 
 
-def full(recs, what, table=None):
+def full(recs, what, table=None, factory=factory_table()):
     t = time.time()
-    rig = Rig(recs, table)
+    rig = Rig(recs, table, factory)
     check(rig.r.rd(V_PROBES) != 1, '%s: the rig runs with the pointy probes (the model knows Kelvin only)' % what)
-    model = M.fit(rig.recs, table=rig.r.rd(V_CAL_COPY, 0x5A0), cs=rig.co_sets())
     n = rig.run()
+    model = rig.model()
     why = rig.r.rd(OWN_AMP + AM_WHY)
     check(why in (AW_FITRDY, AW_FITRDY + 1), '%s: the fit ended %d' % (what, why))
     check(M.u2f(rig.ft('G')) == model['g'] and rig.ft('GK') == model['gk'], '%s: gauge differs' % what)
@@ -166,19 +203,21 @@ def full(recs, what, table=None):
     check(why == AW_FITOK, '%s: end %d, detail 0x%x' % (what, why, rig.ft('RES')))
     mb = model['body']
     ln = len(mb)
-    body = rig.r.slot(1)[0x40:0x40 + ln]
+    body = rig.r.copy(0)[16:]
     if body != mb:
         diff = [i for i in range(ln) if body[i] != mb[i]]
         raise AssertionError('%s: %d body bytes differ from the model, first at 0x%x (fw %s model %s)'
                              % (what, len(diff), diff[0], body[diff[0]:diff[0] + 8].hex(), mb[diff[0]:diff[0] + 8].hex()))
-    check(rig.r.ocs('GFREQ') & 0x3F == 0x3F, '%s: GAIN not in use after the commit (GFREQ 0x%x)' % (what, rig.r.ocs('GFREQ')))
+    check(rig.r.rd(O.GC['REC']) == O.STORE + O.COPY and rig.r.call('gc_kind') == model['gk'], '%s: not in use after Save' % what)      # (its second round)
     print('  %s: %d passes, gauge kind %d g %.6f, body %d bytes, %.1f s' % (what, n, model['gk'], model['g'], ln, time.time() - t))
     return rig, model
 
 
 @case
 def f01_factory_gauge():
-    full(sweep_records(), 'G2 factory readings')
+    """The parts' values by FNIRSI's curve give the scale: their median (these runs have no anchor point)."""
+    model = full(sweep_records(), "G2 by FNIRSI's curve")[1]
+    check(model['gk'] == 2, 'gauge kind %d' % model['gk'])
 
 
 @case
@@ -188,7 +227,9 @@ def f02_known_value():
 
 @case
 def f03_nominal():
-    full(sweep_records(fac=lambda first: 0.0), 'G1 nominal')
+    """No usable factory table: no value for any part, the scale as the points read."""
+    model = full(sweep_records(), 'G1 nominal', factory=bytes(0x5A0))[1]
+    check(model['gk'] == 1, 'gauge kind %d' % model['gk'])
 
 
 def leftover(rig):
@@ -231,7 +272,7 @@ def f07_weighted_known_values():
         known[big[0]] = firsts[big[0]]
     rig, model = full(sweep_records(known=known, kcode={p1k: 1, p10k: 4}), 'G3 weighted 0.1 % + 0.01 %')
     check(model['gk'] == 3, 'gauge kind %d' % model['gk'])
-    m2 = M.fit(sweep_records(known=known))       # both measured (code 0): equal weights
+    m2 = M.fit(sweep_records(known=known), fac=rig.fac())       # both measured (code 0): equal weights
     check(model['g'] != m2['g'], 'the weights changed nothing')
 
 
@@ -259,7 +300,7 @@ def f09_open_as_capacitance():
     """1.02.38 co_cap: meas.s co_act of each 0.2 V entry, then co_cap: a clip table whose open is 2.4 pF
     parallel 1.2 Mohm (beyond 10 deg from a capacitance at every frequency) gives Yo = (0, |Yo|) exactly
     as fit_model.co_cap; a clean open (2.4 pF parallel 1e12) stays as co_load left it. meas_comp with the
-    gain applied (ocal_gain_on patched to 1): a 31.5 kohm part seen through the short and the capped open
+    gain applied (gc_on patched to 1): a 31.5 kohm part seen through the short and the capped open
     reads 31.5 kohm at 0 deg (within 1e-5 / 0.001 deg); with the uncapped open it would read
     ~2.5 % high (input check)."""
     from unicorn import arm_const as A
@@ -280,7 +321,7 @@ def f09_open_as_capacitance():
             check((got != yo) == capped, 'f09 rp %g fi %d: capped %s, expected %s' % (rp, fi, got != yo, capped))
     rig = Rig([], table=clip_table())
     r = rig.r
-    r.wr(r.s['ocal_gain_on'] & ~1, struct.pack('<HH', 0x2001, 0x4770))   # movs r0, #1; bx lr
+    r.wr(r.s['gc_on'] & ~1, struct.pack('<HH', 0x2001, 0x4770))   # movs r0, #1; bx lr
     w, R = 2 * math.pi * 1e5, 31500.0
     zs = 0.02 * complex(math.cos(math.radians(30)), math.sin(math.radians(30)))
     yo_raw = 1 / (1 / complex(1 / 1.2e6, w * 2.4e-12) - zs)
@@ -302,7 +343,8 @@ def f10_redo_newer_copy():
     own = [w for w in recs if w[0] >> 8 & 0xFF == 0]
     off = [w if w[0] >> 24 == 0xF0 else (w[0], w[1], M.f2u(M.u2f(w[2]) * 1.05), M.f2u(M.u2f(w[3]) * 1.05)) for w in own]
     plain = Rig(recs)
-    want = M.fit(plain.recs, table=plain.r.rd(V_CAL_COPY, 0x5A0), cs=plain.co_sets())['body']
+    plain.run()
+    want = plain.model()['body']
     _, model = full(off + recs, 'a redone part')
     check(model['body'] == want, 'the older copy changed the fit')
 
@@ -325,7 +367,9 @@ def f11_large_parts_own_constant():
             z = complex(M.u2f(w[2]), M.u2f(w[3])) * 0.9 * complex(math.cos(0.2), -math.sin(0.2))
             w = (w[0], w[1], M.f2u(z.real), M.f2u(z.imag))
         out.append(w)
-    a, b = M.fit(recs), full(out, 'a large part with stray C')[1]
+    rig = Rig(recs)
+    rig.run()
+    a, b = rig.model(), full(out, 'a large part with stray C')[1]
     for comp, lim in ((0, 2e-5), (1, 2e-3)):        # phase: points beyond 26 deg fall out, not the same rows
         for k in ('nu', 'z'):
             d = max(abs(x - y) for x, y in zip(a['sets'][(3, comp)][k], b['sets'][(3, comp)][k]))
@@ -333,12 +377,75 @@ def f11_large_parts_own_constant():
 
 
 @case
+def f12_values_by_the_factory_curve():
+    """ne_val_step on a meter whose errors are known (a constant a range, a curve over the signal for each channel): FNIRSI's references and
+    the gain steps as it would have read them, then seven parts in the sockets (20 mohm, 3.5 pF) at 0.3 V: each value is the part's ohms within
+    50 ppm. Of several gains at 0.3 V the one with the largest signals counts, one above 1600 counts or at 0.2 V does not (those are 1 % off)."""
+    rng, v, i = (0.0031, 0.0052, 0.0044, 0.0060), (0.0011, -0.0007), (-0.0009, 0.0005)
+    ohm8 = (100.0, 1e3, 1e4, 1e5)
+    bend = lambda q, a: (q[0] + q[1] * (a / 1000 - 1.141)) * (a / 1000 - 1.141)
+
+    def signals(ohm, u, c5, c6, c8):
+        a = u / (ohm + 136.0)
+        return a * ohm * 1753 * 2 ** c5, a * 1720 * ohm8[c8] * 2 ** c6
+
+    def reads(ohm, u, *c):
+        av, ai = signals(ohm, u, *c)
+        return ohm * math.exp(rng[c[2]] + bend(v, av) - bend(i, ai))
+    cells = {10.0: ((6, 3, 0), (5, 2, 0), (4, 1, 0)), 1e2: ((4, 3, 0), (3, 2, 0), (2, 1, 0)), 1e3: ((3, 3, 1), (1, 1, 1), (0, 0, 1)),
+             1e4: ((3, 3, 2), (1, 1, 2), (0, 0, 2)), 1e5: ((3, 3, 3), (1, 1, 3), (0, 0, 3)), 1e6: ((3, 6, 3), (1, 4, 3), (0, 3, 3))}
+
+    def table(ohm, li):
+        c = cells.get(round(ohm, 6))
+        w = 2 * math.pi * 1000 * 2.35e-12
+        return reads(ohm, (0.1, 0.3, 0.6)[li], *c[li]) / complex(1, ohm * w) if c else ohm
+    parts = (9.97, 50.63, 983.4, 9855.0, 118750.0, 461400.0, 2.12e6)
+    at = ((5, 2, 0), (3, 2, 0), (1, 1, 1), (1, 1, 2), (1, 1, 3), (1, 3, 3), (1, 5, 3))
+    recs = []
+    for n, (ohm, c) in enumerate(zip(parts, at)):
+        for q, k in (((c[0] - 1,) + c[1:], 8), (c, 8), (c, 6), ((c[0] + 1,) + c[1:], 8)):
+            u = 0.3 if k == 8 else 0.2
+            av, ai = signals(ohm, u, *q)
+            z = reads(ohm, u, *q) * abs(0.02 / ohm + 1 / complex(1, ohm * 2 * math.pi * 1000 * 3.5e-12)) * (1.0 if q == c and k == 8 else 1.01)
+            recs.append((q[0] | q[1] << 3 | q[2] << 6 | n << 8 | 2 << 16 | k << 24 | 1 << 28, int(av * 2 + .5) << 3 | int(ai * 2 + .5) << 19, M.f2u(z), 0))
+        recs.append((n << 8 | 1 << 19 | 0xF0 << 24, 0, 0, 0))
+    steps = []
+    for q in (i, v):                                        # the higher gain filled to hi, the same drive at the lower one
+        for hi in (1700.0, 1100.0, 700.0) * 7:
+            lo = hi / 2
+            for _ in range(9):
+                lo = hi / 2 * math.exp(bend(q, lo) - bend(q, hi))
+            steps.append((lo, hi, 0.0))
+        steps += [(0.0, 0.0, 0.0)] * 7
+    page = clip_page(1)[8:-56 * 12] + b''.join(struct.pack('<3f', *x) for x in steps)
+    rig = Rig(recs, factory=factory_table(table))
+    rig.r.m.uc.mem_write(0x08058000, struct.pack('<2I', 0x34504C43, zlib.crc32(page)) + page)
+    rig.r.wr(_equ('NE_RAM', INC), 0x31454E45)               # (the engine has started: eng.h NE_MAGIC)
+    check(rig.r.call('ne_clip_rec', 2) != 0, 'the Short and Open given are not taken')
+    check(rig.r.call('amp_fit_start') == 0, 'the fit refused')
+    while rig.ft('STG') < 2:
+        rig.r.call('amp_step')
+        check(rig.r.rd(OWN_AMP + AM_ST), 'the fit ended: %d' % rig.r.rd(OWN_AMP + AM_WHY))
+    off = [1e6 * (f / p - 1) for f, p in zip(rig.fac(), parts)]
+    print('    off by ppm: %s' % ' '.join('%+.1f' % x for x in off))
+    check(max(map(abs, off)) < 50, 'a part is not what the curve says')
+
+
+@case
+def f13_the_anchor():
+    """fit_anchor: a true 10 kOhm at 0.3 V, in the cell 1 1 2, reads as FNIRSI's did and comes out as 10 kOhm; the same whether
+    step 8 was 0.3 V or 0.31748 V, byte for byte as the model."""
+    for at03 in (False, True):
+        rig, model = full(sweep_records(anchor=True, at03=at03), 'G4 the anchor, step 8 %s V' % ('0.3' if at03 else '0.31748'))
+        check(model['gk'] == 4, 'gauge kind %d' % model['gk'])
+
+
+@case
 def f04_stop():
     rig = Rig(sweep_records())
     rig.run(key_at=40)
     check(rig.r.rd(OWN_AMP + AM_WHY) == AW_STOP, 'stop: end %d' % rig.r.rd(OWN_AMP + AM_WHY))
-    check(rig.r.slot(0) == b'\xff' * len(rig.r.slot(0)) and rig.r.slot(1) == b'\xff' * len(rig.r.slot(1)),
-          'stop: something was written')
+    check(all(set(rig.r.copy(n)) == {0xFF} for n in (0, 1)), 'stop: something was written')
 
 
 @case

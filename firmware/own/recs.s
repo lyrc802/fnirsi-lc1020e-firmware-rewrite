@@ -4,8 +4,7 @@
 @ assembly). Notes: ~/projects/lc1020e/notes/on-meter-calibration-storage.md.
 @
 @ Pages (own.inc REC_*): page n < 8 at AMP_BASE + n x 2 KiB, n >= 8 at SPARE_BASE + (n - 8) x 2 KiB
-@ (the 18 spare pages after our program). The OCAL slots are not in the pool (1.02.70: a stale
-@ PG_OCAL had offered the active slot's first page, the gate refused it: "Flash write failed").
+@ (the 18 spare pages after our program).
 @ Page header (slot 0): word 0 REC_MAGIC (programmed last), word 1 the run sequence, word 2 part |
 @ page index << 4 | copy number << 8; +0x7F8 ~word 1, +0x7FC ~word 2. A page counts only with all
 @ five. Slots 1..169: records.
@@ -32,7 +31,7 @@
 @ the winning copies part by part, each in its order.
 @
 @ Never-brick: every erase and program goes through save.s flash_erase_page / flash_word inside
-@ the gate flash_amp_gate opens (AMP area, spare pages, the inactive OCAL slot); every function
+@ the gate flash_amp_gate opens (AMP area, spare pages); every function
 @ here that opens it closes it before it returns. Flash addresses here: AMP_BASE, SPARE_BASE and
 @ the pages they give (check_never_brick A7). RAM written: OWN_REC only. Calling convention: AAPCS.
 

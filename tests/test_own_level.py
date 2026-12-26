@@ -28,7 +28,7 @@ OWN_MAN = 0x2001CC40
 MN_ON = OWN_MAN
 LV2, B5 = 0x3E4CCCCD, 0x3F000000
 SB_MAINS50 = 0x20
-OWN_OCAL, OCS_LOCK, OCS_LOCKT, LOCK_ON = 0x20018000 + 0x4F00, 0x48, 0x4C, 0x01000000
+GC_LOCK, GC_TICK, LOCK_ON = 0x20018000 + 0x4F00 + 0x48, 0x20018000 + 0x4F00 + 0x04, 0x01000000
 MS_TICK = 0x20000480
 KEY_OFFSET, KEY_LEVEL, KEY_RANGE = 0x0100, 0x0800, 0x0080
 K_UP, K_DOWN, K_LEFT, K_RIGHT, K_OK = 0x0002, 0x0020, 0x0010, 0x0004, 0x0008
@@ -288,7 +288,7 @@ def c08_offset_kept_while_dc_unsettled():
     """v1.02.49 (owner chose B, 2026-12-20; 0.1 V lost the offset in P0): a publish that looks open does not end a
     hand offset (a) while the bias wait runs (MF_BIASP != 0: DC midpoints decaying 300 e^(-t / 1 s) counts after the
     OFFSET press) with an ADC at a rail (from 1 to 2 s after it, then the part again), (a2) but does when no ADC is: a part taken off
-    before the DC has settled (1.02.80; it was ignored for up to 11 s, owner 2026-12-22); or (b) with the codes locked (OCAL_LOCK)
+    before the DC has settled (1.02.80; it was ignored for up to 11 s, owner 2026-12-22); or (b) with the codes locked (held over USB)
     while a DC midpoint is more than 600 counts off 2048 (+1700 counts, open, 2 s, long after the wait); (c) a
     real lift (open, midpoints centered) still ends it; (d) unlocked the off-center open is a lift and ends it
     within 3 s (1.02.52, owner 2026-12-20)."""
@@ -303,17 +303,17 @@ def c08_offset_kept_while_dc_unsettled():
     check(rd(rig, M.OWN_FUNC + 0x80) != 0, '(a) the bias wait (MF_BIASP) already over 1.9 s after the press')
     rig.run(6.0)
     check(rd(rig, V_BIAS) == B5, '(a) open during the bias wait: bias %#x, want 0.5 V' % rd(rig, V_BIAS))
-    c = [bytes(rig.m.uc.mem_read(0x200011C0 + n, 1))[0] for n in (5, 6, 8)]     # OCAL_LOCK on the codes in use
+    c = [bytes(rig.m.uc.mem_read(0x200011C0 + n, 1))[0] for n in (5, 6, 8)]     # the codes in use held
     rig.m.uc.mem_write(0x20018000 + 0x3060 + 0x11, b'\1')                      # DTR (usb.s UO_LINE): the lock goes without it
-    wr(rig, OWN_OCAL + OCS_LOCKT, rd(rig, MS_TICK))
-    wr(rig, OWN_OCAL + OCS_LOCK, c[0] | c[1] << 8 | c[2] << 16 | LOCK_ON)
+    wr(rig, GC_TICK, rd(rig, MS_TICK))
+    wr(rig, GC_LOCK, c[0] | c[1] << 8 | c[2] << 16 | LOCK_ON)
     t1 = rig.m.now()
     src.dadc = (2,)                                  # I only: V would clip (an overload is open, 1.02.50)
     src.dmid = lambda t: 1700.0 if t1 <= t < t1 + 2.0 else 0.0
     src.opn[:] = [t1, t1 + 2.0]
     rig.run(1.9)
     check(rd(rig, V_BIAS) == B5, '(b) locked, open with the DC off center: bias %#x, want 0.5 V' % rd(rig, V_BIAS))
-    wr(rig, OWN_OCAL + OCS_LOCK, 0)
+    wr(rig, GC_LOCK, 0)
     src.opn[1] = 1e9
     rig.run(5.0)
     check(rd(rig, V_BIAS) == 0, '(c) a lift, DC centered: bias %#x, want 0' % rd(rig, V_BIAS))

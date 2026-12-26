@@ -1,6 +1,6 @@
 @ Modified by lyrc802 (2026), with Claude: changed from zombu4's original; see README.md.
 @ ctl.inc - private constants of the control core (own/ctl.s, own/cmd.s and own/dset.s),
-@ included after own/own.inc by those three files, by own/power.s and own/ocal.s (which read words of the
+@ included after own/own.inc by those three files, by own/power.s and own/eng_shim.s (which read words of the
 @ control core, never writes them). Part of the FNIRSI LC1020E firmware rewrite (assembly).
 @
 @ Only .equ lines and one .if check: nothing here emits code, data or a section.
@@ -204,21 +204,16 @@
                                                 @ except POWER_OFF
         .equ    ST_DEFER,       0xFF            @ handler result: the answer comes from the job
                                                 @ (or was made pending by job_answer already)
-        .equ    CAPS_ALL,       0x3FEFFFFF      @ capability bits 0..19 (bit 20, SETUP_LANGUAGE,
+        .equ    CAPS_ALL,       0x0BEFFFFF      @ capability bits 0..19 (bit 20, SETUP_LANGUAGE,
                                                 @ clear: English only), bit 21: SCREEN, LCR_SET,
                                                 @ HOLD, SETTINGS_SET, COMPARE_SET set directly
                                                 @ (revision 2), bits 22..24:
                                                 @ CAP_F60, CAP_TOL, CAP_DISP2 (own.inc;
                                                 @ stage 2, revision 6),
                                                 @ bit 25: CAP_CAL3 (the sweep of cal.s, stage 3,
-                                                @ revision 7); bit 26: CAP_OCAL (ocal.s); bit 27:
+                                                @ revision 7); bit 27:
                                                 @ CAP_BOOTDIAG (boot.s, INFO 46..57, revision 17);
-                                                @ bit 28: CAP_OLEVEL (OCAL_LEVEL, ocal.s / meas.s);
-                                                @ bit 29: CAP_OCAL_OFFS (section id 6, the
-                                                @ amplitude correction, ocal.s, revision 8)
-        .if     (CAPS_ALL & CAP_OCAL_OFFS) == 0
-        .error  "ctl.inc: CAPS_ALL lacks CAP_OCAL_OFFS"
-        .endif
+                                                @ bits 26, 28, 29 clear: zombu4's calibration over USB is not there
         .equ    ID_CAL_TABLES,  0xFFFE          @ SETTING_CHANGED id: words changed in the
                                                 @ calibration tables (value = their number)
         .equ    V_SCALE,        0x2000119C      @ sorting nominal unit / scale index 0..3

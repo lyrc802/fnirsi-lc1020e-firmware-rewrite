@@ -183,8 +183,7 @@
 @ writes (starter below 0x20002000 and 0x20000000..0x2000003F, slot below 0x20002B00, the
 @ application's scatter-load 0x20000000..0x200163A7 (src/rodata_04.s region table) and its stack
 @ below 0x200163A8, own_start's clear 0x20018000..0x2001DFFF). Its lower part holds our capture
-@ buffers CAP_V / CAP_I / CAP_3 (below); zombu4's OCAL_WRITE staging buffer, which he put at
-@ 0x2001E000, is in the parity SRAM in our build (OCAL_STG below).
+@ buffers CAP_V / CAP_I / CAP_3 (below); nothing else is there.
         .equ    BOOT_PREV,      0x2001FFE8      @ the progress word the previous start left
                                                 @ (copied by own_reset; 0 when its tag is not ours)
         .equ    BOOT_PROG,      0x2001FFEC      @ progress word of this start: tag << 16 | clock
@@ -439,11 +438,10 @@
         .equ    HDR_MAGIC,      0x544F4C53      @ slot header +0 "SLOT"; +4 length, +8 image
                                                 @ CRC-32, +12 version, +16 link address
                                                 @ (slot + 0x200), +28 CRC-32 of bytes 0..27
-@ Own calibration area: written by nothing but ocal.s through the
-@ save.s gate (SVO_OCAL); two slots of 4 pages.
-        .equ    OCAL_BASE,      0x08062000      @ slot 0; also the only value that opens the gate
-        .equ    OCAL_SLOT,      0x2000          @ slot size; slot 1 at OCAL_BASE + OCAL_SLOT
-        .equ    OCAL_END,       0x08066000      @ end of the area (exclusive) = copy B (SET_B)
+@ The calibration of the whole meter (eng_cal.c, written through clips.s): two copies of 2 pages. The 4 pages after them
+@ (0x08064000..0x08065FFF) are free.
+        .equ    STORE_BASE,     0x08062000      @ clips.s clip_page 24..27
+        .equ    STORE_END,      0x08064000
 @ Amplitude sweep points (lyrc802 idea 2, amp.s): written by nothing but amp.s through the save.s
 @ gate (SVO_AMP); 8 pages after slot B, before settings copy A. Free flash (read all 0xFF from the
 @ meter 2026-12-15, no code names it).
@@ -452,16 +450,16 @@
         .equ    AMP_PAGES,      8
 @ Spare record pages (lyrc802, on-meter calibration): the 18 pages after our program, kept free by
 @ link_own.ld (ASSERT own_image_end <= SPARE_BASE); an update erases only its image's pages. The
-@ record pool (below) uses them with the AMP pages (the OCAL slots are not in the pool).
+@ record pool (below) uses them with the AMP pages.
 @ Size: the 7 resistors need at most 25 pages (lyrc802's tools/ppm/pool_bound.py), 26 are there.
         .equ    SPARE_BASE,     0x08059000
 @ The leads' Short and Open of the engine (eng_clips.c, clips.s): 6 pages below the pool, set (Kelvin,
 @ probes, socket) x 2, written in turn. Kept by an update as the pool is (link_own.ld ASSERT).
         .equ    CLIP_BASE,      0x08056000      @ also the only value that opens the gate
         .equ    CLIP_END,       0x08059000      @ = SPARE_BASE
-        .equ    SPARE_END,      0x08062000      @ = OCAL_BASE
-        .if     SPARE_END != OCAL_BASE
-        .error  "own.inc: the spare pages must end at the OCAL area"
+        .equ    SPARE_END,      0x08062000      @ = STORE_BASE
+        .if     SPARE_END != STORE_BASE || STORE_BASE != CLIP_BASE + 24 * FLASH_PAGE
+        .error  "own.inc: the calibration must follow the spare pages (clips.s clip_page)"
         .endif
 @ The record pool (recs.s): 26 pages, page n < 8 at AMP_BASE + n x 2 KiB, page n >= 8 at SPARE_BASE +
 @ (n - 8) x 2 KiB (the 18 spare pages). Slot 0 of a page is its header, then
@@ -637,14 +635,6 @@
         .equ    C_BOOT_END,     0x87
         .equ    C_BOOT_INSTALL, 0x88
         .equ    C_BOOT_STATUS,  0x89
-        .equ    C_OCAL_INFO,    0x30            @ own calibration area
-        .equ    C_OCAL_READ,    0x31
-        .equ    C_OCAL_WRITE,   0x32
-        .equ    C_OCAL_ROLLBACK, 0x33
-        .equ    C_OCAL_LOCK,    0x34
-        .equ    C_OCAL_RAW,     0x35
-        .equ    C_MONITOR,      0x37
-        .equ    C_OCAL_LEVEL,   0x38            @ DAC test amplitude while locked (capability 28)
         .equ    C_FCAL_WRITE,   0x39            @ frequency terms (lyrc802 P2, fcal.s)
         .equ    C_ENG,          0x3A            @ slices of the engine (eng_usb.c)
         .equ    E_KEY,          0x90            @ events (type 4, while DTR is set)
@@ -654,7 +644,6 @@
         .equ    E_MEASURE_DONE, 0x95
         .equ    E_SAVE_RESULT,  0x96
         .equ    E_CALIBRATION,  0x97
-        .equ    E_OCAL,         0x98            @ OCAL_CHANGED: slot u8, sequence u32, flags u32
         .equ    CONFIRM_POWER_OFF, 0x4F46       @ confirmation of POWER_OFF
 
 @ Capability bits (4.8)
@@ -689,20 +678,9 @@
                                                 @ settings restored, CALIBRATE answer 8 bytes with
                                                 @ the failed point and its reason, CAL_LIMIT_MS
                                                 @ 330 s, step 0x200050E8 = 3 x points done + windows
-        .equ    CAP_OCAL,       1 << 26         @ the own calibration area (ocal.s,
-                                                @ revision 3): OCAL_INFO .. OCAL_TRACE, MONITOR,
-                                                @ event OCAL_CHANGED, MEASURE byte 65
         .equ    CAP_BOOTDIAG,   1 << 27         @ start-up diagnostics (boot.s,
                                                 @ revision 17): INFO bytes 46..57 (the previous
                                                 @ start's progress word, this start's, RCC_CTRLSTS)
-        .equ    CAP_OLEVEL,     1 << 28         @ OCAL_LEVEL: the DAC test amplitude 0.05..2.34 V
-                                                @ while OCAL_LOCK holds (zombu4's, ported; ocal.s)
-        .equ    CAP_OCAL_OFFS,  1 << 29         @ the amplitude correction of the own calibration
-                                                @ area (ocal.s, OWN_CAL_DESIGN.md revision 8):
-                                                @ section id 6 (15-node tables per gain code),
-                                                @ OCAL_WRITE bodies up to 0x1FA0 bytes staged at
-                                                @ OCAL_STG, OCAL_INFO byte 26, MEASURE byte 65
-                                                @ bits 4..6, OCAL_RAW class bit 1 (I reference)
 
 @ ============================================================================
 @ Our RAM: 0x20018000..0x2001DFFF (24 KiB above the vendor stack top 0x200163A8, below the
@@ -734,33 +712,33 @@
         .equ    CTL_SIZE,       0x16E0          @ O_PICK - O_CTL (CT_END 0x16B4, ctl.inc check)
         .equ    O_PICK,         0x4800          @ pick.s state (row pick, dedicated screens, health
                                                 @ check, auto-hold), 0x210 bytes: from the unused
-                                                @ end of O_CTL and the gap below O_OCAL
+                                                @ end of O_CTL and the gap below O_GC
         .equ    PICK_SIZE,      0x210
         .equ    O_KEYS,         0x4A10          @ keys.s state (the Keys help pages), 0x10 bytes:
-                                                @ from the unused gap below O_OCAL
+                                                @ from the unused gap below O_GC
         .equ    KEYS_SIZE,      0x10
         .equ    O_HTXT,         0x4A20          @ view.s: text of a health result page, 0x100
-        .equ    HTXT_SIZE,      0x100           @ bytes (from the unused gap below O_OCAL)
+        .equ    HTXT_SIZE,      0x100           @ bytes (from the unused gap below O_GC)
         .equ    O_PRB,          0x4B20          @ save.s: the other probes' set as stored (EXT_*),
         .equ    PRB_SIZE,       0x100           @ always valid after own_load (from the unused gap
-                                                @ below O_OCAL)
+                                                @ below O_GC)
         .equ    O_PCF,          0x4C20          @ keys.s: the Probes question
-        .equ    PCF_SIZE,       0x10            @ (v1.02.1; from the unused gap below O_OCAL)
+        .equ    PCF_SIZE,       0x10            @ (v1.02.1; from the unused gap below O_GC)
         .equ    PC_OBJ,         0x0             @ the question panel (0: closed)
         .equ    PC_SEL,         0x4             @ its button: 0 CANCEL, 1 YES
         .equ    PC_TO,          0x8             @ the leads asked about, as V_PROBES
         .equ    O_SVR,          0x4C30          @ keys.s: the screen saver (v1.02.3; from the unused
-        .equ    SVR_SIZE,       0x10            @ gap below O_OCAL)
+        .equ    SVR_SIZE,       0x10            @ gap below O_GC)
         .equ    OWN_SVR,        OWN_RAM + O_SVR
         .equ    O_MAN,          0x4C40          @ view.s: manual means manual (v1.02.6; from the unused
-        .equ    MAN_SIZE,       0x40            @ gap below O_OCAL): MN_ON, the snapshot, the AUTO / MANUAL tag,
+        .equ    MAN_SIZE,       0x40            @ gap below O_GC): MN_ON, the snapshot, the AUTO / MANUAL tag,
                                                 @ the OFFSET value made red, the offset's auto-off, the health window's Bias (v1.02.17)
         .equ    OWN_MAN,        OWN_RAM + O_MAN
         .equ    O_PREC,         0x4C80          @ meas.s / cal.s: Hampel rings and the PREC standard error
-        .equ    PREC_SIZE,      0xB4            @ (v1.02.13; from the unused gap below O_OCAL)
+        .equ    PREC_SIZE,      0xB4            @ (v1.02.13; from the unused gap below O_GC)
         .equ    OWN_PREC,       OWN_RAM + O_PREC
         .equ    O_ENG,          0x4D40          @ view.s / meas.s: engine review state (v1.02.45; from the
-        .equ    ENG_SIZE,       0x100           @ unused gap below O_OCAL)
+        .equ    ENG_SIZE,       0x100           @ unused gap below O_GC)
         .equ    OWN_ENG,        OWN_RAM + O_ENG
         .equ    EN_PNAME,       0x00            @ view.s: name of the part type picked by hand in Func C (0: none)
         .equ    EN_PMAT,        0x04            @ view.s: 1 = VW_CH came from EN_PNAME at a list change (vw_enter applies)
@@ -793,20 +771,14 @@
         .equ    PR_PV,          0xA8            @ float: |V'|^2 of the window's first acquisition (meas_add weights, v1.02.19)
         .equ    PR_PI,          0xAC            @ float: |I'|^2 of it
         .equ    PR_WS,          0xB0            @ float: sum of the window's weights w (meas_weight; halved with
-                                                @   the sums; ocal_raw's A_V / A_I = |sum w V'| / (64 sum w), idea 2)
-        .equ    O_OCAL,         0x4F00          @ ocal.s state, 0xCE0 bytes (revision 3:
-                                                @ state 0xA0 = 0x80 + the level-monitor snapshot,
-                                                @ raw record 0x40, trace 0x200, from revision 8
-                                                @ the id-6 words at 0x2E0..0x373 and 0x374..0xCDF
-                                                @ unused; the staging buffer is OCAL_STG outside
-                                                @ OWN_RAM):
-                                                @ below O_CAL, from the unused end of O_CTL
-        .equ    OCAL_SIZE,      0xCE0
-@ amp.s (lyrc802 idea 2, the amplitude sweep engine): its state in the unused end of OWN_OCAL
-@ (0x374..0xCDF free since the id 6 port); ocal.s writes only AM_KEY (ocal_unlock) and reads AM_ST.
-        .equ    O_AMP,          O_OCAL + 0x380
+                                                @   the sums; A_V / A_I = |sum w V'| / (64 sum w), idea 2)
+        .equ    O_GC,           0x4F00          @ eng_cal.c: GC_..; behind it amp.s, ampui.s, recs.s (0x380 on)
+        .equ    GC_SIZE,        0xCE0
+@ amp.s (lyrc802 idea 2, the amplitude sweep engine): its state in the unused end of OWN_GC;
+@ eng_cal.c writes only AM_KEY (gc_key) and reads AM_ST.
+        .equ    O_AMP,          O_GC + 0x380
         .equ    AMP_SIZE,       0x300
-        .equ    AM_KEY,         0x00            @ 1: a key / USB release since amp_start (ocal_unlock): Stop
+        .equ    AM_KEY,         0x00            @ 1: a key / USB release since amp_start (gc_key): Stop
         .equ    AM_ST,          0x04            @ state: 0 idle, else running (amp.s AS_*)
         .equ    AM_WHY,         0x08            @ why the last sweep / fit ended (amp.s AW_*, fit.s AW_FIT*)
         .equ    AM_REC,         0x98            @ 1: the user's settings recorded, the calibration's own in force
@@ -835,11 +807,10 @@
         .if     DR_RAM + DR_SIZE > BOOT_PREV
         .error  "own.inc: DR_RAM runs into the boot words"
         .endif
-        .equ    OCS_GFL,        0x70            @ OWN_OCAL: MEASURE flags of the last publish (bit 0: GAIN applied)
-        .if     O_AMP + AMP_SIZE > O_OCAL + OCAL_SIZE
-        .error  "own.inc: O_AMP does not fit the unused end of O_OCAL"
+        .if     O_AMP + AMP_SIZE > O_GC + GC_SIZE
+        .error  "own.inc: O_AMP does not fit the unused end of O_GC"
         .endif
-@ ampui.s (idea 2 step 7, the Cal. amplitude screen): its state after amp.s's, in the unused end of OWN_OCAL.
+@ ampui.s (idea 2 step 7, the Cal. amplitude screen): its state after amp.s's, in the unused end of OWN_GC.
         .equ    O_AUI,          O_AMP + AMP_SIZE
         .equ    AUI_SIZE,       0xC8
         .equ    OWN_AUI,        OWN_RAM + O_AUI
@@ -847,15 +818,15 @@
                                                 @ clips.s clip_set)
         .equ    HD_SIZE,        AMP_SIZE + AUI_SIZE     @ kept of a paused resistor: OWN_AMP, then OWN_AUI (recs.s pool_hold)
         .equ    AUI_SIG,        0xC4            @ word, last: 1 a calibration step is done, 2 a resistor is not kept: cmp.s shows the light
-        .if     O_AUI + AUI_SIZE > O_OCAL + OCAL_SIZE
-        .error  "own.inc: O_AUI does not fit the unused end of O_OCAL"
+        .if     O_AUI + AUI_SIZE > O_GC + GC_SIZE
+        .error  "own.inc: O_AUI does not fit the unused end of O_GC"
         .endif
 @ recs.s (lyrc802, on-meter calibration B1): the sweep record pool's state, after ampui.s's.
         .equ    O_REC,          O_AUI + AUI_SIZE
         .equ    REC_SIZE,       0x50
         .equ    OWN_REC,        OWN_RAM + O_REC
-        .if     O_REC + REC_SIZE > O_OCAL + OCAL_SIZE
-        .error  "own.inc: O_REC does not fit the unused end of O_OCAL"
+        .if     O_REC + REC_SIZE > O_GC + GC_SIZE
+        .error  "own.inc: O_REC does not fit the unused end of O_GC"
         .endif
         .equ    RC_OWN,         0x00            @ 28 bytes (REC_NPG): per pool page part | page index << 4 of a
                                                 @   winning copy, 0xFF none
@@ -908,7 +879,7 @@
         .equ    OWN_PRB,        OWN_RAM + O_PRB
         .equ    OWN_PCF,        OWN_RAM + O_PCF
         .equ    OWN_CAL,        OWN_RAM + O_CAL
-        .equ    OWN_OCAL,       OWN_RAM + O_OCAL
+        .equ    OWN_GC,       OWN_RAM + O_GC
         .equ    OWN_AMP,        OWN_RAM + O_AMP
         .equ    A_FULL16,       1900 * 16       @ a point's largest V or I amplitude (counts x 16): above it the sweep (amp.s)
                                                 @   takes the point again at a lower level, the fits leave it out (fit.s, fq.s)
@@ -958,23 +929,23 @@
         .if     O_PREC + PREC_SIZE > O_LVL || O_LVL + 12 > O_ENG
         .error  "own.inc: O_PREC overlaps O_LVL / O_ENG"
         .endif
-        .if     O_ENG + ENG_SIZE > O_OCAL
-        .error  "own.inc: O_ENG overlaps O_OCAL"
+        .if     O_ENG + ENG_SIZE > O_GC
+        .error  "own.inc: O_ENG overlaps O_GC"
         .endif
-        .if     O_OCAL + OCAL_SIZE > O_CAL
-        .error  "own.inc: O_OCAL overlaps O_CAL"
+        .if     O_GC + GC_SIZE > O_CAL
+        .error  "own.inc: O_GC overlaps O_CAL"
         .endif
         .if     O_CTL + CTL_SIZE > O_PICK
         .error  "own.inc: O_CTL overlaps O_PICK"
         .endif
-        .if     O_KEYS + KEYS_SIZE > O_HTXT || O_HTXT + HTXT_SIZE > O_PRB || O_PRB + PRB_SIZE > O_PCF || O_PCF + PCF_SIZE > O_OCAL
+        .if     O_KEYS + KEYS_SIZE > O_HTXT || O_HTXT + HTXT_SIZE > O_PRB || O_PRB + PRB_SIZE > O_PCF || O_PCF + PCF_SIZE > O_GC
         .error  "own.inc: O_HTXT / O_PRB overlap"
         .endif
         .if     EXT_OFF != BLK_SIZE || STG_LEN != BLK_SIZE + EXT_LEN || EXT_LEN > PRB_SIZE || STG_LEN > TRL_SEQ
         .error  "own.inc: EXT_* layout"
         .endif
-        .if     O_PICK + PICK_SIZE > O_OCAL
-        .error  "own.inc: O_PICK overlaps O_OCAL"
+        .if     O_PICK + PICK_SIZE > O_GC
+        .error  "own.inc: O_PICK overlaps O_GC"
         .endif
         .if     O_CAL + CAL_SIZE > O_FUNC
         .error  "own.inc: O_CAL overlaps O_FUNC"
@@ -985,7 +956,7 @@
         .if     O_MEAS + MEAS_SIZE > O_PWR
         .error  "own.inc: O_MEAS overlaps O_PWR"
         .endif
-        .if     O_SVR + SVR_SIZE > O_MAN || O_MAN + MAN_SIZE > O_OCAL
+        .if     O_SVR + SVR_SIZE > O_MAN || O_MAN + MAN_SIZE > O_GC
         .error  "own.inc: O_SVR / O_MAN overlap"
         .endif
         .if     O_PWR + PWR_SIZE > OWN_RAM_SIZE
@@ -1012,25 +983,10 @@
 
 @ The parity SRAM 0x20020000..0x20023FFF (16 KiB; no vendor or start code uses it; a word must
 @ be written before it is read: own_start clears it all at every start). Idea 2 (lyrc802 2026):
-@ its first 8 KiB hold the OCAL_WRITE staging buffer, its second 8 KiB the amplitude fit's work
-@ area (PSRAM_FIT).
+@ the fits' work area; eng_cal.c puts the record together at its start before it writes it.
         .equ    PSRAM_BASE,     0x20020000
         .equ    PSRAM_SIZE,     0x4000
         .equ    PSRAM_FIT,      0x20022000      @ the fit's work area, 8 KiB
-@ OCAL_WRITE staging buffer (ocal.s; zombu4's OWN_CAL_DESIGN.md R8b.6 item 2, R8c.3 item 1): the
-@ record header 0x40 + the body (BODY_MAX 0x1FA0 of ocal.s) = 0x1FE0 bytes. zombu4 placed it at
-@ 0x2001E000, where our capture buffers are; here it is the start of the parity SRAM (cleared at
-@ every start; a transfer starts at chunk 0 and passes only with the CRC-32 of the whole body).
-@ The vendor calibration RAM 0x2000057C..0x2000118F, the serial (chip UID, read only) and the
-@ option bytes lie outside it.
-        .equ    OCAL_STG,       0x20020000      @ staged record: header 0x40, body from + 0x40
-        .equ    OCAL_STG_SIZE,  0x1FE0          @ ends at 0x20021FDF
-        .if     OCAL_STG != PSRAM_BASE
-        .error  "own.inc: OCAL_STG is not the start of the parity SRAM"
-        .endif
-        .if     OCAL_STG + OCAL_STG_SIZE > PSRAM_FIT
-        .error  "own.inc: the OCAL staging buffer runs into the fit's work area"
-        .endif
         .equ    OWN_PWR,        OWN_RAM + O_PWR
 
 @ OWN_FUNC words, each written only by the module named (cleared to 0 by own_start at every
@@ -1173,17 +1129,26 @@
         .equ    V_CAL_WORK,     0x200010C0      @ 0x78 bytes zeroed by the calibration start
                                                 @ (ui_44.s 0x0800F740, zero_bytes), block 0xB44
 
-@ OWN_OCAL words read by meas.s (the other offsets: ocal.s header). Written only by ocal.s, except
-@ OCS_KIND, which meas.s meas_change stores (G7).
-        .equ    OCS_TMAX,       0x3C            @ T_max: the largest settle value in use (>= 26)
-        .equ    OCS_KIND,       0x7C            @ byte: kind 0..6 of the last meas_change
-@ OWN_OCAL words also used by amp.s (the amplitude sweep holds the lock itself; ocal.s header)
-        .equ    OCS_DAMP,       0x10            @ OCAL_LEVEL test amplitude (f32 bits, 0 none)
-        .equ    OCS_LOCK,       0x48            @ 0, or c5 | c6 << 8 | c8 << 16 | LOCK_ON
+@ OWN_GC words (eng_cal.c). Holding is asked for by amp.s and eng_clips.c (a calibration), and over USB (eng_usb.c)
+        .equ    GC_REC,         0x00            @ where the calibration in use is in the flash, 0 = none
+        .equ    GC_TICK,        0x04            @ ms: when USB last asked for what is held
+        .equ    GC_DAMP,        0x10            @ the test level held (f32 bits, 0 = the one on the screen)
+        .equ    GC_LOCK,        0x48            @ the gains held: 0, or c5 | c6 << 8 | c8 << 16 | LOCK_ON
         .equ    LOCK_ON,        0x01000000
-        .equ    OCS_RFL,        0x74            @ raw flags since the last close: bit 0 saturated, bit 1
+        .equ    GC_FL,          0x70            @ what the reading shown was corrected with:
+        .equ    GF_ON,          0x01            @   corrected
+        .equ    GF_NONE,        0x02            @   there is a calibration, but not of these gains
+        .equ    GF_HELD,        0x04            @   (gc_flags: gains are held)
+        .equ    GF_BEND,        0x10            @   the curve of the signal's size too
+        .equ    GF_TERM,        0x80            @   1 kHz's numbers and the frequency term
+        .equ    GC_RFL,         0x74            @ raw flags since the last close: bit 0 saturated, bit 1
                                                 @ overload (the third saturated in a row, no record of it)
-        .equ    OCS_RAW,        0xA0            @ the OCAL_RAW record (ocal_raw at every window close):
+@ what ne_a_ctl (eng_shim.s) says of the control core
+        .equ    NC_OFF,         1               @ switched off, or about to be
+        .equ    NC_JOB,         2               @ a USB job runs,
+        .equ    NC_KEY,         4               @   it is a key press
+        .equ    NC_CAL,         8               @   it is FNIRSI's calibration
+        .equ    GC_RAW,         0xA0            @ the raw record of the last reading (eng_meas.c nm_raw):
         .equ    RW_WIN,         0
         .equ    RW_C5,          4
         .equ    RW_C6,          5
@@ -1207,7 +1172,7 @@
         .equ    RW_MAX2,        54
         .equ    RW_MIN2,        56
         .equ    RW_MID2,        58
-        .equ    RW_TAMP,        60              @ f32: OCS_DUSED, the DAC test amplitude in use (0 = the level)
+        .equ    RW_TAMP,        60              @ f32: the DAC test amplitude in use (0 = the level)
         .equ    RFL_DCLAMP,     4               @ flags bit 2: the DAC table in use has clamped entries
         .equ    RAW_SIZE,       64
 
@@ -1241,8 +1206,6 @@
         .equ    SVO_GATE,       0x10            @ own_gate_slot: 0 closed, SLOT_A or SLOT_B
         .equ    SVO_SEQ,        0x14            @ sequence of the copy being written
         .equ    SVO_CRC,        0x18            @ CRC-32 of the staged block and SVO_SEQ
-        .equ    SVO_OCAL,       0x1C            @ own_ocal_gate: OCAL_BASE while ocal.s may write
-                                                @ the own calibration area; any other value closed
         .equ    SVO_AMP,        0x20            @ own_amp_gate: AMP_BASE while amp.s may write the
                                                 @ amplitude sweep points; any other value closed
         .equ    own_save_flags,  OWN_SAVE + SVO_FLAGS
@@ -1250,7 +1213,6 @@
         .equ    own_save_count,  OWN_SAVE + SVO_COUNT
         .equ    own_save_loaded, OWN_SAVE + SVO_LOADED
         .equ    own_gate_slot,   OWN_SAVE + SVO_GATE
-        .equ    own_ocal_gate,   OWN_SAVE + SVO_OCAL
         .equ    own_amp_gate,    OWN_SAVE + SVO_AMP
         .equ    SVO_FCAL,       0x24            @ own_fcal_gate: FCAL_BASE while fcal.s may write the
                                                 @ frequency terms; any other value closed

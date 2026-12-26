@@ -565,7 +565,7 @@ au_act:
 	b	ck_start
 .Lpr_kstop:				@ ends at the engine's next step; au_step then shows the
 	pop	{r4, lr}		@   checklist
-	b	ocal_unlock
+	b	gc_key
 .Lpr_kback:
 	pop	{r4, lr}
 	b	ck_list
@@ -686,7 +686,7 @@ au_act:
 	b	au_resume
 .Lpr_halt:				@ the sweep (then PAUSED) or the fit (ENDF) ends at its next
 	pop	{r4, lr}		@   step
-	b	ocal_unlock
+	b	gc_key
 .Lpr_kind:				@ the kind: ordinary -> CLIP; else the value from the nominal,
 	ldr	r1, [r4, #AU_SEL]	@   on the tolerance (marked) or the third digit (measured)
 	str	r1, [r4, #AU_PK]

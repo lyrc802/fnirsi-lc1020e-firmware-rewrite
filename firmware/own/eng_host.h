@@ -43,7 +43,8 @@ NH uint32_t nh_shows;                   /* publishes shown */
 #define NE_H(a)         (*(volatile uint16_t *)(void *)&nh_ram[(a) - 0x20000000U])
 #define NE_B(a)         (*(volatile uint8_t *)&nh_ram[(a) - 0x20000000U])
 
-static inline uint32_t ne_a_gain(float re, float im, struct ne_cf *f) { (void)re; (void)im; (void)f; return 0; }
+static inline uint32_t gc_usb(uint32_t what, uint32_t x) { (void)what; (void)x; return 0; }
+static inline uint32_t gc_gain(struct ne_cf z, struct ne_cf *f) { (void)z; (void)f; return 0; }
 static inline void ne_a_fcal(uint32_t freq, uint32_t *w) { w[0] = w[1] = freq; w[2] = 1; w[3] = 0; }
 static inline uint32_t ne_a_cal(uint32_t freq, float *x)
 {
@@ -77,7 +78,7 @@ static inline void nh_setters(void)
 static inline uint32_t nh_word(uint32_t a)
 {
     return a == V_LEVEL ? nh_level : a == V_BIAS ? nh_bias : a == V_FREQ ? nh_freq : a == V_SPEED ? nh_speed : a == V_SBEEP ? nh_sbeep :
-           a == V_SCREEN ? nh_screen : a == OWN_OCAL + OCS_LOCK ? nh_lock : a == OWN_FUNC + MF_PCHG ? nh_parts :
+           a == V_SCREEN ? nh_screen : a == OWN_GC + GC_LOCK ? nh_lock : a == OWN_FUNC + MF_PCHG ? nh_parts :
            a == OWN_FUNC + MF_BIASP ? nh_dc : nh_cal;
 }
 

@@ -32,7 +32,7 @@ import eng_host                                         # noqa: E402
 from measure_model import DutSource                     # noqa: E402
 from test_own_control import C, KEY_OK, OK2, check, stretch_in           # noqa: E402
 from test_own_measure import V_BIAS, V_FREQ, V_LEVEL, V_SPEED, own_rig, tap      # noqa: E402
-from test_own_ocal import _equ, INC                     # noqa: E402
+from test_own_store import _equ, INC                     # noqa: E402
 
 NE_RAM, NE_SIZE = _equ('NE_RAM', INC), _equ('NE_RAM_SIZE', INC)
 V_Z = 0x200050C4
@@ -41,6 +41,7 @@ with open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.
     _H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, _f) if w[:1] == ['#define'] and len(w) == 3}
 PR_SER = _H['OWN_PREC'] + _H['PR_SER']
 C.update(ENG=_equ('C_ENG', INC))
+LOOK = b'\x0d\0\0'         # C_ENG 13: the raw record
 
 
 def bits(x):
@@ -244,7 +245,7 @@ def e07_usb(rig):
         polls += 1
         if h['n'] < 7:                          # caught up: the old engine's result, as the recorder does
             rig.ask_ok('MEASURE')
-            rig.ask_ok('OCAL_RAW')
+            rig.ask_ok('ENG', LOOK)
     check(host == want and len(host) > 180, 'e07: %d slices in 2 s, the same: %s' % (len(host), host == want))
     h = eng_host.now_of(rig.ask_ok('ENG', b'\1\0\0'))
     check(h['ready'] == 1 and h['n'] >= 5 and abs(h['z'] / 1000 - 1) < 1e-3 and abs(h['fast'] / 1000 - 1) < 1e-3, 'e07: the estimate %r' % h)
@@ -256,10 +257,10 @@ def e08_turns(rig):
     ask = lambda op, a: rig.ask_ok('ENG', struct.pack('<BH', op, a))
     irqs = lambda: rig.m.tm['irq_count'].get(76, 0)
     ask(3, 0)
-    n, h, r0 = irqs(), eng(rig).head, rig.ask_ok('OCAL_RAW')      # (its first word: the window number)
+    n, h, r0 = irqs(), eng(rig).head, rig.ask_ok('ENG', LOOK)      # (its first word: the window number)
     rig.run(1.0)
     check((irqs(), eng(rig).head) == (n, h), 'e08: the engine does not rest')
-    r1 = rig.ask_ok('OCAL_RAW')
+    r1 = rig.ask_ok('ENG', LOOK)
     check(struct.unpack_from('<I', r1)[0] >= struct.unpack_from('<I', r0)[0] + 3, 'e08: the old engine stands still')
     ask(4, 100)                                         # a restart while it rests: it must stay off
     rig.run(1.0)
@@ -323,9 +324,9 @@ def e10_reading(rig):
     dut.value = 1030.0
     rig.run(3.0)
     see('1030 ohm', 2, new * 1.03, 5e-4)
-    raw = rig.ask_ok('OCAL_RAW')
+    raw = rig.ask_ok('ENG', LOOK)
     rig.run(0.6)
-    check(rig.ask_ok('OCAL_RAW') != raw, 'e10: the raw record stands still')
+    check(rig.ask_ok('ENG', LOOK) != raw, 'e10: the raw record stands still')
     rig.ask_ok('ENG', b'\5\0\0')
     rig.run(3.0)
     see('option off again', 0, new * 1.03, 5e-4)
@@ -391,7 +392,7 @@ def e12_start(rig):
             rig.run(0.5)
             check(eng(rig).m.own == (o != 0), 'e12: owner with option %d' % o)
             d = dict(('%s +%02X' % (n, x), rig.rd(b + x)) for n, b, off in regs for x in off)
-            d['level'], d['clamped'] = rig.rd(V_LEVEL), rig.rd(_H['OWN_OCAL'] + 0x18)
+            d['level'], d['clamped'] = rig.rd(V_LEVEL), rig.rd(_H['OWN_GC'] + 0x18)
             d['table'] = rig.rd(_H['NE_DAC'], 1250)[:2 * rig.meas.dma[1][2].init]
             d['length'] = rig.meas.dma[1][2].init
             if o and eng(rig).neg:      # at a multiple of the mains it may stand turned round just now

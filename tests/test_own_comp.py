@@ -36,8 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_own_measure as M  # noqa: E402
 from test_own_measure import settings_item, TDut, is_set, u32f, f2u, interp64, USR_LO, V_BIAS, V_TICK  # noqa: E402
 from test_own_control import check, block_with  # noqa: E402
-from test_own_ocal import OWN_OCAL, _equ, INC  # noqa: E402
-OCS_GFL = _equ('OCS_GFL', INC)
+from test_own_store import GC, _equ, INC  # noqa: E402
 from measure_model import DutSource, GAIN, RANGE_OHM  # noqa: E402
 
 CASES = []
@@ -152,7 +151,7 @@ def own_rig(*a, **kw):
     ZBAR[:] = []
 
     def hit(uc, addr, size, user):
-        ZBAR.append((rig.m.now(), rig.rd(OWN_OCAL + OCS_GFL) & 1, complex(*(u32f(uc.reg_read(r)) for r in (UC_ARM_REG_S16, UC_ARM_REG_S17)))))
+        ZBAR.append((rig.m.now(), rig.rd(GC['FL']) & 1, complex(*(u32f(uc.reg_read(r)) for r in (UC_ARM_REG_S16, UC_ARM_REG_S17)))))
     at = rig.s['meas_cal'] & ~1
     rig.m.uc.hook_add(UC_HOOK_CODE, hit, begin=at, end=at)
     return rig

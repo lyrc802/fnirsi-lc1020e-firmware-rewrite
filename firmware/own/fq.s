@@ -397,11 +397,12 @@ fq_rec:
 	vadd.f32	s17, s17, s1
 	and	r0, r6, #7		@ + ln F: the cell's 1 kHz gain
 	ubfx	r1, r6, #3, #5
-	bl	ocal_g1k
+	sub	sp, sp, #8
+	mov	r2, sp
+	bl	gc_1k			@ eng_cal.c
+	vpop	{s0, s1}
+	cmp	r0, #0
 	beq	.Lqr_out		@ not known: no reading takes the term
-	vmov.f32	s0, s10
-	vmov.f32	s1, s11
-	bl	fq_cln
 	vadd.f32	s16, s16, s0
 	vadd.f32	s17, s17, s1
 	cmp	r8, #2
@@ -1713,9 +1714,9 @@ fq_oval:
 
 	.ltorg
 
-@ fq_lnl - r0 = frequency (Hz), r1 = record -> s0 / s1 = ln L of the point (ocal.s ocal_lvlf at its
+@ fq_lnl - r0 = frequency (Hz), r1 = record -> s0 / s1 = ln L of the point (eng_cal.c gc_lnl at its
 @   cell and amplitudes A_V / A_I = the record's halfwords / 16): ln z + ln L is the reading with
-@   the id-6 level curve applied, as ocal_gain applies it. Changes r0..r3, r12, s0..s3, s12..s15.
+@   the id-6 level curve applied, as gc_gain applies it. Changes r0..r3, r12, s0..s3, s12..s15.
 	.thumb_func
 	.type	fq_lnl, %function
 fq_lnl:
@@ -1733,5 +1734,5 @@ fq_lnl:
 	vmov	s1, r2
 	vcvt.f32.u16	s1, s1, #4	@ A_I
 	mov	r1, r4
-	bl	ocal_lvlf
+	bl	gc_lnl
 	pop	{r4, pc}

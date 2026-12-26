@@ -98,20 +98,16 @@ SF_HELD, SF_RESTART = 0x01, 0x80
 C = dict(INFO=0x00, PING=0x01, RESET=0x02, BATTERY=0x03, POWER_OFF=0x05, FACTORY_MODE=0x06, STATE=0x10,
          STREAM=0x11, SCREEN=0x12, KEY=0x13, LCR_TABLES=0x20, LCR_SET=0x21, MEASURE=0x22, MEASURE_STREAM=0x23,
          COMPARE=0x24, COMPARE_SET=0x25, HOLD=0x26, CALIBRATE=0x27, TOL_SET=0x28,
-         OCAL_INFO=0x30, OCAL_READ=0x31, OCAL_WRITE=0x32, OCAL_ROLLBACK=0x33, OCAL_LOCK=0x34, OCAL_RAW=0x35,
-         OCAL_TRACE=0x36, MONITOR=0x37, SET_TABLES=0x50, SET_SET=0x51,
+         ENG=0x3A, SET_TABLES=0x50, SET_SET=0x51,
          SET_SAVE=0x52, CAL_READ=0x53, RESTORE_DEF=0x54, RESTORE_B=0x55, ACCEPT_A=0x56, WRITE_BLOCK=0x57,
          SETUP_LANGUAGE=0x58, ACCEPT_B=0x59, ACCEPT_DEF=0x5A, SCREENSHOT=0x60, MEM_READ=0xF0,
          UPDATE_MODE=0x84, BOOT_BEGIN=0x85, BOOT_DATA=0x86, BOOT_END=0x87, BOOT_INSTALL=0x88, BOOT_STATUS=0x89)
 E_KEY, E_SCREEN, E_SETTING, E_POWERED_OFF, E_MEASURE, E_SAVE, E_CAL = 0x90, 0x91, 0x93, 0x94, 0x95, 0x96, 0x97
 OK2, OFF2 = struct.pack('<H', 0x4F4B), struct.pack('<H', 0x4F46)
-CAPS_ALL, INFO_SIZE, STATE_SIZE, MEASURE_SIZE, COMPARE_SIZE = 0x3FEFFFFF, 58, 32, 66, 50   # bit 20 clear,
-                                     # bit 21 direct set, bits 22..24 the stage-2 features, bit 28
-                                     # OCAL_LEVEL (revision 7 of the calibration area), bit 29 the
-                                     # amplitude correction (section id 6, revision 8)
+CAPS_ALL, INFO_SIZE, STATE_SIZE, MEASURE_SIZE, COMPARE_SIZE = 0x0BEFFFFF, 58, 32, 66, 50   # bit 20 clear,
+                                     # bit 21 direct set, bits 22..24 the stage-2 features
                                      # (60 Hz, tolerance modes, MEASURE marker byte 64 / SV_SAME), bit 25
-                                     # the stage-3 sweep (own/cal.s), bit 26 the own calibration area
-                                     # (own/ocal.s), bit 27 the start-up diagnostics (own/boot.s, INFO
+                                     # the stage-3 sweep (own/cal.s), bit 26 not used, bit 27 the start-up diagnostics (own/boot.s, INFO
                                      # 46..57, revision 17); MEASURE 64 + 2, COMPARE 29 + 21
 # own.inc (revision 17, safe clock start-up and start-up diagnostics): no-init progress words, stages, clock flags; ctl.inc
 # CT_RSTF; own.inc O_FUNC + MF_SECPICK; RCC (manual 6.3.2, 6.3.3, 6.3.11)
@@ -224,7 +220,7 @@ class OwnMeter(Meter):
 
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
-        self.app_pages |= {0x08067000, 0x08067800}      # the correction record: without one the app makes its default curve 3 s after the start
+        self.app_pages |= {0x08067000, 0x08067800}      # the correction record (its default curve: Ctl's first_start)
 
     def make(self, keep_ram=False):
         uc = super().make(keep_ram)
@@ -465,7 +461,9 @@ class Ctl:
 
     def __init__(self, a=None, b=None, records=((REC0, cell(1, ST_OK, 1)),), chain=False, lsi=LSI,
                  core_hz=144_000_000, boot_target=None, usb=True, panel=False, named=None, ram=None,
-                 devices=(), slots=('F', 'A', 'B'), patch=None, cpi=2, source=None):
+                 devices=(), slots=('F', 'A', 'B'), patch=None, cpi=2, source=None, first_start=False):
+        # first_start: nothing was ever calibrated: 3 s after the start the app makes its default curve (eng_tab.c), about a second
+        #   with long passes, then readings are corrected. Else a damaged record keeps it from that: every reading as measured.
         # cpi 2: about 1.6 clocks an instruction on the meter (measured: 6000 clocks a batch); at 3 and more the engine's
         # interrupt leaves the start too little time and the watchdog ends it
         m = OwnMeter(slots=slots, records=list(records), starter=True, flash_mode='app', boot_target=boot_target)
@@ -477,6 +475,8 @@ class Ctl:
             b = copy_image(blk, 1) if b is None else b
         m.put(SET_A, a)
         m.put(SET_B, b)
+        if not first_start:
+            m.put(0x08062000, b'CAL1' + bytes(12))      # (eng_cal.c STORE_BASE)
         if patch:
             patch(m)
         m.panel = Panel() if panel else None

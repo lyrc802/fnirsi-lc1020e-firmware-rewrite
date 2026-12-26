@@ -1,8 +1,8 @@
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 """fit_model.py - Python model of the amplitude fit on the meter (firmware/own/fit.s, idea 2 step 5),
 float32 step for step as the firmware computes it (double results rounded once to float32: exact for
-+ - * / sqrt). Input: the 16-byte records of the sweep area (amp.s); output: the record body (META,
-GAIN, sections copied, OFFS) and the fitted values. Used by test_own_fit.py.
++ - * / sqrt). Input: the 16-byte records of the sweep area (amp.s); output: the calibration as it is
+kept (own/eng_cal.c) and the fitted values. Used by test_own_fit.py.
 """
 import math
 import os
@@ -30,16 +30,12 @@ LN2 = f32(math.log(2.0))
 SQRT2_BITS = 0x3FB504F3
 EPS_ID = f32(1e-6)
 LN100, LN1E5, LN11K = f32(math.log(100.0)), f32(math.log(1e5)), f32(math.log(11000.0))
-NODES = (2047.5, 1600.0, 1141.0, 880.0, 680.0, 520.0, 400.0, 310.0, 240.0, 185.0, 140.0, 50.0, 10.0, 2.0, 0.5)
-NODE_AV = tuple(f32(a / 1000.0 - 1.141) for a in NODES)
 LN_C = tuple(f32(1.0 / k) for k in (9, 7, 5, 3))
 AT_C = tuple(f32(c) for c in (-1.0 / 11, 1.0 / 9, -1.0 / 7, 1.0 / 5, -1.0 / 3))
 # passes: (fi, comp 0 magnitude / 1 phase, free P, curves)
 PASSES = ((2, 0, 1, 1), (2, 1, 0, 1), (3, 0, 0, 1), (3, 1, 0, 1),
           (4, 0, 0, 1), (4, 1, 0, 1), (0, 0, 0, 0), (0, 1, 0, 0))
 SLOT = {0: 0, 2: 1, 3: 2, 4: 3}
-META_NOTE = b'amplitude fit'
-SEC_LEN = {2: 64, 3: 84, 4: 28, 5: 4}
 
 
 def lnf(x):
@@ -118,12 +114,11 @@ def yph(p):
     return atanf(f32(im / re))
 
 
-ENG = os.environ.get('OWN_BUILD', 'own') == 'eng'       # make eng: no 0 / 0 in QR.add, the parts held at their factory readings
 
 
 def tie(end):
-    """fit.s fit_tie / fit_ties: (s, ln reading) of a part held at its factory 1 kHz reading, or None."""
-    if not ENG or not finite(end[0]) or not 9.0 <= u2f(end[0]) < 1e6:
+    """fit.s fit_tie / fit_ties: (s, ln value) of a part held at its value by FNIRSI's curve, or None."""
+    if not finite(end[0]) or not 9.0 <= u2f(end[0]) < 1e6:
         return None
     v = u2f(end[0])
     e = f32(f32(f32(2e-3) / v) + f32(f32(1e-10) * v))
@@ -145,7 +140,7 @@ class QR:
             Ri = R[i]
             r = Ri[i]
             h = f32(math.sqrt(f32(f32(r * r) + f32(xi * xi))))
-            if ENG and h == 0.0:                # the square of a tiny x_i on an empty row: skipped
+            if h == 0.0:                # the square of a tiny x_i on an empty row: skipped
                 continue
             c, s = f32(r / h), f32(xi / h)
             for j in range(i, n):
@@ -294,12 +289,35 @@ def weight(p):
     return f32(1.0 / f32(s + 1.0))
 
 
-def fit(recs, sections=None, table=None, cs=None):
-    """-> dict(body=bytes or None, why=..., P, g, gk, sets). sections: {id: body bytes} of the active
-    record to copy (ids 2..5). table: the user table at V_CAL_COPY (0x5A0 bytes) for fit_fix, None =
-    no usable short (rows unchanged); cs: see fixture()."""
+def anchor(recs, s, tab10k, at03):
+    """fit.s fit_anchor -> g or None: a true 10 kOhm at 0.3 V, 1 kHz, in the cell 1 1 2 reads raw as FNIRSI's did (tab10k) and comes out
+    as 10 kOhm. s: the 1 kHz size set; at03: the parts whose ladder step 8 was 0.3 V."""
+    w = next((w for w in recs if w[0] >> 24 < 0xF0 and w[0] & 0xF0000FF == (1 | 1 << 3 | 2 << 6 | 8 << 24) and w[0] >> 16 & 0xFF == 2), None)
+    if w is None or not tab10k or not s['zok'] >> 17 & 1 or not s['nuok'] >> 1 & 1:
+        return None
+    re, im = u2f(w[2]), u2f(w[3])
+    z, t = f32(math.sqrt(f32(f32(re * re) + f32(im * im)))), f32(tab10k)
+    if abs(t - 1e4) > 500.0 or abs(z - 1e4) > 1000.0:
+        return None
+    a0, c16 = u2f(0x3F920C4A), u2f(0x3883126F)
+    k = 1.0 if w[0] >> 8 & 0xFF in at03 else u2f(0x3F71E7A4)
+    a = f32(f32(float(w[1] & 0xFFFF) * c16) - a0)
+    b = f32(f32(float(w[1] >> 16) * c16) - a0)
+    a = f32(f32(f32(a + a0) * k) - a0)
+    b = f32(f32(f32(b + a0) * f32(k * f32(z / t))) - a0)
+    c = lambda q, x: f32(f32(q[0] + f32(q[1] * x)) * x)
+    g = f32(lnf(f32(1e4 / t)) + f32(c(s['cv'][1], a) - c(s['ci'][1], b)))
+    return f32(f32(g + s['nu'][1]) + s['z'][17])
+
+
+def fit(recs, table=None, cs=None, fac=None, tab10k=None):
+    """-> dict(body=bytes or None, why=..., P, g, gk, sets). table: the user table at V_CAL_COPY (0x5A0 bytes) for fit_fix, None =
+    no usable short (rows unchanged); cs: see fixture(). fac: what each part is by FNIRSI's curve (f32; the firmware's FT_FAC, checked for
+    itself in test_own_fit f12), tab10k: how their 10 kOhm read at 0.3 V."""
     fix = fixture(table, cs)
     pts, ends = parse(recs)
+    ends = {p: (f2u(fac[p]) if fac else 0,) + tuple(e[1:]) for p, e in ends.items()}
+    at03 = {w[0] >> 8 & 0xFF for w in recs if w[0] >> 24 == 0xF0 and w[0] >> 19 & 1}
     links = links_of(recs)
     lnz0 = {}
     for p in pts:
@@ -314,7 +332,7 @@ def fit(recs, sections=None, table=None, cs=None):
     out = dict(sets=sets, ranges=ranges)
     for k, (fi, comp, free, curves) in enumerate(PASSES):
         def keep(p):
-            if p['part'] not in U or p['fi'] != fi or ENG and max(p['av16'], p['ai16']) > 1900 * 16:
+            if p['part'] not in U or p['fi'] != fi or max(p['av16'], p['ai16']) > 1900 * 16:
                 return False
             if comp and yph(p) is None:
                 return False
@@ -396,7 +414,7 @@ def fit(recs, sections=None, table=None, cs=None):
                 y = f32(y - f32(dv - di))
             rows.append((x, y, weight(p)))
         b = lim = None
-        for rnd in range(3 if ENG else 1):              # fit_res0 / fit_limit / fit_huber: points far off weigh less
+        for rnd in range(3):              # fit_res0 / fit_limit / fit_huber: points far off weigh less
             far = []
             for x, y, w in rows if rnd else ():
                 e = y
@@ -408,8 +426,7 @@ def fit(recs, sections=None, table=None, cs=None):
                 lim = f32(u2f(h[(len(h) + 1) // 2 - 1] + 429 << 21) * u2f(0x408E5461))
             q = QR(n)
             for i, (x, y, w) in enumerate(rows):
-                if ENG:
-                    w = f32(w * (f32(lim / far[i]) if rnd and far[i] > lim else 1.0))
+                w = f32(w * (f32(lim / far[i]) if rnd and far[i] > lim else 1.0))
                 sw = f32(math.sqrt(w))
                 q.add([f32(v * sw) for v in x], f32(y * sw))
             for p in reversed(pm if free else ()):      # fit_ties
@@ -457,6 +474,8 @@ def fit(recs, sections=None, table=None, cs=None):
                     acc = f32(acc + f32(w * f32(v - P[p])))
                     ws = f32(ws + w)
                 gg = f32(acc / ws)
+            elif anchor(recs, s, tab10k, at03) is not None:
+                gk, gg = 4, anchor(recs, s, tab10k, at03)
             elif fv:
                 gk = 2
                 d = sorted(f32(v - P[p]) for v, p in fv)
@@ -473,7 +492,7 @@ def fit(recs, sections=None, table=None, cs=None):
                 if (s['zok'] >> i) & 1:
                     s['z'][i] = f32(s['z'][i] - gg)
             out.update(P=P, g=gg, gk=gk)
-    out['body'] = build(sets, ranges, sections or {})
+    out['body'] = build(sets, ranges)
     out['why'] = 'ok'
     return out
 
@@ -481,97 +500,29 @@ def fit(recs, sections=None, table=None, cs=None):
 KW = [f32(8.3333333), 1.0, 4.0, 25.0, 100.0]   # measured (u 0.02 %), 0.1, 0.05, 0.02, 0.01 %: 1 / u^2, u = tol / sqrt 3
 
 
-def cexp(vr, vi):
-    """ocal_cexp: 1 + v + .. + v^7 / 5040 by Horner (c7 real), as ocal.s."""
-    c = [f32(1.0 / math.factorial(k)) for k in range(8)]
-    pr, pi = f32(c[6] + f32(vr * c[7])), f32(vi * c[7])
-    for k in (5, 4, 3, 2, 1, 0):
-        qr = f32(f32(vr * pr) - f32(vi * pi))
-        qi = f32(f32(vr * pi) + f32(vi * pr))
-        pr, pi = f32(c[k] + qr), qi
-    return pr, pi
-
-
-def factor_ok(re, im):
-    if not (math.isfinite(re) and math.isfinite(im)) or not re > 0.0:
-        return False
-    r2 = f32(re * re)
-    m = f32(f32(im * im) + r2)
-    return 0.25 <= m <= 4.0 and f32(r2 * 4.0) >= m
-
-
-def build(sets, ranges, sections):
-    gsrc = (0, 0, 1, 2, 3, 0)          # GAIN fi -> slot
-    osrc = (1, 1, 1, 2, 3, 1)          # OFFS fi -> slot of its curves
-    rsrc = (2, 2, 2, 3, 4, 2)          # OFFS fi -> fi of its amplitude ranges
-    gain = b''
-    both = []
-    for f in range(6):
-        m, ph = sets[(gsrc[f], 0)], sets[(gsrc[f], 1)]
-        zm, zp, nm, np_ = m['zok'], ph['zok'], m['nuok'], ph['nuok']
-        ent = []
-        for i in range(40):
-            bit = i if i < 32 else i - 32
-            mm, pp = (zm, zp) if i < 32 else (nm, np_)
-            if ((mm | pp) >> bit) & 1:
-                vm = m['z'][i] if i < 32 else m['nu'][bit]
-                vp = ph['z'][i] if i < 32 else ph['nu'][bit]
-                vm = vm if (mm >> bit) & 1 else 0.0
-                vp = vp if (pp >> bit) & 1 else 0.0
-                er, ei = cexp(-vm, -vp)
-                if factor_ok(er, ei):
-                    ent.append((er, ei)); continue
-                if i < 32:
-                    zm &= ~(1 << bit); zp &= ~(1 << bit)
-                else:
-                    nm &= ~(1 << bit); np_ &= ~(1 << bit)
-            ent.append((1.0, 0.0))
-        gain += struct.pack('<IIBBH', zm, zp, nm, np_, 0) + b''.join(struct.pack('<ff', *e) for e in ent)
-        both.append((zm & zp, nm & np_))
-    offs = struct.pack('<I', 0x0000020F) + b''.join(struct.pack('<f', a) for a in NODES)
-    for f in range(6):
-        m, ph = sets[(osrc[f], 0)], sets[(osrc[f], 1)]
-        zb, nb = both[f]
-        c6z = 0
-        for c8 in range(4):
-            c6z |= (zb >> (8 * c8)) & 0xFF
-        lo5, hi5, lo6, hi6 = ranges.get(rsrc[f], ([0] * 8, [0] * 8, [0] * 8, [0] * 8))
-        mv, mi = m['cvok'] & nb, m['ciok'] & c6z
-        ents = []
-        for e in range(16):
-            c = e & 7
-            V = e < 8
-            lo, hi = (lo5[c], hi5[c]) if V else (lo6[c], hi6[c])
-            on = ((mv if V else mi) >> c) & 1 and lo < hi
-            if not on:
-                if V:
-                    mv &= ~(1 << c)
-                else:
-                    mi &= ~(1 << c)
-                ents.append(b'\0' * 60)
-                continue
-            cm = m['cv' if V else 'ci'][c]
-            okp = ((ph['cvok' if V else 'ciok']) >> c) & 1
-            cp = ph['cv' if V else 'ci'][c] if okp else (0.0, 0.0)
-            nodes = b''
-            for kk in range(15):
-                if kk == 2:
-                    continue
-                si = kk if kk < 2 else kk - 1
-                sc = 1e6 if si <= 3 else 1e5
-                vals = []
-                for cc in (cm, cp):
-                    v = f32(curve(cc[0], cc[1], NODE_AV[kk]) * sc)
-                    v = max(-30000, min(30000, int(round(v))))
-                    vals.append(v)
-                nodes += struct.pack('<hh', *vals)
-            ents.append(struct.pack('<HH', lo, hi) + nodes)
-        valid = 3 if (mv | mi) else 0      # bit 1: with the 0.5 V offset too (1.02.78)
-        offs += struct.pack('<BBBB', valid, mv, mi, 0) + b''.join(ents)
-    body = struct.pack('<HH', 0, 32) + META_NOTE.ljust(32, b'\0')[:0] + struct.pack('<I', 0) + META_NOTE.ljust(28, b'\0')
-    body += struct.pack('<HH', 1, len(gain)) + gain
-    for sid in (2, 3, 4, 5):
-        if sid in sections:
-            body += struct.pack('<HH', sid, SEC_LEN[sid]) + sections[sid]
-    body += struct.pack('<HH', 6, len(offs)) + offs
-    return body
+def build(sets, ranges):
+    """What eng_cal.c gc_save keeps: the sets of 100 Hz, 1, 10, 100 kHz as the fit has them (only what is known in size and angle, and
+    off by no more than twice / 60 degrees, counts), then the signals measured with."""
+    b = b''
+    for q in range(4):
+        m, ph = sets[(q, 0)], sets[(q, 1)]
+        nuok, zok, cvok, ciok = m['nuok'] & ph['nuok'], m['zok'] & ph['zok'], m['cvok'], m['ciok']
+        lo5, hi5, lo6, hi6 = ranges.get(q + 1 if q else 0, ([0] * 8,) * 4)
+        for i in range(8):
+            if not (abs(m['nu'][i]) < f32(math.log(2)) and abs(ph['nu'][i]) < f32(math.pi / 3)):
+                nuok &= ~(1 << i)
+            cvok &= ~((lo5[i] >= hi5[i]) << i)
+            ciok &= ~((lo6[i] >= hi6[i]) << i)
+        for i in range(32):
+            if not (abs(m['z'][i]) < f32(math.log(2)) and abs(ph['z'][i]) < f32(math.pi / 3)):
+                zok &= ~(1 << i)
+        for x, nk, vk, ik, zk in ((m, nuok, cvok, ciok, zok), (ph, ph['nuok'], ph['cvok'], ph['ciok'], ph['zok'])):
+            b += struct.pack('<40f', *x['nu'][:8], *x['z'][:32])
+            for key, ok in (('cv', x['cvok']), ('ci', x['ciok'])):
+                for c in range(8):
+                    b += struct.pack('<2f', *(x[key][c] if x is m or ok >> c & 1 else (0.0, 0.0)))
+            b += struct.pack('<4BI', nk, vk, ik, 0, zk)
+    for q in range(4):
+        for x in ranges.get(q + 1 if q else 0, ([0] * 8,) * 4):
+            b += struct.pack('<8H', *x)
+    return b

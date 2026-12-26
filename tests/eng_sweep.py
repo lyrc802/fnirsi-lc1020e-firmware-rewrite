@@ -18,7 +18,7 @@ from measure_model import DutSource
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0
 from test_own_amp import AMP_PAGES_SET, OWN_AMP
-from test_own_ocal import OCAL_PAGES
+from test_own_store import STORE_PAGES
 
 with open(os.path.join(eng_host.OWN, 'amp.s')) as _f:
     AM = {n: int(v, 16) for n, v in re.findall(r'\.equ\s+AM_(\w+),\s*(0x[0-9A-F]+)', _f.read())}
@@ -31,7 +31,7 @@ def run(ohm, new, most=12, steps=(0, 1, 2, 3, 10), out=print, cpi=5):
     DutSource.RS = 136.0
     rig = T.own_rig(DutSource('R', ohm, noise_lsb=1.0), usb=True, freq=1000, cpi=cpi)
     m, uc = rig.m, rig.m.uc
-    m.app_pages = m.app_pages | AMP_PAGES_SET | OCAL_PAGES
+    m.app_pages = m.app_pages | AMP_PAGES_SET | STORE_PAGES
     am = lambda n: rig.rd(OWN_AMP + AM[n])
     f = lambda n: T.flt(am(n))
     rig.run(1.0)

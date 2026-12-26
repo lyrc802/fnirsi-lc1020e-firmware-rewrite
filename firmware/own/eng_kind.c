@@ -8,7 +8,9 @@
  *
  * One reading decides after a change of the settings; from then on another kind counts once two readings in a row say so. */
 #include "eng.h"
+#ifndef NE_HOST
 #pragma GCC optimize ("Os")             /* a few times a second: small counts, not fast */
+#endif
 
 #define NA_SHARE        6.0f            /* about 10 degrees away from a pure resistor */
 #define NA_OHM          1e-3f           /* what may be left after Short: ohm, */

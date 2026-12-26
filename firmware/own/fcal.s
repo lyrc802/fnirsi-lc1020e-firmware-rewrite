@@ -2,7 +2,7 @@
 @ fcal.s - the frequency terms (full coverage P2 "apply"): per cell, how much the reading at a
 @ frequency f differs from the reading at 1 kHz, computed on the PC from logged resistor runs
 @ (lyrc802's tools/ppm/cal_terms.py --bin) and written over USB (FCAL_WRITE) into the 2 free
-@ pages 0x08067000..0x08067FFF. ocal_gain uses them at every frequency but 1 kHz:
+@ pages 0x08067000..0x08067FFF. gc_gain uses them at every frequency but 1 kHz:
 @ F = F_1k exp(-T(f)), F_1k the cell's 1 kHz gain (GAIN + id 6 at the window's amplitudes), T
 @ interpolated between the two nearest nodes in log f (below the first / above the last node:
 @ that node's term). A cell without a term, or without the 1 kHz gain, keeps the path of before.
@@ -151,8 +151,8 @@ fc_node:
 
 @ ----------------------------------------------------------------------------
 @ h_fcal_write - FCAL_WRITE: confirmation u16 0x4F4B, offset u16, total u16, body CRC-32 u32
-@   (the header of OCAL_WRITE), then a chunk of at most 500 bytes; offset and chunk length
-@   multiples of 4. The refusals of ocal_busy (3 / 4 / 6) come first.
+@   then a chunk of at most 500 bytes; offset and chunk length
+@   multiples of 4. The refusals of gc_busy (3 / 4 / 6) come first.
 @   total 0 with no chunk: both pages erased (no terms: every reading as before). Answer N = 0.
 @   Otherwise total = N x FN_SIZE, N 1..FN_MAX. Offset 0 starts a transfer: both pages erased
 @   (the magic first: the old terms stop at once); each chunk is programmed at FCAL_BASE +
@@ -184,7 +184,8 @@ h_fcal_write:
 	ldrh	r5, [r8, #4]		@ r5 = total
 	tst	r4, #3
 	bne	.Lfw_bad
-	bl	ocal_busy
+	movs	r0, #0
+	bl	gc_busy
 	cmp	r0, #0
 	bne	.Lfw_busy
 	cmp	r5, #0
@@ -302,7 +303,7 @@ h_fcal_write:
 @ ----------------------------------------------------------------------------
 @ fcal_ofs - r0 = c5, r1 = c8, r2 = c6 -> r0 = 1 and s0 / s1 = O of the cell at V_FREQ when the record
 @   has the offset trailer (own.inc OF_*, written by fq.s) and it knows the cell; else r0 = 0.
-@   ocal_gain applies exp(-O) while the offset is on, not to a capacitor. Changes r1..r3, r12, s0..s3, s8..s13.
+@   gc_gain applies exp(-O) while the offset is on, not to a capacitor. Changes r1..r3, r12, s0..s3, s8..s13.
 @ ----------------------------------------------------------------------------
 	.global	fcal_ofs
 	.thumb_func

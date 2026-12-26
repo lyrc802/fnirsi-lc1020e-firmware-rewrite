@@ -35,15 +35,15 @@ from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP
 
 from test_own_control import Ctl, check
-from test_own_ocal import _equ, INC, OWN_OCAL, OCAL_PAGES
+from test_own_store import _equ, INC, GC, STORE_PAGES
 from measure_model import DutSource
 
 from test_own_control import V_SCREEN, V_MENU, OWN_CTL
 V_KEY_CODE = 0x20001192
 V_FREQ = 0x20001144
 KEY_UP, KEY_RIGHT, KEY_OK, KEY_LEFT, KEY_DOWN = 0x02, 0x04, 0x08, 0x10, 0x20
-OWN_AMP = OWN_OCAL + 0x380
-OWN_AUI = OWN_OCAL + 0x380 + 0x300
+OWN_AMP = GC['REC'] + 0x380
+OWN_AUI = OWN_AMP + 0x300
 OWN_CAL, CAO_QUICK = _equ('OWN_RAM', INC) + _equ('O_CAL', INC), _equ('CAO_QUICK', INC)
 OWN_FUNC = 0x20018000 + 0x5DE0
 AM_ST, AM_WHY, AM_REC, AM_KNOWN, AM_KOPT = 0x04, 0x08, 0x98, 0x1CC, 0x1E4
@@ -90,7 +90,7 @@ def new_rig(ohm=1000.0, leads=(), whole=False):
         for k in leads:
             m.put(CLIP_BASE + 0x1000 * k, clip_page(1))
     rig = Ctl(source=DutSource('R', ohm), patch=patch, panel=bool(SHOT)).up()
-    rig.m.app_pages = rig.m.app_pages | AMP_PAGES | OCAL_PAGES | CLIP_PAGES | {0x08067000, 0x08067800}
+    rig.m.app_pages = rig.m.app_pages | AMP_PAGES | STORE_PAGES | CLIP_PAGES | {0x08067000, 0x08067800}
     rig.fb, rig.nshot = [0] * (320 * 240), 0
     if whole:
         rig.wr(V_SBEEP, rig.rd(V_SBEEP) | SB_WHOLE)
@@ -119,7 +119,7 @@ def clips_end(rig, save=2):
     """The Short / Open running is over (as eng_clips.c nk_done leaves it, without the table fit)."""
     rig.wr(PSRAM_FIT + 12, 1)
     rig.wr(PSRAM_FIT + 32, save)
-    rig.wr(OWN_OCAL + _equ('OCS_LOCK', INC), 0)
+    rig.wr(GC['LOCK'], 0)
     rig.wr(OWN_AMP + AM_WHY, 33)
     rig.wr(OWN_AMP + AM_ST, 0)
     rig.run(0.5)
@@ -600,7 +600,7 @@ def u10_done_signal():
     def over():
         rig.wr(PSRAM_FIT + 12, 1)
         rig.wr(PSRAM_FIT + 32, 2)
-        rig.wr(OWN_OCAL + _equ('OCS_LOCK', INC), 0)
+        rig.wr(GC['LOCK'], 0)
         rig.wr(OWN_AMP + AM_WHY, 33)
         rig.wr(OWN_AMP + AM_ST, 0)
     open_screen(rig, tx, 1)

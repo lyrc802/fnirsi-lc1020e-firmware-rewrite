@@ -58,14 +58,13 @@ C = dict(
     RESTORE_DEFAULTS=0x54, SETTINGS_RESTORE_B=0x55, SETTINGS_ACCEPT_A=0x56,
     SETTINGS_WRITE_BLOCK=0x57, SETTINGS_ACCEPT_B=0x59,
     SETTINGS_ACCEPT_DEFAULTS=0x5A, SCREENSHOT=0x60, MEM_READ=0xF0,
-    OCAL_INFO=0x30, OCAL_READ=0x31, OCAL_WRITE=0x32, OCAL_ROLLBACK=0x33, OCAL_LOCK=0x34,
-    OCAL_RAW=0x35, MONITOR=0x37, OCAL_LEVEL=0x38, FCAL_WRITE=0x39, ENG=0x3A,
+    FCAL_WRITE=0x39, ENG=0x3A,
     UPDATE_MODE=0x84, BOOT_BEGIN=0x85, BOOT_DATA=0x86, BOOT_END=0x87, BOOT_INSTALL=0x88,
     BOOT_STATUS=0x89)
 CMD_NAME = {v: k for k, v in C.items()}
 
 E = dict(KEY=0x90, SCREEN_CHANGED=0x91, SETTING_CHANGED=0x93, POWERED_OFF=0x94,
-         MEASURE_DONE=0x95, SAVE_RESULT=0x96, CALIBRATION=0x97, OCAL_CHANGED=0x98)
+         MEASURE_DONE=0x95, SAVE_RESULT=0x96, CALIBRATION=0x97)
 EVENT_NAME = {v: k for k, v in E.items()}
 
 STATUS_NAME = {0: 'OK', 1: 'unknown command', 2: 'bad length or argument', 3: 'not allowed now',
@@ -84,7 +83,6 @@ TIMEOUT = {
     C['SETTINGS_SAVE']: T_SAVE, C['RESTORE_DEFAULTS']: T_SAVE, C['SETTINGS_RESTORE_B']: T_SAVE,
     C['SETTINGS_ACCEPT_A']: T_SAVE, C['SETTINGS_ACCEPT_B']: T_SAVE,
     C['SETTINGS_ACCEPT_DEFAULTS']: T_SAVE, C['SETTINGS_WRITE_BLOCK']: T_SAVE,
-    C['OCAL_WRITE']: T_SAVE, C['OCAL_ROLLBACK']: T_SAVE,      # one commit in the pass: up to 1.0 s
 }
 # The commands a firmware with capability bit 21 sets directly (PROTOCOL.md 4.1, 14); a firmware
 # without the bit runs them as key jobs with the times of TIMEOUT.
@@ -94,11 +92,8 @@ DIRECT = (C['SCREEN'], C['LCR_SET'], C['HOLD'], C['SETTINGS_SET'], C['COMPARE_SE
 # without it runs the vendor's 45-s sweep (limit 120 s, so 126 s).
 CAP_CAL3 = 25
 T_CAL_OLD = 126.0
-# Capability bit 26: the own calibration area (firmware/own/ocal.s, revision 3):
-# OCAL_* and MONITOR, event OCAL_CHANGED, MEASURE byte 65.
-CAP_OCAL = 26
-OCAL_FLAGS = ['active', 'slot 0 valid', 'slot 1 valid', 'newer format', 'foreign UID',
-              'section rejected', 'retake short/open', 'lock', 'transfer open', 'trace']
+# What C_ENG is asked to do for one held gain and test level (firmware/own/eng_usb.c)
+ENG_HOLD, ENG_LEVEL, ENG_LOOK = 11, 12, 13
 
 
 def timeout_for(cmd, payload=b'', capabilities=None):
@@ -184,9 +179,8 @@ CAPS = ['STATE / STREAM', 'SCREEN', 'KEY', 'LCR_TABLES / LCR_SET', 'MEASURE / ME
         '60 Hz (frequency index 5)', 'TOLERANCE_SET / COMPARE tail',
         'MEASURE markers / save result unchanged',                 # bits 22..24
         'calibration sweep of cal.s',                              # bit 25
-        'own calibration area (OCAL_*, MONITOR)',                  # bit 26
-        'start-up diagnostics (INFO 46..57)',                      # bit 27
-        'OCAL_LEVEL (DAC test amplitude)']                         # bit 28 (zombu4's, ported)
+        '(not used)',                                              # bit 26
+        'start-up diagnostics (INFO 46..57)']                      # bit 27
 # INFO bytes 46..53 (capability bit 27): progress word = 0x5350 << 16 | clock flags << 8 | stage
 # (firmware/own/own.inc BOOT_PROG, revision 17)
 BOOT_TAG = 0x5350
@@ -450,8 +444,8 @@ class Measure:
     raw: bytes = field(repr=False, default=b'')
     markers: int = 0     # byte 64 (capability bit 24): bit 0 main, bit 1 secondary outside the
                          # accuracy table; 0 for a 64-byte record of older firmware
-    ocal: int = 0        # byte 65 (capability bit 26): bit 0 gain applied, bit 1 GAIN for the
-                         # frequency but not this cell, bit 2 lock, bit 3 retake short / open
+    ocal: int = 0        # byte 65: bit 0 corrected by the whole-meter calibration, bit 1 these gains
+                         # not in it, bit 2 gains held, bit 4 for the signal's size too, bit 7 frequency
     SIZE = 64
 
     @classmethod
@@ -541,34 +535,8 @@ class CalResult:
 
 
 @dataclass
-class OcalInfo:
-    """OCAL_INFO (64 bytes, PROTOCOL.md 16.2)."""
-    flags: int
-    slot: int
-    format: int
-    length: int
-    sequence: int
-    other_sequence: int
-    crc: int
-    present: int
-    gain_freqs: int
-    monitor_freqs: int
-    rejected: int
-    t_max: int
-    meta_time: int
-    meta_note: str
-
-    @classmethod
-    def parse(cls, d):
-        if len(d) < 64:
-            raise MeterError('OCAL_INFO of %d bytes, expected 64' % len(d))
-        fl, sl, fm, ln, sq, oq, cr, pr, gf, mf, rj, tm, _, mt = struct.unpack_from('<IBBHIIIBBBBHHI', d, 0)
-        return cls(fl, sl, fm, ln, sq, oq, cr, pr, gf, mf, rj, tm, mt, _text(d[32:60]))
-
-
-@dataclass
 class OcalRaw:
-    """OCAL_RAW / OCAL_LOCK answer (64 bytes, PROTOCOL.md 16.3)."""
+    """The raw record of a reading: gains, signals, Z before any correction (64 bytes)."""
     window: int
     c5: int
     c6: int
@@ -588,34 +556,14 @@ class OcalRaw:
     sig2_i: float
     adc1: tuple
     adc2: tuple
-    tamp: float = 0.0       # bytes 60..63: the OCAL_LEVEL amplitude of the DAC table in use
-                            # (capability bit 28; 0 = the level; before bit 28 the pad, 0)
+    tamp: float = 0.0       # bytes 60..63: the test level held; 0 = the one on the screen
 
     @classmethod
     def parse(cls, d):
         if len(d) < 64:
-            raise MeterError('OCAL_RAW of %d bytes, expected 64' % len(d))
+            raise MeterError('raw record of %d bytes, expected 64' % len(d))
         v = struct.unpack_from('<IBBBBIffHBBffffffHHHHHHf', d, 0)
         return cls(*v[:17], tuple(v[17:20]), tuple(v[20:23]), v[23])
-
-
-@dataclass
-class Monitor:
-    """MONITOR (25 bytes, PROTOCOL.md 16.5)."""
-    v: float
-    i: float
-    a_v_ref: float
-    a_i_ref: float
-    flags: int
-    mid1: int
-    mid2: int
-    window: int
-
-    @classmethod
-    def parse(cls, d):
-        if len(d) < 25:
-            raise MeterError('MONITOR of %d bytes, expected 25' % len(d))
-        return cls(*struct.unpack_from('<ffffBHHI', d, 0))
 
 
 @dataclass
@@ -1192,34 +1140,6 @@ class Meter:
             else:
                 return self._save(C['SETTINGS_WRITE_BLOCK'], head + part, True)
 
-    def ocal_info(self):
-        return OcalInfo.parse(self._ok(C['OCAL_INFO']))
-
-    def ocal_read(self, slot, offset, length):
-        return self._ok(C['OCAL_READ'], struct.pack('<BHH', slot, offset, length))
-
-    def ocal_slots(self):
-        """Both slots of the area, 2 x 0x2000 bytes (64 reads of 256 each)."""
-        return b''.join(self.ocal_read(s, o, 256) for s in (0, 1) for o in range(0, 0x2000, 256))
-
-    def ocal_write(self, body, chunk=500):
-        """OCAL_WRITE of a body (sections of PROTOCOL.md 16.1); returns (result, slot, sequence).
-        Status 2 with 3 data bytes raises StatusError with the section id and entry index."""
-        if len(body) % 4 or not 8 <= len(body) <= 0x9C0:
-            raise MeterError('body of %d bytes: 8..0x9C0, a multiple of 4' % len(body))
-        crc = crc32(body)
-        off = 0
-        while True:
-            part = body[off:off + chunk]
-            st, d = self.request(C['OCAL_WRITE'], struct.pack('<HHHI', CONFIRM_OK, off, len(body), crc) + part)
-            if st != 0:
-                raise StatusError(C['OCAL_WRITE'], st, d)
-            off += len(part)
-            if off == len(body):
-                return struct.unpack_from('<BBI', d, 0)
-            if struct.unpack_from('<H', d, 0)[0] != off:
-                raise MeterError('OCAL_WRITE: meter expects offset %d, sent up to %d' % (d[0] | d[1] << 8, off))
-
     FCAL_BASE, FCAL_NODE = 0x08067000, 356
 
     def fcal_write(self, body, chunk=500):
@@ -1259,26 +1179,22 @@ class Meter:
             out.append((w[0], v, i_, list(w[81:89])))
         return out
 
-    def ocal_rollback(self, mode):
-        d = self._ok(C['OCAL_ROLLBACK'], struct.pack('<HB', CONFIRM_OK, mode))
-        return struct.unpack_from('<BII', d, 0)
+    def _hold(self, what, x=b'\0\0'):
+        return OcalRaw.parse(self._ok(C['ENG'], bytes((what,)) + x))
 
     def ocal_lock(self, c5, c6, c8):
-        return OcalRaw.parse(self._ok(C['OCAL_LOCK'], bytes((c5, c6, c8))))
+        """These gains held from now on; let go after 30 s without a word from here."""
+        return self._hold(ENG_HOLD, bytes((c5, c6, c8)))
 
     def ocal_release(self):
-        return OcalRaw.parse(self._ok(C['OCAL_LOCK'], b'\xff\xff\xff'))
+        return self._hold(ENG_HOLD, b'\xff\xff\xff')
 
     def ocal_raw(self):
-        return OcalRaw.parse(self._ok(C['OCAL_RAW']))
+        return self._hold(ENG_LOOK)
 
     def ocal_level(self, volts):
-        """OCAL_LEVEL (capability bit 28, PROTOCOL.md 16.6): the DAC test amplitude, 0 ends it. The
-        answer is the raw record from before the change."""
-        return OcalRaw.parse(self._ok(C['OCAL_LEVEL'], struct.pack('<f', volts)))
-
-    def monitor(self):
-        return Monitor.parse(self._ok(C['MONITOR']))
+        """The test level held while gains are held, 0 ends it. The answer is the record from before."""
+        return self._hold(ENG_LEVEL, struct.pack('<Hf', 0, volts))
 
     def cal_read(self, copy, offset, length):
         return self._ok(C['CAL_READ'], struct.pack('<BHH', copy, offset, length))
@@ -1682,20 +1598,6 @@ def cmd_main(a, m):
         for n, cp in zip('AB', copies):
             print('copy %s (0x%08X): %s' % (n, COPY_BASE['AB'.index(n)], check_copy(cp)[1]))
         print('%s: %d bytes (copy A then copy B, 0x1000 each)' % (a.file, 2 * COPY_SIZE))
-    elif c == 'ocal-info':
-        print(m.ocal_info())
-    elif c == 'ocal-backup':
-        data = m.ocal_slots()
-        uid = m.info().uid.hex().upper()
-        path = os.path.join(a.dir, 'LC1020E-%s-%s.ocal' % (uid, time.strftime('%Y%m%d-%H%M%S')))
-        with open(path, 'wb') as f:
-            f.write(data)
-        print('%s: %d bytes' % (path, len(data)))
-    elif c == 'ocal-write':
-        need_yes(a, 'write the own calibration area')
-        with open(a.file, 'rb') as f:
-            body = f.read()
-        print('result %d slot %d sequence %d' % m.ocal_write(body))
     elif c == 'fcal-write':
         need_yes(a, 'write the frequency terms')
         with open(a.file, 'rb') as f:
@@ -1711,17 +1613,12 @@ def cmd_main(a, m):
             print('no frequency terms')
         for f, v, i_, mask in nodes or ():
             print('%6d Hz: %3d cells' % (f, sum(bin(x).count('1') for x in mask)))
-    elif c == 'ocal-rollback':
-        need_yes(a, 'revoke calibration records')
-        print('slot %d sequence %d flags 0x%X' % m.ocal_rollback(a.mode))
     elif c == 'lock':
         print(m.ocal_release() if a.codes == ['release'] else m.ocal_lock(*(int(x) for x in a.codes)))
     elif c == 'raw':
         print(m.ocal_raw())
     elif c == 'olevel':
         print(m.ocal_level(a.volts))
-    elif c == 'monitor':
-        print(m.monitor())
     elif c == 'restore-block':
         need_yes(a, 'restore-block')
         with open(a.file, 'rb') as f:
@@ -1882,27 +1779,17 @@ def build_parser():
     x.add_argument('-o', '--output')
     x = sp.add_parser('backup', help='both settings copies (CAL_READ) into one file')
     x.add_argument('file')
-    sp.add_parser('ocal-info', help='OCAL_INFO')
-    x = sp.add_parser('ocal-backup', help='both slots of the own calibration area into DIR/LC1020E-<UID>-<date>.ocal')
-    x.add_argument('dir')
-    x = sp.add_parser('ocal-write', help='OCAL_WRITE of a body file (typed yes)')
-    x.add_argument('file')
-    x.add_argument('--yes', action='store_true')
     x = sp.add_parser('fcal-write', help='FCAL_WRITE of a frequency terms body (cal_terms.py --bin; typed yes)')
     x.add_argument('file')
     x.add_argument('--yes', action='store_true')
     x = sp.add_parser('fcal-erase', help='FCAL_WRITE with no body: the frequency terms erased (typed yes)')
     x.add_argument('--yes', action='store_true')
     sp.add_parser('fcal-show', help='the frequency terms stored (nodes, cells with a term)')
-    x = sp.add_parser('ocal-rollback', help='OCAL_ROLLBACK: 0 the active record, 1 every own record')
-    x.add_argument('mode', type=int, choices=(0, 1))
-    x.add_argument('--yes', action='store_true')
-    x = sp.add_parser('lock', help='OCAL_LOCK C5 C6 C8, or "release"')
+    x = sp.add_parser('lock', help='hold the gains C5 C6 C8, or "release"')
     x.add_argument('codes', nargs='+')
-    sp.add_parser('raw', help='OCAL_RAW')
-    x = sp.add_parser('olevel', help='OCAL_LEVEL V: DAC test amplitude 0.05..2.34 while locked, 0 ends it')
+    sp.add_parser('raw', help='the raw record of the last reading')
+    x = sp.add_parser('olevel', help='hold the test level V, 0.05..2.34, while gains are held; 0 ends it')
     x.add_argument('volts', type=float)
-    sp.add_parser('monitor', help='MONITOR')
     x = sp.add_parser('restore-block', help='SETTINGS_WRITE_BLOCK from a backup or block file')
     x.add_argument('file')
     x.add_argument('--copy', choices=('A', 'B'), default='A', help='copy of a backup file')

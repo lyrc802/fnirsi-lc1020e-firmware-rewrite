@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 """test_own_amp.py - the amplitude sweep engine of our build (firmware/own/amp.s, idea 2 step 4),
-emulator tests a01..a23. The engine's functions are called directly (DRig of test_own_ocal); a small
-model stands in for the measurement: at every pass one acquisition closes a window in OCAL_RAW from
+emulator tests a01..a23. The engine's functions are called directly (DRig of test_own_store); a small
+model stands in for the measurement: at every pass one acquisition closes a window in the raw record from
 the locked cell (else the frequency's auto cell) and the test amplitude, then amp_step runs once.
 fn_08009f10, fn_0800da6c and meas_restart_dac are stubbed (counted). The sequence of points and the
 records in the pool (recs.s) are compared with a Python model of the plan (amp.s, file header).
@@ -19,8 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from unicorn import UC_HOOK_CODE  # noqa: E402
 from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_R1  # noqa: E402
-import test_own_ocal as O  # noqa: E402
-from test_own_ocal import check, f2u, _equ, INC  # noqa: E402
+import test_own_store as O  # noqa: E402
+from test_own_store import check, f2u, _equ, INC  # noqa: E402
 
 CASES = []
 
@@ -32,17 +32,17 @@ def case(fn):
 
 AMP_BASE, AMP_END = _equ('AMP_BASE', INC), _equ('AMP_END', INC)
 AMP_PAGES_SET = frozenset(range(AMP_BASE, AMP_END, 0x800)) | frozenset(range(_equ('SPARE_BASE', INC), _equ('SPARE_END', INC), 0x800))
-OWN_AMP = O.OWN_OCAL + 0x380
+OWN_AMP = O.OWN_AMP
 OWN_MAN = O.OWN_RAM + _equ('O_MAN', INC)
 AMP_GATE = O.OWN_SAVE + 0x20
 V_SPEED = 0x20001150
 V_TICK = 0x20000480
-LOCK = O.OWN_OCAL + 0x48
-DAMP = O.OWN_OCAL + 0x10
-RAW = O.OWN_OCAL + 0xA0
+LOCK = O.GC['LOCK']
+DAMP = O.GC['DAMP']
+RAW = O.GC['RAW']
 LOCK_ON = 0x01000000
 RND = random.Random(16)
-RFL = O.OWN_OCAL + _equ('OCS_RFL', INC)
+RFL = O.GC['RFL']
 AM = dict(CELLS=0x238, ACELL=0xCC, ACL=0xE8, KEY=0x00, ST=0x04, WHY=0x08, PART=0x0C, NPART=0x10, FSTEP=0x1C, NC=0x20,
           K=0x28, PH=0x2C, DRV=0x40, KEPT=0x78, FL=0x7C, REC=0x98, COV6=0xD8, COV5=0xDC, LINK=0xE0, FIN=0xE4,
           KNOWN=0x1CC, KOPT=0x1E4, REF=0x108, OP=0x100, CI=0x24, RES=0x1F8, PB=0x1F4)
@@ -51,9 +51,9 @@ AW_DONE, AW_STOP, AW_LEFT, AW_STALL, AW_LOST, AW_NOAUTO, AW_NOPART, AW_FLASH, AW
 AR_OK, AR_BUSY, AR_NOTNOW, AR_NONEW, AR_FULL = range(5)
 AS_SETTLE, AS_AUTO, AS_POINT = 1, 2, 3
 
-LADDER = tuple(round(0.05 * 2 ** (m / 3.0), 6) for m in range(14)) + (1.1,)
+LADDER = tuple(0.3 if m == 8 else round(0.05 * 2 ** (m / 3.0), 6) for m in range(14)) + (1.1,)
 LBITS = (0x3D4CCCCD, 0x3D81040C, 0x3DA28CBD, 0x3DCCCCCD, 0x3E01040C, 0x3E228CBD, 0x3E4CCCCD, 0x3E81040C,
-         0x3EA28CBD, 0x3ECCCCCD, 0x3F01040C, 0x3F228CBD, 0x3F4CCCCD, 0x3F810414, 0x3F8CCCCD)
+         0x3E99999A, 0x3ECCCCCD, 0x3F01040C, 0x3F228CBD, 0x3F4CCCCD, 0x3F810414, 0x3F8CCCCD)
 FSTEPS = (1000, 10000, 100000, 100)
 FOFS = 10                   # the first step of the offset pass (amp.s FSTEP_OFS)
 FI = {1000: 2, 10000: 3, 100000: 4, 100: 0}
@@ -218,13 +218,13 @@ class Sim:
         return self.r.rd(OWN_AMP + AM[name])
 
     def acquire(self):
-        """One acquisition: the window of the state the engine set, published in OCAL_RAW."""
+        """One acquisition: the window of the state the engine set, published in the raw record."""
         r = self.r
         self.tick += DT
         r.wr(V_TICK, self.tick)
         if not self.tarm:
             return
-        r.wr(O.OWN_MEAS + O.MO['TARM'], self.tick)
+        r.wr(O.OWN_MEAS + O.MO_TARM, self.tick)
         freq = r.rd(O.V_FREQ)
         lock, damp = r.rd(LOCK), r.rd(DAMP)
         cell = (lock & 0xFF, lock >> 8 & 0xFF, lock >> 16 & 0xFF) if lock & LOCK_ON else AUTO.get(freq, (3, 3, 1))
@@ -232,7 +232,7 @@ class Sim:
             cell = self.auto_1v
         drive = u2f(damp) if damp else u2f(r.rd(O.V_LEVEL))
         bad = self.bad(freq, cell, drive) if self.bad and lock & LOCK_ON else None
-        if bad == 'burst':                  # overload in bursts: noted (OCS_RFL bit 1), no window closes
+        if bad == 'burst':                  # overload in bursts: noted (GC_RFL bit 1), no window closes
             r.wr(RFL, r.rd(RFL) | 2)
         if bad in ('lost', 'burst'):
             self.key = None                 # the engine restarted its window at the change
@@ -322,7 +322,7 @@ def is_ref(w):
     return w[0] >> 24 < 0xF0 and w[0] >> 16 & 0xFF == 15
 
 
-def check_part(sim, part, known=0, flags=0x80):
+def check_part(sim, part, known=0, flags=0x88):
     """The records of one resistor in the pool: the ladder steps as planned, the one-point steps, the offset pass, the end."""
     got = [w for w in pool(sim, 'pool_read') if w[0] >> 8 & 0xFF == part]
     check(is_ref(got[0]), 'part %d: the first record is no reference' % part)
@@ -409,8 +409,8 @@ def a03_start_refused():
     sim.r.wr(O.V_CAL_RUN, 0)
     check(sim.start(1) == AR_OK, 'start')
     check(sim.start(1) == AR_BUSY, 'second start')
-    check(sim.r.call('ocal_busy') != 0, 'ocal_busy while the sweep runs')
-    check(sim.r.call('ocal_lock_ok') != 0, 'ocal_lock_ok while the sweep runs')
+    check(sim.r.call('gc_busy', 0) != 0, 'gc_busy while the sweep runs')
+    check(sim.r.call('gc_usb', 1, 0x000102) != 0, 'gains held over USB while the sweep runs')
     return True
 
 
@@ -420,12 +420,12 @@ def until_point(sim, k=None):
 
 @case
 def a04_stop_key():
-    """A key (ocal_unlock) in the middle of a point: stopped at the next pass, everything back."""
+    """A key (gc_key) in the middle of a point: stopped at the next pass, everything back."""
     sim = Sim()
     check(sim.start(1) == AR_OK, 'start')
     until_point(sim, k=8)
     check(sim.r.rd(LOCK) & LOCK_ON and sim.r.rd(DAMP) == LBITS[8], 'point not locked')
-    sim.r.call('ocal_unlock')
+    sim.r.call('gc_key')
     nrest = sim.calls['restart']
     sim.step()
     check(sim.am('ST') == 0 and sim.am('WHY') == AW_STOP, 'not stopped: %d %d' % (sim.am('ST'), sim.am('WHY')))
@@ -487,7 +487,7 @@ def a07_not_settled():
     sim.run()
     check(sim.am('WHY') == AW_DONE, 'end %d' % sim.am('WHY'))
     end = pool(sim, 'pool_read')[-1]
-    check(end[0] == (0x81 << 16 | 0xF0 << 24), 'end record flags %08X' % end[0])
+    check(end[0] == (0x89 << 16 | 0xF0 << 24), 'end record flags %08X' % end[0])
     return True
 
 
@@ -556,7 +556,7 @@ def a11_known_value():
     sim.r.wr(OWN_AMP + AM['KNOWN'], f2u(4990.0))
     sim.r.wr(OWN_AMP + AM['KOPT'], 16 | 2)
     full_run(sim)
-    check_part(sim, 0, known=f2u(4990.0), flags=0x80 | 2 << 4 | 4)
+    check_part(sim, 0, known=f2u(4990.0), flags=0x88 | 2 << 4 | 4)
     check(sim.am('KNOWN') == 0 and sim.am('KOPT') == 0, 'known value / options not cleared')
     sim.settings_back()
     return True
@@ -863,7 +863,7 @@ def a21_pause_resume():
             check(sim.start(1) == AR_OK, 'start')
             sim.run(until=at)
             if how == 'stop':
-                sim.r.call('ocal_unlock')
+                sim.r.call('gc_key')
                 sim.step()
             else:
                 sim.r.call('amp_left')
@@ -889,7 +889,7 @@ def a21_pause_resume():
     sim = Sim()
     sim.start(1)
     sim.run(until=lambda s: s.am('ST') == AS_AUTO)
-    sim.r.call('ocal_unlock')
+    sim.r.call('gc_key')
     sim.step()
     check(resume(sim) == AR_NONEW, 'held without a reference')
     return True
@@ -902,7 +902,7 @@ def a22_resume_same_or_not():
     def held(sim):
         sim.start(1)
         sim.run(until=lambda s: s.am('ST') == AS_POINT and s.am('FSTEP') == 1 and s.am('CI') == 4 and not s.am('REF'))
-        sim.r.call('ocal_unlock')
+        sim.r.call('gc_key')
         sim.step()
         off_on(sim)
     whole = Sim()
@@ -928,7 +928,7 @@ def a22_resume_same_or_not():
     check(resume(sim) == AR_OK, 'resume')
     for _ in range(5):
         sim.step()
-    sim.r.call('ocal_unlock')                           # paused again before it was sure
+    sim.r.call('gc_key')                           # paused again before it was sure
     sim.step()
     check(sim.am('WHY') == AW_STOP, 'paused again')
     off_on(sim)
@@ -947,7 +947,7 @@ def a22_resume_same_or_not():
     held(sim)
     sim.r.wr(OWN_AMP + AM['NPART'], 1)
     check(sim.start(0) == AR_OK, 'another resistor')
-    sim.r.call('ocal_unlock')
+    sim.r.call('gc_key')
     sim.step()
     check(resume(sim) == AR_NONEW, 'held although another one was begun')
     return True
@@ -967,7 +967,7 @@ def a23_resume_stray_and_redo():
             sim.zmul = 1000.0
             sim.start(1)
             sim.run(until=lambda s: s.am('ST') == AS_POINT and s.am('FSTEP') == 1 and s.am('CI') == 4 and not s.am('REF'))
-            sim.r.call('ocal_unlock')
+            sim.r.call('gc_key')
             sim.step()
             off_on(sim)
             c[0] += dc
@@ -984,7 +984,7 @@ def a23_resume_stray_and_redo():
     check(sim.start(0) == AR_OK, 'redo')
     sim.zmul = 1.002
     sim.run(until=lambda s: s.am('FSTEP') == 5)
-    sim.r.call('ocal_unlock')
+    sim.r.call('gc_key')
     sim.step()
     check(points(sim)[0] == one, 'the old copy went at the pause')
     off_on(sim)

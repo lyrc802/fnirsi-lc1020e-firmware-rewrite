@@ -2186,15 +2186,15 @@ def m24_gen_phase():
 #
 # MEASUREMENT_FIX_DESIGN.md revision 18 (the rules: 2 x 2 step up by H <= RH_LIM, 3 the own x 1.25 step from
 # (c8 < 3, c6 3) by H_I <= RH_X, 5 the ADC3 lock-out A3_LOCK, 6 only settled acquisitions ranged) with 18a.6
-# (the cases). Cells are written (c5, c6, c8), the order of the OCAL_LOCK payload. Seeds are made through
-# OCAL_LOCK and its release (USB, PROTOCOL.md 16.3), the path the meter uses. Every case checks its input
+# (the cases). Cells are written (c5, c6, c8), the order over USB. Seeds are made through
+# the hold over USB and its release (USB, C_ENG), the path the meter uses. Every case checks its input
 # property by the firmware's criteria (pp_of of the source at the named cells, the limits read from meas.s)
 # before it judges the firmware. AmpSource, 1 kHz, speed 0, range auto, noise_lsb 2 unless a case says
 # otherwise. Origins: a plain start is timed from the rig's arrival in the main loop (own_rig), a seed from
 # the answer of its release.
 
 
-RELEASE = b'\xff\xff\xff'
+HOLD, RELEASE = b'\x0b', b'\xff\xff\xff'      # C_ENG 11: gains held / let go
 OWN_MAN = 0x2001CC40                    # view.s MN_ON (offset 0): MANUAL on / off
 M23_NOISE = 2.0                         # noise_lsb of the m23 sources unless a case says otherwise
 M23A = (945.5, 94.8)                    # m23a's a_v0, a_i0: V p-p 1891 at c5 0; I p-p 1517 at (c6 3, c8 0),
@@ -2311,7 +2311,7 @@ def run_to(rig, t):
 
 
 def m23_rig(src, **words):
-    """Our build, USB up (OCAL_LOCK), the code log armed, the buffer capture of the probe off; frequency 1
+    """Our build, USB up (it holds the gains), the code log armed, the buffer capture of the probe off; frequency 1
     kHz, speed 0, range auto unless words say otherwise."""
     for k, v in (('freq', 1000), ('speed', 0), ('range', 0)):
         words.setdefault(k, v)
@@ -2325,19 +2325,19 @@ def m23_rig(src, **words):
 
 
 def m23_lock(rig, cell, what):
-    st, _ = rig.ask('OCAL_LOCK', bytes(cell))
-    check(st == 0, '%s: OCAL_LOCK %r status %d' % (what, tuple(cell), st))
+    st, _ = rig.ask('ENG', HOLD + bytes(cell))
+    check(st == 0, '%s: hold %r status %d' % (what, tuple(cell), st))
     return rig.m.now()
 
 
 def m23_release(rig, what):
-    st, _ = rig.ask('OCAL_LOCK', RELEASE)
+    st, _ = rig.ask('ENG', HOLD + RELEASE)
     check(st == 0, '%s: release status %d' % (what, st))
     return rig.m.now()
 
 
 def m23_seed(rig, cell, what, hold=1.0, source=None):
-    """A history made by OCAL_LOCK: lock cell (the source swapped to `source` while locked, when given), hold
+    """A history made by the hold over USB: lock cell (the source swapped to `source` while locked, when given), hold
     s, the codes checked to be cell, release; returns the release time."""
     m23_lock(rig, cell, what)
     if source is not None:
@@ -2398,7 +2398,7 @@ def z_bound(n, a_v, a_i, lsb=M23_NOISE):
 @case
 def m23a_seeds():
     """Revision 18a.6 m23a (B2: the cell a function of the signal): m23a's input (m23_input_a), four starts in one
-    rig: the plain start, then the seeds (0,3,0) for 1 s, (0,0,1) and (0,7,0) by OCAL_LOCK and release. Expected
+    rig: the plain start, then the seeds (0,3,0) for 1 s, (0,0,1) and (0,7,0) by the hold over USB and release. Expected
     after each: codes (0,0,1) from 3 s on, no code change in the next 3 s; the published |Z| of the four (the
     last window of each in (0,0,1)) equal within z_bound (the design's "equal to float rounding" holds for a
     noise-free source; with noise_lsb 2 the windows differ by the noise, bounded here at 6 SD). With MEAS_OLD
@@ -3009,7 +3009,7 @@ def phase_pps(src, cell, n, f=F100K):
 def phase_log_check(src, what, n_min=50):
     """The source's log (PhaseAmp.log): every ADC2 call holding item 0 follows an ADC1 one of the same acquisition
     (item 0 times at most 80 us apart, half an acquisition at 100 kHz) and got its d; at least n_min ADC2 ones. At
-    most one ADC2 entry before the first ADC1 one is not judged: a source swapped in under OCAL_LOCK (m23_seed) can
+    most one ADC2 entry before the first ADC1 one is not judged: a source swapped in under the hold over USB (m23_seed) can
     get the ADC2 half of an acquisition whose ADC1 half the source before it made."""
     last1, bad, n2, lead = None, [], 0, 0
     for adc, t, d in src.log:
@@ -3251,7 +3251,7 @@ def hyst_input(what, two_a, mode):
 
 def hyst_mode(what, mode):
     """m23m for one mode (18b.5 with critique S-5): for each 2A of HYST_2A the input (hyst_input), then seeds LOWER and
-    UPPER by OCAL_LOCK (1 s, the source swapped under the lock) and release, one rig at 100 kHz. Expected:
+    UPPER by the hold over USB (1 s, the source swapped under the lock) and release, one rig at 100 kHz. Expected:
     hyst_expected's cell; 1600 / 1820: from 3 s on, no change in the next 3 s; 1700: at most one code change after
     1.5 s, none from 3 s to 10 s, the cell at 10 s. The ranging inputs as scaled (scale_check) at the end."""
     for two_a in HYST_2A:

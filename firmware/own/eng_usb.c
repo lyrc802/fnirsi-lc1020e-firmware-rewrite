@@ -14,6 +14,9 @@
  *   8, open u16            nothing: measure the clips' Short (0) or Open (1), + 2 = and keep it; status 3 = not now
  *   9, first u16           36 bytes of ne_clips, then its points from number first on, as many as fit
  *   10, 0 u16              u32: gain steps done of the clips' run; then the 21 of them, 12 bytes each (eng.h ne_gstep)
+ *   11, x u16, x2 u8       hold the gains c5 | c6 << 8 | c8 << 16 (0xFFFFFF: let go; eng_cal.c gc_usb)
+ *   12, 0 u16, level f32   hold this test level while gains are held (0: the one set on the screen)
+ *   13, 0 u16              just look; all three answer with the raw record of the last reading, 64 bytes (own.inc RW_..)
  * tools: tests/eng_host.py has the records, lc1020e/tools/ppm/e3_rec.py reads them.
  */
 #include "eng.h"
@@ -21,6 +24,8 @@
 #define NE_OUT          511U            /* answer data after the status byte (cmd.s DATA_MAX) */
 
 typedef uint32_t ne_any __attribute__((aligned(1), may_alias));      /* a word at any address */
+
+uint32_t gc_usb(uint32_t what, uint32_t x);     /* eng_cal.c */
 
 struct ne_head {
     uint32_t head;                      /* slices made since the start */
@@ -203,6 +208,20 @@ uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
             return ne_ans(S_NOT_NOW, 0);
         ne_put(ne_put(out, &c->sn, 4), c->st, sizeof c->st);
         return ne_ans(S_OK, 4U + sizeof c->st);
+    }
+    case 11:
+    case 12:
+    case 13: {
+        const uint32_t what = req[0] - 10U;
+        uint32_t st;
+
+        if (len != (what == 1U ? 4U : what == 2U ? 7U : 3U))
+            break;
+        st = gc_usb(what, what == 1U ? a | (uint32_t)req[3] << 16 : what == 2U ? *(const ne_any *)(req + 3) : 0U);
+        if (st)
+            return ne_ans(st, 0);
+        ne_put(out, (const void *)(uintptr_t)(OWN_GC + GC_RAW), RAW_SIZE);
+        return ne_ans(S_OK, RAW_SIZE);
     }
     default:
         break;

@@ -19,8 +19,8 @@
 @ refuse every address outside the gate: the four settings pages 0x08066000, 0x08066800,
 @ 0x0807F000, 0x0807F800, and, only while ctl.s has opened it with flash_boot_gate, slot A
 @ 0x0806F000..0x08074FFF or slot B 0x08075000..0x0807AFFF and the record pages
-@ 0x08068000..0x08068FFF, and, only while ocal.s has opened it with flash_ocal_gate (SVO_OCAL =
-@ OCAL_BASE exactly), the own calibration area 0x08062000..0x08065FFF, and, only while amp.s has
+@ 0x08068000..0x08068FFF, and, only while clips.s has opened it with flash_clip_gate, the leads'
+@ pages 0x08056000..0x08058FFF and the calibration 0x08062000..0x08063FFF, and, only while amp.s has
 @ opened it with flash_amp_gate (SVO_AMP = AMP_BASE exactly), the amplitude sweep points
 @ 0x0807B000..0x0807EFFF, and, only while fcal.s has opened it with flash_fcal_gate (SVO_FCAL =
 @ FCAL_BASE exactly), the frequency terms 0x08067000..0x08067FFF.
@@ -33,8 +33,7 @@
 @ feeds happen only inside saves, recovery calls and save_resume, which all run from the main loop
 @ after V1.1 started the IWDG (0x08010178, system_40.s fn_08027ff4 after the load). own_feed's
 @ other callers: own_start (ctl.s, only with the hand-over bit HO_WDG: the slot's IWDG already
-@ runs), xtal_fault (xtal.s, every 10 ms on the crystal-fault screen) and the own calibration
-@ write (ocal.s, after every 256 words and after the commit word, from the main loop). The vendor
+@ runs), xtal_fault (xtal.s, every 10 ms on the crystal-fault screen). The vendor
 @ start-up feeds as well: its wait fn_08011c68 (periph_35.s) writes 0xAAAA after every TIM7 wait
 @ of 1000 counts, before the IWDG start. own_load writes no
 @ flash and feeds nothing: it runs at 0x08028030, before that start, and the manual leaves open
@@ -64,7 +63,6 @@
 	.thumb
 
 	.include "own/own.inc"
-	.equ	OCS_ACT_W,	0x04		@ ocal.s OCS_ACT: the active OCAL slot 0 / 1, 0xFF none
 
 @ copy_check result bits
 	.equ	CK_MARKERS,	0x01		@ first and last block word 0x12345678
@@ -159,12 +157,11 @@ own_crc32:
 @ gate_ok - r0 = start address, r1 = length in bytes (> 0).
 @   Returns r0 = FL_OK when [start, start + length) lies inside one settings
 @   copy, or, while own_gate_slot holds SLOT_A or SLOT_B, inside that slot or
-@   inside the record pages; or, while own_ocal_gate holds OCAL_BASE, inside
-@   [OCAL_BASE, OCAL_END); or, while own_amp_gate holds AMP_BASE, inside [AMP_BASE, AMP_END),
-@   inside the spare pages [SPARE_BASE, SPARE_END) or inside the OCAL slot that is not active
-@   (OWN_OCAL OCS_ACT, loaded at start-up; the active one never);
+@   inside the record pages; or, while own_amp_gate holds AMP_BASE, inside [AMP_BASE, AMP_END),
+@   inside the spare pages [SPARE_BASE, SPARE_END); or, while own_clip_gate holds CLIP_BASE,
+@   inside [CLIP_BASE, CLIP_END) or [STORE_BASE, STORE_END);
 @   or, while own_fcal_gate holds FCAL_BASE, inside [FCAL_BASE, FCAL_END);
-@   otherwise FL_GATE. Any other value of own_gate_slot / own_ocal_gate / own_amp_gate /
+@   otherwise FL_GATE. Any other value of own_gate_slot / own_clip_gate / own_amp_gate /
 @   own_fcal_gate counts as closed. Uses r1..r3.
 @ ----------------------------------------------------------------------------
 	.thumb_func
@@ -182,21 +179,10 @@ gate_ok:
 .Lg_set_a:
 	ldr	r3, [r2, #8]
 	cmp	r0, r3
-	blo	.Lg_ocal
+	blo	.Lg_amp
 	ldr	r3, [r2, #12]
 	cmp	r1, r3
 	bls	.Lg_yes
-.Lg_ocal:
-	ldr	r2, =own_ocal_gate
-	ldr	r2, [r2]		@ r2 = OCAL_BASE while ocal.s may write the area
-	ldr	r3, =OCAL_BASE
-	cmp	r2, r3
-	bne	.Lg_amp			@ any other value counts as closed
-	cmp	r0, r3
-	blo	.Lg_amp
-	ldr	r3, =OCAL_END
-	cmp	r1, r3
-	bls	.Lg_yes			@ [start, end) inside 0x08062000..0x08065FFF
 .Lg_amp:
 	ldr	r2, =own_amp_gate
 	ldr	r2, [r2]		@ r2 = AMP_BASE while amp.s may write the points
@@ -215,20 +201,6 @@ gate_ok:
 	ldr	r3, =SPARE_END
 	cmp	r1, r3
 	bls	.Lg_yes			@ [start, end) inside 0x08059000..0x08061FFF
-	cmp	r0, r3			@ SPARE_END = OCAL_BASE
-	blo	.Lg_fcal
-	subs	r2, r0, r3
-	lsrs	r2, r2, #13		@ r2 = OCAL slot of start (OCAL_SLOT = 1 << 13)
-	cmp	r2, #1
-	bhi	.Lg_fcal		@ at or past OCAL_END
-	add	r3, r3, r2, lsl #13
-	add	r3, r3, #OCAL_SLOT	@ r3 = end of that slot
-	cmp	r1, r3
-	bhi	.Lg_fcal		@ crosses the slot's end
-	ldr	r3, =OWN_OCAL
-	ldr	r3, [r3, #OCS_ACT_W]
-	cmp	r2, r3
-	bne	.Lg_yes			@ inside the OCAL slot that is not active
 .Lg_fcal:
 	ldr	r2, =own_fcal_gate
 	ldr	r2, [r2]		@ r2 = FCAL_BASE while fcal.s may write the terms
@@ -251,6 +223,12 @@ gate_ok:
 	ldr	r3, =CLIP_END
 	cmp	r1, r3
 	bls	.Lg_yes			@ [start, end) inside 0x08056000..0x08058FFF
+	ldr	r3, =STORE_BASE
+	cmp	r0, r3
+	blo	.Lg_boot
+	ldr	r3, =STORE_END
+	cmp	r1, r3
+	bls	.Lg_yes			@ [start, end) inside 0x08062000..0x08063FFF
 .Lg_boot:
 	ldr	r2, =own_gate_slot
 	ldr	r2, [r2]		@ r2 = slot the BOOT writer may write
@@ -313,38 +291,9 @@ flash_boot_gate:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ flash_ocal_gate - open or close the own calibration area.
-@   r0 = OCAL_BASE: 0x08062000..0x08065FFF becomes writable; r0 = 0: closed.
-@   Returns r0 = FL_OK; any other r0 closes the gate and returns FL_GATE. Only
-@   ocal.s calls it (ocal_commit, ocal_revoke), each closing it before it
-@   returns. Uses r1, r2.
-@ ----------------------------------------------------------------------------
-	.global	flash_ocal_gate
-	.thumb_func
-	.type	flash_ocal_gate, %function
-flash_ocal_gate:
-	ldr	r1, =own_ocal_gate
-	ldr	r2, =OCAL_BASE
-	cmp	r0, r2
-	beq	.Log_open
-	movs	r2, #0
-	str	r2, [r1]
-	cmp	r0, #0
-	bne	.Log_bad
-	movs	r0, #FL_OK
-	bx	lr
-.Log_bad:
-	movs	r0, #FL_GATE
-	bx	lr
-.Log_open:
-	str	r0, [r1]
-	movs	r0, #FL_OK
-	bx	lr
-
-@ ----------------------------------------------------------------------------
 @ flash_amp_gate - open or close the amplitude sweep points (lyrc802 idea 2).
-@   r0 = AMP_BASE: 0x0807B000..0x0807EFFF, the spare pages 0x08059000..0x08061FFF and the OCAL
-@   slot that is not active become writable (gate_ok); r0 = 0: closed.
+@   r0 = AMP_BASE: 0x0807B000..0x0807EFFF, and the spare pages 0x08059000..0x08061FFF
+@   become writable (gate_ok); r0 = 0: closed.
 @   Returns r0 = FL_OK; any other r0 closes the gate and returns FL_GATE. Only
 @   amp.s calls it, closing it before it returns. Uses r1, r2.
 @ ----------------------------------------------------------------------------

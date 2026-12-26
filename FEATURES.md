@@ -34,7 +34,7 @@ What the firmware does and how, part by part. The [README](README.md) has the sh
   tolerances, a secondary limit, a non-blocking beeper, an LED that holds the result, counters that stop
   at 999 and a counter reset key.
 
-## Calibration (`firmware/own/cal.s`, `firmware/own/ocal.s`, `tools/ocal_fit.py`)
+## Calibration (`firmware/own/cal.s`, `firmware/own/eng_cal.c`)
 
 - **Open / short sweep**: complete windows only. Each short point is the median of three agreeing
   windows. Each open point is the vector mean of the admittances of up to seven usable windows, kept only
@@ -46,9 +46,8 @@ What the firmware does and how, part by part. The [README](README.md) has the sh
 - A host can start and leave a calibration like the meter's menu. The results are stored only after all
   15 points, the settings are put back before the one save, and the dialog shows the progress and the
   reason of a failure.
-- **Own calibration area** at 0x08062000..0x08065FFF (two slots, written only by `ocal.s` through the
-  settings gate): per-range / per-gain complex gain calibration, clip limits, settle times and a level
-  monitor. Commands 0x30..0x37 and event 0x98 (`PROTOCOL.md` 5.7 and 16); host fit `tools/ocal_fit.py`.
+- **What the whole-meter calibration found** is kept by `eng_cal.c` at 0x08062000..0x08063FFF, in two copies written in turn: for every
+  gain an error in size and angle and an equation for how it changes with the signal, applied to every reading as it stands.
 
 ## Settings and power (`firmware/own/save.s`, `firmware/own/power.s`, `firmware/own/xtal.s`)
 
@@ -165,5 +164,5 @@ All run in an emulator of the chip, its USB device and the measurement hardware:
 - the display and instrument functions and 60 Hz (`test_own_func.py`);
 - the calibration sweep with its aborts, failures and a power-off in the middle (`test_own_cal.py`);
 - the open / short compensation and the bias wait (`test_own_comp.py`);
-- the own calibration area (`test_own_ocal.py`, `test_ocal_fit.py`);
+- the kept calibration and what a reading gets out of it (`test_own_store.py`);
 - the byte check of the packed image (`check_pack.py`).
