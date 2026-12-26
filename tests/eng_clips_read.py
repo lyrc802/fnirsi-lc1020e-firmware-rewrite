@@ -23,7 +23,13 @@ def F(f, c5, c6, c8):
     return z if k else 1
 
 
-page = clip_page(1, raw=lambda f, c5, c6, c8, lv, z: z / F(f, c5, c6, c8))      # gains without a correction: as measured
+def planted(f, c5, c6, c8, lv, z):
+    """As the chip reads it: at the frequency really made (70 kHz: 69231 Hz), gains not corrected."""
+    m = O.made(C, f) / f
+    return (complex(z.real, z.imag * m) if abs(z) < 1e3 else z / m) / F(f, c5, c6, c8)
+
+
+page = clip_page(1, raw=planted)
 load, plant = MM.Meter.load_own, []
 def load_own(self, *a, **k):
     r = load(self, *a, **k)
@@ -42,7 +48,7 @@ for kind, v, fs in (('R', 1.0, (1000, 100000)), ('R', 10.0, (100, 12000, 100000)
             z[name, f] = cmath.rect(T.flt(rig.rd(T.V_Z)), math.radians(T.flt(rig.rd(0x200050CC))))
         bad += rig.m.st['end'] is not None or bool(rig.m.st['viol'])
     for f in fs:
-        w = 2 * math.pi * f; D = z['none', f] - complex(.02, w * 5e-8); want = D / (1 - D * 1j * w * 3.5e-12)
+        w = 2 * math.pi * O.made(C, f); D = z['none', f] - complex(.02, w * 5e-8); want = D / (1 - D * 1j * w * 3.5e-12)
         e = [abs(z[n, f] / want - 1) for n in ('socket', 'kelvin')]; ok = max(e) < 2e-4; bad += not ok
         print('%s %g, %6d Hz: as is %.6g %+.4f deg, socket %.6g %+.4f, the sum %.6g %+.4f; off %.1e, Kelvin %.1e %s' % (kind, v, f, *(g(x) for x in (z['none', f], z['socket', f], want)
               for g in (abs, lambda q: math.degrees(cmath.phase(q)))), *e, 'ok' if ok else 'BAD'), flush=True)
