@@ -38,8 +38,10 @@ which turned FNIRSI's firmware into source code. Thank you, zombu4.
   can tell them apart. So the meter flips its test signal upside down several times a second. The reading flips with it, the
   hum doesn't, and the hum cancels out. It does this at 50 or 60 Hz, whichever you set, and at every multiple below 500 Hz. On
   my meter, 2.1 MΩ at 60 Hz wandered between 2.03 and 2.10 MΩ without it. With it, the reading stayed within 0.02 %.
-- **Your own frequency and level,** and a 0.5 V DC offset. The generator can't make every frequency exactly: it takes the
-  closest one it can measure cleanly, shows it, and calculates with that one.
+- **Custom frequency and level,** and a 0.5 V DC offset. Type a frequency between 20 Hz and 100 kHz. The generator can't make
+  every one exactly, but it gets close: always within 0.5 Hz up to 5 kHz, nearly always above, and never more than about 2 Hz
+  off. The meter shows the frequency it really makes and calculates with that one. The level goes from 0.05 to 1.1 V, in steps
+  of 0.01 V.
 
 ### Calibration
 
@@ -169,10 +171,16 @@ Where a new or redesigned part uses an idea of zombu4's, the last column says so
 | Part | | What's different here | From zombu4's version |
 |---|---|---|---|
 | **Measuring** | | | |
-| Measuring engine (`eng_*.c`) | **Redesigned** | Samples without gaps, and goes to the right range at once | Idea: starting the test signal and the sampling together, so a reading doesn't jump at every restart. The clock that does it is their code (`meas.s`) |
-| PREC (`eng_core.c`, `eng_meas.c`) | **New** | Averages for as long as the part stays connected | |
+| Measuring engine, as a whole (`eng_*.c`) | **Redesigned** | Written from scratch, and in C instead of assembly. The next rows say what it does differently | |
+| Sampling (`eng_isr.c`, `eng_hw.c`) | **Redesigned** | Goes on without pauses in the background, whatever the screen or USB is doing, instead of one block at a time | Idea: starting the test signal and the sampling together, so a reading doesn't jump at every restart. The clock that does it is their code (`meas.s`) |
+| Finding the right range (`eng_meas.c`) | **Redesigned** | Works out the range and the gains from the first moments of the signal and goes there at once, instead of step by step | |
+| Noticing another part (`eng_core.c`) | **Redesigned** | Compares with how much the readings scatter by themselves: one odd moment is left out, after a slow drift the old readings are dropped, and a new part starts over | |
+| Waiting for a steady DC level (`eng_core.c`) | **Redesigned** | Works out how much is still to come, and whether that still matters for the reading | |
+| Taking out spikes (`eng_isr.c`) | **New** | Single samples thrown off by a spike from the mains are left out | |
+| Taking out the generator's own errors (`eng_isr.c`) | **New** | The generator makes its wave in small steps, and those disturb the reading of small capacitors. The moment of sampling keeps moving a little, so the errors cancel out | |
 | Canceling mains hum (`eng_isr.c`, `eng_core.c`) | **New** | Also at 50 or 60 Hz itself and its multiples | |
-| Custom frequency and level (`view.s`, `eng_freq.c`) | **New** | A custom frequency between 20 Hz and 100 kHz, a custom level between 0.05 and 1.1 V | |
+| PREC (`eng_core.c`, `eng_meas.c`) | **New** | Averages for as long as the part stays connected, and works out how certain the reading is. That decides how many digits you see | |
+| Custom frequency and level (`view.s`, `eng_freq.c`) | **New** | A custom frequency between 20 Hz and 100 kHz: within 0.5 Hz nearly everywhere, and never more than about 2 Hz off. A custom level between 0.05 and 1.1 V, in steps of 0.01 V | |
 | Kinds of capacitors (`view.s`, `rlbl.s`) | **New** | Electrolytic, tantalum, ceramic or film, each with the right test, and a safe level for larger ones | |
 | AUTO (`eng_kind.c`, `view.s`) | **Redesigned** | Tells the parts apart in a new way, and comes back when the part is off | |
 | DC offset (`view.s`, `eng_meas.c`) | **Redesigned** | Red warning, its own level limit, goes off by itself | |
