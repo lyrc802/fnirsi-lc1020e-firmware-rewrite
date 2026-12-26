@@ -178,11 +178,13 @@ Where a new or redesigned part uses an idea of zombu4's, the last column says so
 | DC offset (`view.s`, `eng_meas.c`) | **Redesigned** | Red warning, its own level limit, goes off by itself | |
 | Correcting every reading for leads, gain and frequency (`meas.s`, `eng_cal.c`, `fcal.s`) | **Substantially modified** | Curves instead of straight lines, at any frequency | The math for Short and Open when there is no whole-meter calibration |
 | **Calibration** | | | |
-| Short and Open (`eng_clips.c`, `clips.s`) | **Redesigned** | A set each for the socket, the clips and the probes, at many more frequencies | |
+| A calibration of its own for the socket, the Kelvin clips and the probes (`clips.s`, `save.s`) | **New** | Switch between them at any time, without calibrating again | |
+| Measuring Short and Open (`eng_clips.c`) | **Redesigned** | With the new engine, at many more frequencies | |
 | Whole-meter calibration on the meter itself (`amp.s`, `fit.s`, `fq.s`, `recs.s`, `fcal.s`) | **New** | No computer, seven ordinary resistors. Measures at many frequencies and levels, with and without the offset, and fits its own curves. Takes the place of zombu4's calibration from a computer | Idea: a gain's error changes with the size of the signal, measured by holding each gain at 15 levels |
 | Storing the finished calibration and using it (`eng_cal.c`) | **Redesigned** | Made for the new curves | Idea: two copies, so a power cut loses nothing |
 | Readings without a whole-meter calibration (`eng_tab.c`) | **Redesigned** | Curves worked out from the factory table | |
-| Calibration screens (`ampui.s`) | **Redesigned** | Every step explained on the screen, with Pause | |
+| Calibration screens for the whole meter, the socket and the probes (`ampui.s`) | **New** | Every step explained on the screen; the whole-meter run can be paused | |
+| Calibration screen for the Kelvin clips (`ampui.s`) | **Redesigned** | Every step explained on the screen | |
 | Short and Open started over USB (`cal.s`) | **Modified** | Uses the new engine, averages longer, tests at 0.2 V | About 60 % of it |
 | **Screen and keys** | | | |
 | The look (`redraw.s`, `colors.s`, `fonts.s`, `pics.s`) | **Redesigned** | Layout, colors, pictures and fonts | |
