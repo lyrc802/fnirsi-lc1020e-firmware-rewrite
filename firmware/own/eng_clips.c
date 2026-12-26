@@ -38,9 +38,9 @@ uint32_t clip_write(uint32_t page, const void *x, uint32_t bytes);
 uint32_t clip_crc(const void *x, uint32_t bytes);
 uint32_t clip_set(void);                /* the leads in use: 0 = Kelvin clips, 1 = probes, 2 = socket */
 
-static const uint32_t nk_open[13] = { 20, 50, 100, 1000, 10000, 20000, 30000, 50000, 70000, 100000, 50000, 70000, 100000 };
+static const uint32_t nk_open[13] = { 20, 50, 100, 1000, 10000, 20000, 30000, 50000, 69231, 100000, 50000, 69231, 100000 };
 static const float nk_se[NK_GAINS] = { 2e-5f, 2e-5f, 3e-5f, 5e-5f, 8e-5f };     /* Short, by gain, ohm: the leads move more */
-static const uint32_t nk_short[8] = { 100, 1000, 10000, 20000, 30000, 50000, 70000, 100000 };
+static const uint32_t nk_short[8] = { 100, 1000, 10000, 20000, 30000, 50000, 69231, 100000 };
 
 _Static_assert(sizeof(struct ne_clip) == 40 && sizeof(struct ne_clips) <= 0x800 && sizeof(struct ne_cliprec) <= 0x800, "ne_clips");
 _Static_assert(sizeof nk_open / 4U == NE_CLIP_NO && NK_LOW + (sizeof nk_short / 4U - NK_LOW) * NK_GAINS == NE_CLIP_NSX, "points");
@@ -319,8 +319,8 @@ int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o)
 
     if (!r || NE->opt & NE_O_OLDCLIPS)
         return 0;
-    if (f == 70000.0f)                                  /* (the points of the resistors: as it was set) */
-        f = NE_F70;
+    if (f == 69231.0f)                                  /* (the points of the resistors: as it was set) */
+        f = NE_F69;
     k = nk_cable(r, set);
     o[4] = nk_factor(k, c >> 3, f);
     for (uint32_t j = 0; j < NE_CLIP_NOX; j++) {

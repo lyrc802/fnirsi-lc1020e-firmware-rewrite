@@ -4879,7 +4879,7 @@ vw_win_close:
 @ ----------------------------------------------------------------------------
 @ The custom frequency (owner 2026-12-01, replaces the sweep): long FREQ on screen 1 opens a window
 @   with the frequency as 6 digits ("00[1]325 Hz") and the frequency the meter makes from it
-@   (own_fplan: 72 MHz / P, "= 1325.10 Hz"). LEFT / RIGHT move between the digits, UP / DOWN
+@   (own_fact, "= 1325.10 Hz"). LEFT / RIGHT move between the digits, UP / DOWN
 @   change the one under the cursor (held: repeated), OK sets it (clamped to 20 Hz .. 100 kHz)
 @   by hand (auto frequency off, RANGE shows MANUAL), POWER closes it and acts, any other key
 @   closes it. It joins the FREQ cycle (MF_CUST, one, replaced by the next; until power-off;
@@ -5230,10 +5230,10 @@ vw_fed_draw:
 
 @ ----------------------------------------------------------------------------
 @ vw_ftext - r0 = destination, r1 = frequency word, r2 = 1 in full / 0 short: the frequency the
-@   meter makes for it (72 MHz / P of own_fplan), rounded -> r0 = the 0. In full: below 10 kHz
+@   meter makes for it (own_fact), rounded -> r0 = the 0. In full: below 10 kHz
 @   "1325.10 Hz", from 10 kHz "204.545 kHz". Short (the FREQ field, at most 8 characters):
 @   below 1 kHz "512.3Hz", below 10 kHz "1325Hz", from 10 kHz "204.5KHz" (the vendor's "KHz").
-@   Changes r1..r3, r12.
+@   Changes r1..r3, r12, s0, s1.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	vw_ftext, %function
@@ -5242,14 +5242,13 @@ vw_ftext:
 	mov	r4, r0
 	mov	r8, r2
 	mov	r0, r1
-	bl	own_fplan
-	mov	r5, r3			@ r5 = P
-	ldr	r6, =72000000
-	udiv	r7, r6, r5		@ r7 = I, the whole Hz
-	mls	r6, r7, r5, r6		@ r6 = R, the rest (72 MHz / P = I + R / P)
+	bl	own_fact		@ s0 = the frequency made
+	vcvt.u32.f32	s1, s0
+	vmov	r7, s1			@ the whole Hz
 	movw	r0, #10000
 	cmp	r7, r0
 	bhs	.Lft_k
+	ldr	r12, =vt_shz		@ unit: " Hz" in full, "Hz" short
 	movs	r3, #100		@ in full: 2 decimals
 	cmp	r8, #0
 	bne	.Lft_dec
@@ -5258,32 +5257,27 @@ vw_ftext:
 	blo	.Lft_dec
 	movs	r3, #1			@ short, below 10 kHz: whole Hz
 .Lft_dec:
-	mul	r0, r6, r3
-	add	r0, r0, r5, lsr #1
-	udiv	r2, r0, r5		@ r2 = the decimals, rounded
-	cmp	r2, r3
-	itt	hs
-	subhs	r2, r2, r3		@ (rounded up to the next whole)
-	addhs	r7, r7, #1
-	ldr	r12, =vt_shz		@ unit: " Hz" in full, "Hz" short
-	b	.Lft_put
+	vmov	s1, r3
+	vcvt.f32.u32	s1, s1
+	vmul.f32	s0, s0, s1
+	b	.Lft_split
 .Lft_k:
-	ldr	r0, =72000000
-	add	r0, r0, r5, lsr #1
-	udiv	r7, r0, r5		@ Hz, rounded
+	ldr	r12, =vt_skhz		@ " kHz" in full, "KHz" short
 	movw	r3, #1000		@ in full: 3 decimals of kHz
 	cmp	r8, #0
-	bne	.Lft_ksplit
-	adds	r7, r7, #50
+	bne	.Lft_split
+	movs	r3, #10			@ short: tenths of kHz
 	movs	r0, #100
-	udiv	r7, r7, r0		@ short: tenths of kHz
-	movs	r3, #10
-.Lft_ksplit:
-	udiv	r2, r7, r3
-	mls	r0, r2, r3, r7
-	mov	r7, r2			@ whole kHz
-	mov	r2, r0			@ decimals
-	ldr	r12, =vt_skhz		@ " kHz" in full, "KHz" short
+	vmov	s1, r0
+	vcvt.f32.u32	s1, s1
+	vdiv.f32	s0, s0, s1
+.Lft_split:
+	vmov.f32	s1, #0.5
+	vadd.f32	s0, s0, s1
+	vcvt.u32.f32	s0, s0
+	vmov	r0, s0			@ rounded, in units of the last decimal
+	udiv	r7, r0, r3		@ whole
+	mls	r2, r7, r3, r0		@ decimals
 .Lft_put:
 	push	{r2, r3, r12, lr}	@ (lr: alignment)
 	mov	r0, r4

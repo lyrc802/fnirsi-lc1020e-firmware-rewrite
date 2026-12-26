@@ -1,22 +1,21 @@
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
-"""test_own_freq.py - the custom frequency (owner 2026-12-01): meas.s own_fplan / fp_calc / own_fcal /
+"""test_own_freq.py - the custom frequency (owner 2026-12-01): eng_freq.c ne_wave (the plan), meas.s own_fact / own_fcal /
 own_open_lim / own_freq_step and view.s vw_fed* / vw_ftext / own_freq_label.
 
 Checks, calling the functions of the built image in a stopped own_rig (test_own_measure):
-  - fp_calc (its rule in Python: eng_plan.py) finds a plan for the whole frequencies 20 .. 100000 Hz: k 1, 2, 4, 8 or 20, P a
-    multiple of 64 / k, n in 12 .. 180 (k 1: .. 625) dividing P, d = P / n in 20 .. 65536, no DAC step image of order 1..4 on the
-    bin and below k 8 none under 900 kHz, sampling at most 800 kS/s a batch point, TIM1 count k P / 64 at most 65535, and the
-    frequency made within 2.6 % (above 36 kHz the grid is coarse); the firmware's own_fplan gives the same n, k, P on a sample;
-  - the six FREQ-key frequencies get P = 72 MHz / f from the same rule;
+  - ne_wave and own_fact on the meter: the plan and the frequency of the rule in Python (eng_plan.py; every whole frequency, on
+    this computer: eng_wave.py), kept until another frequency is asked for; own_fact changes no register it may not;
   - own_fcal: the six their own entry (60 -> 100), w 0; a custom frequency the two nearest entries
     and the log weight; below 100 Hz one entry;
   - own_open_lim: the vendor's three values, ~1 / f in between;
   - own_freq_step (through fn_0800d940 mode 0): from a custom frequency up / down to the cycle;
   - vw_ftext: full and short texts; the short ones fit the FREQ field (as wide as "100KHz" + 2 digits);
   - the editor: long FREQ opens it, the keys change the digits, OK sets the word, long OK or another key cancels;
+  - the generator's table is the rule's, entry for entry, and quickly made;
+  - the moment of sampling moves (eng.h struct ne_shift): 220 pF with echoes of the generator's steps, 120 Hz .. 100 kHz;
   - measured in the model at 20, 1325, 33333 and 70000 Hz: TIM1 / TIM8 (the table timer since the 18f port, PSC 1) / table
     length as planned (eng_hw.c),
-    the generator at 72 MHz / P, every published |Z| / theta (after the first two) within 0.5 % /
+    the generator at the frequency planned, every published |Z| / theta (after the first two) within 0.5 % /
     0.3 degree of the model part at that frequency.
 
 Usage: venv/bin/python -I tests/test_own_freq.py   (from the repository root; needs unicorn)
@@ -25,12 +24,11 @@ import cmath, math, os, struct, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_own_measure as M
-from eng_plan import plan, order                        # the rule of fp_calc, in Python
-from measure_model import DutSource
+from eng_plan import FIXED, f32, made, plan, wave       # the rule of eng_freq.c, in Python; plan: before typed frequencies were made closely
+from measure_model import GAIN, RANGE_OHM, DutSource
 from unicorn import UC_HOOK_CODE
-from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R1, UC_ARM_REG_R3, UC_ARM_REG_S0
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R1, UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_S0
 
-K_TOP = 20                                              # signal periods in 128 samples above 36 kHz (fp_calc)
 V_FREQ, V_MODE, V_KEY = 0x20001144, 0x200011A8, 0x20001192
 OWN_PICK = 0x20018000 + 0x4800
 HW_TABLE = 0x20010648                                   # own.inc NE_DAC: the generator's table
@@ -50,28 +48,6 @@ def check(ok, msg):
 def u2f(u):
     return struct.unpack('<f', struct.pack('<I', u))[0]
 
-
-worst = 0
-for f in range(20, 100001, 13):
-    r = plan(f)
-    if r is None:
-        check(False, 'plan(%d): none' % f)
-        continue
-    n, k, p = r
-    d = p // n
-    ok = (p % n == 0 and 12 <= n <= (625 if k == 1 else 180) and 20 <= d <= 65536 and (k * p) % 64 == 0 and k * p // 64 <= 65535
-          and 128 * 72e6 / p / k <= 800000 * 1.0001 and k in (1, 2, 4, 8, K_TOP))
-    s_ = 32 if k == 20 else 128 // k
-    if any((j * n) % s_ in (0, 2, s_ - 2) for j in range(1, 5) if not (s_ <= 8 and j % 2 == 0)):
-        ok = False
-    if k <= 4 and order(n, s_) * n < min(900000 // f, 20000):       # the first image that lands: 900 kHz or more
-        ok = False
-    if not ok:
-        check(False, 'plan(%d) = %r breaks a limit or an image lands on the bin' % (f, r))
-    e = abs(72e6 / p / f - 1)
-    worst = max(worst, e)
-check(worst <= (0.026), 'frequency made: worst %r' % worst)
-print('frequency made, worst relative error: %.3f %%' % (100 * worst))
 
 # ------------------------------------------------------------------ the firmware
 rig = M.own_rig(DutSource('C', 1e-7))
@@ -102,29 +78,46 @@ def cstr(a, n=40):
     return bytes(uc.mem_read(a, n)).split(b'\0')[0].decode('latin-1')
 
 
-for f, nk in ((60, plan(60)[:2]), (100, plan(100)[:2]), (120, plan(120)[:2]), (1000, plan(1000)[:2]), (10000, plan(10000)[:2]),
-              (100000, (36, K_TOP))):
-    n, k, p, _ = call('own_fplan', f)
-    check((n, k, p) == nk + (72000000 // f,), 'own_fplan(%d) = %r' % (f, (n, k, p)))
-for f, want in ((200000, (36, K_TOP, 720)), (99999, (36, K_TOP, 720))):
-    check(call('own_fplan', f)[:3] == want, 'own_fplan(%d) = %r, want %r' % (f, call('own_fplan', f)[:3], want))
-for f in [20, 21, 99, 101, 1325, 4499, 4501, 6250, 9999, 10001, 33333, 50000, 99999, 100001, 150000, 199999,
-          200000, 5, 0, 300000] + list(range(23, 100000, 3911)):
-    n, k, p, _ = call('own_fplan', f)
-    check((n, k, p) == plan(f if f else 20), 'own_fplan(%d) = %r, rule %r' % (f, (n, k, p), plan(f)))
-    if f:
-        n2, k2, p2, _ = call('own_fplan', f)        # the cached plan
-        check((n2, k2, p2) == (n, k, p), 'own_fplan(%d) again (cache) = %r' % (f, (n2, k2, p2)))
+def wave_now():
+    f, ap, n, k, m = struct.unpack('<IiBBH', bytes(uc.mem_read(WAVE, 12)))
+    return dict(n=n, k=k, a=ap & 0x1FFFF, d=ap >> 23, m=m, per=ap >> 17 & 63, many=wave(f)['many'] if f else 0), f
+
+
+WAVE = call('ne_wave', 1000)[0]
+t_wave = 0.0
+for f in list(FIXED) + [21, 99, 101, 194, 437, 1325, 4499, 4501, 5693, 6250, 9500, 9999, 10001, 23000, 33333, 85000, 98356, 99999, 100001, 200000, 5,
+                        300000] + list(range(23, 100000, 3911)):
+    fc = min(max(f, 20), 100000)
+    for again in (0, 1):                                # the second time: the plan kept
+        t0 = rig.m.now()
+        got = u2f(call('own_fact', f)[3])
+        t_wave = max(t_wave, rig.m.now() - t0)
+        check(wave_now() == (wave(fc), f), 'ne_wave(%d) = %r, rule %r' % (f, wave_now(), wave(fc)))
+        check(abs(got / made(fc) - 1) < 2e-7, 'own_fact(%d) = %.4f, rule %.4f' % (f, got, made(fc)))
+for f in FIXED:                                         # as they always were (the calibration is of these)
+    n, k, p_ = plan(f)
+    check(abs(made(f) - 72e6 / p_) < 1e-6 and wave(f)['k'] == k, '%d Hz: made %.4f, before %.4f' % (f, made(f), 72e6 / p_))
+print('ne_wave: longest %.1f ms (emulated)' % (1e3 * t_wave))
+regs = list(range(UC_ARM_REG_R4, UC_ARM_REG_R4 + 8)) + list(range(UC_ARM_REG_S0 + 2, UC_ARM_REG_S0 + 32))
+for f in (7777, 7777):                                  # searched, kept
+    ctx = uc.context_save()
+    for j, x in enumerate(regs):
+        uc.reg_write(x, 0x3F800000 + j)
+    rig.m.call(rig.s['own_fact'], f)
+    bad = [j for j, x in enumerate(regs) if uc.reg_read(x) != 0x3F800000 + j]
+    uc.context_restore(ctx)
+    rig.m.st['end'] = None
+    check(not bad, 'own_fact changes registers %r' % bad)
 
 for f, a, b in ((60, 100, 100), (100, 100, 100), (120, 120, 120), (1000, 1000, 1000), (10000, 10000, 10000),
-                (100000, 100000, 100000), (50, 100, 100), (20, 100, 100), (99999, 100000, 100000),
+                (100000, 100000, 100000), (50, 100, 100), (20, 100, 100), (99999, 10000, 100000),
                 (110, 100, 120), (1325, 1000, 10000), (500, 120, 1000), (33333, 10000, 100000)):
     ra, rb, _, s0 = call('own_fcal', f)
     w = u2f(s0)
     if a == b:
         want = 0.0
     else:
-        fa = 72e6 / plan(f)[2]
+        fa = made(f)
         want = math.log(fa / a) / math.log(b / a)
     check((ra, rb) == (a, b) and abs(w - want) <= 0.02, 'own_fcal(%d) = %d %d %.4f, expected %d %d %.4f'
           % (f, ra, rb, w, a, b, want))
@@ -164,7 +157,7 @@ def width(t):
 
 BUF = 0x20014400
 for f in (1325, 20, 512, 100000, 33333, 999, 9999, 70001):
-    fa = 72e6 / plan(f)[2]
+    fa = made(f)
     full = '%.2f Hz' % fa if fa < 9999.995 else '%.3f kHz' % (fa / 1000)
     short = '%.1fHz' % fa if fa < 999.95 else '%.0fHz' % fa if fa < 9999.5 else '%.1fKHz' % (fa / 1000)
     out = []
@@ -245,15 +238,8 @@ for cust, f0, step, want in ((70000, 10000, 1, 70000), (70000, 70000, 1, 100000)
     call('fn_0800d940', step & 0xFFFFFFFF)
     check(rdw(V_FREQ) == want, 'custom %d: step %d from %d -> %d, expected %d' % (cust, step, f0, rdw(V_FREQ), want))
 
-# ------------------------------------------------------------------ own_dac_null (idea 2: folding spurs)
-# ne_start_table's rule bit-exact (float32, sine_radians on the image's table d_08050314), then own_dac_null's
-# method in float64: targets = the bins b 2..n/2 with b, n - b or n + b = +-1 mod q (harmonics and first DAC
-# images; k 1 plans have images only), M periods (4 / 2 / 1: M divides k, M n <= 180) when there are targets,
-# greedy +-1 (each entry at most once). The firmware's table must hold N = M n entries within 1 code of the
-# rule repeated (equal to the rule with no target), and
-# equal the same method in float32 (null_f32) entry for entry; its worse spur (harmonics, or images weighted by
-# the hold's sinc) below the rule's.
-f32 = lambda x: struct.unpack('<f', struct.pack('<f', x))[0]
+# ------------------------------------------------------------------ the generator's table
+# ne_start_table's rule bit-exact (float32, sine_radians on the image's table d_08050314).
 SIN_T = struct.unpack('<513f', bytes(uc.mem_read(rig.s['d_08050314'], 513 * 4)))
 
 
@@ -263,104 +249,10 @@ def sine_radians(x):
     return f32(f32(f32(1.0 - fq) * SIN_T[idx]) + f32(fq * SIN_T[idx + 1]))
 
 
-def dac_rule(n, amp, div):
+def dac_rule(m, per, amp, div):
     """ne_start_table's entries at bias 0 (eng_hw.c; the sum is one fused multiply-add)."""
     a, mid = f32(f32(2047.5 * f32(amp)) / f32(div)), 2047.5
-    return [min(4095, max(0, int(f32(sine_radians(f32(f32(f32(6.2831855) * i) / n)) * a + mid)))) for i in range(n)]
-
-
-def null_plan(n, k):
-    """(M, harmonic bins, image bins {b: hold weight}, targets) of own_dac_null, bins of one period."""
-    q = 32 if k == 20 else 128 // k
-    pm = lambda x: x % q in (1, q - 1)
-    hs = [b for b in range(2, n // 2 + 1) if pm(b)]
-    sinc = lambda x: math.sin(x) / x
-    im = {}
-    for b in range(2, n // 2 + 1):
-        for fi in (n - b, n + b):
-            if pm(fi):
-                im[b] = max(im.get(b, 0), abs(sinc(math.pi * fi / n)) / sinc(math.pi / n))
-    tg = sorted(set(hs) | set(im))[:32]
-    if not tg:
-        return 1, [], {}, []
-    if n > 180:                         # steps this fine, nothing cancelled
-        return 1, [], {}, []
-    mp = next(m for m in (4, 2, 1) if k % m == 0 and m * n <= 180)
-    return mp, hs, im, tg
-
-
-def harm(t, h):
-    n = len(t)
-    return sum(v * cmath.exp(-2j * math.pi * h * i / n) for i, v in enumerate(t))
-
-
-def null_py(t, hs, passes=6):
-    n, t, mv = len(t), list(t), [False] * len(t)
-    E = lambda h, i: cmath.exp(-2j * math.pi * h * i / n)
-    S = {h: sum((v - 2048) * E(h, i) for i, v in enumerate(t)) for h in hs}
-    for _ in range(passes):
-        moved = 0
-        for i in range(n):
-            if mv[i]:
-                continue
-            G = sum((S[h] * E(h, i).conjugate()).real for h in hs)
-            if abs(G) <= len(hs) / 2:
-                continue
-            d = -1 if G > 0 else 1
-            if not 0 <= t[i] + d <= 4095:
-                continue
-            t[i] += d; mv[i] = True; moved += 1
-            for h in hs:
-                S[h] += d * E(h, i)
-        if not moved:
-            break
-    return t
-
-
-def null_f32(t, hs, passes=6):
-    """null_py in the firmware's own arithmetic (float32, sine_radians, vmla rounding twice): the same table,
-    entry for entry. Where |G| lies next to T / 2 the two may take different moves and end in different,
-    equally valid minima (33,333 Hz 0.2 V: 131 against 64 ppm), so null_py is only shown for comparison."""
-    n, t, mv = len(t), list(t), [False] * len(t)
-    s16 = f32(f32(6.2831855) / f32(n)); hpi = f32(1.5707964)
-    def cs(h, i):
-        x = f32(f32(h * i % n) * s16)
-        return sine_radians(f32(hpi + x)), sine_radians(x)
-    mla = lambda a, b, c: f32(a + f32(b * c))
-    S = [[0.0, 0.0] for _ in hs]
-    for i, v in enumerate(t):
-        for s, h in zip(S, hs):
-            c, d = cs(h, i)
-            s[0] = mla(s[0], float(v - 2048), c); s[1] = mla(s[1], -float(v - 2048), d)
-    for _ in range(passes):
-        moved = 0
-        for i in range(n):
-            if mv[i]:
-                continue
-            k = [cs(h, i) for h in hs]
-            G = 0.0
-            for s, (c, d) in zip(S, k):
-                G = mla(G, s[0], c)
-                G = f32(G - f32(s[1] * d))
-            if abs(G) <= len(hs) / 2:
-                continue
-            d = -1 if G > 0 else 1
-            if not 0 <= t[i] + d <= 4095:
-                continue
-            t[i] += d; mv[i] = True; moved += 1
-            for s, (c, z) in zip(S, k):
-                s[0] = mla(s[0], float(d), c); s[1] = f32(s[1] - f32(d * z))
-        if not moved:
-            break
-    return t
-
-
-def spur_worst(t, mp, hs, im):
-    """max(worst harmonic, worst weighted image) in ppm of the fundamental (bin M of t)."""
-    f1 = abs(harm(t, mp))
-    a = max([abs(harm(t, mp * h)) for h in hs] or [0])
-    b = max([abs(harm(t, mp * x)) * w for x, w in im.items()] or [0])
-    return max(a, b) / f1 * 1e6
+    return [min(4095, max(0, int(f32(sine_radians(f32(f32(f32(6.2831855) * (j * per % m)) / m)) * a + mid)))) for j in range(m)]
 
 
 wr(0x2000113C, 0)                          # bias float 0
@@ -376,42 +268,75 @@ def level_now(uc_, a, size, user):                      # lvl_apply (view.s): th
 
 
 hk = uc.hook_add(UC_HOOK_CODE, level_now, begin=rig.s['lvl_apply'] & ~1, end=rig.s['lvl_apply'] & ~1)
-for f in (1000, 120, 100, 60, 10000, 100000, 33333, 70000, 25000, 50000):
-    n, k, p = plan(f)
-    div = 2.1 if f >= 100000 else 2.34
-    mp, hs, im, tg = null_plan(n, k)
+for f in FIXED[2:] + (437, 5693, 9500, 23000, 25000, 33333, 40200, 85000, 98356):
+    w = wave(f)
+    m, div = w['m'], 2.1 if f >= 100000 else 2.34
     for amp in (0.05, 0.2, 1.0):
         LEVEL[0] = amp
         iw['load_t'], iw['load_val'] = rig.m.now(), iw['rl']   # the main loop feeds the watchdog between builds
         t0 = rig.m.now()
         call('ne_start_table', f)
         t_max = max(t_max, rig.m.now() - t0)
-        N = mp * n
-        t = list(struct.unpack('<%dH' % N, bytes(uc.mem_read(HW_TABLE, 2 * N))))
-        cnt = uc.mem_read(0x40020430 + 4, 4)
-        cnt = struct.unpack('<I', bytes(cnt))[0]
-        check(cnt in (N, N - 1), '%d Hz %.2f V: DMA count %d, expected N %d (N - 1 once the first item is in)'
-              % (f, amp, cnt, N))
-        rule = dac_rule(n, amp, div) * mp
-        dev = max(abs(a - b) for a, b in zip(t, rule))
-        if not tg:
-            check(t == rule, '%d Hz %.2f V: table differs from the rule (max %d) with nothing folding' % (f, amp, dev))
-            continue
-        py = null_py(rule, [mp * h for h in tg])
-        w0, wf, wp = spur_worst(rule, mp, hs, im), spur_worst(t, mp, hs, im), spur_worst(py, mp, hs, im)
-        check(dev <= 1, '%d Hz %.2f V: an entry %d codes off the rule' % (f, amp, dev))
-        check(t == null_f32(rule, [mp * h for h in tg]), '%d Hz %.2f V: table differs from the float32 model' % (f, amp))
-        check(wf < w0, '%d Hz %.2f V: worse spur %.0f ppm (rule %.0f, Python %.0f)' % (f, amp, wf, w0, wp))
-        print('own_dac_null %6d Hz n %3d k %2d mp %d T %2d %.2f V: worse spur %5.0f -> %4.0f ppm (Python %4.0f), %d entries moved'
-              % (f, n, k, mp, len(tg), amp, w0, wf, wp, sum(a != b for a, b in zip(t, rule))))
+        t = list(struct.unpack('<%dH' % m, bytes(uc.mem_read(HW_TABLE, 2 * m))))
+        cnt = struct.unpack('<I', bytes(uc.mem_read(0x40020430 + 4, 4)))[0]
+        check(cnt in (m, m - 1), '%d Hz %.2f V: DMA count %d, expected %d (one less once the first item is in)' % (f, amp, cnt, m))
+        check(t == dac_rule(m, w['per'], amp, div), '%d Hz %.2f V: table differs from the rule' % (f, amp))
 check(t_max < t_dog / 4, 'ne_start_table took %.1f ms, watchdog %.0f ms' % (1e3 * t_max, 1e3 * t_dog))
 uc.hook_del(hk)
 print('ne_start_table: longest %.1f ms (emulated), watchdog period %.0f ms' % (1e3 * t_max, 1e3 * t_dog))
 
+# ------------------------------------------------------------------ the moment of sampling moves (eng.h struct ne_shift)
+# 220 pF whose current also carries what the generator's steps send through it (periods k + n j of a batch: they land on the bin). TIM1's
+# repetition counter and preload, the interrupts and the turning back together: with the option "still" the echo is in the reading, else not.
+class Echo(DutSource):
+    def set(self, f):
+        w = wave(f)
+        self.fm, self.lines = made(f), [((w['k'] + w['n'] * w['many'] * j) / w['k'], .02 / abs(j), 1.0 + j) for j in (-3, -2, -1, 1, 2, 3)]
+        self.was, self.turned = 0, 1                        # the generator's table upside down (ne_turn, below 500 Hz): its echoes too
+
+    def samples(self, path, adc, channel, times):
+        x = DutSource.samples(self, path, adc, channel, times)
+        if adc != 2 or path.frequency() <= 0 or isinstance(x, int):
+            return x
+        g = path.generator(times[:1])[0]
+        at = g * cmath.exp(-2j * math.pi * self.fm * times[0])
+        if (at * self.was).real < 0:
+            self.turned = -self.turned
+        self.was = at.conjugate()
+        amp = self.turned * abs(g) * self.k * GAIN[path.front_end()[1]] * RANGE_OHM[path.front_end()[2]] / abs(self.z(self.fm) + self.RS)
+        return [int(round(v + sum(a * amp * math.cos(2 * math.pi * o * self.fm * t + p) for o, a, p in self.lines))) for v, t in zip(x, times)]
+
+
+NE_OPT = rig.s.get('NE_RAM', 0x20010B48) + 4                # struct ne_eng.opt
+for f in (120, 1000, 1325, 2100, 4500, 5089, 9500, 10000, 23000, 66949, 70000, 99999, 100000):
+    off = {}
+    for still in (0x40, 0):
+        src = Echo('C', 220e-12)
+        src.set(f)
+        r = M.own_rig(src)
+        r.run(0.3)
+        ruc = r.m.uc
+        ruc.mem_write(V_FREQ, struct.pack('<I', f))
+        ruc.mem_write(NE_OPT, struct.pack('<2I', still, still))
+        ctx = ruc.context_save()
+        r.m.call(r.s['fn_08009f10'])
+        ruc.context_restore(ctx)
+        r.m.st['end'] = None
+        r.run(3.0 if f > 200 else 6.0)
+        pubs = [q for q in r.probe.normal()][-3:]
+        off[still] = max(abs(M.u32f(q['Z']) / abs(src.z(made(f))) - 1) for q in pubs) if pubs else 9.9
+        if not still:
+            w, t1 = wave(f), r.meas.tim[0x40012C00]
+            seen = {c for _, c in t1.ccrs}
+            check((len(seen) > 16 if w['d'] else len(seen) == 16) and t1.reg(0x30) == w['n'] - 1, '%d Hz: %d shifts, REPCNT %d' % (f, len(seen), t1.reg(0x30)))
+        r.watch.check(what='echo %d Hz' % f)
+    print('%6d Hz, 220 pF with echoes: |Z| off by %.3f %% standing still, %.4f %% shifted' % (f, 1e2 * off[0x40], 1e2 * off[0]))
+    check(off[0] < 1e-3 and (w['d'] or off[0x40] > 5 * off[0]), '%d Hz: the echoes are in the reading: %r' % (f, off))
+
 # ------------------------------------------------------------------ measured in the model
 TIM1, TIM8 = 0x40012C00, 0x40013400
 for f, src in ((20, DutSource('C', 1e-5, esr=2.0)), (1325, DutSource('C', 1e-6, esr=0.5)),
-               (33333, DutSource('L', 1e-3, esr=1.0)), (70000, DutSource('C', 1e-8))):
+               (9500, DutSource('C', 220e-12)), (33333, DutSource('L', 1e-3, esr=1.0)), (70000, DutSource('C', 1e-8)), (85000, DutSource('R', 1e4))):
     r = M.own_rig(src)
     r.run(0.3)
     ruc = r.m.uc
@@ -421,14 +346,12 @@ for f, src in ((20, DutSource('C', 1e-5, esr=2.0)), (1325, DutSource('C', 1e-6, 
     ruc.context_restore(ctx)
     r.m.st['end'] = None
     r.run(3.0 if f > 100 else 8.0)
-    n, k, p = plan(f)
-    fa = 72e6 / p
-    t = k * p // 64                                     # ticks of one of the 128; at k 1 several samples make it (ne_many)
-    many = next((t // a for a in range(225, 451) if a < t and t % a == 0), 1) if k == 1 else 1
-    check(r.meas.tim[TIM1].reg(0x2C) == t // many - 1, '%d Hz: TIM1 AR %d' % (f, r.meas.tim[TIM1].reg(0x2C)))
+    w, fa = wave(f), made(f)
+    step = (w['n'] * w['a'] + w['d']) * w['per'] // w['k'] // w['m']
+    check(r.meas.tim[TIM1].reg(0x2C) == w['a'] // w['many'] - 1, '%d Hz: TIM1 AR %d' % (f, r.meas.tim[TIM1].reg(0x2C)))
     t8 = r.meas.tim[TIM8]
-    check(t8.reg(0x2C) == p // n - 1 and t8.psc_shadow == 1, '%d Hz: TIM8 AR %d PSC %d' % (f, t8.reg(0x2C), t8.psc_shadow))
-    check(r.meas.dma[1][2].init == null_plan(n, k)[0] * n, '%d Hz: table %d (M n)' % (f, r.meas.dma[1][2].init))
+    check((t8.reg(0x2C) + 1) * (t8.psc_shadow + 1) == step, '%d Hz: TIM8 AR %d PSC %d, a step of %d' % (f, t8.reg(0x2C), t8.psc_shadow, step))
+    check(r.meas.dma[1][2].init == w['m'], '%d Hz: table %d' % (f, r.meas.dma[1][2].init))
     check(abs(r.meas.frequency() - fa) <= 1e-6 * fa, '%d Hz: generator %.4f, planned %.4f' % (f, r.meas.frequency(), fa))
     pubs = r.probe.normal()
     t0 = max(a['t'] for a in pubs) - 2.0 if pubs else 0
@@ -438,7 +361,7 @@ for f, src in ((20, DutSource('C', 1e-5, esr=2.0)), (1325, DutSource('C', 1e-6, 
     bad = [(M.u32f(q['Z']), M.u32f(q['TH'])) for q in pubs
            if abs(M.u32f(q['Z']) / abs(z) - 1) > 0.005 or abs(M.u32f(q['TH']) - math.degrees(cmath.phase(z))) > 0.3]
     check(not bad, '%d Hz: |Z| / theta off %r, model %.5g / %.3f' % (f, bad[:3], abs(z), math.degrees(cmath.phase(z))))
-    print('%6d Hz: made %.3f Hz, n %d k %d, %d windows, model |Z| %.5g theta %.2f' % (f, fa, n, k, len(pubs), abs(z),
+    print('%6d Hz: made %.3f Hz, n %d k %d, %d windows, model |Z| %.5g theta %.2f' % (f, fa, w['n'], w['k'], len(pubs), abs(z),
                                                                                     math.degrees(cmath.phase(z))))
     r.watch.check(what='custom %d Hz' % f)
 

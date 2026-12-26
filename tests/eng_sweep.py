@@ -23,7 +23,7 @@ from test_own_store import STORE_PAGES
 with open(os.path.join(eng_host.OWN, 'amp.s')) as _f:
     AM = {n: int(v, 16) for n, v in re.findall(r'\.equ\s+AM_(\w+),\s*(0x[0-9A-F]+)', _f.read())}
 AM.update(ST=0x04, WHY=0x08)
-FREQS = (1000, 10000, 100000, 100, 20, 50, 20000, 30000, 50000, 70000, 100, 1000, 10000, 100000, 1000)
+FREQS = (1000, 10000, 100000, 100, 20, 50, 20000, 30000, 50000, 69231, 100, 1000, 10000, 100000, 1000)
 WHAT = ('ok', 'overload', 'clip', 'lost')
 
 

@@ -625,7 +625,7 @@ def a14_lost_is_an_overload():
                     ref.append(len(sim.refs))
                 return 'lost' if ref and ref[0] == len(sim.refs) else None
             for bf, bd in bad:
-                if freq == bf and drive > bd and (bf != 70000 or cells.setdefault(bf, cell) == cell):
+                if freq == bf and drive > bd and (bf != 69231 or cells.setdefault(bf, cell) == cell):
                     hits.append(len(sim.gos))
                     return kind
         sim.bad = f
@@ -638,8 +638,8 @@ def a14_lost_is_an_overload():
         gos = [g for i, g in enumerate(gos) if not i or g != gos[i - 1]]    # the offset pass tries a point again for 30 s
         return gos, sim.am('KEPT') - sum(sim.refs) + len(ref), len(set(hits))
     # (frequency, from this drive up); 70 kHz: one cell only
-    for kind, bad, least in (('burst', ((30000, 0.0), (10000, 0.35), (100000, 0.19), (70000, 0.0)), 20),
-                             ('lost', ((10000, 0.35), (100000, 0.19), (70000, 0.9)), 10)):
+    for kind, bad, least in (('burst', ((30000, 0.0), (10000, 0.35), (100000, 0.19), (69231, 0.0)), 20),
+                             ('lost', ((10000, 0.35), (100000, 0.19), (69231, 0.9)), 10)):
         ovl, got = run('ovl', bad), run(kind, bad)
         check(ovl[2] >= least, 'only %d points overloaded' % ovl[2])
         check(ovl[:2] == got[:2], 'overloaded: %d points, %d kept, %d bad; %s: %d, %d, %d' % (

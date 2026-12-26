@@ -24,7 +24,7 @@ def F(f, c5, c6, c8):
 
 
 def planted(f, c5, c6, c8, lv, z):
-    """As the chip reads it: at the frequency really made (70 kHz: 69231 Hz), gains not corrected."""
+    """As the chip reads it: at the frequency really made (69231 Hz: 69230.77), gains not corrected."""
     m = O.made(C, f) / f
     return (complex(z.real, z.imag * m) if abs(z) < 1e3 else z / m) / F(f, c5, c6, c8)
 

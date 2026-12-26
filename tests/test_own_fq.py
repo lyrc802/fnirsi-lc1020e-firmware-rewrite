@@ -24,7 +24,7 @@ FIT_RAM, PSRAM = _equ('FIT_RAM', INC), _equ('PSRAM_BASE', INC)
 FCAL = _equ('FCAL_BASE', INC)
 FQ = FIT_RAM + 0x660
 SUB, NODE, FI, NR, REF, ST, DQ, VR, G, C = 0x00, 0x04, 0x1C, 0x14, 0x18, 0x38, 0x90, 0x110, 0x250, 0x254
-HZ = (20, 50, 100, 1000, 10000, 20000, 30000, 50000, 70000, 100000)
+HZ = (20, 50, 100, 1000, 10000, 20000, 30000, 50000, 69231, 100000)
 FIS = (5, 6, 0, 2, 3, 7, 8, 9, 10, 4)
 REC = PSRAM + 0x3F00
 FN = 356
@@ -299,7 +299,7 @@ def q05_apply():
     check(fl1k & 0x10, 'q05: 1 kHz curve not applied (flags 0x%x)' % fl1k)
     o = lambda f: Vo[3][0] + Vo[3][1] * f / 1e5 + Io[1][0] + Io[1][1] * f / 1e5
     lf, l1, f31 = lnl(rig, 31600, codes, av, ai), lnl(rig, 1000, codes, av, ai), O.made(rig, 31600)
-    x = [72e6 / 1040 if f == 70000 else float(f) for f in HZ]
+    x = [72e6 / 1040 if f == 69231 else float(f) for f in HZ]
     T = complex(*(O.over(x, [0.0 if f == 1000 else p for f in HZ], f31, q) for p, q in ((T.real, (2, 3, 4)), (T.imag, (0, 1)))))
     worst = 0.0
     for freq, bias, want in ((31600, 0, f1k * cmath.exp(-T + lf - l1)),

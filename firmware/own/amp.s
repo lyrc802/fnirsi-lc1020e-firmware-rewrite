@@ -2675,7 +2675,7 @@ amp_ladder:
 	.word	0x3F01040C, 0x3F228CBD, 0x3F4CCCCD, 0x3F810414, 0x3F8CCCCD
 @ the frequency steps: Hz and frequency index
 amp_freqs:
-	.word	1000, 10000, 100000, 100, 20, 50, 20000, 30000, 50000, 70000
+	.word	1000, 10000, 100000, 100, 20, 50, 20000, 30000, 50000, 69231
 	.word	100, 1000, 10000, 100000, 1000
 amp_fis:					@ halfwords: no word of the table looks like a flash address
 	.hword	2, 3, 4, 0, 5, 6, 7, 8, 9, 10, 0, 2, 3, 4, 2

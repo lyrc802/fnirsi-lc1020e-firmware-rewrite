@@ -82,7 +82,7 @@ static void nc_change(struct ne_core *c, uint32_t t, uint32_t ms)
 /* nc_contact - is a part clipped in? A part is only ever swapped through an open: no current, a huge resistance. */
 static void nc_contact(struct ne_core *c, const struct ne_slice *s, float av, float ai)
 {
-    const float err = 0.05f + 3.0f * __builtin_sqrtf(s->in / (64.0f * (float)s->n));
+    const float err = 0.05f + 3.0f * __builtin_sqrtf(s->in / (NE_HALF_N() * (float)s->n));
     const float lim = s->hz > 1000.0f ? NC_OPEN * 1000.0f / s->hz : NC_OPEN;
     /* the second for a range too low to tell so many ohms (by hand) */
     const int none = av * c->k > lim * ai || (ai < err && ai < NC_GONE * c->ion);
@@ -389,7 +389,7 @@ void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per)
     f.vdc = c->sdv * k;
     f.idc = c->sdi * k;
     f.tick = s->tick;
-    f.noise = __builtin_sqrtf((c->svn * k / nc_p(f.v) + c->sin * k / nc_p(f.i)) / (64.0f * (float)c->n));
+    f.noise = __builtin_sqrtf((c->svn * k / nc_p(f.v) + c->sin * k / nc_p(f.i)) / (NE_HALF_N() * (float)c->n));
     nc_empty(c);
     {
         const float mv = __builtin_sqrtf(nc_p(f.v)), mi = __builtin_sqrtf(nc_p(f.i));

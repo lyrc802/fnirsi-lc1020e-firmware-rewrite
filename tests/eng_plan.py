@@ -1,7 +1,7 @@
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
-"""eng_plan.py - make eng: own_fplan of the built app against the rule in Python (fold of the DAC staircase, 2026-12-23), and what it promises."""
-import os, struct, sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+"""eng_plan.py - the rule of firmware/own/eng_freq.c in Python: which samples, periods and generator table make a frequency (wave, made).
+plan, order: the rule before it (2026-12-23), which chose the plans of the FREQ key and of the calibration; test_own_freq.py checks that they are still the same."""
+import math, struct
 
 
 def order(n, s):
@@ -39,27 +39,106 @@ def plan(f):
                     return n, k, P
 
 
-if __name__ == '__main__':
-    import test_own_measure as M
-    from measure_model import DutSource
-    from unicorn.arm_const import UC_ARM_REG_R1, UC_ARM_REG_R3
-    rig = M.own_rig(DutSource('C', 1e-7))
-    rig.run(0.5)
-    uc, bad, low = rig.m.uc, 0, 1e9
-    todo = list(range(20, 400)) + list(range(400, 5000, 47)) + list(range(5000, 100001, 997)) + [1000, 10000, 100000]
-    for f in todo:
-        ctx = uc.context_save()
-        n = rig.m.call(rig.s['own_fplan'], f)
-        got, end = (n, uc.reg_read(UC_ARM_REG_R1), uc.reg_read(UC_ARM_REG_R3)), rig.m.st['end']
-        uc.context_restore(ctx)
-        rig.m.st['end'] = None
-        w = plan(f)
-        if got != w or end != 'return':
-            bad += 1
-            print('FAIL %d Hz: %r, rule %r, %r' % (f, got, w, end))
-        if 45 <= f <= 4500:
-            low = min(low, order(w[0], 128) * w[0] * 72e6 / w[2])
-    print('%d frequencies, %d wrong; first image that lands, 45..4500 Hz: %.2f MHz at the lowest' % (len(todo), bad, low / 1e6))
-    for f in (60, 100, 120, 1000, 10000, 100000):
-        print(f, plan(f))
-    sys.exit(bool(bad))
+f32 = lambda x: struct.unpack('<f', struct.pack('<f', x))[0]
+FIXED = (20, 50, 60, 100, 120, 1000, 10000, 20000, 30000, 50000, 69231, 100000)     # the FREQ key's and the calibrated ones
+TICK = 144e6
+SHORT = 28800                                               # ticks from interrupt to interrupt at least: 5000 a second
+ALONE = 560                                                 # up to so many ticks a sample is not averaged of more
+SPIKES = 36000                                              # ticks a batch at least up to 9 kHz, where every one is searched for spikes
+SLOW = 640                                                  # ticks a sample at most: 225 kS/s
+NEAR, AROUND, GAP = 0.5, 32, 64                             # Hz: near enough; lengths tried on both sides; ticks between two conversions at least
+THIN = 5000                                                 # averaged samples: the first echo that lands on their own rate, periods a batch at most asked
+
+
+def fixed(f):
+    """The plan of these twelve, as plan() above always gave it: n, k = samples, periods in a batch; a = ticks between two of the samples, many = averaged into one; m = entries, per = periods of the table."""
+    n, k, P = plan(f)
+    mp = next((m for m in (4, 2, 1) if k % m == 0 and m * n <= 180), 1)
+    if mp > 1 and not any(lands(x, 128, k) for b in range(2, n // 2 + 1) for x in (b * k, (n - b) * k, (n + b) * k)):
+        mp = 1                                              # nothing to cancel: one period
+    return dict(n=128, k=k, a=k * P // 64, d=0, many=many(128, k, k * P // 64), m=mp * n, per=mp)
+
+
+def lands(x, n, k):
+    return x % n in (k, n - k)
+
+
+def many(n, k, a):
+    return next((a // s for s in range(28800 // n, 451) if s < a and a % s == 0), 1) if k == 1 and a > ALONE else 1
+
+
+def first(mod, k, m, lim):
+    """The first echo of the table's steps that lands on the reading, periods a batch (m entries a batch); lim = none below."""
+    x = j = 0
+    while j < lim:
+        j += m
+        x = (x + m) % mod
+        if x in (0, 2 * k, mod - 2 * k):
+            return j
+    return lim
+
+
+def search(f):
+    """eng_freq.c nf_search: any other frequency."""
+    best, w = 1e9, None
+    for n in range(128, 63, -4):
+        for k in range(max(1, f // 5100), min(40, f // 2200 + 1) + 1):
+            g = math.gcd(n, k)
+            if n // g < 32 or n // g % 4:
+                continue
+            a0 = int(f32(f32(f32(TICK) * k) / f32(float(n) * f)))
+            for a in range(a0 - 1, a0 + 3):
+                s = a // many(n, k, a)
+                if not 225 <= s <= SLOW or n * s < SHORT or f <= 9000 and n * a < SPIKES:
+                    continue
+                e = abs(f32(f32(f32(f32(TICK) * k) / f32(n * a)) - f))
+                if e >= best:
+                    continue
+                m = table(f, n, k, n * a, a // s)
+                if m:
+                    best, w = e, dict(n=n, k=k, a=a, d=0, many=a // s, m=m, per=k)
+    return w if best <= NEAR else free(f, w, best)
+
+
+def free(f, w, best):
+    """eng_freq.c nf_free: the k periods last d ticks longer than the samples."""
+    least = 1 << 32
+    for k in range(max(1, f // 5100), min(40, f // 2200 + 1) + 1):
+        c = f32(f32(TICK) * k)
+        mid = int(f32(f32(c / f) + 0.5))
+        for t in range(mid - AROUND, mid + AROUND + 1):
+            e = abs(f32(f32(c / t) - f))
+            if t < (SPIKES if f <= 9000 else SHORT) or (e > NEAR if best <= NEAR else e >= best) or not any(t % m == 0 for m in range(100, min(625, t // 40) + 1)):
+                continue
+            for n in range(128, 63, -4):
+                g = math.gcd(n, k)
+                a = (t + n // 2) // n
+                s, d = a // many(n, k, a), t - n * a
+                if n // g < 32 or n // g % 4 or not 225 <= s <= SLOW or n * s < SHORT or f <= 9000 and n * a < SPIKES or 7 * s // 16 + d < GAP or e <= NEAR and abs(d) * k >= least:
+                    continue
+                m = table(f, n, k, t, a // s)
+                if m:
+                    best, w = e, dict(n=n, k=k, a=a, d=d, many=a // s, m=m, per=k)
+                    if e > NEAR:
+                        break
+                    least = abs(d) * k
+    return w
+
+
+def table(f, n, k, t, many):
+    """eng_freq.c nf_table: the most entries that leave no echo on the reading, 0 = none."""
+    lim, near = min(20000000 // f * k, 100000), min(900000 // f, THIN)
+    for m in range(min(625, t // 40), max(12 * k, 100) - 1, -1):
+        if t % m == 0 and first(n * many, k, m, lim) >= lim and (many == 1 or first(n, k, m, near) >= near):
+            return m
+    return 0
+
+
+def wave(f):
+    f = min(max(f, 20), 100000)
+    return fixed(f) if f in FIXED else search(f)
+
+
+def made(f):
+    w = wave(f)
+    return TICK * w['k'] / (w['n'] * w['a'] + w['d'])

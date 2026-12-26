@@ -11,24 +11,27 @@
 #include <stdint.h>
 #include "own_inc.h"
 
-#define NE_BATCH        128U            /* samples of one half buffer = one batch, k whole periods */
+#define NE_BATCH        128U            /* samples of one half buffer = one batch = k whole periods, at most (ne_eng.nb) */
+#define NE_CLOCK        144e6f          /* Hz: what generator and capture count (TIM8, TIM1) */
+#define NE_SAMPLE_MIN   225U            /* ticks of it a sample at least, as at 100 kHz: 640 kS/s */
 #define NE_SLICES       96U             /* slices kept, about 10 ms each */
 #define NE_KEEP         600U            /* frames in the estimate at most: 60 s */
 #define NE_LAST         9U              /* the last frames, whole */
 #define NE_HIST         60U             /* steps from frame to frame that tell the scatter */
 #define NE_SPIKE        4               /* a batch with this many times the usual noise power is not used, */
-#define NE_QUIET        1365            /*   the usual at least the noise of the converter's steps, 1/12 count^2 x 128^2; */
-#define NE_SPIKE_K      4U              /*   from this k on (9 kHz): below, mains hum is in every batch */
+#define NE_HALF_N()     (0.5f * (float)NE->nb)          /* the bin of one batch has 1 / so many of the noise power of a sample */
+#define NE_QUIET(n)     ((int32_t)((n) * (n) / 12U))    /*   the usual at least the noise of the converter's steps, 1/12 count^2 x n^2; */
+#define NE_SPIKE_HZ     9000.0f         /*   above so many Hz: below, mains hum is in every batch */
 #define NE_SIGMA        6.0f            /* a sample this far off the sine is left out (mains spikes, 120 a second), at every frequency; */
 #define NE_SIGMA_MIN    8.0f            /*   but not under so many counts: there steps of the generator show */
 #define NE_OUT_MAX      16U             /*   and not more in a batch: then it is no spike */
 #define NE_ROOM         100             /* a sine that comes this near to a rail is clipped, that is no spike either */
 
 /* ne_eng.opt: what the USB command 5 switches, to compare on one clip-on */
-#define NE_O_K16        0x01U           /* 16 periods in a batch above 36 kHz as before, not 20 (meas.s fp_calc) */
 #define NE_O_SPIKES     0x02U           /* batches with a spike are used */
 #define NE_O_RAW        0x10U           /* no sample is left out */
 #define NE_O_OLDCLIPS   0x80U           /* readings and fits with the old Short / Open (ne_clip_zy) */
+#define NE_O_STILL      0x40U           /* the moment of sampling stays (struct ne_shift) */
 #define NE_O_PLAIN      0x20U           /* 128 samples a period at low frequencies, none averaged (ne_many) */
 #define NE_ONE          1024.0f         /* the weight of the first batch after a change */
 
@@ -38,6 +41,41 @@
 #define NE_TURN_HZ      500.0f          /* up to here; from here on each batch counts by 1 / its noise power (ne_weigh): below, the hum cancels only if all count the same */
 #define NE_TURN_S       0.05f           /* s between two turns that count, and what is dropped after one */
 #define NE_TURN_SET     0.025f
+
+/* how a frequency is made and sampled (eng_freq.c); kept at OWN_FUNC + MF_FPF, meas.s own_fact reads it there */
+struct ne_wave {
+    uint32_t f;                         /* the frequency word it is for, 0 = none */
+    uint32_t a : 17, per : 6;           /* ticks from sample to sample; periods in the generator's table */
+    int32_t  d : 9;                     /* the k periods are so many ticks longer than the n samples */
+    uint8_t  n, k;                      /* samples, periods in a batch */
+    uint16_t m;                         /* entries of the table */
+};
+#define NE_TURN(w)      ((uint32_t)((int32_t)((w)->n * (w)->a) + (w)->d))       /* ticks of the k periods */
+
+/* What the generator adds to its sine (whole codes, codes that are off, every stair) and lands on the bin, a small capacitor
+ * passes many times better than the signal: 220 pF read up to 5 % off. So the moment of sampling moves from batch to batch,
+ * by i / NE_SHIFTS of the time between two conversions, and every batch is turned back by the angle the signal moved. What
+ * lands, period k + n j of a batch, turns by j / NE_SHIFTS of a turn more: over NE_SHIFTS batches it adds up to nothing.
+ * Where the k periods are d ticks longer than the samples (ne_wave), each batch begins d ticks earlier in them than the one
+ * before: slip moves the samples back to the same NE_SHIFTS places, and the angle to turn back counts from where it began. */
+#define NE_SHIFTS       16U
+#define NE_SHIFT_LAST   14U             /* ticks before the end of a conversion's time at least: later it might not be taken */
+#define NE_SHIFT_STEP   7U              /* from i to i + 7: a few batches already lie evenly; two conversions never closer than 7/16 of their time */
+struct ne_shift {
+    uint16_t tick[NE_SHIFTS];           /* later by so many ticks */
+    /* i + NE_SHIFTS x the tick of the k periods at which the first sample is taken: */
+    uint32_t now, next;                 /* of the batch being filled; of the one TIM1 takes over at its end */
+    uint32_t of[2];                     /* of the batches of averages made (ne_eng.dec) */
+    uint32_t turn, k;                   /* ticks of the k periods */
+    uint32_t t;                         /* from conversion to conversion; 1 = NE_O_STILL */
+    uint32_t begin, slip;               /* of the batch of next: where TIM1 begins it in the k periods; mod t */
+    int32_t  d;
+    /* the fit of a batch (ne_plan): with d the cosine does not add up to 0 and its squares not to those of the sine */
+    float    even;                      /* sum of the cosine table / n */
+    uint32_t rc;                        /* as ne_eng.rm, for the cosine */
+    int32_t  gc, gs;                    /* 2^24 (n / 2 / the sum of the squares - 1) */
+    float    noise[NE_SHIFTS];          /* of the last batch of each, relative (ne_weigh) */
+};
 
 /* ne_slice.flags */
 #define NE_F_CLIP       0x01U           /* a sample of V or I at a rail */
@@ -63,7 +101,7 @@ struct ne_slice {
 /* what one channel adds up over a slice (exact: whole numbers) */
 struct ne_acc {
     int64_t  c, s;                      /* sum of x cos, x sin (table: 32767 = 1) */
-    int64_t  p;                         /* 128^2 x the power outside the bin and DC, summed over the batches */
+    int64_t  p;                         /* nb^2 x the power outside the bin and DC, summed over the batches */
     uint32_t sum;                       /* sum of x */
     uint16_t min, max;
 };
@@ -159,15 +197,17 @@ struct ne_calm {
 
 struct ne_eng {
     uint32_t magic;                     /* NE_MAGIC once ne_init has run */
-    uint32_t opt;                       /* NE_O_..: at NE_OPT, read by meas.s; 0 after a start */
+    uint32_t opt;                       /* NE_O_..; 0 after a start */
     uint32_t want;                      /* what opt is to become (ne_step) */
     uint32_t state;                     /* raised by every setting or gain change */
-    uint32_t k;                         /* periods in a batch; 0 = the timers do not fit the plan, idle */
+    uint16_t k;                         /* periods in a batch; 0 = the timers do not fit the plan, idle */
+    uint16_t nb;                        /* samples in a batch: 64 .. NE_BATCH, a multiple of 4 */
     float    hz;                        /* the frequency made */
     uint32_t head;                      /* slices written since the start; the next goes to head % NE_SLICES */
     uint32_t batches;                   /* batches used since the start */
     uint32_t lost;                      /* times a batch was missed or overwritten while read */
     uint32_t spikes;                    /* batches not used for their noise */
+    uint32_t kind, kindn;               /* Func AUTO: another kind of part than before, seen first in this reading (ne_auto); 0 = none */
     int64_t  vu, iu;                    /* the usual ne_rest of a batch, V and I; 0 = none yet */
     uint16_t fm, fs;                    /* a frame of 0.1 s = fm batches = fs slices, any fs slices in a row */
     uint16_t ph;                        /* where the slice being filled stands (0..fm - 1) */
@@ -177,9 +217,9 @@ struct ne_eng {
                                          * since the last slices went over USB */
     uint32_t flags;                     /* of the slice being filled */
     uint32_t w_codes, w_level, w_bias;  /* the settings the last batch was taken with */
+    uint32_t rm;                        /* ne_rest: nb 2^60 / S, the sum of the squares of a table */
     uint16_t amin, amax;                /* ADC3 */
     struct ne_acc v, i;                 /* the slice being filled */
-    int16_t  tab[NE_BATCH + 32U] __attribute__((aligned(4)));   /* sine of k periods; cosine from 32 / k on */
     struct ne_slice ring[NE_SLICES];
     uint32_t again;                     /* tick at which the generator starts again, 0 = not asked (ne_step) */
     uint32_t from;                      /* who made the last reading: NE_BY_.. */
@@ -203,10 +243,10 @@ struct ne_eng {
     uint16_t ext[2][2][2];              /* of the samples of a batch: V, I; min, max (ne_peaks) */
     uint8_t  hurt[2], torn;             /* 1 = halves are missing in the batch: made, being filled */
     uint8_t  tab0;                      /* 1 = the factory curve was asked for since the start (ne_measure) */
-    uint32_t kind, kindn;               /* Func AUTO: another kind of part than before, seen first in this reading (ne_auto); 0 = none */
     uint16_t dec[2][3][NE_BATCH] __attribute__((aligned(4)));   /* V, I, ADC3 */
     uint8_t  clip[4];                   /* the page in use, + 1, of each set of leads; 0 = look, 0xFF = none */
     struct ne_calm calm;
+    int16_t  tab[2][NE_BATCH] __attribute__((aligned(4)));      /* sine, cosine of k periods in nb samples */
 };
 
 /* What the meter publishes, by whichever engine, for tests: no USB while it measures. In the work area of the calibration's
@@ -280,7 +320,8 @@ struct ne_cliprec {
 #define NE_MAGIC        0x31454E45U     /* "ENE1" */
 
 _Static_assert(sizeof(struct ne_slice) == 60, "ne_slice: a hole in the layout");
-_Static_assert(__builtin_offsetof(struct ne_eng, opt) == NE_OPT, "meas.s looks for opt elsewhere");
+_Static_assert(sizeof(struct ne_wave) == MF_FPE - MF_FPF && __builtin_offsetof(struct ne_wave, n) == MF_FPN - MF_FPF, "meas.s looks for the plan elsewhere");
+_Static_assert(sizeof(struct ne_shift) <= NE_DAC - NE_SHF, "ne_shift does not fit below the generator's table");
 _Static_assert(sizeof(struct ne_eng) <= NE_RAM_SIZE, "the engine's state does not fit NE_RAM");
 
 /* settle times after a change, ms (engine-spec.md 4) */
@@ -295,6 +336,7 @@ struct ne_sol {                         /* CS_*: ln Z is too large by nu + z + c
     uint32_t zok;
 };
 #define FT_SETS         ((struct ne_sol (*)[2])(FIT_RAM + 0x660U))      /* a frequency (100 Hz, 1, 10, 100 kHz): size, angle */
+#define FT_KIND_TAB     5U              /* FT_GK: made from FNIRSI's table, not by the fit of resistors */
 #define AW_FITOK        10U
 #define AW_FITBAD       13U             /* what it found makes no sense */
 #define AW_FITWR        14U             /* it did not get into the flash */
@@ -309,13 +351,12 @@ struct ne_sol {                         /* CS_*: ln Z is too large by nu + z + c
 #define NE_TICK         REG(0x20000480U)                /* ms, steps of 10 */
 #define NE_FLOAT(a)     (*(volatile float *)(a))
 #define NE_CODES        (*(volatile uint16_t *)0x200011C5U | (uint32_t)*(volatile uint8_t *)0x200011C8U << 16)
-#define NE_NO_PLAN()    (REG(OWN_FUNC + MF_FPF) = 0)    /* meas.s own_fplan works the plan out again */
-float own_fact(uint32_t word);          /* meas.s: the frequency made */
+#define NE_WAVE         ((struct ne_wave *)(OWN_FUNC + MF_FPF))
+#define NE_SHIFT        ((struct ne_shift *)NE_SHF)
 float own_fact(uint32_t word);          /* meas.s: the frequency the generator makes of it */
-#define NE_F70          (72e6f / 1040.0f)       /* what it makes of the one calibrated frequency it cannot make exactly, 70 kHz */
-static inline float ne_node(uint32_t hz) { return hz == 70000U ? NE_F70 : (float)hz; }
+#define NE_F69          (72e6f / 1040.0f)       /* 69231 Hz: the one point of the calibration that is no whole number of Hz */
+static inline float ne_node(uint32_t hz) { return hz == 69231U ? NE_F69 : (float)hz; }
 float ne_curve(const float *x, const float *y, uint32_t n, float at);   /* eng_cal.c: a smooth curve through n points */
-uint32_t own_fplan(uint32_t word);      /* meas.s: the plan of a frequency, into MF_FPP / MF_FPNK */
 void meas_restart_dac(void);            /* meas.s: generator and capture start again */
 #define NE_W(a)         REG(a)
 #define NE_F(a)         (*(volatile float *)(a))
@@ -324,12 +365,13 @@ void meas_restart_dac(void);            /* meas.s: generator and capture start a
 #endif
 
 void ne_init(void);
-float ne_plan(float hz, uint32_t k);    /* the length of a batch, s */
-void ne_arm(uint32_t k, uint32_t p);    /* meas.s cap_setup: the capture starts again */
+const struct ne_wave *ne_wave(uint32_t word);           /* eng_freq.c: the plan of a frequency */
+uint32_t ne_many(uint32_t n, uint32_t k, uint32_t t);
+static inline uint32_t ne_avg(const struct ne_wave *w) { return NE->opt & NE_O_PLAIN ? 1U : ne_many(w->n, w->k, w->a); }
+void ne_arm(const struct ne_wave *w);   /* the capture starts again */
 void ne_change(uint32_t ms);            /* a setting or a gain is about to change */
 void ne_irq(void);                      /* DMA2 channel 5, half and full (src/vectors.s) */
 void ne_irq2(void);                     /* interrupt 52, raised by ne_irq (src/vectors.s) */
-uint32_t ne_many(uint32_t k, uint32_t t);
 int ne_get(uint32_t seq, struct ne_slice *out);     /* 1 = copied, 0 = not there yet, -1 = already gone */
 void ne_run(uint32_t on);               /* 0: the interrupt stays off, 1: on again */
 void ne_step(void);                     /* ctl.s, once per main-loop pass */

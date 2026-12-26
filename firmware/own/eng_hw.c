@@ -16,7 +16,7 @@
 #define HW_DAC1         0x40007408U             /* DAC_DR12CH1 */
 #define HW_APB2PRST     0x4002100CU
 #define HW_AHBPRST      0x40021028U
-#define HW_TABLE        NE_DAC                  /* 180 halfwords */
+#define HW_TABLE        NE_DAC                  /* FP_NMAX halfwords */
 #define HW_REQ          0x200011C4U             /* not 0 = somebody wants the capture started again (eng_meas.c) */
 #define HW_16BIT        0x2580U                 /* DMA CHCFG: halfwords, memory counts up, priority high */
 #define HW_CTRL2        0x00040100U             /* ADC: DMA, triggered by TIM1 CC3 */
@@ -25,7 +25,6 @@ void fn_080079ac(uint32_t mode, uint32_t value);       /* periph_34.s, periph_35
 void fn_0800b290(uint32_t source, uint32_t divider);
 float lvl_apply(void);                          /* view.s: the level, within the limit of the part */
 float sine_radians(float x);
-uint32_t own_dac_null(uint16_t *table, uint32_t n, uint32_t k);        /* meas.s: folding overtones out -> entries */
 uint32_t gc_drive(void);                        /* eng_cal.c: the test level held, 0 = none */
 
 static void hw_reset(uint32_t reg, uint32_t bit)
@@ -76,24 +75,25 @@ static void hw_adc(uint32_t adc, uint32_t bit, uint32_t input)
     REG(adc + 0x08U) = HW_CTRL2 | 0x00500001U;  /* the trigger on */
 }
 
-/* ne_start_table - the DAC at rest on entry 0, one period (or more, own_dac_null) in the table, TIM8 ready. */
+/* ne_start_table - the DAC at rest on entry 0, the table of the plan (eng_freq.c), TIM8 ready. */
 void ne_start_table(uint32_t freq)
 {
     uint16_t *const tab = (uint16_t *)HW_TABLE;
-    uint32_t n, all, clamped = 0;
+    const struct ne_wave *const w = ne_wave(freq);
+    const uint32_t m = w->m, step = NE_TURN(w) * w->per / (w->k * m), two = !(step & 1U);
+    uint32_t clamped = 0;
     union { uint32_t u; float f; } test;
     float a, mid;
 
     NE->tn = NE->neg = 0;
     hw_reset(HW_APB2PRST, 1U << 13);
     REG(DMA2_CH3) &= ~DMA_CHEN;
-    n = own_fplan(freq);
     a = lvl_apply();
     test.u = gc_drive();
     a = 2047.5f * (test.u ? test.f : a) / (freq < 100000U ? 2.34f : 2.1f);
     mid = NE_F(V_BIAS) * 620.0f + 2047.5f;
-    for (uint32_t j = 0; j < n; j++) {
-        const int32_t x = (int32_t)(sine_radians(6.2831855f * (float)j / (float)n) * a + mid);
+    for (uint32_t j = 0; j < m; j++) {
+        const int32_t x = (int32_t)(sine_radians(6.2831855f * (float)(j * w->per % m) / (float)m) * a + mid);
         const int32_t y = x < 0 ? 0 : x > 4095 ? 4095 : x;
 
         clamped += x != y;
@@ -101,17 +101,16 @@ void ne_start_table(uint32_t freq)
     }
     NE->m.drive = test.u;
     NE->m.clamped = clamped != 0U;
-    all = own_dac_null(tab, n, NE_H(OWN_FUNC + MF_FPNK + 2U));
     NE->td = (uint16_t)(2.0f * mid + 0.5f);
-    NE->tn = NE->dn = (uint16_t)all;
-    for (uint32_t j = 0; j < all; j++)
+    NE->tn = NE->dn = (uint16_t)m;
+    for (uint32_t j = 0; j < m; j++)
         if (tab[j] > NE->td || (uint32_t)NE->td - tab[j] > 4095U)
             NE->tn = 0;                         /* no room the other way round */
     REG(HW_DAC1) = tab[0];
     REG(0x40020404U) = 0xF00;                   /* the channel's flags */
-    hw_channel(DMA2_CH3, HW_16BIT | 0x10U, HW_DAC1, HW_TABLE, all);    /* to the DAC, without an interrupt */
+    hw_channel(DMA2_CH3, HW_16BIT | 0x10U, HW_DAC1, HW_TABLE, m);    /* to the DAC, without an interrupt */
     REG(DMA2_CH3) |= DMA_CHEN;
-    hw_timer(HW_TIM8, 1U << 13, 1, NE_W(OWN_FUNC + MF_FPP) / n - 1U);
+    hw_timer(HW_TIM8, 1U << 13, two, (step >> two) - 1U);       /* (at 20 Hz a step is more than 65536 ticks / 2) */
     REG(HW_TIM8 + 0x04U) = 0x20;                /* an update steps the DAC */
 }
 
@@ -119,11 +118,14 @@ void ne_start_table(uint32_t freq)
 void ne_start_run(void)
 {
     struct ne_meas *const m = &NE->m;
-    const uint32_t k = NE_H(OWN_FUNC + MF_FPNK + 2U), p = NE_W(OWN_FUNC + MF_FPP);
+    const struct ne_wave *const w = NE_WAVE;
+    const uint32_t all = 2U * w->n;             /* a batch and the next */
 
-    hw_timer(HW_TIM1, 1U << 11, 0, k * p / 64U / ne_many(k, k * p / 64U) - 1U);
-    REG(HW_TIM1 + 0x1CU) = 0x70;                /* channel 3 marks the sample */
+    hw_timer(HW_TIM1, 1U << 11, 0, w->a / ne_avg(w) - 1U);
+    REG(HW_TIM1 + 0x1CU) = 0x78;                /* channel 3 marks the sample; where, it takes over with an update: */
     REG(HW_TIM1 + 0x3CU) = 1;
+    REG(HW_TIM1 + 0x30U) = w->n - 1U;           /*   every n conversions, so between two halves (struct ne_shift) */
+    REG(HW_TIM1 + 0x14U) = 1;
     REG(HW_TIM1 + 0x20U) = 0x100;
     /* the ADCs from the 144 MHz bus / 2, as the vendor's start (fn_08007bdc) had it: after a reset it is / 1, twice what they
      * are made for, and every sample is noisy (2026-12-24, 25). Nothing else sets it. */
@@ -134,17 +136,17 @@ void ne_start_run(void)
     hw_adc(HW_ADC3, 1U << 14, 1);
     /* no trigger comes yet; a conversion left over would move one channel by an item: then once more */
     for (uint32_t j = 0; j < 4U; j++) {
-        hw_channel(DMA1_CH1, HW_16BIT, HW_ADC1 + 0x4CU, CAP_V, 256);
-        hw_channel(DMA1_CH8, HW_16BIT, HW_ADC2 + 0x4CU, CAP_I, 256);
-        hw_channel(DMA2_CH5, 0x580, HW_ADC3 + 0x4CU, CAP_3, 256);
+        hw_channel(DMA1_CH1, HW_16BIT, HW_ADC1 + 0x4CU, CAP_V, all);
+        hw_channel(DMA1_CH8, HW_16BIT, HW_ADC2 + 0x4CU, CAP_I, all);
+        hw_channel(DMA2_CH5, 0x580, HW_ADC3 + 0x4CU, CAP_3, all);
         REG(0x40020004U) = 0xF000000FU;         /* their flags */
-        ne_arm(k, p);
+        ne_arm(w);
         REG(DMA1_CH1) |= DMA_CHEN;
         REG(DMA1_CH8) |= DMA_CHEN;
         REG(DMA2_CH5) |= DMA_CHEN;
         for (volatile uint32_t w = 0; w < 50U; w++)
             ;
-        if (REG(DMA1_CH1 + 4U) == 256U && REG(DMA1_CH8 + 4U) == 256U && REG(DMA2_CH5 + 4U) == 256U)
+        if (REG(DMA1_CH1 + 4U) == all && REG(DMA1_CH8 + 4U) == all && REG(DMA2_CH5 + 4U) == all)
             break;
     }
     REG(HW_TIM1 + 0x04U) = 0x10;                /* its start is a trigger */

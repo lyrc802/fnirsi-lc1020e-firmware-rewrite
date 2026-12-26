@@ -96,7 +96,7 @@ Model (each rule with its source):
   dual modes (CTRL1 DUSEL), injected channels and ADC interrupts are not modelled (violation).
   ADC clock: CKMOD 0 = HCLK / ADCHPRES, CKMOD 1 = PLL / ADCPLLPRES (RCC_CFG2, manual 6.3.13).
   TIM1 / TIM5 / TIM6 / TIM8 (manual 11, 12, 13): CTRL1, CTRL2, DINTEN, STS, EVTGEN, CCMOD1 / 2, CCEN,
-  CNT, PSC, AR (reset 0xFFFF), CCDAT1..4, BKDT, REPCNT (TIM1 / TIM8: only 0, an update at every
+  CNT, PSC, AR (reset 0xFFFF), CCDAT1..4, BKDT, REPCNT (TIM1 / TIM8: an update at every REPCNT + 1st
   overflow, 11.3.3; else violation); up-counting edge-aligned only (DIR, CAMSEL, ONEPM, any DINTEN
   bit: violation). SMCTRL: TIM1 0, 0x0006 or 0x0086 (TSEL 000 = ITR0 = TIM5, manual table 11-3;
   SMSEL 110 trigger mode; bit 7 MSMD), TIM8 0 or 0x0006 (TSEL 000 = ITR0 = TIM1 for TIM8, table
@@ -153,7 +153,7 @@ model; MeasurePath.generator(times) gives the generator voltage as the analytic 
 (volts, v(t) = Re g(t)): the fundamental of the DAC output as DMA2 ch3 plays it (bin 1 of the
 table taken when the channel is enabled, the zero-order hold's sinc(pi / n) and half-step delay,
 the 3 APB1 clock transfer delay), at the frequency of the T1SEL timer's updates / n (lyrc802: a table of M
-periods, own_dac_null: bin M, updates M / n).
+periods, eng_freq.c: bin M, updates M / n).
 """
 import cmath
 import math
@@ -249,6 +249,8 @@ class Timer:
         self.t_flags = 0.0           # flags (UDITF, CC3ITF) count events after this time
         self.t_start = None          # the time the counter last began to count
         self.trig_at = None          # trigger mode: the start time, not reached yet (TIM1, TIM8)
+        self.ccr0 = 0                # CCDAT3 as the last UDGN loaded it: the CC3 grid's; with preload the later ones, (time taken over, value)
+        self.ccrs = []
 
     def reg(self, off):
         return self.r.get(off, 0)
@@ -377,11 +379,13 @@ class MeasurePath:
         tick, top = self._tick(t), t.ar_shadow + 1
         above = t.cnt_anchor > t.ar_shadow          # counts up to 0xFFFF and wraps to 0 (an update)
         if kind == 'update':
-            first = (0x10000 if above else top) - t.cnt_anchor
+            rep = t.reg(0x30) & 0xFF                # (REPCNT: written before the last UDGN, the counter not touched since)
+            first = (0x10000 if above else top) - t.cnt_anchor + rep * top
+            return t.t_anchor + first * tick, (rep + 1) * top * tick
         else:
             if t.reg(0x1C) & 3:            # CC3 configured as input
                 return None
-            ccr = t.reg(0x3C)
+            ccr = t.ccr0 if t.reg(0x1C) & 8 else t.reg(0x3C)
             if ccr > t.ar_shadow:
                 return None
             if above:
@@ -508,6 +512,7 @@ class MeasurePath:
                 t.cnt_anchor = 0
                 t.psc_shadow = t.reg(0x28)
                 t.ar_shadow = t.reg(0x2C)
+                t.ccr0, t.ccrs = t.reg(0x3C), []
                 t.sts |= 1
                 mms = (t.reg(0x04) >> 4) & 7
                 if base == self._dac_master() and mms in (0, 2):
@@ -535,10 +540,17 @@ class MeasurePath:
             m.violation('%s SMCTRL 0x%04X: slave mode not modelled' % (t.name, new))
             return
         if w == 0x30 and base in APB2_TIMERS:
-            if new & 0xFF:
-                m.violation('%s REPCNT %d: an update only every REPCNT + 1 overflows, not modelled'
-                            % (t.name, new & 0xFF))
+            if t.running or new > 0xFF:
+                m.violation('%s REPCNT %d written while it counts, or over 8 bits: not modelled' % (t.name, new))
                 return
+            t.r[w] = new
+            return
+        if w == 0x3C and base == TIM1 and t.reg(0x1C) & 8 and self._tim_counting(t):       # OC3PEN: taken over with the next update
+            g = self._tim_grid(t, 'update')
+            at = g[0] + max(0, math.floor((now - g[0]) / g[1]) + 1) * g[1]
+            if not 1 <= new < t.ar_shadow:
+                m.violation('TIM1 CCDAT3 %d of %d: no sample in some periods' % (new, t.ar_shadow + 1))
+            t.ccrs = [x for x in t.ccrs if x[0] < at][-600:] + [(at, new)]
             t.r[w] = new
             return
         if w == 0x0C and new:
@@ -767,10 +779,29 @@ class MeasurePath:
 
     def _adc_samples(self, i, times):
         ch = self.adc[i]['r'].get(0x34, 0) & 0x1F
+        t = self.tim[TIM1]
+        if self._adc_trigger(i) == 'tim1cc3' and (t.ccrs or (t.reg(0x1C) & 8 and t.reg(0x3C) != t.ccr0)):
+            times = self._moved(t, times)
         v = self.source.samples(self, i + 1, ch, times)
         if isinstance(v, int):
             return [max(0, min(4095, v))] * len(times)
         return [max(0, min(4095, int(x))) for x in v]
+
+    def _moved(self, t, times):
+        """The samples at times (as with CCDAT3 = ccr0) at the CCDAT3 each period of TIM1 really had. (When DAT is ready is not moved.)"""
+        tick = self._tick(t)
+        if t.reg(0x3C) != t.ccr0 and not t.ccrs:    # written before the counter began: from the first update on
+            g = self._tim_grid(t, 'update')
+            t.ccrs = [(g[0], t.reg(0x3C))]
+        out = []
+        for x in times:
+            begun, ccr = x - (t.ccr0 - .5) * tick, t.ccr0
+            for at, c in reversed(t.ccrs):
+                if at <= begun:
+                    ccr = c
+                    break
+            out.append(x + (ccr - t.ccr0) * tick)
+        return out
 
     # ------------------------------------------------------------------ DAC
     def _dac_trigger_once(self, now):
@@ -853,12 +884,12 @@ class MeasurePath:
         fmt = {1: 'B', 2: 'H', 4: 'I'}[sz]
         tab = [x & 0xFFF for x in struct.unpack('<%d%s' % (n, fmt), raw)]
         # bin 1 of the table: a function of the table bytes alone, computed once per table (the same
-        # sum in the same order, so the same value). lyrc802 (idea 2): the table may hold M = 1, 2, 4 or 8
-        # periods (own_dac_null); the fundamental is then bin M, the largest of those bins
+        # sum in the same order, so the same value). lyrc802: the table may hold M = 1 .. 40 periods (eng_freq.c);
+        # the fundamental is then bin M, the largest of those bins
         key = (n, sz, raw)
         c1 = self._bin1.get(key)
         if c1 is None:
-            bins = [(abs(c), M, c) for M in (1, 2, 4, 8) if n % M == 0
+            bins = [(abs(c), M, c) for M in range(1, min(40, n // 4) + 1)
                     for c in [sum(v * cmath.exp(-2j * math.pi * M * k / n) for k, v in enumerate(tab)) * 2 / n]]
             c1 = self._bin1[key] = max(bins)[1:]
         M, c1 = c1

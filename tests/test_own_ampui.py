@@ -76,8 +76,8 @@ def clip_page(seq, short=True, opn=True, raw=lambda f, c5, c6, c8, lv, z: z):
     """A record of eng_clips.c (eng.h ne_cliprec): plain leads, 20 mohm / 50 nH, 3.5 pF; raw: what the
     chip read for it."""
     pt = lambda f, c5, c6, c8, z: (lambda q: struct.pack('<2BH4f', c5 | c6 << 3 | c8 << 6, 0, 2000, q.real, q.imag, 900., 900.))(raw(f, c5, c6, c8, .2, z))
-    fs = (100, 1000) + tuple(f for f in (10000, 20000, 30000, 50000, 70000, 100000) for _ in range(5)) + (70000, 100000)
-    fo = (20, 50, 100, 1000, 10000, 20000, 30000, 50000, 70000, 100000, 50000, 70000, 100000)
+    fs = (100, 1000) + tuple(f for f in (10000, 20000, 30000, 50000, 69231, 100000) for _ in range(5)) + (69231, 100000)
+    fo = (20, 50, 100, 1000, 10000, 20000, 30000, 50000, 69231, 100000, 50000, 69231, 100000)
     p = b''.join(pt(f, 7, 0, 0, complex(.02, 2 * math.pi * f * 5e-8)) for f in fs)
     p += b''.join(pt(f, 0, 7, 3, 1 / (2j * math.pi * f * 3.5e-12)) for f in fo)
     b = struct.pack('<I2H', seq, 34 if short else 0, 13 if opn else 0) + p + struct.pack('<3f', 850., 1700., 0.) * 56

@@ -21,7 +21,6 @@
 #define FT_FAC          ((float *)(FIT_RAM + 0x240U))
 #define FT_X            ((float *)(FIT_RAM + 0x340U))
 #define FT_B            ((const float *)(FIT_RAM + 0x4A0U))
-#define FT_KIND_TAB     5U              /* FT_GK: made from FNIRSI's table, not by the fit of resistors */
 #define AW_FITNONE      11U
 #define AW_TABFQ        18U             /* the frequency terms did not get into the flash */
 void fit_givens(float y);

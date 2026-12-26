@@ -2,8 +2,8 @@
 @ meas.s - what surrounds the measurement engine (own/eng_*.c). Part of the FNIRSI LC1020E firmware rewrite.
 @
 @ - own_measure: the call of the main loop (system_40.s 0x080281D4, in place of fn_0800a068): the engine's pass;
-@ - the frequency plan: own_fplan / fp_calc (DAC table, sampling, periods in a batch), own_fact (the frequency made),
-@   own_fcal (the calibrated frequencies around it), own_dac_null (overtones that would fold), own_metro_setup (TIM5);
+@ - own_fact (the frequency made; the plan: eng_freq.c),
+@   own_fcal (the calibrated frequencies around it), own_metro_setup (TIM5);
 @ - the compensation of a reading (eng_shim.s calls it): meas_cal / meas_compl, the complex open / short with FNIRSI's
 @   references as magnitude breakpoints (S4.1, S4.2 option (K)): FNIRSI's factory table; never on screen 3, whose
 @   values cal.s stores in V1.1's format;
@@ -69,7 +69,6 @@ own_measure:
 @ ----------------------------------------------------------------------------
 	.global	meas_cal
 	.global	meas_compl
-	.global	own_dac_null
 	.thumb_func
 	.type	meas_cal, %function
 meas_cal:
@@ -356,266 +355,8 @@ meas_polar:
 	bx	lr
 
 	.ltorg
-@ ============================================================================
-@ own_fplan - r0 = frequency word (Hz) -> r0 = n, the DAC table entries of one period, r1 = k,
-@   the signal periods in the 128 samples and their DFT bin, r3 = P = n d, d the TIM8 count (72 MHz) of one
-@   DAC entry: the DAC makes 72 MHz / P exactly, and TIM1 counts k P / 64 (whole) a sample, so the
-@   128 samples hold exactly k periods (S1.1). lyrc802 1.02.48: one rule for every frequency, the six
-@   of the FREQ key included (fp_calc; it gives them the same n, k, P as before: 60 / 120 Hz n 150,
-@   100 Hz / 1 kHz / 10 kHz n 180, 100 kHz n 36), kept in MF_FPF / MF_FPP / MF_FPNK so it is worked
-@   out once per frequency. Changes r0..r3, r12.
-@ ============================================================================
-	.global	own_fplan
-	.thumb_func
-	.type	own_fplan, %function
-own_fplan:
-	ldr	r2, =OWN_FUNC
-	cbz	r0, .Lfp_new		@ (0 marks an empty cache)
-	ldr	r12, [r2, #MF_FPF]
-	cmp	r12, r0
-	bne	.Lfp_new
-	ldrh	r0, [r2, #MF_FPNK]
-	ldrh	r1, [r2, #MF_FPNK + 2]
-	ldr	r3, [r2, #MF_FPP]
-	bx	lr
-.Lfp_new:
-	push	{r4, lr}
-	mov	r4, r0
-	bl	fp_calc
-	ldr	r2, =OWN_FUNC
-	str	r4, [r2, #MF_FPF]
-	str	r3, [r2, #MF_FPP]
-	strh	r0, [r2, #MF_FPNK]
-	strh	r1, [r2, #MF_FPNK + 2]
-	pop	{r4, pc}
-
 @ ----------------------------------------------------------------------------
-@ fp_calc - the plan of any frequency: r0 = f (clamped to 20 .. F_MAX_HZ) -> r0 = n, r1 = k, r3 = P.
-@   k = the power of two at or above f / 4500, at most 16: 1 below 4.5 kHz, 4 at 10 kHz, 16 at 50 /
-@   100 kHz (sampling 128 f / k at most 800 kS/s, the vendor's 100 kHz rate).
-@   P must be a multiple of q = 64 / k (TIM1 count k P / 64 whole); of those the nearest to
-@   72 MHz / f (either side, the nearer first) that has an n of fp_n. k 20 instead of 16
-@   (f above 36 kHz): 32 different phases of the signal are sampled instead of 8, so its overtones
-@   7, 9, 15, 17, 23, 25 no longer land on the measured bin, the first one that does is the 31st;
-@   P a multiple of 16, for fp_n s = 32 (its test in j n mod s is the same). 20 Hz: P 3600000, n 180,
-@   k 1; 10100 Hz: P 7120, n 178 (made 10112.4 Hz); 100 kHz: P 720, n 36, k 16. No plan within 200
-@   tries (never: at most 11 for any whole Hz): the 1 kHz plan. Changes r2, r12.
-@ ----------------------------------------------------------------------------
-	.thumb_func
-	.type	fp_calc, %function
-fp_calc:
-	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
-	cmp	r0, #20
-	it	lo
-	movlo	r0, #20
-	ldr	r1, =F_MAX_HZ
-	cmp	r0, r1
-	it	hi
-	movhi	r0, r1
-	mov	r11, r0
-	ldr	r4, =72000000
-	add	r4, r4, r0, lsr #1
-	udiv	r4, r4, r0		@ r4 = P0 = 72 MHz / f, rounded
-	movw	r1, #4499
-	add	r2, r0, r1
-	movw	r1, #4500
-	udiv	r2, r2, r1		@ f / 4500 rounded up
-	cmp	r2, #16
-	it	hi
-	movhi	r2, #16
-	movs	r5, #1			@ r5 = k
-.Lfc_k:
-	cmp	r5, r2
-	bhs	.Lfc_q
-	lsls	r5, r5, #1
-	b	.Lfc_k
-.Lfc_q:
-	movs	r6, #64
-	udiv	r6, r6, r5		@ r6 = q
-	lsl	r10, r6, #1		@ r10 = s = 128 / k, the samples of one period (fp_n)
-	cmp	r5, #16
-	bne	.Lfc_k20
-	ldr	r0, =NE_RAM + NE_OPT
-	ldr	r0, [r0]
-	tst	r0, #1			@ eng.h NE_O_K16: as before
-	bne	.Lfc_k20
-	movs	r5, #20
-	movs	r6, #16
-	mov	r10, #32
-.Lfc_k20:
-	movs	r1, #0			@ r1 = what j n of the first image that lands must be at least:
-	cmp	r5, #16			@   FP_IMG / f, FP_JN at most; 0 (s 16 and less, k 20): only the
-	bhs	.Lfc_need		@   orders 1 .. 4 count
-	cmp	r10, #32
-	blo	.Lfc_need
-	ldr	r1, =FP_IMG
-	udiv	r1, r1, r11
-	movw	r0, #FP_JN
-	cmp	r1, r0
-	it	hi
-	movhi	r1, r0
-.Lfc_need:
-	mov	r11, r1
-	udiv	r7, r4, r6
-	mul	r7, r7, r6		@ r7 = Pa, the multiple of q at or below P0
-	add	r8, r7, r6		@ r8 = Pb, the one above
-	movs	r9, #200
-.Lfc_try:
-	sub	r0, r4, r7
-	sub	r1, r8, r4
-	cmp	r0, r1
-	bhi	.Lfc_b			@ Pb nearer
-	mov	r3, r7
-	bl	fp_n
-	cbnz	r0, .Lfc_ok
-	sub	r7, r7, r6
-	b	.Lfc_cnt
-.Lfc_b:
-	mov	r3, r8
-	bl	fp_n
-	cbnz	r0, .Lfc_ok
-	add	r8, r8, r6
-.Lfc_cnt:
-	subs	r9, r9, #1
-	bne	.Lfc_try
-	movs	r0, #180		@ (never seen) the 1 kHz plan
-	movs	r5, #1
-	ldr	r3, =72000
-.Lfc_ok:
-	mov	r1, r5
-	add	sp, sp, #4
-	pop	{r4, r5, r6, r7, r8, r9, r10, r11, pc}
-
-@ fp_n - r3 = P, r10 = s (samples of one period) -> r0 = the largest n in 12 .. 180 dividing P with
-@   d = P / n in 20 .. 65536 whose DAC step images do not alias onto the measured bin, 0 when there
-@   is none. lyrc802 1.02.48 (custom-frequency notes, "Finding"): the zero-order hold repeats the
-@   sine at (j n -+ 1) f, about 1 / (j n) of it; sampled s times a period such an image lands on the
-@   bin when j n mod s is 0, 2 or s - 2 (measured 2026-12-20: n 32 at 10.1 kHz, s 32, read +330 ppm /
-@   -0.18 deg). Orders j 1 .. 4 are checked (higher ones lie far up and are filtered: 10050 Hz,
-@   n 128, read clean); at s 8 or 4 every even order lands for any n, so only the odd ones count
-@   there. Changes r1, r2, r12.
-	.thumb_func
-	.type	fp_n, %function
-fp_n:
-	cmp	r3, #240
-	blo	.Lfn_none		@ (also a Pa gone below 0)
-	cmp	r11, #0
-	bne	.Lfm_new
-	movs	r1, #20
-	udiv	r0, r3, r1
-	cmp	r0, #180
-	it	hi
-	movhi	r0, #180
-.Lfn_loop:
-	cmp	r0, #12
-	blo	.Lfn_none
-	udiv	r1, r3, r0		@ d
-	mls	r2, r1, r0, r3
-	cbnz	r2, .Lfn_down
-	cmp	r1, #65536
-	bhi	.Lfn_none		@ d only grows for smaller n
-	movs	r1, #0			@ r1 = j, the image order
-	movs	r12, #0			@ r12 = j n
-.Lfn_j:
-	adds	r1, r1, #1
-	add	r12, r12, r0
-	cmp	r1, #4
-	bhi	.Lfn_out		@ no image of order 1 .. 4 lands on the bin: this n
-	tst	r1, #1
-	bne	.Lfn_chk
-	cmp	r10, #8
-	bls	.Lfn_j			@ an even order at s <= 8: lands for every n, not counted
-.Lfn_chk:
-	sub	r2, r10, #1
-	and	r2, r12, r2		@ j n mod s
-	cbz	r2, .Lfn_down
-	cmp	r2, #2
-	beq	.Lfn_down
-	adds	r2, r2, #2
-	cmp	r2, r10			@ j n mod s = s - 2
-	beq	.Lfn_down
-	b	.Lfn_j
-.Lfn_down:
-	subs	r0, r0, #1
-	b	.Lfn_loop
-.Lfn_none:
-	movs	r0, #0
-.Lfn_out:
-	bx	lr
-@ The rule of k 1, 2 and 4 (2026-12-23): a capacitor's current does not shrink with the order of an image, only
-@   the analog filter takes it (1 uF: the first at 15 kHz -23 %, 99 kHz -2.5 %, 260..650 kHz up to 0.3 %, over
-@   700 kHz within 0.03 %). So the FIRST order that lands counts: at least 5 and j n >= r11. n from 180
-@   down (the plans that were good stay), at k 1 then from FP_NMAX down to 181.
-.Lfm_new:
-	push	{r4, r5, lr}
-	cmp	r5, #1			@ k 1: P / 64 (ticks of 144 MHz for one of 128 samples a period) must have a
-	bne	.Lfm_begin		@   divisor in 225 .. 450, the ticks of a sample at 640 .. 320 kS/s, of which
-	lsrs	r2, r3, #6		@   eng_isr.c ne_many averages so many into one; under 450 it is one itself
-	cmp	r2, #450
-	blo	.Lfm_begin
-	movs	r0, #225
-.Lfm_many:
-	udiv	r1, r2, r0
-	mls	r1, r1, r0, r2
-	cbz	r1, .Lfm_begin
-	adds	r0, r0, #1
-	cmp	r0, #450
-	bls	.Lfm_many
-	b	.Lfm_none
-.Lfm_begin:
-	movs	r4, #12			@ r4 = the smallest n of this pass
-	movs	r1, #20
-	udiv	r0, r3, r1
-	cmp	r0, #180
-	it	hi
-	movhi	r0, #180
-.Lfm_loop:
-	cmp	r0, r4
-	blo	.Lfm_pass
-	udiv	r1, r3, r0
-	mls	r2, r1, r0, r3
-	cbnz	r2, .Lfm_down
-	cmp	r1, #65536
-	bhi	.Lfm_pass
-	movs	r1, #0			@ r1 = j, r12 = j n
-	movs	r12, #0
-	sub	lr, r10, #1
-.Lfm_j:
-	adds	r1, r1, #1
-	add	r12, r12, r0
-	add	r2, r12, #2
-	and	r2, r2, lr		@ 0, 2 or 4: it lands
-	cmp	r2, #4
-	bhi	.Lfm_j
-	tst	r2, #1
-	bne	.Lfm_j			@ (ends at j = s at the latest)
-	cmp	r1, #5
-	blo	.Lfm_down
-	cmp	r12, r11
-	bhs	.Lfm_out
-.Lfm_down:
-	subs	r0, r0, #1
-	b	.Lfm_loop
-.Lfm_pass:
-	cmp	r5, #1
-	bne	.Lfm_none
-	cmp	r4, #12
-	bne	.Lfm_none		@ the second pass is through
-	movs	r4, #181
-	movs	r1, #20
-	udiv	r0, r3, r1
-	movw	r1, #FP_NMAX
-	cmp	r0, r1
-	it	hi
-	movhi	r0, r1
-	b	.Lfm_loop
-.Lfm_none:
-	movs	r0, #0
-.Lfm_out:
-	pop	{r4, r5, pc}
-
-@ ----------------------------------------------------------------------------
-@ own_fact - r0 = frequency word -> s0 = the frequency the DAC makes, 72 MHz / P (own_fplan;
+@ own_fact - r0 = frequency word -> s0 = the frequency made of it, 144 MHz k / (n a + d) (eng_freq.c ne_wave;
 @   exactly the word for the six of the FREQ key). Changes r0..r3, r12, s0, s1.
 @ ----------------------------------------------------------------------------
 	.global	own_fact
@@ -623,15 +364,30 @@ fp_n:
 	.type	own_fact, %function
 own_fact:
 	push	{r4, lr}
-	bl	own_fplan
-	vmov	s0, r3
+	ldr	r4, =OWN_FUNC + MF_FPF
+	cbz	r0, 1f			@ (0 marks an empty plan)
+	ldr	r1, [r4]
+	cmp	r1, r0
+	beq	2f
+1:	vpush	{s2-s15}
+	bl	ne_wave
+	vpop	{s2-s15}
+2:	ldrb	r0, [r4, #MF_FPN - MF_FPF]
+	ldr	r1, [r4, #MF_FPA - MF_FPF]
+	ubfx	r2, r1, #0, #17		@ a
+	mul	r2, r2, r0
+	add	r1, r2, r1, asr #23	@ n a + d, below 2^24
+	ldrb	r0, [r4, #MF_FPN - MF_FPF + 1]
+	ldr	r2, =144000000
+	vmov	s0, r2
+	vmov	s1, r0
 	vcvt.f32.u32	s0, s0
-	vldr	s1, .Lfa_72m
-	vdiv.f32	s0, s1, s0
+	vcvt.f32.u32	s1, s1
+	vmul.f32	s0, s0, s1	@ exact
+	vmov	s1, r1
+	vcvt.f32.u32	s1, s1
+	vdiv.f32	s0, s0, s1
 	pop	{r4, pc}
-	.p2align 2
-.Lfa_72m:
-	.float	72000000.0
 
 @ ----------------------------------------------------------------------------
 @ own_fcal - r0 = frequency word -> r0 / r1 = the calibrated frequencies A <= B (of fn_080090a4)
@@ -666,7 +422,7 @@ own_fcal:
 	ldr	r0, [r0]
 	b	.Lfk_one
 .Lfk_own:
-	ldrb	r2, [r3, #7]
+	ldr	r2, [r3, #4]
 	ldr	r3, =fplan_cal
 	ldr	r0, [r3, r2, lsl #2]
 	movs	r2, #1			@ its own entry
@@ -794,19 +550,8 @@ own_open_lim:
 	.p2align 2
 fplan_cal:
 	.word	100, 120, 1000, 10000, 100000
-	.macro	fp f, n, k, c
-	.word	\f
-	.short	\n
-	.byte	\k, \c
-	.endm
-fplan_tab:
-	fp	60, 150, 1, 0
-	fp	100, 180, 1, 0
-	fp	120, 150, 1, 1
-	fp	1000, 180, 1, 2
-	fp	10000, 180, 4, 3
-	fp	100000, 36, 16, 4
-	.word	0
+fplan_tab:				@ the FREQ key's six: Hz, which of fplan_cal
+	.word	60, 0, 100, 0, 120, 1, 1000, 2, 10000, 3, 100000, 4, 0
 	.section .text.own.meas,"ax",%progbits
 
 	.ltorg
@@ -853,40 +598,6 @@ own_metro_setup:
 	.ltorg
 
 @ ============================================================================
-@ own_dac_setup - S1.1: fn_08008814 (measure_32.s) written again with one change, called by
-@   fn_08009f10 (0x08009F20) and fn_080087d4 (0x08008808) instead of it (.ifdef OWN).
-@   r0 = frequency, s0 = amplitude (the level float); no result.
-@   n and P of own_fplan; divisor 2.34 below 100 kHz, 2.1 from 100 kHz, as the vendor. The six of
-@   the FREQ key keep the vendor's n (180, 36 at 100 kHz) except n = 150 at 120 Hz: TIM6 then
-@   counts 72e6 / 120 / 150 = 4000 exactly (AR 3999), where the vendor's 72e6 / 120 / 180 = 3333
-@   (truncated) gave 120.012 Hz; and n = 150 at 60 Hz (S2.12): AR 7999, exactly 60.0000 Hz. A
-@   custom frequency makes 72 MHz / P exactly (TIM6 AR = P / n - 1). The table 0x20005120
-@   (room for 180 halfwords) holds one period (lyrc802 idea 2: M = 1, 2 or 4 periods where
-@   own_dac_null needs them, so the DMA2 ch3 interrupt comes once per M periods; DMA count N = M n,
-@   TIM8 AR still P / n - 1). Table entry i = (short)(sin(2 pi i / n) * 2047.5 * amplitude / divisor + bias float
-@   0x2000113C * 620.0 + 2047.5); DMA2 ch3 0x40020430 (0x40007408 DAC_DR12CH1, the table, 0x10,
-@   n, 0, 0x80, 0x100, 0x400, 0x20, 0x2000, 0), set_or_clear_bits(block, 2, 1), enabled;
-@   fn_0800ad68(0x3A, 0, 0, 1); TIM6 0x40001000 with period P / n - 1, fn_0800c6dc(
-@   TIM6, 0x20), set_or_clear_bit_0_0800c404(TIM6, 1): the vendor's sequence.
-@   Port of zombu4's revision 18e / 18f (798d778, lyrc802 2026): the table's timer is TIM8
-@   (0x40013400) instead of TIM6, so that TIM1 and the table start on the same clock at a TIM5
-@   update (own_gen_start, own_metro_setup). Changes against the sequence above: (1) at entry
-@   fn_0800c33c(TIM8) (APB2PRST bit 13, manual 6.3.5): TIM8 stops, so no DAC trigger and no DMA
-@   request comes while the table is rebuilt and DMA2 channel 3 is set up again; (2) after the
-@   table, entry 0 is written to DAC_DR12CH1, so the TRGO pulse of fn_0800c590's EVTGEN UDGN (MMSEL
-@   000 after the reset, manual 11.4.3) puts entry 0 out and its DMA request loads entry 0 again:
-@   the DAC holds the table's midpoint until the start; (3) TIM8 MMSEL 010, left stopped with
-@   SMCTRL 0 (no CNTEN): own_gen_start starts it with TIM1. DAC_CTRL T1SEL 001 (TIM8 TRGO,
-@   periph_34.s 0x080087DA). TIM8 counts the 144 MHz TIM1/8 clock; with PSC 1 it counts 72 MHz as
-@   TIM6 did, so AR = d - 1 = P / n - 1 is unchanged for every plan (own_fplan, d up to 65536;
-@   zombu4's PSC 0 with AR 2 d - 1 would overflow 16 bits for d > 32768). From the start on, TIM8
-@   update j (j >= 1) puts entry j - 1 out.
-@   The amplitude is the test level held (eng_cal.c gc_drive), if there is one, else the level float;
-@   every entry is clamped to 0..4095 (the normal levels never reach it).
-@   Idea 2 (lyrc802 2026): after the table, own_dac_null repeats the period M times where it fits
-@   and moves single entries by one code so that the harmonics and DAC images that fold onto the
-@   measured bin cancel (every plan; one period where k is 1: 1 kHz / 100 / 120 / 60 Hz).
-@ ============================================================================
 @ meas_restart_dac - for eng_cal.c: fn_08009f10, the DAC table
 @   rebuilt (ne_start_table), the ADCs re-initialised, the measurement restarted (the marker
 @   0x200011FC cleared: meas_watch applies a settle of kind 0). Main loop only,
@@ -897,249 +608,6 @@ own_metro_setup:
 	.type	meas_restart_dac, %function
 meas_restart_dac:
 	b.w	fn_08009f10
-
-	.equ	DN_CS,		0x100
-	.equ	DN_H,		0x200
-	.equ	DN_MV,		0x240
-	.equ	DN_FRAME,	0x258
-	.equ	DN_TMAX,	32
-	.thumb_func
-	.type	own_dac_null, %function
-own_dac_null:
-	cmp	r1, #180		@ a longer table: steps this fine need no cancelling (and the frame holds 192)
-	itt	hi
-	movhi	r0, r1
-	bxhi	lr
-	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
-	vpush	{s16-s23}
-	sub	sp, sp, #DN_FRAME
-	mov	r4, r0			@ r4 = the table
-	mov	r5, r1			@ r5 = n (N after the targets)
-	movs	r0, #128
-	udiv	r12, r0, r2		@ r12 = q, ADC samples a period
-	cmp	r2, #20			@ k 20: bin b folds when 20 b = +-20 mod 128, b = +-1 mod 32
-	it	eq
-	moveq	r12, #32
-	lsrs	r3, r5, #1		@ r3 = n / 2
-	movs	r0, #0
-	mov	r1, sp
-	movs	r6, #DN_FRAME / 4
-.Ldn_clr:
-	str	r0, [r1], #4		@ the frame to 0 (S_h, moved bits)
-	subs	r6, r6, #1
-	bne	.Ldn_clr
-	movs	r9, #0			@ r9 = T
-	sub	r11, r12, #1		@ r11 = q - 1 (mask)
-	movs	r8, #2			@ r8 = b
-	add	r10, sp, #DN_H
-.Ldn_b:
-	cmp	r8, r3
-	bhi	.Ldn_bend
-	mov	r0, r8
-	bl	.Ldn_pm
-	beq	.Ldn_take		@ a harmonic that folds
-	sub	r0, r5, r8
-	bl	.Ldn_pm
-	beq	.Ldn_take		@ its image n - b folds
-	add	r0, r5, r8
-	bl	.Ldn_pm
-	bne	.Ldn_bnext		@ nor n + b
-.Ldn_take:
-	strh	r8, [r10, r9, lsl #1]	@ b (x M below)
-	adds	r9, r9, #1
-	cmp	r9, #DN_TMAX
-	bhs	.Ldn_bend
-.Ldn_bnext:
-	adds	r8, r8, #1
-	b	.Ldn_b
-.Ldn_bend:
-	cmp	r9, #0
-	beq	.Ldn_out		@ nothing folds: the table as it is, N = n
-	movs	r6, #4			@ r6 = M
-.Ldn_m:
-	subs	r0, r6, #1
-	tst	r2, r0
-	bne	.Ldn_mlo		@ M does not divide k (a power of two)
-	mul	r0, r5, r6
-	cmp	r0, #180
-	bls	.Ldn_mok
-.Ldn_mlo:
-	lsrs	r6, r6, #1
-	cmp	r6, #1
-	bhi	.Ldn_m
-.Ldn_mok:
-	mul	r7, r5, r6		@ r7 = N = M n
-	mov	r0, r5
-.Ldn_cp:
-	cmp	r0, r7
-	bhs	.Ldn_cpe
-	sub	r1, r0, r5
-	ldrh	r1, [r4, r1, lsl #1]
-	strh	r1, [r4, r0, lsl #1]	@ the period again
-	adds	r0, r0, #1
-	b	.Ldn_cp
-.Ldn_cpe:
-	movs	r0, #0
-.Ldn_hm:
-	ldrh	r1, [r10, r0, lsl #1]
-	muls	r1, r6, r1
-	strh	r1, [r10, r0, lsl #1]	@ h = M b, the bin in the N-entry table
-	adds	r0, r0, #1
-	cmp	r0, r9
-	blo	.Ldn_hm
-	mov	r5, r7			@ r5 = N from here on
-	mov	r6, r9			@ r6 = T
-.Ldn_hend:
-	vldr	s0, .Ldn_2pi
-	vmov	s1, r5
-	vcvt.f32.u32	s1, s1
-	vdiv.f32	s16, s0, s1	@ s16 = 2 pi / n
-	vmov	s0, r6
-	vcvt.f32.u32	s0, s0
-	vmov.f32	s1, #0.5
-	vmul.f32	s17, s0, s1	@ s17 = T / 2
-	movs	r7, #0			@ S_h of the table
-.Ldn_si:
-	ldrh	r0, [r4, r7, lsl #1]
-	sub	r0, r0, #2048
-	vmov	s19, r0
-	vcvt.f32.s32	s19, s19	@ s19 = t_i - 2048
-	movs	r8, #0
-.Ldn_sh:
-	add	r0, sp, #DN_H
-	ldrh	r0, [r0, r8, lsl #1]
-	bl	.Ldn_cs
-	add	r0, sp, r8, lsl #3
-	vldr	s0, [r0]
-	vldr	s1, [r0, #4]
-	vmla.f32	s0, s19, s20	@ re += t c
-	vmls.f32	s1, s19, s21	@ im -= t s
-	vstr	s0, [r0]
-	vstr	s1, [r0, #4]
-	adds	r8, r8, #1
-	cmp	r8, r6
-	blo	.Ldn_sh
-	adds	r7, r7, #1
-	cmp	r7, r5
-	blo	.Ldn_si
-	mov	r10, #6			@ r10 = passes left
-.Ldn_pass:
-	movs	r9, #0			@ r9 = entries moved in this pass
-	movs	r7, #0			@ r7 = i
-.Ldn_i:
-	add	r0, sp, #DN_MV
-	lsrs	r1, r7, #5
-	ldr	r2, [r0, r1, lsl #2]
-	and	r3, r7, #31
-	lsrs	r2, r2, r3
-	tst	r2, #1
-	bne	.Ldn_next		@ moved before
-	movs	r0, #0
-	vmov	s18, r0			@ s18 = G
-	movs	r8, #0
-.Ldn_g:
-	add	r0, sp, #DN_H
-	ldrh	r0, [r0, r8, lsl #1]
-	bl	.Ldn_cs
-	add	r0, sp, #DN_CS
-	add	r0, r0, r8, lsl #3
-	vstr	s20, [r0]		@ c, s kept for the update
-	vstr	s21, [r0, #4]
-	add	r0, sp, r8, lsl #3
-	vldr	s0, [r0]
-	vldr	s1, [r0, #4]
-	vmla.f32	s18, s0, s20	@ + re S c
-	vmls.f32	s18, s1, s21	@ - im S s
-	adds	r8, r8, #1
-	cmp	r8, r6
-	blo	.Ldn_g
-	vabs.f32	s0, s18
-	vcmpe.f32	s0, s17
-	vmrs	APSR_nzcv, fpscr
-	bls	.Ldn_next		@ |G| <= T / 2: no gain
-	mov	r11, #1			@ r11 = d
-	vcmpe.f32	s18, #0
-	vmrs	APSR_nzcv, fpscr
-	it	gt
-	rsbgt	r11, r11, #0
-	ldrh	r0, [r4, r7, lsl #1]
-	add	r0, r0, r11
-	usat	r1, #12, r0
-	cmp	r1, r0
-	bne	.Ldn_next		@ it would leave 0..4095
-	strh	r0, [r4, r7, lsl #1]
-	add	r0, sp, #DN_MV
-	lsrs	r1, r7, #5
-	ldr	r2, [r0, r1, lsl #2]
-	and	r3, r7, #31
-	movs	r12, #1
-	lsl	r12, r12, r3
-	orr	r2, r2, r12
-	str	r2, [r0, r1, lsl #2]	@ moved
-	adds	r9, r9, #1
-	vmov	s19, r11
-	vcvt.f32.s32	s19, s19
-	movs	r8, #0
-.Ldn_u:
-	add	r0, sp, #DN_CS
-	add	r0, r0, r8, lsl #3
-	vldr	s2, [r0]
-	vldr	s3, [r0, #4]
-	add	r0, sp, r8, lsl #3
-	vldr	s0, [r0]
-	vldr	s1, [r0, #4]
-	vmla.f32	s0, s19, s2	@ re += d c
-	vmls.f32	s1, s19, s3	@ im -= d s
-	vstr	s0, [r0]
-	vstr	s1, [r0, #4]
-	adds	r8, r8, #1
-	cmp	r8, r6
-	blo	.Ldn_u
-.Ldn_next:
-	adds	r7, r7, #1
-	cmp	r7, r5
-	blo	.Ldn_i
-	cmp	r9, #0
-	beq	.Ldn_out		@ a pass that moved nothing
-	subs	r10, r10, #1
-	bne	.Ldn_pass
-.Ldn_out:
-	mov	r0, r5			@ N
-	add	sp, sp, #DN_FRAME
-	vpop	{s16-s23}
-	pop	{r3, r4, r5, r6, r7, r8, r9, r10, r11, pc}
-
-@ .Ldn_pm - r0 = x, r11 = q - 1: Z set when x mod q is 1 or q - 1 (x = +-1 mod q). Changes r0.
-.Ldn_pm:
-	and	r0, r0, r11
-	cmp	r0, #1
-	it	ne
-	cmpne	r0, r11
-	bx	lr
-
-@ .Ldn_cs - r0 = h, r5 = N, r7 = i, s16 = 2 pi / N -> s20 = cos, s21 = sin of 2 pi ((h i) mod N) / N.
-@   Changes r0, r1, s0..s3, s22.
-.Ldn_cs:
-	push	{lr}
-	mul	r0, r0, r7
-	udiv	r1, r0, r5
-	mls	r0, r1, r5, r0		@ (h i) mod n
-	vmov	s0, r0
-	vcvt.f32.u32	s0, s0
-	vmul.f32	s22, s0, s16	@ x
-	vmov.f32	s0, s22
-	bl	sine_radians
-	vmov.f32	s21, s0		@ sin x
-	vldr	s0, .Ldn_hpi
-	vadd.f32	s0, s0, s22
-	bl	sine_radians
-	vmov.f32	s20, s0		@ cos x = sin (x + pi / 2)
-	pop	{pc}
-	.p2align 2
-.Ldn_2pi:
-	.word	0x40C90FDB		@ 2 pi
-.Ldn_hpi:
-	.word	0x3FC90FDB		@ pi / 2
 
 @ ============================================================================
 @ own_freq_step - S2.12: the frequency step of fn_0800d940 mode 0, entered by b.w at 0x0800D97A
@@ -1900,135 +1368,3 @@ meas_ib:
 	.word	0x47C35000, 0x495BBA00	@ 100000, 900000
 	.word	0x49742400, 0x4B095440	@ 1000000, 9000000
 
-@ meas_cos - c[m] = cos(2 pi m / 128), m = 0..127, float32 rounded to nearest; c[32] = c[96] =
-@   0 and c[64 - m] = -c[m], c[128 - m] = c[m] exactly (the 33 values of m = 0..32 with signs).
-@   sin(2 pi m / 128) = c[(m - 32) & 127].
-meas_cos:
-	.word	0x3F800000		@  0  1.000000000
-	.word	0x3F7FB10F		@  1  0.998795456
-	.word	0x3F7EC46D		@  2  0.995184727
-	.word	0x3F7D3AAC		@  3  0.989176510
-	.word	0x3F7B14BE		@  4  0.980785280
-	.word	0x3F7853F8		@  5  0.970031253
-	.word	0x3F74FA0B		@  6  0.956940336
-	.word	0x3F710908		@  7  0.941544065
-	.word	0x3F6C835E		@  8  0.923879533
-	.word	0x3F676BD8		@  9  0.903989293
-	.word	0x3F61C598		@ 10  0.881921264
-	.word	0x3F5B941A		@ 11  0.857728610
-	.word	0x3F54DB31		@ 12  0.831469612
-	.word	0x3F4D9F02		@ 13  0.803207531
-	.word	0x3F45E403		@ 14  0.773010453
-	.word	0x3F3DAEF9		@ 15  0.740951125
-	.word	0x3F3504F3		@ 16  0.707106781
-	.word	0x3F2BEB4A		@ 17  0.671558955
-	.word	0x3F226799		@ 18  0.634393284
-	.word	0x3F187FC0		@ 19  0.595699304
-	.word	0x3F0E39DA		@ 20  0.555570233
-	.word	0x3F039C3D		@ 21  0.514102744
-	.word	0x3EF15AEA		@ 22  0.471396737
-	.word	0x3EDAE880		@ 23  0.427555093
-	.word	0x3EC3EF15		@ 24  0.382683432
-	.word	0x3EAC7CD4		@ 25  0.336889853
-	.word	0x3E94A031		@ 26  0.290284677
-	.word	0x3E78CFCC		@ 27  0.242980180
-	.word	0x3E47C5C2		@ 28  0.195090322
-	.word	0x3E164083		@ 29  0.146730474
-	.word	0x3DC8BD36		@ 30  0.098017140
-	.word	0x3D48FB30		@ 31  0.049067674
-	.word	0x00000000		@ 32  0
-	.word	0xBD48FB30		@ 33 -0.049067674
-	.word	0xBDC8BD36		@ 34 -0.098017140
-	.word	0xBE164083		@ 35 -0.146730474
-	.word	0xBE47C5C2		@ 36 -0.195090322
-	.word	0xBE78CFCC		@ 37 -0.242980180
-	.word	0xBE94A031		@ 38 -0.290284677
-	.word	0xBEAC7CD4		@ 39 -0.336889853
-	.word	0xBEC3EF15		@ 40 -0.382683432
-	.word	0xBEDAE880		@ 41 -0.427555093
-	.word	0xBEF15AEA		@ 42 -0.471396737
-	.word	0xBF039C3D		@ 43 -0.514102744
-	.word	0xBF0E39DA		@ 44 -0.555570233
-	.word	0xBF187FC0		@ 45 -0.595699304
-	.word	0xBF226799		@ 46 -0.634393284
-	.word	0xBF2BEB4A		@ 47 -0.671558955
-	.word	0xBF3504F3		@ 48 -0.707106781
-	.word	0xBF3DAEF9		@ 49 -0.740951125
-	.word	0xBF45E403		@ 50 -0.773010453
-	.word	0xBF4D9F02		@ 51 -0.803207531
-	.word	0xBF54DB31		@ 52 -0.831469612
-	.word	0xBF5B941A		@ 53 -0.857728610
-	.word	0xBF61C598		@ 54 -0.881921264
-	.word	0xBF676BD8		@ 55 -0.903989293
-	.word	0xBF6C835E		@ 56 -0.923879533
-	.word	0xBF710908		@ 57 -0.941544065
-	.word	0xBF74FA0B		@ 58 -0.956940336
-	.word	0xBF7853F8		@ 59 -0.970031253
-	.word	0xBF7B14BE		@ 60 -0.980785280
-	.word	0xBF7D3AAC		@ 61 -0.989176510
-	.word	0xBF7EC46D		@ 62 -0.995184727
-	.word	0xBF7FB10F		@ 63 -0.998795456
-	.word	0xBF800000		@ 64 -1.000000000
-	.word	0xBF7FB10F		@ 65 -0.998795456
-	.word	0xBF7EC46D		@ 66 -0.995184727
-	.word	0xBF7D3AAC		@ 67 -0.989176510
-	.word	0xBF7B14BE		@ 68 -0.980785280
-	.word	0xBF7853F8		@ 69 -0.970031253
-	.word	0xBF74FA0B		@ 70 -0.956940336
-	.word	0xBF710908		@ 71 -0.941544065
-	.word	0xBF6C835E		@ 72 -0.923879533
-	.word	0xBF676BD8		@ 73 -0.903989293
-	.word	0xBF61C598		@ 74 -0.881921264
-	.word	0xBF5B941A		@ 75 -0.857728610
-	.word	0xBF54DB31		@ 76 -0.831469612
-	.word	0xBF4D9F02		@ 77 -0.803207531
-	.word	0xBF45E403		@ 78 -0.773010453
-	.word	0xBF3DAEF9		@ 79 -0.740951125
-	.word	0xBF3504F3		@ 80 -0.707106781
-	.word	0xBF2BEB4A		@ 81 -0.671558955
-	.word	0xBF226799		@ 82 -0.634393284
-	.word	0xBF187FC0		@ 83 -0.595699304
-	.word	0xBF0E39DA		@ 84 -0.555570233
-	.word	0xBF039C3D		@ 85 -0.514102744
-	.word	0xBEF15AEA		@ 86 -0.471396737
-	.word	0xBEDAE880		@ 87 -0.427555093
-	.word	0xBEC3EF15		@ 88 -0.382683432
-	.word	0xBEAC7CD4		@ 89 -0.336889853
-	.word	0xBE94A031		@ 90 -0.290284677
-	.word	0xBE78CFCC		@ 91 -0.242980180
-	.word	0xBE47C5C2		@ 92 -0.195090322
-	.word	0xBE164083		@ 93 -0.146730474
-	.word	0xBDC8BD36		@ 94 -0.098017140
-	.word	0xBD48FB30		@ 95 -0.049067674
-	.word	0x00000000		@ 96  0
-	.word	0x3D48FB30		@ 97  0.049067674
-	.word	0x3DC8BD36		@ 98  0.098017140
-	.word	0x3E164083		@ 99  0.146730474
-	.word	0x3E47C5C2		@ 100 0.195090322
-	.word	0x3E78CFCC		@ 101 0.242980180
-	.word	0x3E94A031		@ 102 0.290284677
-	.word	0x3EAC7CD4		@ 103 0.336889853
-	.word	0x3EC3EF15		@ 104 0.382683432
-	.word	0x3EDAE880		@ 105 0.427555093
-	.word	0x3EF15AEA		@ 106 0.471396737
-	.word	0x3F039C3D		@ 107 0.514102744
-	.word	0x3F0E39DA		@ 108 0.555570233
-	.word	0x3F187FC0		@ 109 0.595699304
-	.word	0x3F226799		@ 110 0.634393284
-	.word	0x3F2BEB4A		@ 111 0.671558955
-	.word	0x3F3504F3		@ 112 0.707106781
-	.word	0x3F3DAEF9		@ 113 0.740951125
-	.word	0x3F45E403		@ 114 0.773010453
-	.word	0x3F4D9F02		@ 115 0.803207531
-	.word	0x3F54DB31		@ 116 0.831469612
-	.word	0x3F5B941A		@ 117 0.857728610
-	.word	0x3F61C598		@ 118 0.881921264
-	.word	0x3F676BD8		@ 119 0.903989293
-	.word	0x3F6C835E		@ 120 0.923879533
-	.word	0x3F710908		@ 121 0.941544065
-	.word	0x3F74FA0B		@ 122 0.956940336
-	.word	0x3F7853F8		@ 123 0.970031253
-	.word	0x3F7B14BE		@ 124 0.980785280
-	.word	0x3F7D3AAC		@ 125 0.989176510
-	.word	0x3F7EC46D		@ 126 0.995184727
-	.word	0x3F7FB10F		@ 127 0.998795456

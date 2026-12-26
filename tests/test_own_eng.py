@@ -3,14 +3,12 @@
 """test_own_eng.py - the build with the new measurement engine (`make -C firmware own`), emulator tests.
 
   e01 the meter starts with the 36 KiB GUI heap and measures 1 k; only the engine writes its RAM
-  e02 C and assembly agree on the call: ne_plan (float in s0, k in r0, float result in s0)
   e03 the slices of a real run give the part's Z, batches without a gap, at 100 Hz .. 100 kHz
   e04 the ARM code does bit for bit what the same source does on this computer (eng_host.py), the estimate too
   e05 100 kHz: no batch lost while the screens are redrawn and USB is busy; interrupt load
   e06 level, offset, gain: no slice mixes the time before and after a change
   e07 the USB command at 100 kHz while results are asked for too: every slice, bit for bit; the estimate
   e08 rest: no interrupt, the old engine measures on; go on; the generator restart asked for over USB
-  e09 100 kHz, 16 or 20 periods in a batch, changed over USB: timers, both engines' reading, the gains
   e10 the new engine makes the reading (option 4, switched over USB): PREC, FAST, another part, and off again
       (locked cells, calibration, part changes: test_eng_host.py h10)
   e11 the new engine alone (option 8): old against new at five frequencies, six parts one after the other
@@ -279,22 +277,6 @@ def e08_turns(rig):
     check(abs(flt(rig.rd(V_Z)) / 1000.0 - 1) < 0.02, 'e08: the old engine reads %g' % flt(rig.rd(V_Z)))
 
 
-def e09_option(rig):
-    rig = own_rig(DutSource('R', 1000.0), usb=True, freq=100000)
-    got = []
-    for o, k, ar in ((0, 20, 224), (1, 16, 179), (0, 20, 224), (3, 16, 179), (0, 20, 224)):
-        rig.ask_ok('ENG', b'\5' + struct.pack('<H', o))
-        rig.run(2.0)
-        e = eng(rig)
-        sl = one_state(slices(rig, 0.5), 'e09')
-        z, old = z_of(rig, sl), flt(rig.rd(V_Z))
-        got.append((o, e.k, rig.rd(0x40012C2C) & 0xFFFF, abs(z), old, bytes(rig.rd(0x200011C5, 4))))
-        print('  option %d: k %d, TIM1 AR %d, new %.3f, old %.3f, lost %d, slices of %d batches' % (o, e.k, got[-1][2], abs(z), old, e.lost, sl[0].n))
-        check((e.opt, e.k, got[-1][2]) == (o, k, ar) and e.lost == 0, 'e09: option %d' % o)
-        check(abs(z / 1000.0 - 1) < 1e-3 and abs(old / 1000.0 - 1) < 0.02, 'e09: 1 k is %r / %g' % (z, old))
-    check(len({(g[5][0], g[5][1], g[5][3]) for g in got}) == 1, 'e09: another cell: %r' % got)
-
-
 def e10_reading(rig):
     dut = DutSource('R', 1000.0)
     rig = own_rig(dut, usb=True, freq=1000)
@@ -406,22 +388,9 @@ def e12_start(rig):
     DutSource.RS = rs
 
 
-def e02_call(rig):
-    m = rig.m
-    end = m.st['end']
-    n0 = eng(rig).state
-    for n, (hz, k) in enumerate(((100.0, 1), (100000.0, 20)), n0 + 1):
-        m.uc.reg_write(UC_ARM_REG_S0, bits(hz))
-        check(m.call(m.app_sym['ne_plan'], k) is not None, 'e02: ne_plan did not return')
-        t = m.uc.reg_read(UC_ARM_REG_S0)
-        check(t == bits(k / hz), 'e02: ne_plan(%g, %d) = %g' % (hz, k, flt(t)))
-        check(struct.unpack('<IIf', rig.rd(NE_RAM + 12, 12)) == (n, k, hz), 'e02: state after ne_plan')
-    m.st['end'] = end
-
-
 def main():
     rig = own_rig(DutSource('R', 1000.0), usb=True, freq=1000)
-    for fn in (e01_start, e03_slices, e04_same, e05_busy, e06_change, e07_usb, e08_turns, e09_option, e10_reading, e11_alone, e12_start, e02_call):    # e02 calls into the running image: last
+    for fn in (e01_start, e03_slices, e04_same, e05_busy, e06_change, e07_usb, e08_turns, e10_reading, e11_alone, e12_start):
         if len(sys.argv) > 1 and not fn.__name__.startswith(tuple(sys.argv[1:])):
             continue
         fn(rig)

@@ -970,14 +970,12 @@
         .equ    V_HEAP,         0x2000824C
         .equ    V_HEAP_END,     0x2001424C
         .equ    NE_HEAP,        0x8300          @ the heap's size
+        .equ    NE_SHF,         0x2001054C      @ eng.h struct ne_shift
         .equ    NE_DAC,         0x20010648      @ the generator's table: FP_NMAX halfwords
-        .equ    FP_NMAX,        625             @ meas.s fp_n: most steps a period
-        .equ    FP_IMG,         900000          @ Hz: the first DAC image that lands on the reading, at least
-        .equ    FP_JN,          20000           @ asked of j n at most (below 45 Hz)
+        .equ    FP_NMAX,        625             @ eng_freq.c: its most entries
         .equ    NE_RAM,         0x20010B48      @ 8-aligned
         .equ    NE_RAM_SIZE,    0x3700
-        .equ    NE_OPT,         4               @ eng.h ne_eng.opt (meas.s fp_calc)
-        .if     V_HEAP + NE_HEAP > NE_DAC || NE_DAC + 2 * FP_NMAX > NE_RAM || NE_RAM + NE_RAM_SIZE > V_HEAP_END
+        .if     V_HEAP + NE_HEAP > NE_SHF || NE_SHF > NE_DAC || NE_DAC + 2 * FP_NMAX > NE_RAM || NE_RAM + NE_RAM_SIZE > V_HEAP_END
         .error  "own.inc: NE_RAM is not inside the freed end of the GUI heap"
         .endif
 
@@ -1053,10 +1051,11 @@
         .equ    MF_RMAXC,       0xC0            @ fmt.s: fmt_reduce's count limit for this call
         .equ    MF_RMAXD,       0xC4            @ fmt.s: fmt_reduce's decimal limit for this call
         .equ    MF_LEDT,        0xC8            @ cmp.s own_led: tick when the LED goes idle (| 1), 0 none
-        .equ    MF_FPF,         0xCC            @ meas.s own_fplan: the frequency word of the computed
-                                                @ plan below (0: none; own_start clears it)
-        .equ    MF_FPP,         0xD0            @ its P = n d (72 MHz / P = the frequency made)
-        .equ    MF_FPNK,        0xD4            @ its n (halfword 0xD4) and k (halfword 0xD6)
+        .equ    MF_FPF,         0xCC            @ eng_freq.c ne_wave: the frequency word of the plan (0: none;
+                                                @ own_start clears it), then eng.h struct ne_wave:
+        .equ    MF_FPA,         0xD0            @ ticks of 144 MHz from sample to sample (bits 0..16), d (bits 23..31, signed)
+        .equ    MF_FPN,         0xD4            @ samples (byte 0xD4) and periods (byte 0xD5) in a batch
+        .equ    MF_FPE,         0xD8
         .equ    MF_CUST,        0xD8            @ view.s / meas.s: the custom frequency set last (0 none):
                                                 @ in the FREQ cycle until power-off
         .equ    MF_PGATE,       0xDC            @ meas.s: PREC keeps the sums only of a window started at or

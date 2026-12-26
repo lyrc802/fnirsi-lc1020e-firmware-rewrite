@@ -2,14 +2,14 @@
 # Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md.
 """test_eng_host.py - the new engine's capture side on this computer, against double precision.
 
-  h01 the constants of eng_isr.c worked out again
-  h02 the bin, DC and noise of a slice against a DFT in double: under 1 ppm at every k
+  h01 the sine and cosine tables (ne_plan) worked out again, typed frequencies too (all of them: eng_wave.py)
+  h02 the bin, DC and noise of a slice against a DFT in double: V / I under 1 ppm at every k, typed frequencies too
       (signals over 10 counts; a smaller one: far below the random error of the slice)
   h03 every whole frequency 20 Hz..100 kHz: any fs slices in a row are one frame of fm batches
   h04 hum of 60 / 120 Hz (50 / 100 Hz at 120 Hz) gone from a frame with equal weights
   h05 lost, torn and clipped batches, changes, the ring
   h06 the USB command: slices, a number already gone, settings of a slice, the estimate, rest, restart
-  h07 100 kHz: overtones 7 and 9 do not touch the reading with k 20, wherever the signal starts (they do with k 16)
+  h07 85 .. 100 kHz: overtones up to 17 do not touch the reading, wherever the signal starts
   h09 the estimate: a made-up part with noise, DC settling, a stray frame, another part, a drift, a contact lost,
       slips of the generator at 100 kHz; the error it claims
   h11 measuring by itself: the cell for 24 parts at every level, with and without the offset, coming from any other part;
@@ -28,6 +28,8 @@
 
 Run: python3 -I tests/test_eng_host.py   (after `make -C firmware own`; a few seconds)
   h21 the calibration screen (cal.s, speed 0): a reading a second, each of its own frames
+  h23 the moment of sampling moves from batch to batch: echoes cancel, at every frequency, averaged or not
+  h24 typed frequencies whose periods are a little longer or shorter than the samples: V / I, noise and spikes as good as with whole periods
   h22 FAST: an accurate first reading, steadier with time (2 s), four a second; a change of the part and a drift are followed
 """
 import cmath
@@ -42,11 +44,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eng_host             # noqa: E402
-from eng_host import F_BIAS, F_CLIP, F_LOST, HTX, O_K16, O_RAW, O_READ, O_SPIKES, OWN, SLICES, TXC, Cf, Core, Slice, load, now_of, slices_of      # noqa: E402
+from eng_host import F_BIAS, F_CLIP, F_LOST, HTX, O_RAW, O_READ, O_SPIKES, OWN, SLICES, TXC, Cf, Core, Slice, load, now_of, slices_of      # noqa: E402
 
 LIB = load()
 E, REG = LIB.eng, LIB.reg
 MENU = (20, 50, 60, 100, 120, 1000, 10000, 50000, 100000)
+TYPED = (194, 437, 3000, 5693, 9500, 23000, 40200, 85000, 98356)      # other numbers of samples and periods in a batch
 
 
 def check(cond, text):
@@ -54,32 +57,33 @@ def check(cond, text):
         raise SystemExit('FAIL ' + text)
 
 
-def plan_k(f):
-    k = 1
-    while k * 4500 < f and k < 16:
-        k *= 2
-    return k if k < 16 or E.opt & O_K16 else 20
+def ne_arm(f, still=True):
+    """The generator starts; still: these tests make their samples without the shifts, whole periods (struct ne_shift; h23, h24 have them)."""
+    w = LIB.ne_wave(f)
+    if still:
+        w.contents.d = 0
+    LIB.ne_arm(w)
+    if still:
+        LIB.shift.k = 0
 
 
 def arm(f):
-    """The capture starts at about f (P a multiple of 64 / k, as own_fplan); returns the frequency made."""
-    k = plan_k(f)
-    q = 16 if k == 20 else 64 // k
-    p = round(72e6 / f / q) * q
-    REG['ar'].value = k * p // 64 - 1
-    LIB.ne_arm(k, p)
+    """The capture starts at about f (ne_wave), nothing averaged; returns the frequency made and the periods in a batch."""
+    w = LIB.ne_wave(f).contents
+    REG['ar'].value = w.a - 1
+    ne_arm(f)
     arm.half = 0
-    return 72e6 / p, k
+    return 144e6 * w.k / (w.n * w.a), w.k                   # (d is 0 now)
 
 
 def feed(v, i, a=None, both=False, torn=False):
     """One batch into the half that is due, then the interrupt."""
-    o = 128 * arm.half
-    for ch, x in enumerate((v, i, a or [2048] * 128)):
-        LIB.buf[ch][o:o + 128] = x
+    o = E.nb * arm.half
+    for ch, x in enumerate((v, i, a or [2048] * E.nb)):
+        LIB.buf[ch][o:o + E.nb] = x
     REG['sts'].value = TXC | HTX if both else (TXC if arm.half else HTX)
     REG['sts_late'].value = HTX if torn else 0
-    REG['txnum'].value = 256 if arm.half else 128
+    REG['txnum'].value = 2 * E.nb if arm.half else E.nb
     LIB.ne_irq()
     REG['sts'].value = REG['sts_late'].value = 0
     arm.half ^= 1
@@ -87,7 +91,7 @@ def feed(v, i, a=None, both=False, torn=False):
 
 def settle():
     while E.skip:
-        feed([2048] * 128, [2048] * 128)
+        feed([2048] * E.nb, [2048] * E.nb)
 
 
 def get(seq):
@@ -97,54 +101,55 @@ def get(seq):
 
 
 def h01():
-    src = open(os.path.join(OWN, 'eng_isr.c')).read()
-    tab = [int(x) for x in re.search(r'ne_cos\[NE_BATCH\] = \{(.*?)\};', src, re.S).group(1).replace(',', ' ').split()]
-    check(tab == [round(32767 * math.cos(math.pi * n / 64)) for n in range(128)], 'h01: ne_cos')
-    cal = re.findall(r'\{ ([\d.e-]+)f, (\d+)U \}', src)
-    check(len(cal) == 5, 'h01: ne_cal')
-    for j, (g, m) in enumerate(cal):
-        ss = sum(tab[(n << j) & 127] ** 2 for n in range(128))
-        check(abs(float(g) * 8 * math.sqrt(ss) - 1) < 1e-9 and int(m) == round(2 ** 67 / ss), 'h01: ne_cal[%d]' % j)
+    for f in MENU + TYPED:
+        hz, k = arm(f)
+        n, t = E.nb, [list(x)[:E.nb] for x in E.tab]
+        want = [[round(32767 * g(2 * math.pi * k * j / n)) for j in range(n)] for g in (math.sin, math.cos)]
+        ss = sum(x * x for x in t[0])
+        check(max(abs(a - b) for x, y in zip(t, want) for a, b in zip(x, y)) <= 1, 'h01: %d Hz: sine or cosine' % f)
+        check(ss == sum(x * x for x in t[1]) and not sum(a * b for a, b in zip(*t)) and not sum(t[0]) and not sum(t[1]), 'h01: %d Hz: the two are not even' % f)
+        check(abs(E.rm - n * 2 ** 60 / ss) < 2 and abs(E.hz / hz - 1) < 1e-7, 'h01: %d Hz: constants' % f)
 
 
 def h02():
     rnd = random.Random(1)
     worst = worst_z = worst_n = small = weighted = 0.0
-    for f in (100, 1000, 5000, 10000, 20000, 50000, 100000):
+    for f in (100, 1000, 5000, 10000, 20000, 50000, 100000) + TYPED:
         for av, ai, dc, noise in ((1750, 1700, 2048, 0.5), (900, 60, 2600, 1.0), (20, 1500, 1700, 0.3), (1750, 5, 2048, 3.0)):
             hz, k = arm(f)
             settle()
+            m = E.nb
             seq, pv, pi = E.head, rnd.uniform(-3, 3), rnd.uniform(-3, 3)
-            w = 2 * math.pi * k / 128
+            w = 2 * math.pi * k / m
             raw = [], []
             while E.head == seq:
                 for x, a, p in ((raw[0], av, pv), (raw[1], ai, pi)):
                     x.append([min(4095, max(0, round(dc + a * math.cos(w * n + p) + a * 1e-3 * math.cos(3 * w * n)
-                                                     + rnd.gauss(0, noise)))) for n in range(128)])
+                                                     + rnd.gauss(0, noise)))) for n in range(m)])
                 feed(raw[0][-1], raw[1][-1])
             s = get(seq)
             check(s.n == len(raw[0]) and s.flags == 0, 'h02: %g Hz: n %d, flags %d' % (f, s.n, s.flags))
             z = []
             for x, got, dcg, ng, lo, hi in ((raw[0], s.v, s.vdc, s.vn, s.vmin, s.vmax), (raw[1], s.i, s.idc, s.in_, s.imin, s.imax)):
-                e = [cmath.exp(-1j * w * n) for n in range(128)]
-                bins = [sum(a * b for a, b in zip(y, e)) / 64 for y in x]
+                e = [cmath.exp(-1j * w * n) for n in range(m)]
+                bins = [sum(a * b for a, b in zip(y, e)) / (m / 2) for y in x]
                 want = sum(bins) / len(bins)
-                rest = sum(sum(a * a for a in y) / 128 - (sum(y) / 128) ** 2 - abs(b) ** 2 / 2 for y, b in zip(x, bins)) / len(x)
+                rest = sum(sum(a * a for a in y) / m - (sum(y) / m) ** 2 - abs(b) ** 2 / 2 for y, b in zip(x, bins)) / len(x)
                 if f > 500:                             # each batch counts by 1 / its noise (E5n): within the random error of the plain mean
-                    weighted = max(weighted, abs(got - want) / (math.hypot(noise, 0.3) * math.sqrt(2 / 128 / len(x))))
+                    weighted = max(weighted, abs(got - want) / (math.hypot(noise, 0.3) * math.sqrt(2 / m / len(x))))
                 elif abs(want) > 10:
                     worst = max(worst, abs(got / want - 1))
                 else:
-                    small = max(small, abs(got - want) / (noise * math.sqrt(2 / 128 / len(x))))
+                    small = max(small, abs(got - want) / (noise * math.sqrt(2 / m / len(x))))
                 worst_n = max(worst_n, abs(ng - rest))
-                check(abs(dcg - sum(map(sum, x)) / 128 / len(x)) < 1e-3, 'h02: DC %r' % dcg)
+                check(abs(dcg - sum(map(sum, x)) / m / len(x)) < 1e-3, 'h02: DC %r' % dcg)
                 check((lo, hi) == (min(map(min, x)), max(map(max, x))), 'h02: extremes')
                 z.append(want)
             if min(av, ai) > 10 and f < 500:
                 worst_z = max(worst_z, abs(s.v / s.i / (z[0] / z[1]) - 1))
     print('  bin off by %.3f ppm at most, V / I by %.3f ppm, noise by %.4f counts^2;\n  a signal of 5 counts: %.1e of the random error of its slice'
           % (worst * 1e6, worst_z * 1e6, worst_n, small))
-    check(worst < 1e-6 and worst_z < 1e-6, 'h02: over 1 ppm')
+    check(worst < 5e-6 and worst_z < 1e-6, 'h02: over 1 ppm')      # (V and I alike: the steps of the table, not in V / I)
     check(small < 1e-2, 'h02: against the random error')
     check(weighted < 1.5, 'h02: weighted by the noise, %.2f of the random error off' % weighted)
     check(worst_n < 0.02, 'h02: noise')     # (an ADC step alone is 0.083)
@@ -171,7 +176,7 @@ def h03():
         settle()
         seq, fm = E.head, E.fm
         while E.head - seq < E.fs:
-            feed([2048] * 128, [2048] * 128)
+            feed([2048] * E.nb, [2048] * E.nb)
         check(sum(get(seq + j).n for j in range(E.fs)) == fm, 'h03: %d Hz: batches of a frame' % f)
 
 
@@ -181,11 +186,11 @@ def h04():
         for hum in hums:
             hz, k = arm(f)
             settle()
-            seq, t, dt = E.head, 0, k / hz / 128
+            seq, t, dt = E.head, 0, k / hz / E.nb
             while E.head - seq < E.fs:
-                x = [round(2048 + 1000 * math.cos(2 * math.pi * k * n / 128) + 200 * math.cos(2 * math.pi * hum * (t + n) * dt + 1)
-                           + rnd.uniform(-.5, .5)) for n in range(128)]
-                t += 128
+                x = [round(2048 + 1000 * math.cos(2 * math.pi * k * n / E.nb) + 200 * math.cos(2 * math.pi * hum * (t + n) * dt + 1)
+                           + rnd.uniform(-.5, .5)) for n in range(E.nb)]
+                t += E.nb
                 feed(x, x)
             sl = [get(seq + j) for j in range(E.fs)]
             one = max(abs(s.v - 1000) for s in sl)
@@ -233,7 +238,7 @@ def h05():
         check(s.flags == (F_BIAS if reg == 'bias' else 0) and s.n == 10 and s.state == (st + 1) & 0xFFFF, 'h05: first slice after %s: flags %d, n %d, state %d after %d' % (reg, s.flags, s.n, s.state, st))
     REG['bias'].value = 0
     REG['ar'].value += 1                                # a start with the timers of another frequency
-    LIB.ne_arm(1, 72000)
+    ne_arm(1000)
     for _ in range(50):
         feed(flat, flat)
     check(E.head == seq and E.n == 0, 'h05: timers that do not fit')
@@ -267,7 +272,7 @@ def h06():
     REG['codes'].value, REG['bias'].value = 7 | 3 << 8 | 2 << 16, 0x3F000000
     REG['level'].value, REG['dc'].value = struct.unpack('<I', struct.pack('<f', 0.2))[0], 1
     batch = lambda: [round(2048 + 900 * math.cos(2 * math.pi * k * n / 128 + 1) + rnd.gauss(0, 1)) for n in range(128)]
-    feed([2048] * 128, [2048] * 128)
+    feed([2048] * E.nb, [2048] * E.nb)
     settle()
     first = E.head
     pool = [batch() for _ in range(16)]
@@ -322,50 +327,47 @@ def option(o):
 def h07():
     over = ((1, 1400, 0), (2, 2, 1), (3, 7, 2), (5, 6, .5), (7, 1.8, 1), (9, .5, 2), (15, .3, 0), (17, .3, 1))
     rnd = random.Random(5)
-    for o in (O_K16, 0):
-        option(o)
+    for f in (100000, 85000, 98356):
         z = []
         for deg in range(0, 45, 5):
-            hz, k = arm(100000)
-            check(k == (16 if o else 20), 'h07: k %d' % k)
-            feed([2048] * 128, [2048] * 128)
+            hz, k = arm(f)
+            feed([2048] * E.nb, [2048] * E.nb)
             settle()
-            seq, th = E.head, lambda n: math.radians(deg) + 2 * math.pi * k * n / 128
-            i = [2048 + sum(a * math.cos(h * th(n) + p) for h, a, p in over) for n in range(128)]
-            v = [2048 + 1400 * math.cos(th(n)) for n in range(128)]
+            seq, th = E.head, lambda n: math.radians(deg) + 2 * math.pi * k * n / E.nb
+            i = [2048 + sum(a * math.cos(h * th(n) + p) for h, a, p in over) for n in range(E.nb)]
+            v = [2048 + 1400 * math.cos(th(n)) for n in range(E.nb)]
             while E.head == seq:                        # (with the converter's own noise: without it the steps alone make 100 ppm)
                 feed(*([round(x + rnd.gauss(0, 1.3)) for x in y] for y in (v, i)))
             s = get(seq)
             z.append(s.v / s.i)
         m = sum(z) / len(z)
         w = max(abs(x / m - 1) for x in z) * 1e6
-        print('  k %d: V / I moves by up to %.0f ppm with the start position' % (k, w))
-        check(w > 1000 if o else w < 80, 'h07')
-    option(0)
+        print('  %6.0f Hz, k %d of %d: V / I moves by up to %.0f ppm with the start position' % (hz, k, E.nb, w))
+        check(w < 80, 'h07')
 
 
 def h08():
     rnd = random.Random(4)
-    for f, o, want in ((10000, O_RAW, True), (10000, O_RAW | O_SPIKES, False), (100000, O_RAW, True), (1000, O_RAW, False)):
+    for f, o, want in ((10000, O_RAW, True), (10000, O_RAW | O_SPIKES, False), (100000, O_RAW, True), (1000, O_RAW, False), (9500, O_RAW, True), (40200, O_RAW, True), (85000, O_RAW, True), (5693, O_RAW, False)):
         option(o)
         hz, k = arm(f)
         settle()
         every = round(1 / 120 / (k / hz))
         seq, n0, sp0, hit, total = E.head, E.batches, E.spikes, 0, 0
         while E.head < seq + 40:
-            y = [2048 + 1000 * math.cos(2 * math.pi * k * n / 128) + rnd.gauss(0, 2) for n in range(128)]
+            y = [2048 + 1000 * math.cos(2 * math.pi * k * n / E.nb) + rnd.gauss(0, 2) for n in range(E.nb)]
             total += 1
             if total % every == 5:
                 hit += 1
-                at = rnd.randrange(100)
+                at = rnd.randrange(E.nb - 28)
                 for j in range(20):
                     y[at + j] += 60 * math.exp(-j / 4)
             y = [round(q) for q in y]
-            feed([round(2048 + 1000 * math.cos(2 * math.pi * k * n / 128) + rnd.gauss(0, 1)) for n in range(128)], y)
+            feed([round(2048 + 1000 * math.cos(2 * math.pi * k * n / E.nb) + rnd.gauss(0, 1)) for n in range(E.nb)], y)
         used, seen = E.batches - n0, E.spikes - sp0
         err = max(abs(get(seq + j).i - 1000) for j in range(40))
         print('  %6d Hz, option %d: %d batches, %d with a spike, %d seen, %d used; worst slice off by %.2f counts' % (f, o, total, hit, seen, used, err))
-        check((seen == hit) == (k >= 4) and used == (total - seen if want else total), 'h08')
+        check((seen == hit) == (f >= 9000) and used == (total - seen if want else total), 'h08')
         check(sum(get(seq + j).n for j in range(40)) == used, 'h08: n of the slices')
     option(0)
 
@@ -455,7 +457,7 @@ class Bench:
         for n, x in dict(tick=5000, codes=0, lock=0, parts=0, cal=0).items():
             REG[n].value = x
         self.set(freq=hz, level=level, bias=bias, range=0, speed=1, screen=1)
-        LIB.ne_arm(1, 72000)
+        ne_arm(1000)
         E.hz = E.core.hz = hz
         E.opt = eng_host.O_ALL
         self.pubs, self.shows, self.seen, self.wait, self.log = [], REG['shows'].value, None, 0, []
@@ -809,7 +811,7 @@ def h16():
 
 def h17():
     rnd = random.Random(17)
-    for f in (100, 1000, 10000, 100000):
+    for f in (100, 1000, 10000, 100000) + TYPED:
         for sg, hum in ((0.3, 0), (3, 0), (30, 0)) + (((30, 60),) if f == 100 else ()):
             res = {}
             for o in (O_RAW, 0):
@@ -818,12 +820,12 @@ def h17():
                 settle()
                 seq, n0, bad, nb, t = E.head, E.outs, 0, 0, 0.0
                 while E.head < seq + 60:
-                    a = [1000 * math.cos(2 * math.pi * k * n / 128 + 1.7) for n in range(128)]
-                    y = [2048 + v + rnd.gauss(0, sg) + hum * math.sin(2 * math.pi * 60 * (t + n / 128 * k / hz)) for n, v in enumerate(a)]
+                    a = [1000 * math.cos(2 * math.pi * k * n / E.nb + 1.7) for n in range(E.nb)]
+                    y = [2048 + v + rnd.gauss(0, sg) + hum * math.sin(2 * math.pi * 60 * (t + n / E.nb * k / hz)) for n, v in enumerate(a)]
                     t += k / hz
                     nb += 1
                     if nb > 3 and rnd.random() < 0.15:  # against the signal: toward the far end of the scale
-                        for at in rnd.sample(range(128), 3):
+                        for at in rnd.sample(range(E.nb), 3):
                             y[at] = 3900 if a[at] < 0 else 150
                             bad += 1
                     y = [min(4095, max(0, round(q))) for q in y]
@@ -832,18 +834,18 @@ def h17():
                 res[o] = (1e6 * (m / 1000 - 1), E.outs - n0, bad, max(get(seq + j).imax for j in range(60)))
             (e0, c0, _, _), (e1, c1, b1, top) = res[O_RAW], res[0]
             print('  %6d Hz, noise %4.1f, hum %2d: |I| off by %+6.0f ppm as it is, %+5.0f with the filter; %d samples thrown off, %d left out' % (f, sg, hum, e0, e1, b1, c1))
-            lim = 30 + 4e3 * sg * math.sqrt(2 / 128 / sum(get(seq + j).n for j in range(60))) + (3000 if hum else 0)     # 4 sigma of the mean
+            lim = 30 + 4e3 * sg * math.sqrt(2 / E.nb / sum(get(seq + j).n for j in range(60))) + (3000 if hum else 0) + (10 * sg * (128 / E.nb) ** 2 if f >= 9000 else 0)     # 4 sigma of the mean; the pull of three full-scale samples in one batch (fewer samples, more pull)
             # (from k 4 on a batch thrown far off is dropped whole: ne_spike)
             check(c0 == 0 and (abs(c1 - b1) <= 2 if f < 9000 else c1 <= 2 * b1) and abs(e1) < lim, 'h17: %d Hz, noise %g: off by %.0f, at most %.0f' % (f, sg, e1, lim))
             check(top < 3200 + 5 * sg, 'h17: extremes of a slice with the spikes: %d' % top)
     option(0)
-    for f in (100, 1000, 10000, 100000):                # nothing thrown off: nothing left out; over the scale: seen as before
+    for f in (100, 1000, 10000, 100000) + TYPED:                # nothing thrown off: nothing left out; over the scale: seen as before
         for amp, clip in ((1000, False), (3, False), (2060, True), (2150, True), (2600, True)):
             hz, k = arm(f)
             settle()
             seq, n0 = E.head, E.outs
             while E.head < seq + 30:
-                y = [min(4095, max(0, round(2048 + amp * math.cos(2 * math.pi * k * n / 128 + .3) + 0.002 * amp * math.cos(6 * math.pi * k * n / 128) + rnd.gauss(0, .5)))) for n in range(128)]
+                y = [min(4095, max(0, round(2048 + amp * math.cos(2 * math.pi * k * n / E.nb + .3) + 0.002 * amp * math.cos(6 * math.pi * k * n / E.nb) + rnd.gauss(0, .5)))) for n in range(E.nb)]
                 feed(y, y)
             check(E.outs == n0, 'h17: %d Hz, size %d: %d samples of a good signal left out' % (f, amp, E.outs - n0))
             check(all(bool(get(seq + j).flags & F_CLIP) == clip for j in range(30)), 'h17: %d Hz, size %d: clipping' % (f, amp))
@@ -966,16 +968,15 @@ def h22():
 def h19():
     """Many samples a period (ne_many, ne_thin): lines next to 128 times the frequency do not fold; phase, size, lost halves, the option."""
     rnd = random.Random(19)
-    LIB.ne_many.argtypes, LIB.ne_many.restype = [C.c_uint32, C.c_uint32], C.c_uint32
     keep = E.opt
     E.opt &= ~0x20
     for f, p, many in ((60, 1200000, 75), (100, 720000, 50), (120, 600000, 25), (1000, 72000, 5)):
         t = p // 64
-        check(LIB.ne_many(1, t) == many, 'h19: %d Hz: %d samples in one' % (f, LIB.ne_many(1, t)))
+        check(LIB.ne_many(128, 1, t) == many, 'h19: %d Hz: %d samples in one' % (f, LIB.ne_many(128, 1, t)))
         out = {}
         for m in (1, many):
             REG['ar'].value = t // m - 1
-            LIB.ne_arm(1, p)
+            ne_arm(f)
             arm.half = 0
             check((E.k, E.many) == (1, m), 'h19: armed with k %d, many %d' % (E.k, E.many))
             at, s, seq = 0, None, E.head
@@ -1017,7 +1018,9 @@ def h19():
     check(E.k == 1 and lost == 1 and marked == 1 and len(zs) >= 2 and all(abs(z - zs[0]) < .1 and abs(abs(z) - 900) < 1 for z in zs), 'h19: after a lost half: lost %d, marked %d, V %r' % (lost, marked, zs))
     E.lost = 0
     E.opt |= 0x20
-    check(LIB.ne_many(1, 9375) == 1, 'h19: the option')
+    REG['ar'].value = 224                               # five in one at 1 kHz: not what the option asks for
+    ne_arm(1000)
+    check(E.many == 1 and E.k == 0, 'h19: the option')
     E.opt = keep
 
 
@@ -1032,7 +1035,7 @@ def h20():
             for f in (50, 60, 100, 120, 150, 180, 240, 250, 300, 450, 480, 1000):
                 hz, k = arm(f)
                 E.tn, E.m.own = 1, 1
-                LIB.ne_arm(k, round(72e6 / hz))         # (tn is the generator's: set before it)
+                ne_arm(f)              # (tn is the generator's: set before it)
                 turns = f % base == 0 and f < 500
                 check(bool(E.half) == turns, 'h20: mains %d, %d Hz: half %d' % (base, f, E.half))
                 seq, zs = E.head, []
@@ -1040,7 +1043,7 @@ def h20():
                     if E.head >= seq + 6:
                         break
                     sg = -1 if E.neg else 1
-                    x = [round(2048 + sg * 900 * math.cos(2 * math.pi * k * n / 128) + 50 * math.cos(2 * math.pi * k * n / 128 + 2)) for n in range(128)]
+                    x = [round(2048 + sg * 900 * math.cos(2 * math.pi * k * n / E.nb) + 50 * math.cos(2 * math.pi * k * n / E.nb + 2)) for n in range(E.nb)]
                     feed(x, x)
                 zs = [complex(get(seq + j).vr, get(seq + j).vi) for j in range(1, 6)]
                 off = max(abs(abs(z) / 900 - 1) for z in zs) * 1e6
@@ -1050,8 +1053,104 @@ def h20():
         E.opt, E.tn, E.m.own = keep
 
 
+def h23():
+    """The moment of sampling moves (struct ne_shift): TIM1 takes CCDAT3 over at the end of every nb conversions."""
+    rnd = random.Random(23)
+    keep = E.opt
+    for f in (100, 1000, 1500, 2000, 4500, 9900, 10000, 23000, 100000):
+        out = {}
+        for o in (0x40, 0):
+            E.opt = o
+            w = LIB.ne_wave(f).contents
+            n, k, many = w.n, w.k, LIB.ne_many(w.n, w.k, w.a)
+            t, turn = w.a // many, n * w.a + w.d
+            REG['ar'].value, REG['cc3'].value = t - 1, 1
+            ne_arm(f, False)
+            arm.half = 0
+            check(E.many == many and E.k == k, 'h23: %d Hz: armed with k %d, many %d' % (f, E.k, E.many))
+            check((many == 1 and not o) == (REG['cc3'].value != 1), 'h23: %d Hz: the second batch' % f)
+            check(max(LIB.shift.tick) == (0 if o else round(15 * t / 16 + 1e-6)), 'h23: %d Hz: shifts %r' % (f, list(LIB.shift.tick)))
+            lines = [(k, 600, 0)] + [(k + n * j, 12 * rnd.uniform(.3, 1) * many / abs(j), rnd.uniform(-3, 3)) for j in range(-15 * many, 15 * many + 1) if j and j % many == 0]
+            now, at, seen, last, seq, s = 1, 0, set(), None, None, []
+            for h in range(many * (16 * 60 + E.skip)):
+                if E.skip == 0 and seq is None:
+                    LIB.ne_change(0)                    # (whole rounds from here on)
+                    E.skip, seq = 0, E.head
+                x = [], []
+                for j in range(n):
+                    p = 2 * math.pi * (at + j * t + now) / turn
+                    x[0].append(round(2048 + 700 * math.cos(k * p) + rnd.gauss(0, 1)))
+                    x[1].append(round(2048 + sum(a * math.cos(q * p + b) for q, a, b in lines) + rnd.gauss(0, 1)))
+                at = (at + n * t) % turn
+                check(last is None or t + now - last >= max(64, 0.43 * t + min(w.d, 0)), 'h23: %d Hz: two conversions too close' % f)
+                seen.add(now)
+                last, now = now, REG['cc3'].value       # taken over with the last conversion of the half, before the interrupt
+                feed(*x)
+                s += [get(j) for j in range(seq + len(s), E.head)] if seq is not None else []
+                m = sum(y.n for y in s)
+                if m >= 144 and m % 16 == 0:            # whole rounds of shifts
+                    break
+            check(m % 16 == 0, 'h23: %d Hz: no whole rounds' % f)
+            v, i = (sum(getattr(y, c) * y.n for y in s) for c in 'vi')
+            out[o] = abs(i / v / (600 / 700) - 1)
+            check(E.lost == 0 and (len(seen) == (1 if o else 16) or not o and w.d and len(seen) > 16), 'h23: %d Hz: %d shifts, lost %d' % (f, len(seen), E.lost))
+            check(o or abs(abs(v) / sum(y.n for y in s) / 700 - 1) < 1e-3, 'h23: %d Hz: V turned back the wrong way: %.1f' % (f, abs(v) / sum(y.n for y in s)))
+        print('  %6d Hz (%2d in one): echoes of up to 2 %%: I / V off by %.3f %% standing still, %.4f %% shifted' % (f, many, 1e2 * out[0x40], 1e2 * out[0]))
+        check(out[0] < 6e-4 and (w.d or out[0x40] > 20 * out[0]), 'h23: %d Hz: %r' % (f, out))
+    E.opt = keep
+
+
+def h24():
+    """The k periods d ticks longer than the samples: V / I and the noise as good as with whole periods, with a DC, in every batch; spikes found.
+    (the noise alone: 15 ppm in 200 batches; the leak left in would be up to 5000)"""
+    rnd = random.Random(24)
+    worst = [0, 0, 0]
+    fs = [f for f in list(range(1200, 100000, 1777)) + [4500, 5089, 33290, 75948, 97893] if LIB.ne_wave(f).contents.d]
+    check(len(fs) > 25 and any(LIB.ne_wave(f).contents.d < 0 for f in fs) and any(LIB.ne_wave(f).contents.d > 9 for f in fs), 'h24: too few with d')
+    for f in fs:
+        w = LIB.ne_wave(f).contents
+        n, k, turn, t = w.n, w.k, w.n * w.a + w.d, w.a // LIB.ne_many(w.n, w.k, w.a)
+        REG['ar'].value = w.a - 1                           # none averaged
+        REG['cc3'].value = 1
+        ne_arm(f, False)
+        arm.half = 0
+        check(E.many == 1 and abs(E.hz / (144e6 * k / turn) - 1) < 2e-7, 'h24: %d Hz: armed %r' % (f, E.hz))
+        for spiky in (0, 1):
+            ph, dcv, dci, now, at, seq, s, outs = [rnd.uniform(-3, 3) for _ in range(2)], rnd.uniform(-300, 300), rnd.uniform(-300, 300), REG['cc3'].value, 0, None, [], 0
+            if not spiky:
+                now = 1
+            else:
+                now, at = later
+            for h in range(E.skip + 200):
+                if E.skip == 0 and seq is None:
+                    LIB.ne_change(0)
+                    E.skip, seq, outs = 0, E.head, E.outs
+                x = []
+                for dc, amp, q in ((dcv, 1500, ph[0]), (dci, 900, ph[1])):
+                    x.append([round(2048 + dc + amp * math.cos(2 * math.pi * k * (at + j * w.a + now - 1) / turn + q) + rnd.gauss(0, .7)) for j in range(n)])
+                if spiky and seq is not None:
+                    x[1][rnd.randrange(n)] += 90
+                at, now = (at + n * w.a) % turn, REG['cc3'].value
+                check(1 <= now <= w.a - 13, 'h24: %d Hz: sampled at tick %d of %d' % (f, now, w.a))
+                feed(*x)
+                s += [get(j) for j in range(seq + len(s), E.head)] if seq is not None else []
+            later = now, at
+            want = 1500 / 900 * cmath.exp(1j * (ph[0] - ph[1]))
+            z = [y.v / y.i / want - 1 for y in s if y.n]
+            mean, noise = abs(sum(z) / len(z)), statistics.mean(y.vn for y in s)
+            if spiky:
+                if E.hz <= 9000:
+                    check(E.outs - outs > 150, 'h24: %d Hz: %d of 200 spikes found' % (f, E.outs - outs))
+                    worst[2] = max(worst[2], mean)
+                continue
+            check(E.outs == outs and E.lost == 0, 'h24: %d Hz: %d samples left out of a clean signal, lost %d' % (f, E.outs - outs, E.lost))
+            worst[0], worst[1] = max(worst[0], mean), max(worst[1], abs(noise / (.49 + 1 / 12) - 1))
+            check(mean < 5e-5 and abs(noise / (.49 + 1 / 12) - 1) < .08, 'h24: %d Hz, d %d: V / I off by %.1f ppm, noise %.3f counts^2' % (f, w.d, 1e6 * mean, noise))
+    print('  %d frequencies: V / I at most %.1f ppm off (with spikes up to 9 kHz %.1f), noise measured within %.0f %%' % (len(fs), 1e6 * worst[0], 1e6 * worst[2], 1e2 * worst[1]))
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22, h23, h24):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

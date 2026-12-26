@@ -264,6 +264,12 @@ static __attribute__((noinline)) float gc_over(const float *f, float *y, uint32_
     return sum + ne_curve(f, y, n, at);
 }
 
+/* gc_word - the frequency of a point; the fits of before 2026-12-26 called 69231 Hz 70000 (FNIRSI's table is worked out at 70000). */
+static uint32_t gc_word(const struct fc_node *p)
+{
+    return p->f == 70000U && gc_kind() != FT_KIND_TAB ? 69231U : p->f;
+}
+
 /* gc_term - T: what a gain pair's correction at a frequency is other than at 1 kHz (ln; size, angle); 0 = not known: the ones
  * measured next to it on both sides must know it. */
 int gc_term(uint32_t c5, uint32_t cell, uint32_t hz, cf *t)
@@ -277,7 +283,7 @@ int gc_term(uint32_t c5, uint32_t cell, uint32_t hz, cf *t)
     for (uint32_t j = 0; j < r->n; j++) {
         const struct fc_node *p = &r->node[j];
 
-        if (p->f != hz)
+        if (gc_word(p) != hz)
             continue;
         *t = (cf){ p->v[c5].r - p->i[cell].r, p->v[c5].i - p->i[cell].i };      /* one of them: as it was measured */
         return p->mask[c5] >> cell & 1U;
@@ -286,7 +292,7 @@ int gc_term(uint32_t c5, uint32_t cell, uint32_t hz, cf *t)
     for (uint32_t j = 0; j < r->n; j++) {
         const struct fc_node *p = &r->node[j];
         const uint32_t has = p->mask[c5] >> cell & 1U;
-        const float x = ne_node(p->f);
+        const float x = ne_node(gc_word(p));
 
         if (x <= at)
             below = has;

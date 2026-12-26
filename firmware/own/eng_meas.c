@@ -110,7 +110,7 @@ static uint32_t nm_pick(uint32_t now, const struct nm_see *s, float lim, int bot
  * of the converter's steps; a signal of less than a count may not show at all. */
 static float nm_size(float a, float noise, uint32_t n)
 {
-    float x = 2.0f * a + 6.0f * __builtin_sqrtf(nm_max(0.0f, noise - 0.1f)) + 6.0f * __builtin_sqrtf(noise / (64.0f * (float)n));
+    float x = 2.0f * a + 6.0f * __builtin_sqrtf(nm_max(0.0f, noise - 0.1f)) + 6.0f * __builtin_sqrtf(noise / (NE_HALF_N() * (float)n));
 
     return a < 2.0f ? nm_max(x, 2.0f * a + 1.2f) : x;
 }
@@ -194,7 +194,7 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
     const uint32_t hot = s->amax > s->amin ? (uint32_t)s->amax - s->amin : 0U, mid = ((uint32_t)s->amax + s->amin) / 2U;
     const int c8 = (int)(now >> 16);
     /* few samples a period miss the peaks */
-    const float pk = s->k == 16U ? 17734.0f / 16384.0f : s->k == 8U ? 16705.0f / 16384.0f : 1.0f;
+    const float pk = s->k == 8U ? 16705.0f / 16384.0f : 1.0f;
     const float av = __builtin_sqrtf(s->vr * s->vr + s->vi * s->vi), ai = __builtin_sqrtf(s->ir * s->ir + s->ii * s->ii);
     const int vclip = s->vmin == 0U || s->vmax >= 4095U, iclip = s->imin == 0U || s->imax >= 4095U;
     int top = 3, bot = 0, big, a3;
@@ -215,7 +215,7 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
     }
     a3 = c8 > 0 && !bias && !forced && hot > NM_A3;
     if (bias) {
-        const float k = ne_factor(s->codes), err = 0.05f + 3.0f * __builtin_sqrtf(s->in / (64.0f * (float)s->n));
+        const float k = ne_factor(s->codes), err = 0.05f + 3.0f * __builtin_sqrtf(s->in / (NE_HALF_N() * (float)s->n));
         union { uint32_t u; float f; } l = { m->level };
         cf z = { l.f * NM_AI * nm_total(now) / (ai + err) - NM_RS, 0.0f };
         const int known = ai > 5.0f * err && !vclip && !iclip;
@@ -721,7 +721,7 @@ static void nm_publish(struct ne_eng *e)
     NE_F(OWN_ENG + EN_SEP) = se.i;
     nm_amp(e, &av, &ai);
     if (e->hz > 50e3f && e->fm)                         /* the noise power a slice's current usually carries, all its batches */
-        in = (float)(uint32_t)(e->iu >> 10) * (1.0f / 16.0f) * (float)e->fs / (float)e->fm;     /* together: not that of one */
+        in = (float)(uint32_t)(e->iu >> 10) * 1024.0f / (float)(e->nb * e->nb) * (float)e->fs / (float)e->fm;     /* together: not that of one */
                                                                                                 /* slice, USB scrambles some */
     m->pub = 1;
     nm_put(e, z, av, ai, in, n * (!m->sweep ? e->fm : e->hz < NE_TURN_HZ ? NM_SWEEP_LOW : NM_SWEEP_N));

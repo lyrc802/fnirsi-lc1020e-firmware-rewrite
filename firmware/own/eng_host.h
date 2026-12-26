@@ -10,6 +10,14 @@
 #endif
 
 NH struct ne_eng ne_host;
+NH struct ne_wave nh_wave;
+#define NE_WAVE         (&nh_wave)
+NH struct ne_shift nh_shift;
+#define NE_SHIFT        (&nh_shift)
+NH uint32_t nh_cc3;                         /* TIM1 CCDAT3 */
+#define NE_CC3          nh_cc3
+NH uint32_t nh_taken;                       /* TIM1 STS: here an update is always over before the interrupt */
+#define NE_TAKEN        (*(nh_taken = 1, &nh_taken))
 NH uint32_t nh_sts, nh_sts_late;           /* INTSTS; what it reads once the flags were cleared (a torn batch) */
 NH uint32_t nh_dacnum, nh_ch, nh_txnum, nh_ar, nh_tick, nh_codes, nh_level, nh_bias, nh_dc, nh_cal;
 NH uint32_t nh_freq, nh_speed, nh_sbeep, nh_screen, nh_lock, nh_parts;
@@ -31,7 +39,6 @@ NH uint16_t nh_buf[3][256] __attribute__((aligned(4)));    /* V, I, ADC3 */
 #define NE_FLOAT(a)     (*((a) == OWN_PREC + PR_SER ? &nh_ser : &nh_sep))
 #define NE_IRQ_OFF(b)   ((void)(b), nh_irq = 0)
 #define NE_IRQ_ON(b)    ((void)(b), nh_irq = 1)
-#define NE_NO_PLAN()    ((void)0)
 #define meas_restart_dac()      nh_restart()
 void nh_restart(void);                  /* eng_meas.c */
 

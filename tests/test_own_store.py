@@ -287,7 +287,7 @@ def s03_between_and_a_calibration():
     rig = DRig(cal.rec())
     c, v, i = (2, 3, 1), 800.0, 1200.0
     y = [cal.cell(q, c) + cal.bend(q, c, v, i) for q in range(4)]
-    for hz, made in ((120, 120.0), (5000, 5000.0), (40000, 72e6 / 1792)):
+    for hz, made in ((120, 120.0), (5000, 5000.0), (40000, 40000.0)):
         r, fl, f = gain_call(rig, c, v, i, freq=hz)
         check(r == 1 and fl == GF['ON'] | GF['BEND'], 'says 0x%X' % fl)
         x = [100.0, 1e3, 1e4, 1e5]
@@ -476,7 +476,7 @@ def s09_holding_over_usb():
     check(d[7] == 0 and struct.unpack_from('<f', d, 60)[0] == 0.0, 'still held: %s' % d.hex())
 
 
-NODES = (20, 50, 100, 1000, 10000, 20000, 30000, 50000, 70000, 100000)
+NODES = (20, 50, 100, 1000, 10000, 20000, 30000, 50000, 69231, 100000)
 
 
 def made(rig, hz):
@@ -515,7 +515,7 @@ def s11_the_terms():
     m = rig.m
     m.app_pages = m.app_pages | frozenset((FCAL, FCAL + 0x800))
     real = [made(rig, f) for f in NODES]
-    check([f2u(a) for a in real] == [f2u(72e6 / 1040 if f == 70000 else float(f)) for f in NODES], 'made: %r' % real)
+    check([f2u(a) for a in real] == [f2u(72e6 / 1040 if f == 69231 else float(f)) for f in NODES], 'made: %r' % real)
     V, I, masks, body = [], [], [], b''
     for f in NODES:
         x = f / 1e5
@@ -526,7 +526,7 @@ def s11_the_terms():
         mk = [0xFFFFFFFF] * 8
         if f == 30000:
             mk[1] &= ~(1 << 9)
-        if f in (20000, 30000, 50000, 70000):
+        if f in (20000, 30000, 50000, 69231):
             mk[2] &= ~(1 << 5)
         masks.append(mk)
         body += struct.pack('<I16f64f8I', f, *[k for z in V[-1] for k in (z.real, z.imag)], *[k for z in I[-1] for k in (z.real, z.imag)], *mk)

@@ -127,10 +127,9 @@ void ne_step(void)
     ne_log();
     if (e->magic != NE_MAGIC || NE_WORD(V_CAL_RUN))
         return;
-    if (e->want != e->opt) {
+    if (e->want != e->opt)
         e->opt = e->want;
-        NE_NO_PLAN();
-    } else if (!e->again || (int32_t)(NE_TICK - e->again) < 0)
+    else if (!e->again || (int32_t)(NE_TICK - e->again) < 0)
         return;
     e->again = 0;
     meas_restart_dac();

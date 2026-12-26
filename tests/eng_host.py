@@ -69,14 +69,22 @@ class Meas(C.Structure):
 
 
 class Eng(C.Structure):
-    _fields_ = [('magic', C.c_uint32), ('opt', C.c_uint32), ('want', C.c_uint32), ('state', C.c_uint32), ('k', C.c_uint32), ('hz', C.c_float),
-                ('head', C.c_uint32), ('batches', C.c_uint32), ('lost', C.c_uint32), ('spikes', C.c_uint32), ('vu', C.c_int64), ('iu', C.c_int64)] + \
+    _fields_ = [('magic', C.c_uint32), ('opt', C.c_uint32), ('want', C.c_uint32), ('state', C.c_uint32), ('k', C.c_uint16), ('nb', C.c_uint16), ('hz', C.c_float),
+                ('head', C.c_uint32), ('batches', C.c_uint32), ('lost', C.c_uint32), ('spikes', C.c_uint32), ('kind', C.c_uint32), ('kindn', C.c_uint32), ('vu', C.c_int64), ('iu', C.c_int64)] + \
                [(n, C.c_uint16) for n in 'fm fs ph skip n late'.split()] + \
-               [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias'.split()] + \
-               [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc),
-                ('tab', C.c_int16 * 160), ('ring', Slice * SLICES),
+               [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias rm'.split()] + \
+               [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc), ('ring', Slice * SLICES),
                 ('again', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core), ('m', Meas), ('log', C.c_uint32), ('lseq', C.c_uint32), ('outs', C.c_uint32), ('tn', C.c_uint16), ('td', C.c_uint16), ('half', C.c_uint16), ('neg', C.c_uint16), ('ws', C.c_uint32), ('wv', C.c_float), ('wi', C.c_float), ('wq', C.c_float), ('hist', C.c_uint8 * 128),
-                ('many', C.c_uint16), ('need', C.c_uint16), ('fill', C.c_uint32), ('dw', C.c_uint32), ('dr', C.c_uint32), ('da', C.c_uint32 * 3), ('rem', C.c_uint16 * 3), ('dn', C.c_uint16), ('ext', C.c_uint16 * 8), ('hurt', C.c_uint8 * 2), ('torn', C.c_uint8), ('tab0', C.c_uint8), ('dec', C.c_uint16 * 768), ('clip', C.c_uint8 * 4)]
+                ('many', C.c_uint16), ('need', C.c_uint16), ('fill', C.c_uint32), ('dw', C.c_uint32), ('dr', C.c_uint32), ('da', C.c_uint32 * 3), ('rem', C.c_uint16 * 3), ('dn', C.c_uint16), ('ext', C.c_uint16 * 8), ('hurt', C.c_uint8 * 2), ('torn', C.c_uint8), ('tab0', C.c_uint8), ('dec', C.c_uint16 * 768), ('clip', C.c_uint8 * 4), ('calm', C.c_uint32 * 5), ('tab', (C.c_int16 * 128) * 2)]
+
+
+class Shift(C.Structure):
+    _fields_ = [('tick', C.c_uint16 * 16), ('now', C.c_uint32), ('next', C.c_uint32), ('of', C.c_uint32 * 2), ('turn', C.c_uint32), ('k', C.c_uint32), ('t', C.c_uint32),
+                ('begin', C.c_uint32), ('slip', C.c_uint32), ('d', C.c_int32), ('even', C.c_float), ('rc', C.c_uint32), ('gc', C.c_int32), ('gs', C.c_int32), ('noise', C.c_float * 16)]
+
+
+class Wave(C.Structure):
+    _fields_ = [('f', C.c_uint32), ('a', C.c_uint32, 17), ('per', C.c_uint32, 6), ('d', C.c_int32, 9), ('n', C.c_uint8), ('k', C.c_uint8), ('m', C.c_uint16)]
 
 
 HEAD = struct.Struct('<7IfHHBBBB')
@@ -113,7 +121,9 @@ def load():
                     '-DNE_HOST', '-I', os.path.join(ROOT, 'firmware', 'build', 'own', 'c'), '-I', OWN, '-o', out]
                    + sorted(glob.glob(os.path.join(OWN, 'eng_*.c'))), check=True)
     lib = C.CDLL(out)
-    lib.ne_plan.argtypes, lib.ne_plan.restype = [C.c_float, C.c_uint32], C.c_float
+    lib.ne_wave.argtypes, lib.ne_wave.restype = [C.c_uint32], C.POINTER(Wave)
+    lib.ne_many.argtypes, lib.ne_many.restype = [C.c_uint32] * 3, C.c_uint32
+    lib.ne_arm.argtypes = [C.POINTER(Wave)]
     lib.ne_get.argtypes = [C.c_uint32, C.POINTER(Slice)]
     lib.ne_cmd.argtypes, lib.ne_cmd.restype = [C.c_char_p, C.c_uint32, C.c_char_p], C.c_uint64
     lib.ne_factor.argtypes, lib.ne_factor.restype = [C.c_uint32], C.c_float
@@ -123,7 +133,7 @@ def load():
     lib.err = [C.c_float.in_dll(lib, 'nh_' + n) for n in ('ser', 'sep')]
     lib.ne_measure.argtypes, lib.ne_measure.restype = [], C.c_uint32
     lib.ram = (C.c_uint8 * 0x24000).in_dll(lib, 'nh_ram')
-    lib.eng = Eng.in_dll(lib, 'ne_host')
+    lib.eng, lib.shift = Eng.in_dll(lib, 'ne_host'), Shift.in_dll(lib, 'nh_shift')
     lib.buf = ((C.c_uint16 * 256) * 3).in_dll(lib, 'nh_buf')
-    lib.reg = {n: C.c_uint32.in_dll(lib, 'nh_' + n) for n in 'shows sts sts_late ch txnum dacnum ar tick codes level bias dc cal irq again freq speed screen lock parts'.split()}
+    lib.reg = {n: C.c_uint32.in_dll(lib, 'nh_' + n) for n in 'shows sts sts_late ch txnum dacnum ar tick codes level bias dc cal irq again freq speed screen lock parts cc3'.split()}
     return lib

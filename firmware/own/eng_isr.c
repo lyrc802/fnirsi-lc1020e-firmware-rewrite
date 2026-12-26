@@ -1,8 +1,8 @@
 /* Added by lyrc802 (2026), with Claude: not in zombu4's original; same license; see README.md. */
 /* eng_isr.c - the measurement engine, capture side (engine-plan.md A and B).
  *
- * The DMA fills 256 samples of V, I and ADC3 in a circle; at every half (128 samples = one batch = k
- * whole periods) DMA2 channel 5 interrupts and ne_irq works that half off, whatever the main loop is
+ * The DMA fills 2 nb samples of V, I and ADC3 in a circle; at every half (nb samples = one batch = k
+ * whole periods; nb 64 .. 128, eng_freq.c) DMA2 channel 5 interrupts and ne_irq works that half off, whatever the main loop is
  * doing. Batches of one state add up to a slice of about 10 ms; ne_get hands the slices out.
  * Signs: bin = 2 / N sum x (cos - j sin), so a voltage ahead of the current has the larger angle.
  */
@@ -20,6 +20,8 @@
 #define NE_TXNUM        REG(DMA2_CH5 + 4U)
 #define NE_DACNUM       REG(DMA2_CH3 + 4U)              /* entries of the generator's table still to come */
 #define NE_AR           REG(TIM1_BASE + TIM_AR)         /* one sample every AR + 1 ticks of 144 MHz */
+#define NE_CC3          REG(TIM1_BASE + 0x3CU)          /* the tick of them at which it is taken (TIM1 has it from its next update on) */
+#define NE_TAKEN        REG(TIM1_BASE + 0x10U)          /* bit 0: an update since it was cleared */
 #define NE_HALF(b, o)   ((const ne_word *)((b) + 2U * (o)))
 #endif
 
@@ -32,7 +34,6 @@
 #define NE_IRQ2         52U             /* a spare interrupt (UART4), raised by ne_irq: ne_irq2 */
 #define NE_PRIO2        0x80U           /* that of USB. Not 0x60: only the top bits decide who may interrupt whom, so it held up ne_irq */
 #define NE_CUT          64U             /* counts: so near a rail a spike is cut off (seen: 4070 .. 4090, 3 .. 40) */
-#define NE_SAMPLE_MIN   225U            /* ticks of 144 MHz a sample at least, as at 100 kHz: 640 kS/s */
 
 #ifdef NE_HOST
 #define NE_LOOP
@@ -41,33 +42,6 @@
 #endif
 
 typedef uint32_t ne_word __attribute__((may_alias));    /* two samples */
-
-/* 32767 cos(2 pi n / 128). Half a turn on = the exact negative, so DC drops out exactly; sine and cosine
- * are the same numbers a quarter period apart, so rounding them changes the size only (below), not the angle. */
-static const int16_t ne_cos[NE_BATCH] = {
-    32767, 32728, 32609, 32412, 32137, 31785, 31356, 30852, 30273, 29621, 28898, 28105,
-    27245, 26319, 25329, 24279, 23170, 22005, 20787, 19519, 18204, 16846, 15446, 14010,
-    12539, 11039, 9512, 7962, 6393, 4808, 3212, 1608, 0, -1608, -3212, -4808,
-    -6393, -7962, -9512, -11039, -12539, -14010, -15446, -16846, -18204, -19519, -20787, -22005,
-    -23170, -24279, -25329, -26319, -27245, -28105, -28898, -29621, -30273, -30852, -31356, -31785,
-    -32137, -32412, -32609, -32728, -32767, -32728, -32609, -32412, -32137, -31785, -31356, -30852,
-    -30273, -29621, -28898, -28105, -27245, -26319, -25329, -24279, -23170, -22005, -20787, -19519,
-    -18204, -16846, -15446, -14010, -12539, -11039, -9512, -7962, -6393, -4808, -3212, -1608,
-    0, 1608, 3212, 4808, 6393, 7962, 9512, 11039, 12539, 14010, 15446, 16846,
-    18204, 19519, 20787, 22005, 23170, 24279, 25329, 26319, 27245, 28105, 28898, 29621,
-    30273, 30852, 31356, 31785, 32137, 32412, 32609, 32728,
-};
-
-/* per k = 1, 2, 4, 8, 16, with S = the sum of the squares of the 128 table values used:
- * g = 1 / (8 sqrt(S)): sum of one batch -> amplitude in counts; m = 2^67 / S: ne_rest.
- * tests/test_eng_host.py works both out again. */
-static const struct { float g; uint32_t m; } ne_cal[5] = {
-    { 4.768512555e-07f, 2147610627U },
-    { 4.768527577e-07f, 2147624158U },
-    { 4.768519439e-07f, 2147616828U },
-    { 4.768499877e-07f, 2147599208U },
-    { 4.768493222e-07f, 2147593213U },
-};
 
 /* the sums of one channel over one batch */
 struct ne_sum {
@@ -88,39 +62,37 @@ static inline uint32_t ne_hi(uint32_t w)
     return a > b ? a : b;
 }
 
-/* ne_bin - the bin sums of the 128 samples at x with the sine and cosine tables. Two short loops (this and
- * ne_stat) instead of one: one would need more registers than there are. Four words a turn, by offset. */
-static NE_LOOP void ne_bin(const ne_word *x, const ne_word *sn, const ne_word *cs, struct ne_sum *r)
+/* ne_bin - the bin sums of the samples x .. end with the sine and cosine tables. Two short loops (this and
+ * ne_stat) instead of one: one would need more registers than there are. Two words a turn (four samples), by offset. */
+static NE_LOOP void ne_bin(const ne_word *x, const ne_word *end, const ne_word *sn, const ne_word *cs, struct ne_sum *r)
 {
-    const ne_word *end = x + NE_BATCH / 2U;
     int64_t c = 0, s = 0;
 
     do {
-#pragma GCC unroll 4
-        for (uint32_t j = 0; j < 4U; j++) {
+#pragma GCC unroll 2
+        for (uint32_t j = 0; j < 2U; j++) {
             int32_t w = (int32_t)x[j];
 
             c = __smlald(w, (int32_t)cs[j], c);
             s = __smlald(w, (int32_t)sn[j], s);
         }
-        x += 4;
-        sn += 4;
-        cs += 4;
+        x += 2;
+        sn += 2;
+        cs += 2;
     } while (x != end);
     r->c = c;
     r->s = s;
 }
 
-/* ne_stat - sum, sum of squares and extremes of the 128 samples at x. */
-static NE_LOOP void ne_stat(const ne_word *x, struct ne_sum *r)
+/* ne_stat - sum, sum of squares and extremes of the samples x .. end. */
+static NE_LOOP void ne_stat(const ne_word *x, const ne_word *end, struct ne_sum *r)
 {
-    const ne_word *end = x + NE_BATCH / 2U;
     int32_t sum = 0, sq = 0;
     uint32_t min = 0xFFFFFFFFU, max = 0;
 
     do {
-#pragma GCC unroll 4
-        for (uint32_t j = 0; j < 4U; j++) {
+#pragma GCC unroll 2
+        for (uint32_t j = 0; j < 2U; j++) {
             uint32_t w = x[j];
 
             sum = __smlad((int32_t)w, 0x00010001, sum);
@@ -130,7 +102,7 @@ static NE_LOOP void ne_stat(const ne_word *x, struct ne_sum *r)
             __usub16(w, max);
             max = __sel(w, max);
         }
-        x += 4;
+        x += 2;
     } while (x != end);
     r->sum = (uint32_t)sum;
     r->sq = (uint32_t)sq;
@@ -143,17 +115,26 @@ static inline int32_t ne_q(int64_t x)
     return (int32_t)((x + 2) >> 2);     /* a bin sum / 4: at most 1.4e9 */
 }
 
-/* ne_rest - 128^2 x the mean square of a batch outside DC and the bin:
- *   128 sum(x^2) - sum(x)^2 - 128 |bin sum|^2 / S.
- * The last term must be right to 1e-8, more than a float has: the bin sums / 4 (at most 1.4e9),
- * squared, / 2^29 fit 32 bits, and 128 x 2^4 x 2^29 / S = m / 2^27. */
-static int64_t ne_rest(const struct ne_sum *r, uint32_t m)
+/* ne_even - the bin sum of the cosine without what the mean of the samples adds to it. */
+static int64_t ne_even(const struct ne_sum *r)
 {
-    int32_t c = ne_q(r->c), s = ne_q(r->s);
-    uint64_t q = (uint64_t)((int64_t)c * c) + (uint64_t)((int64_t)s * s);
-    uint32_t u = (uint32_t)((q + (1U << 28)) >> 29);
+    return r->c - (int32_t)((float)r->sum * NE_SHIFT->even);
+}
 
-    return (int64_t)((uint64_t)r->sq << 7) - (int64_t)((uint64_t)r->sum * r->sum) - (int64_t)(((uint64_t)u * m) >> 27);
+static int64_t ne_power(int64_t x, uint32_t m)
+{
+    const int32_t q = ne_q(x);
+
+    return (int64_t)(((uint64_t)(uint32_t)(((uint64_t)((int64_t)q * q) + (1U << 28)) >> 29) * m) >> 27);
+}
+
+/* ne_rest - n^2 x the mean square of a batch of n outside DC and the bin (S = the sum of the squares of a table):
+ *   n sum(x^2) - sum(x)^2 - n (bin sum)^2 / S, sine and cosine.
+ * The last terms must be right to 1e-8, more than a float has: the bin sums / 4 (at most 1.4e9),
+ * squared, / 2^29 fit 32 bits, and n x 2^4 x 2^29 / S = m / 2^27. */
+static int64_t ne_rest(const struct ne_sum *r, uint32_t n, uint32_t m)
+{
+    return (int64_t)((uint64_t)r->sq * n) - (int64_t)((uint64_t)r->sum * r->sum) - ne_power(ne_even(r), NE_SHIFT->rc) - ne_power(r->s, m);
 }
 
 /* ne_f - a 64-bit sum as a float (libgcc's own is refused by the link). */
@@ -253,47 +234,110 @@ void ne_run(uint32_t on)
     if (!on)
         return;
     ne_change(0);
+    NE_SHIFT->now = NE_SHIFT->next;
     NE_CLEAR(NE_TXC | NE_HTX);
     NE_IRQ_ON(bit);
 }
 
-/* ne_quarter - so many samples on, a sine of k periods in 128 is a quarter period further (k 20: 8 samples =
- * 1 1/4 periods). */
-static inline uint32_t ne_quarter(uint32_t k)
+/* ne_sine - 32767 sin(2 pi j / n), rounded, n a multiple of 4: worked out for a quarter turn only, so half a turn on is the
+ * exact negative and the cosine the same numbers a quarter turn on. */
+static int32_t ne_sine(uint32_t j, uint32_t n)
 {
-    return k == 20U ? 8U : 32U / k;
+    const uint32_t q = n / 4U, h = j % (2U * q), up = h > q ? 2U * q - h : h;
+    const float x = 6.2831855f * (float)up / (float)n, y = x * x;
+    const float s = x * (1.0f - y / 6.0f * (1.0f - y / 20.0f * (1.0f - y / 42.0f * (1.0f - y / 72.0f * (1.0f - y / 110.0f)))));
+    const int32_t v = (int32_t)(32767.0f * s + 0.5f);
+
+    return j % n < 2U * q ? v : -v;
 }
 
-/* ne_plan - a frequency set: hz as made, k periods in a batch (1, 2, 4, 8, 16 or 20). The capture is off.
- * Returns the length of a batch in seconds. */
-float ne_plan(float hz, uint32_t k)
+/* ne_square - from S, the sum of the squares of a table, less n / 2 x 32767^2: the m of ne_rest, 2^61 / 32767^2 / S. */
+static uint32_t ne_square(float s, uint32_t n, int32_t *g)
+{
+    const float x = s / (0.5f * (float)n * 1073676289.0f), y = x / (1.0f + x);
+
+    *g = (int32_t)(-16777216.0f * y);
+    return 2147614726U - (uint32_t)(int32_t)(2147614726.0f * y);
+}
+
+/* ne_plan - the tables and constants of a plan. The capture is off. n / (what n and k have in common) must be a multiple of
+ * 4 (eng_freq.c): then the squares of both tables add up to the same S, sine times cosine to 0 and each table to 0, all
+ * exactly. Without that the DC and the start phase get into the bin and into ne_rest, and the limit of the spikes is wrong.
+ * With d they do not, but counted from the middle of the batch the sine is odd and the cosine even: the sine still adds up to
+ * 0, alone and times the cosine, exactly, and what is left is known (struct ne_shift). */
+static void ne_plan(const struct ne_wave *w)
 {
     struct ne_eng *e = NE;
-    uint32_t fm = (uint32_t)(0.1f * hz / (float)k + 0.5f);
+    struct ne_shift *const h = NE_SHIFT;
+    const uint32_t n = w->n, k = w->k, turn = NE_TURN(w), half = 2U * k * w->a;
+    const float hz = NE_CLOCK * (float)k / (float)turn;
+    const uint32_t fm = (uint32_t)(0.1f * hz / (float)k + 0.5f), from = 4U * k * turn - (w->d ? half * (n - 1U) : 0U);
+    uint32_t ss = 0, sc = 0;            /* S of the sine, the cosine, the low 32 bits: n / 2 x 32767^2 but for the rounding and d */
+    int32_t all = 0;                    /* the sum of the cosine */
 
     e->hz = hz;
-    e->k = k;
+    e->k = (uint16_t)k;
+    e->nb = (uint16_t)n;
     e->fm = (uint16_t)(fm ? fm : 1U);
     e->fs = e->fm < NE_FRAME_S ? e->fm : NE_FRAME_S;
-    for (uint32_t n = 0; n < NE_BATCH + 32U; n++)
-        e->tab[n] = ne_cos[(n * k - 32U) & (NE_BATCH - 1U)];
+    for (uint32_t j = 0; j < n; j++) {
+        const uint32_t at = from + 2U * half * j;
+        const int32_t s = ne_sine(at, 4U * turn), c = ne_sine(at + turn, 4U * turn);
+
+        e->tab[0][j] = (int16_t)s;
+        e->tab[1][j] = (int16_t)c;
+        ss += (uint32_t)(s * s);
+        sc += (uint32_t)(c * c);
+        all += c;
+    }
+    h->even = (float)all / (float)n;
+    e->rm = ne_square((float)(int32_t)(ss - n / 2U * 1073676289U), n, &h->gs);
+    h->rc = ne_square((float)(int32_t)(sc - n / 2U * 1073676289U) - (float)all * h->even, n, &h->gc);
     e->skip = 0;                        /* counted in batches of the old length */
     ne_change(NE_MS_SET);
-    return (float)k / hz;
 }
 
-/* ne_many - how many samples are averaged into one of the 128 of a batch, t = ticks of 144 MHz for that one. Only at k 1
- * (up to 4.5 kHz): with 128 samples a period the steps of the generator, whole codes and stairs, fold onto the reading (a
- * capacitor's current shows them large); at 320 to 640 kS/s they do not, and the average keeps them out. meas.s fp_n asks
- * for a t that can be divided so. */
-uint32_t ne_many(uint32_t k, uint32_t t)
+/* ne_taken - the last sample of a half is there up to a conversion before TIM1 begins the next half: wait until it has (4.4 us
+ * at most, nearly always long done), or what is written now would replace the shift it is about to take over. */
+static void ne_taken(void)
 {
-    if (k != 1U || (NE->opt & NE_O_PLAIN))
-        return 1;
-    for (uint32_t a = NE_SAMPLE_MIN; a <= 2U * NE_SAMPLE_MIN && a < t; a++)
-        if (t % a == 0U)
-            return t / a;
-    return 1;
+    for (uint32_t j = 0; j < 500U && !(NE_TAKEN & 1U); j++)
+        ;
+    NE_TAKEN = ~1U;
+}
+
+/* ne_later - the batch after the one being filled: its shift. */
+static void ne_later(struct ne_shift *h)
+{
+    const uint32_t i = (h->next + NE_SHIFT_STEP) % NE_SHIFTS;
+    uint32_t tick;
+
+    h->slip = (uint32_t)((int32_t)(h->slip + h->t * NE_BATCH) + h->d) % h->t;
+    h->begin = (uint32_t)((int32_t)(h->begin + h->turn) - h->d) % h->turn;
+    tick = (h->tick[i] + h->slip) % h->t;
+    if (tick && tick + NE_SHIFT_LAST > h->t)    /* the nearest one that is allowed: as often earlier as later */
+        tick = tick + NE_SHIFT_LAST / 2U > h->t ? 0U : h->t - NE_SHIFT_LAST;
+    h->next = (h->begin + tick) % h->turn * NE_SHIFTS + i;
+    NE_CC3 = 1U + tick;
+}
+
+/* ne_shifts - the shifts of plan w, a conversion every t ticks. */
+static void ne_shifts(const struct ne_eng *e, const struct ne_wave *w, uint32_t t)
+{
+    struct ne_shift *const h = NE_SHIFT;
+
+    if (e->opt & NE_O_STILL)
+        t = 1;
+    for (uint32_t i = 0; i < NE_SHIFTS; i++)
+        h->tick[i] = (uint16_t)((i * t + NE_SHIFTS / 2U) / NE_SHIFTS % t);
+    h->t = t;
+    h->d = w->d;
+    h->k = w->k;
+    h->turn = NE_TURN(w);
+    h->now = h->next = h->begin = h->slip = 0;
+    NE_TAKEN = ~1U;
+    if (e->many < 2U)
+        ne_later(h);                    /* (averages: ne_thin) */
 }
 
 /* ne_flat - no extremes yet. */
@@ -303,21 +347,21 @@ static void ne_flat(uint16_t (*x)[2])
     x[0][1] = x[1][1] = 0;
 }
 
-/* ne_arm - the capture is about to start again (channel 5 set up and off): k, and P = 72 MHz / hz, of the
- * frequency word. The old engine also starts it again after the word has changed but before the timers have
- * (seen 0.25 s long): then the samples are no k periods and nothing is taken until the next start. */
-void ne_arm(uint32_t k, uint32_t p)
+/* ne_arm - the capture is about to start again (channel 5 set up and off) with the plan w. Should the timer not fit it, the
+ * samples are no k periods and nothing is taken until the next start. */
+void ne_arm(const struct ne_wave *w)
 {
     struct ne_eng *e = NE;
 
     if (e->magic != NE_MAGIC)
         ne_init();
-    ne_plan(72.0e6f / (float)p, k);
-    e->many = (uint16_t)ne_many(k, k * p / 64U);
-    if (NE_AR + 1U == k * p / 64U)
+    ne_plan(w);
+    e->many = (uint16_t)ne_avg(w);
+    if (NE_AR + 1U == w->a)
         e->many = 1;
-    else if ((NE_AR + 1U) * e->many != k * p / 64U)
+    else if ((NE_AR + 1U) * e->many != w->a)
         e->k = 0;
+    ne_shifts(e, w, NE_AR + 1U);
     e->need = e->many;
     e->fill = 0;
     e->dw = e->dr = 0;
@@ -327,7 +371,7 @@ void ne_arm(uint32_t k, uint32_t p)
     for (uint32_t c = 0; c < 3U; c++)
         e->da[c] = e->rem[c] = 0;
     e->half = 0;
-    if (e->tn && k == 1U && e->hz < NE_TURN_HZ) {
+    if (e->tn && w->k == 1U && e->hz < NE_TURN_HZ) {
         const float x = e->hz / (NE_MAINS50() ? 50.0f : 60.0f), d = x - (float)(uint32_t)(x + 0.5f);
 
         if (x > 0.5f && d > -0.01f && d < 0.01f) {
@@ -359,7 +403,7 @@ static void ne_watch(struct ne_eng *e)
 
 /* ne_spike - this batch has far more noise p than the usual *u: a spike from the mains (at 10 kHz one batch every
  * 8.3 ms, 10 times off: E4). u follows what is not a spike, and slowly also what is, should the noise really rise. */
-static int ne_spike(int64_t p, int64_t *u)
+static int ne_spike(int64_t p, int64_t *u, int32_t quiet)
 {
     int r = *u && p > *u * NE_SPIKE;
 
@@ -367,23 +411,27 @@ static int ne_spike(int64_t p, int64_t *u)
         *u = p;
     else
         *u += ((r ? *u * NE_SPIKE : p) - *u) >> 6;
-    if (*u < NE_QUIET)
-        *u = NE_QUIET;
+    if (*u < quiet)
+        *u = quiet;
     return r;
 }
 
 /* a sine of k periods and what is too far from it, in 1/8 count: y = m + (c cos + s sin) / 2^16, tables 32767 = 1 */
 struct ne_fit {
     int32_t m, c, s, lim;
+    uint32_t n;                         /* the samples */
+    uint32_t top;                       /* the furthest of them (ne_median8) */
 };
 
 static void ne_fit(const struct ne_sum *r, struct ne_fit *f)
 {
-    const float g = 8.0f * 65536.0f / (64.0f * 32767.0f * 32767.0f);
+    const struct ne_shift *const h = NE_SHIFT;
+    const float g = 2.0f * 8.0f * 65536.0f / 32767.0f / 32767.0f / (float)NE->nb, one = 1.0f / 16777216.0f;
 
-    f->m = (int32_t)((r->sum + 8U) >> 4);
-    f->c = (int32_t)(ne_f(r->c) * g);
-    f->s = (int32_t)(ne_f(r->s) * g);
+    f->n = NE->nb;
+    f->c = (int32_t)(ne_f(ne_even(r)) * (g + g * one * (float)h->gc));
+    f->s = (int32_t)(ne_f(r->s) * (g + g * one * (float)h->gs));
+    f->m = (int32_t)((8U * r->sum + f->n / 2U) / f->n) - (int32_t)((float)f->c * h->even * (1.0f / 65536.0f));
 }
 
 /* ne_far - the places of the samples further than f->lim from f, at most NE_OUT_MAX; one more = there are more. */
@@ -393,7 +441,7 @@ static NE_LOOP uint32_t ne_far(const uint16_t *x, const int16_t *sn, const int16
     const uint32_t w = 2U * (uint32_t)f->lim;
     uint32_t n = 0;
 
-    for (uint32_t j = 0; j < NE_BATCH; j++) {
+    for (uint32_t j = 0; j < f->n; j++) {
         const int32_t y = (c * cs[j] + s * sn[j]) >> 16;
 
         if ((uint32_t)(8 * (int32_t)x[j] - y - a) > w) {
@@ -405,24 +453,29 @@ static NE_LOOP uint32_t ne_far(const uint16_t *x, const int16_t *sn, const int16
     return n;
 }
 
-/* ne_median8 - the median distance of the samples from f, 1/8 count; 0 = too large to tell. */
-static NE_LOOP uint32_t ne_median8(const uint16_t *x, const int16_t *sn, const int16_t *cs, const struct ne_fit *f, uint8_t *hist)
+/* ne_median8 - the median distance of the samples from f, 1/8 count; 0 = too large to tell. The furthest one into f->top. */
+static NE_LOOP uint32_t ne_median8(const uint16_t *x, const int16_t *sn, const int16_t *cs, struct ne_fit *f, uint8_t *hist)
 {
+    const int32_t m = f->m, c = f->c, s = f->s;         /* (hist might be anything: read once, not at every sample) */
+    const uint32_t n = f->n;
+
     for (uint32_t wide = 3; wide <= 5U; wide += 2U) {   /* steps of 1 count, in much noise of 4 */
-        uint32_t j, h;
+        uint32_t j, h, top = 0;
 
         for (j = 0; j < NE_BATCH; j++)
             hist[j] = 0;
-        for (j = 0; j < NE_BATCH; j++) {
-            const int32_t d = 8 * (int32_t)x[j] - f->m - ((f->c * cs[j] + f->s * sn[j]) >> 16);
-            const uint32_t b = (uint32_t)(d < 0 ? -d : d) >> wide;
+        for (j = 0; j < n; j++) {
+            const int32_t d = 8 * (int32_t)x[j] - m - ((c * cs[j] + s * sn[j]) >> 16);
+            const uint32_t far = (uint32_t)(d < 0 ? -d : d), b = far >> wide;
 
+            top = far > top ? far : top;
             hist[b < NE_BATCH ? b : NE_BATCH - 1U]++;
         }
-        for (j = h = 0; j < NE_BATCH - 1U && h + hist[j] < NE_BATCH / 2U; j++)
+        f->top = top;
+        for (j = h = 0; j < NE_BATCH - 1U && h + hist[j] < n / 2U; j++)
             h += hist[j];
         if (j < NE_BATCH - 1U)
-            return (j << wide) + ((NE_BATCH / 2U - h) << wide) / hist[j];
+            return (j << wide) + ((n / 2U - h) << wide) / hist[j];
     }
     return 0;
 }
@@ -441,7 +494,7 @@ static uint32_t ne_clean(struct ne_eng *e, const uint16_t *x, const int16_t *sn,
 
     ne_fit(r, &f);
     if (usual)
-        lim = 8.0f * NE_SIGMA / 128.0f * __builtin_sqrtf(ne_f(usual));
+        lim = 8.0f * NE_SIGMA / (float)f.n * __builtin_sqrtf(ne_f(usual));
     else {
         const uint32_t d = ne_median8(x, sn, cs, &f, e->hist);
 
@@ -450,6 +503,8 @@ static uint32_t ne_clean(struct ne_eng *e, const uint16_t *x, const int16_t *sn,
         lim = NE_SIGMA * 1.4826f * (float)d;
     }
     f.lim = (int32_t)(lim < 8.0f * NE_SIGMA_MIN ? 8.0f * NE_SIGMA_MIN : lim > 32000.0f ? 32000.0f : lim);
+    if (!usual && f.top <= (uint32_t)f.lim)
+        return 0;                       /* as nearly always */
     n = ne_far(x, sn, cs, &f, at);
     if (!n || n > NE_OUT_MAX)
         return 0;
@@ -472,7 +527,7 @@ static uint32_t ne_clean(struct ne_eng *e, const uint16_t *x, const int16_t *sn,
         }
         ne_fit(r, &f);
     }
-    for (uint32_t a = j = 0; j < NE_BATCH; j++) {       /* the extremes without them (at is in order) */
+    for (uint32_t a = j = 0; j < f.n; j++) {       /* the extremes without them (at is in order) */
         if (a < n && at[a] == j) {
             a++;
             continue;
@@ -498,12 +553,15 @@ static void ne_turn(struct ne_eng *e)
     e->skip = (uint16_t)(2.0f + NE_TURN_SET * e->hz);
 }
 
-/* ne_weigh - what this batch counts: 1 / (its noise power in V and I, relative to the signal the state began with, so not to
- * its own noisy size), NE_ONE = as the first one. */
-static int32_t ne_weigh(struct ne_eng *e, const struct ne_sum *v, const struct ne_sum *i, int64_t pv, int64_t pi)
+/* ne_weigh - what this batch counts: 1 / (the noise power in V and I, relative to the signal the state began with, so not to
+ * its own noisy size), NE_ONE = as the first one. The noise is the mean of the last batch of every shift: by its own each shift
+ * would count differently, always the same way, and the echoes would not cancel (2 % left 0.14 %). Only a batch far noisier
+ * than that counts by its own; it moves the mean by a quarter at most. */
+static int32_t ne_weigh(struct ne_eng *e, const struct ne_sum *v, const struct ne_sum *i, int64_t pv, int64_t pi, uint32_t shift)
 {
-    const float nv = ne_f(pv < NE_QUIET ? NE_QUIET : pv), ni = ne_f(pi < NE_QUIET ? NE_QUIET : pi);
-    float q;
+    const int32_t low = NE_QUIET(e->nb);
+    const float nv = ne_f(pv < low ? low : pv), ni = ne_f(pi < low ? low : pi);
+    float *const last = NE_SHIFT->noise, q, mean = 0.0f, most;
 
     if (e->wq == 0.0f) {
         const float vc = ne_f(v->c), vs = ne_f(v->s), ic = ne_f(i->c), is = ne_f(i->s);
@@ -511,9 +569,29 @@ static int32_t ne_weigh(struct ne_eng *e, const struct ne_sum *v, const struct n
         e->wv = vc * vc + vs * vs + 1.0f;
         e->wi = ic * ic + is * is + 1.0f;
         e->wq = nv / e->wv + ni / e->wi;
+        for (uint32_t j = 0; j < NE_SHIFTS; j++)
+            last[j] = e->wq;
     }
-    q = NE_ONE * e->wq / (nv / e->wv + ni / e->wi);
+    for (uint32_t j = 0; j < NE_SHIFTS; j++)
+        mean += last[j];
+    most = mean * (4.0f / (float)NE_SHIFTS);
+    q = nv / e->wv + ni / e->wi;
+    mean -= last[shift];
+    last[shift] = q < most ? q : most;
+    mean = (mean + last[shift]) * (1.0f / (float)NE_SHIFTS);
+    q = NE_ONE * e->wq / (q < most ? mean : q);
     return q < 1.0f ? 1 : q > 65535.0f ? 65535 : (int32_t)q;
+}
+
+/* ne_back - the bin from its sums, turned back by the angle of cosine co, sine si by which the signal has moved (32767 / 32768
+ * of its size: ne_close). */
+static void ne_back(struct ne_sum *r, int32_t co, int32_t si)
+{
+    const struct ne_shift *const h = NE_SHIFT;
+    const int64_t c0 = ne_even(r), c = c0 + ((c0 * h->gc) >> 24), s = r->s + ((r->s * h->gs) >> 24);
+
+    r->c = (c * co - s * si) >> 15;
+    r->s = (s * co + c * si) >> 15;
 }
 
 static void ne_add(struct ne_acc *a, const struct ne_sum *r, int64_t p, int32_t w)
@@ -532,7 +610,7 @@ static void ne_add(struct ne_acc *a, const struct ne_sum *r, int64_t p, int32_t 
 static void ne_close(struct ne_eng *e)
 {
     struct ne_slice *o = &e->ring[e->head % NE_SLICES];
-    float n = 1.0f / (float)e->n, g = ne_cal[__builtin_ctz(e->k)].g / (float)e->ws, d = n / 128.0f, w = d / 128.0f;
+    float n = 1.0f / (float)e->n, g = 2.0f * 32768.0f / 32767.0f / 32767.0f / ((float)e->nb * (float)e->ws), d = n / (float)e->nb, w = d / (float)e->nb;
 
     o->vr = ne_f(e->v.c) * g;
     o->vi = ne_f(-e->v.s) * g;
@@ -578,10 +656,11 @@ static void ne_wide(const uint16_t *x, struct ne_sum *r)
     r->max = hi > r->max ? hi : r->max;
 }
 
-/* ne_batch - 128 samples of V, I and ADC3; lost: some before them went by unseen. */
-static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, const ne_word *xa, uint32_t lost, uint32_t b, const uint16_t (*ext)[2])
+/* ne_batch - the samples of V, I and ADC3 of one batch, shift: of it (ne_shift.now); lost: some before them went by unseen. */
+static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, const ne_word *xa, uint32_t shift, uint32_t lost, uint32_t b, const uint16_t (*ext)[2])
 {
-    const ne_word *sn = (const ne_word *)e->tab, *cs = sn;
+    const ne_word *const sn = (const ne_word *)(const void *)e->tab[0], *const cs = (const ne_word *)(const void *)e->tab[1];
+    const uint32_t len = e->nb, w = len / 2U;
     struct ne_sum v, i, a;
     uint32_t at, m;
     int64_t pv, pi;
@@ -596,25 +675,24 @@ static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, con
         e->lost++;
         e->flags |= NE_F_LOST;
     }
-    cs += ne_quarter(e->k) / 2U;
-    ne_bin(xv, sn, cs, &v);
-    ne_stat(xv, &v);
-    ne_bin(xi, sn, cs, &i);
-    ne_stat(xi, &i);
-    ne_stat(xa, &a);
+    ne_bin(xv, xv + w, sn, cs, &v);
+    ne_stat(xv, xv + w, &v);
+    ne_bin(xi, xi + w, sn, cs, &i);
+    ne_stat(xi, xi + w, &i);
+    ne_stat(xa, xa + w, &a);
 
-    at = e->many > 1U ? e->fill : (256U - NE_TXNUM) & 127U;
+    at = e->many > 1U ? e->fill : (2U * len - NE_TXNUM) % len;
     if (ne_gone(e, b)) {                /* the DMA came round into this half meanwhile */
         e->lost++;
         e->flags |= NE_F_LOST;
     } else {
         if (at > e->late)
             e->late = (uint16_t)at;
-        m = ne_cal[__builtin_ctz(e->k)].m;
-        pv = ne_rest(&v, m);
-        pi = ne_rest(&i, m);
+        m = e->rm;
+        pv = ne_rest(&v, len, m);
+        pi = ne_rest(&i, len, m);
         if (!(e->opt & NE_O_RAW)) {     /* one sample at 6 sigma adds 29 % to the noise: at high frequencies only such batches */
-            const uint32_t slow = e->k < NE_SPIKE_K;
+            const uint32_t slow = e->hz <= NE_SPIKE_HZ;
             uint32_t nv = 0, ni = 0;
 
             if (slow || (e->vu && pv > e->vu + (e->vu >> 2)))
@@ -622,13 +700,13 @@ static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, con
             if (slow || (e->iu && pi > e->iu + (e->iu >> 2)))
                 ni = ne_clean(e, (const uint16_t *)(const void *)xi, (const int16_t *)(const void *)sn, (const int16_t *)(const void *)cs, &i, slow ? 0 : e->iu);
             if (nv)
-                pv = ne_rest(&v, m);
+                pv = ne_rest(&v, len, m);
             if (ni)
-                pi = ne_rest(&i, m);
+                pi = ne_rest(&i, len, m);
             e->outs += nv + ni;
         }
-        if (e->k >= NE_SPIKE_K)
-            spike = ne_spike(pv, &e->vu) | ne_spike(pi, &e->iu);
+        if (e->hz > NE_SPIKE_HZ)
+            spike = ne_spike(pv, &e->vu, NE_QUIET(len)) | ne_spike(pi, &e->iu, NE_QUIET(len));
         if (spike)
             e->spikes++;
         if (ext) {                      /* averages: how far the samples themselves went */
@@ -636,11 +714,15 @@ static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, con
             ne_wide(ext[1], &i);
         }
         if (!spike || (e->opt & NE_O_SPIKES)) {
-            const int32_t w = e->hz > NE_TURN_HZ ? ne_weigh(e, &v, &i, pv, pi) : 1;
+            const int32_t much = e->hz > NE_TURN_HZ ? ne_weigh(e, &v, &i, pv, pi, shift % NE_SHIFTS) : 1;
+            const uint32_t turn = 4U * NE_SHIFT->turn, x = 4U * NE_SHIFT->k * (shift / NE_SHIFTS);
+            const int32_t co = ne_sine(x + turn / 4U, turn), si = ne_sine(x, turn);
 
-            ne_add(&e->v, &v, pv, e->neg ? -w : w);
-            ne_add(&e->i, &i, pi, e->neg ? -w : w);
-            e->ws += (uint32_t)w;
+            ne_back(&v, co, si);
+            ne_back(&i, co, si);
+            ne_add(&e->v, &v, pv, e->neg ? -much : much);
+            ne_add(&e->i, &i, pi, e->neg ? -much : much);
+            e->ws += (uint32_t)much;
             e->n++;
             e->batches++;
         }
@@ -660,11 +742,11 @@ static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, con
     }
 }
 
-/* ne_average - 128 samples x of a channel: every m of them made one, into o; the first still wants need. *sum: of the one
+/* ne_average - the left samples x of a channel: every m of them made one, into o; the first still wants need. *sum: of the one
  * begun, *rem: what the last division left. */
-static NE_LOOP void ne_average(const uint16_t *x, uint16_t *o, uint32_t m, uint32_t need, uint32_t *sum, uint16_t *rem)
+static NE_LOOP void ne_average(const uint16_t *x, uint32_t left, uint16_t *o, uint32_t m, uint32_t need, uint32_t *sum, uint16_t *rem)
 {
-    uint32_t s = *sum, r = *rem, left = NE_BATCH;
+    uint32_t s = *sum, r = *rem;
 
     for (;;) {
         uint32_t n = need < left ? need : left;
@@ -690,28 +772,29 @@ static NE_LOOP void ne_average(const uint16_t *x, uint16_t *o, uint32_t m, uint3
     *rem = (uint16_t)r;
 }
 
-/* ne_peaks - the extremes of 128 samples, widening o. Every stair of the generator's wave sends a spike through a small
+/* ne_peaks - the extremes of 2 w samples, widening o. Every stair of the generator's wave sends a spike through a small
  * capacitor, many times its signal: cut off by the amplifier it is missing in the average (220 pF at 100 Hz read 122), so
  * the ranging has to see it. A spike of the mains comes alone: of the extremes of the four quarters the second counts. */
-static NE_LOOP void ne_peaks(const ne_word *x, uint16_t *o)
+static NE_LOOP void ne_peaks(const ne_word *x, uint32_t w, uint16_t *o)
 {
+    const ne_word *const from = x;
     uint32_t lo = 0xFFFFU, lo2 = 0xFFFFU, hi = 0, hi2 = 0;
 
-    for (uint32_t q = 0; q < 4U; q++) {
-        const ne_word *const end = x + NE_BATCH / 8U;
+    for (uint32_t q = 1; q <= 4U; q++) {
+        const ne_word *const end = from + w * q / 8U * 2U;      /* two words a turn */
         uint32_t min = 0xFFFFFFFFU, max = 0;
 
         do {
-#pragma GCC unroll 4
-            for (uint32_t j = 0; j < 4U; j++) {
-                const uint32_t w = x[j];
+#pragma GCC unroll 2
+            for (uint32_t j = 0; j < 2U; j++) {
+                const uint32_t y = x[j];
 
-                __usub16(w, min);
-                min = __sel(min, w);
-                __usub16(w, max);
-                max = __sel(w, max);
+                __usub16(y, min);
+                min = __sel(min, y);
+                __usub16(y, max);
+                max = __sel(y, max);
             }
-            x += 4;
+            x += 2;
         } while (x != end);
         min = ne_lo(min);
         max = ne_hi(max);
@@ -732,39 +815,46 @@ static NE_LOOP void ne_peaks(const ne_word *x, uint16_t *o)
         o[1] = (uint16_t)hi2;
 }
 
-/* ne_thin - 128 samples of each channel: every e->many of them averaged into one. What the division leaves goes on to the
+/* ne_thin - a half of each channel: every e->many of them averaged into one. What the division leaves goes on to the
  * next, so the whole counts it is rounded to do not show in the bin. */
 static void ne_thin(struct ne_eng *e, uint32_t half)
 {
     static const uint32_t from[3] = { CAP_V, CAP_I, CAP_3 };
-    const uint32_t b = e->dw & 1U, m = e->many, all = e->fill * m + (m - e->need) + NE_BATCH;     /* samples of this batch, with these */
-
-    ne_peaks(NE_HALF(CAP_V, half), e->ext[b][0]);
-    ne_peaks(NE_HALF(CAP_I, half), e->ext[b][1]);
+    const uint32_t len = e->nb, b = e->dw & 1U, m = e->many, all = e->fill * m + (m - e->need) + len;     /* samples of this batch, with these */
+    struct ne_shift *const h = NE_SHIFT;
+    ne_peaks(NE_HALF(CAP_V, half), len / 2U, e->ext[b][0]);
+    ne_peaks(NE_HALF(CAP_I, half), len / 2U, e->ext[b][1]);
     for (uint32_t c = 0; c < 3U; c++)
-        ne_average((const uint16_t *)(const void *)NE_HALF(from[c], half), &e->dec[b][c][e->fill], m, e->need, &e->da[c], &e->rem[c]);
+        ne_average((const uint16_t *)(const void *)NE_HALF(from[c], half), len, &e->dec[b][c][e->fill], m, e->need, &e->da[c], &e->rem[c]);
     e->fill = all / m;                  /* a batch is m halves: it ends with one */
     e->need = (uint16_t)(m - (all - e->fill * m));
-    if (e->fill >= NE_BATCH) {
+    if (e->fill >= len) {
         e->fill = 0;
         e->hurt[b] = e->torn;
+        h->of[b] = h->now;
+        h->now = h->next;
         e->torn = 0;
         __asm__ volatile ("" : : : "memory");
         e->dw++;
         ne_flat(e->ext[e->dw & 1U]);
         NE_RAISE();
     }
+    ne_taken();
+    if (all + len == len * m)
+        ne_later(h);                    /* the last half of the batch has begun */
 }
 
 /* ne_place - halves went by unseen (or changed while they were read): where in the period the next one begins, from the
  * place of the generator in its table, which began together with the capture. The batch being filled is no good. */
 static void ne_place(struct ne_eng *e)
 {
-    const uint32_t f = NE_STS & (NE_TXC | NE_HTX), at = (256U - NE_TXNUM) & 127U, d = e->dn - NE_DACNUM;
-    const float h = (float)d * (float)e->many / (float)e->dn - (float)at / 128.0f;     /* halves done in this period */
-    uint32_t n = ((h < 0.0f ? 0U : (uint32_t)(h + 0.5f)) % e->many) * NE_BATCH;
+    const uint32_t len = e->nb, f = NE_STS & (NE_TXC | NE_HTX), at = (2U * len - NE_TXNUM) % len, d = e->dn - NE_DACNUM;
+    const float gone = (float)d / (float)e->dn - (float)NE_SHIFT->begin / (float)NE_SHIFT->turn;   /* of the k periods since it began */
+    const float h = (gone < 0.0f ? gone + 1.0f : gone) * (float)e->many - (float)at / (float)len;  /* halves done in it */
+    uint32_t n = ((h < 0.0f ? 0U : (uint32_t)(h + 0.5f)) % e->many) * len;
 
     NE_CLEAR(f);
+    NE_SHIFT->now = NE_SHIFT->next;
     e->fill = n / e->many;
     n -= e->fill * e->many;             /* of the one it begins in, so many are missing */
     e->need = (uint16_t)(e->many - n);
@@ -783,23 +873,29 @@ void ne_irq2(void)
     if (e->magic != NE_MAGIC || !e->k || e->many < 2U || b + 1U == e->dr)
         return;
     e->dr = b + 1U;
-    ne_batch(e, (const ne_word *)(const void *)x[0], (const ne_word *)(const void *)x[1], (const ne_word *)(const void *)x[2], lost, b, (const uint16_t (*)[2])e->ext[b & 1U]);
+    ne_batch(e, (const ne_word *)(const void *)x[0], (const ne_word *)(const void *)x[1], (const ne_word *)(const void *)x[2], NE_SHIFT->of[b & 1U], lost, b, (const uint16_t (*)[2])e->ext[b & 1U]);
 }
 
 /* ne_irq - a half of the three buffers is full. */
 void ne_irq(void)
 {
     struct ne_eng *e = NE;
-    uint32_t f = NE_STS & (NE_TXC | NE_HTX), half;
+    uint32_t f = NE_STS & (NE_TXC | NE_HTX), len = e->nb, half;
 
     if (!f)
         return;
     NE_CLEAR(f);                        /* not the global flag: it would clear a half completing now */
     if (e->magic != NE_MAGIC || !e->k)
         return;
-    half = (256U - NE_TXNUM) & 128U ? 0U : 128U;        /* the one not being written */
+    half = len - NE_TXNUM < len ? 0U : len;     /* the one not being written (2 len still to come: just begun again) */
     if (e->many < 2U) {
-        ne_batch(e, NE_HALF(CAP_V, half), NE_HALF(CAP_I, half), NE_HALF(CAP_3, half), f == (NE_TXC | NE_HTX), 0, 0);   /* both: at least one half went by unseen */
+        struct ne_shift *const h = NE_SHIFT;
+        const uint32_t lost = f == (NE_TXC | NE_HTX), shift = lost ? h->next : h->now;      /* both: at least one half went by unseen */
+
+        h->now = h->next;
+        ne_batch(e, NE_HALF(CAP_V, half), NE_HALF(CAP_I, half), NE_HALF(CAP_3, half), shift, lost, 0, 0);
+        ne_taken();
+        ne_later(h);
         return;
     }
     if (f != (NE_TXC | NE_HTX))
