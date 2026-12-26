@@ -46,14 +46,14 @@ def main():
         assert all(b[3 * i + 1] == 0xA5 and b[3 * i + 2] == 255 - b[3 * i] for i in range(n))
         return [b[3 * i] for i in range(n)]
 
-    pks = {v: k for k, v in sym.items() if re.fullmatch(r'pk_(let_.|cal_[a-z]+|[0-9a-f]{8})', k)}
+    pks = {(v, sym[k + '_n']): k for k, v in sym.items() if re.fullmatch(r'pk_(let_.|cal_[a-z]+|[0-9a-f]{8})', k) and k + '_n' in sym}     # some share a block: told by the size
     seen, checked, px, ins = set(), 0, 0, 0
     for off in range(0, len(img) - 11, 4):                       # every descriptor with bit 8 and our data
         hdr, size, data = struct.unpack_from('<III', img, off)
         w, h = hdr >> 10 & 0x7FF, hdr >> 21
-        if data not in pks or hdr & 0x3E0 != 0x100 or hdr & 0x1F not in (9, 10):
+        if (data, size) not in pks or hdr & 0x3E0 != 0x100 or hdr & 0x1F not in (9, 10):
             continue
-        name = pks[data][3:]
+        name = pks[data, size][3:]
         pal, rows = pack_pics.pixels(open(os.path.join(FW, 'assets/own/pic/%s.bin' % name), 'rb').read(), w, h)
         packed = img[data - APP:data - APP + size]
         for y in range(h):
@@ -66,7 +66,7 @@ def main():
                 if (x, n) == (0, w):
                     px += w; ins += count[0]
                 checked += 1
-        seen.add(data)
+        seen.add((data, size))
     assert seen == set(pks), [pks[a] for a in set(pks) - seen]     # (one picture may have two names)
     print('%d pictures, %d row reads equal, %.1f instructions per pixel' % (len(seen), checked, ins / px))
     print('test_own_pics: OK')

@@ -37,7 +37,9 @@ OUT     := build/own
 OWNDEF  := --defsym OWN=1
 ENG_OBJ := $(patsubst own/%.c,$(OUT)/c/%.o,$(wildcard own/eng_*.c))
 CC      := $(CROSS)gcc
-CFLAGS  := -std=c11 -O2 -mthumb -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard -ffreestanding \
+# small: nearly all of the C runs in the main loop; the capture (its interrupt) stays fast. No -ffast-math: the numbers are the same bit for bit
+COPT    := -Os
+CFLAGS   = -std=c11 $(COPT) -mthumb -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard -ffreestanding \
            -fno-math-errno -ffp-contract=off -fno-common -fno-unwind-tables -fno-asynchronous-unwind-tables \
            -fno-tree-loop-distribute-patterns -ffunction-sections -fdata-sections \
            -Wall -Wextra -Wdouble-promotion -Werror
@@ -69,6 +71,7 @@ $(OUT)/mod/%.o: own/%.s $(OWN_INC) $(OWN_ASSETS) | $(OUT)/mod
 $(OUT)/c/own_inc.h: $(OWN_INC) ../tools/inc2h.py | $(OUT)/c
 	python3 -I ../tools/inc2h.py own/own.inc $@ $(OWNDEF)
 
+$(OUT)/c/eng_isr.o $(OUT)/c/eng_freq.o $(OUT)/c/eng_usb.o: COPT := -O2
 $(OUT)/c/%.o: own/%.c own/eng.h $(OUT)/c/own_inc.h | $(OUT)/c
 	$(CC) $(CFLAGS) -I $(OUT)/c -c -o $@ $<
 
