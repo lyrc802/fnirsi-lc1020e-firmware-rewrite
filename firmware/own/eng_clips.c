@@ -271,7 +271,7 @@ float ne_clip_k(const struct ne_cf *hi, const struct ne_cf *lo)
     float s = 0.0f, w = 0.0f;
 
     for (uint32_t j = 0; j < NE_CLIP_NO - NE_CLIP_NOX; j++) {
-        const float f = (float)nk_open[NE_CLIP_NOX + j] * 1e-5f, u = f * f;
+        const float f = ne_node(nk_open[NE_CLIP_NOX + j]) * 1e-5f, u = f * f;
         const struct ne_cf q = nk_div(hi[j], lo[j]);
 
         s += u * (1.0f - q.r) / (1e5f - 1e4f * q.r);    /* K x 1e10 x f^4 */
@@ -309,44 +309,41 @@ static float nk_factor(float k, uint32_t c8, float f)
     return 1.0f / (1.0f - k * r[c8] * f * f);
 }
 
-/* ne_clip_zy - the clips at f for the current gain c = 8 c8 + c6: o = Zs, Yo, the cable's factor. Between two frequencies the
- * Short's R and L and the Open's C and loss are blended evenly in f, beyond the last ones they stay. */
+/* ne_clip_zy - the clips at f for the current gain c = 8 c8 + c6: o = Zs, Yo, the cable's factor. Between the frequencies measured
+ * the Short's R and L and the Open's C and loss go on smooth curves, beyond the last ones they stay. */
 int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o)
 {
     const struct ne_cliprec *r = ne_clip_rec(set);
-    const uint32_t g = c >= 8U ? 0U : c < NK_GAINS ? c : NK_GAINS - 1U;
-    struct ne_cf a, b;
-    float w, x, fa, fb, k;
-    uint32_t j;
+    const uint32_t g = c >= 8U ? 0U : c < NK_GAINS ? c : NK_GAINS - 1U, ns = sizeof nk_short / 4U;
+    float x[NE_CLIP_NOX], y[2][NE_CLIP_NOX], k;
 
     if (!r || NE->opt & NE_O_OLDCLIPS)
         return 0;
+    if (f == 70000.0f)                                  /* (the points of the resistors: as it was set) */
+        f = NE_F70;
     k = nk_cable(r, set);
     o[4] = nk_factor(k, c >> 3, f);
-    for (j = 0; j < NE_CLIP_NOX - 2U && f > (float)nk_open[j + 1U]; j++)
-        ;
-    fa = (float)nk_open[j];
-    fb = (float)nk_open[j + 1U];
-    w = f <= fa ? 0.0f : f >= fb ? 1.0f : (f - fa) / (fb - fa);
-    a = nk_true(&r->o[j], nk_open[j]);
-    b = nk_true(&r->o[j + 1U], nk_open[j + 1U]);
-    x = (1.0f - w) / (fa * nk_factor(k, 3, fa) * (a.r * a.r + a.i * a.i));      /* 1 / Z per Hz */
-    o[2] = a.r * x;
-    o[3] = -a.i * x;
-    x = w / (fb * nk_factor(k, 3, fb) * (b.r * b.r + b.i * b.i));
-    o[2] = (o[2] + b.r * x) * f;
-    o[3] = (o[3] - b.i * x) * f;
+    for (uint32_t j = 0; j < NE_CLIP_NOX; j++) {
+        const struct ne_cf z = nk_true(&r->o[j], nk_open[j]);
+        float w;
 
-    for (j = 0; j < sizeof nk_short / 4U - 2U && f > (float)nk_short[j + 1U]; j++)
-        ;
-    fa = (float)nk_short[j];
-    fb = (float)nk_short[j + 1U];
-    w = f <= fa ? 0.0f : f >= fb ? 1.0f : (f - fa) / (fb - fa);
-    a = nk_true(&r->s[j < NK_LOW ? j : NK_LOW + (j - NK_LOW) * NK_GAINS + g], nk_short[j]);
-    j++;
-    b = nk_true(&r->s[j < NK_LOW ? j : NK_LOW + (j - NK_LOW) * NK_GAINS + g], nk_short[j]);
-    o[0] = a.r + w * (b.r - a.r);
-    o[1] = (j == 1U ? b.i / fb : a.i / fa + w * (b.i / fb - a.i / fa)) * f;     /* (100 Hz's own X is noise) */
+        x[j] = ne_node(nk_open[j]);
+        w = 1.0f / (x[j] * nk_factor(k, 3, x[j]) * (z.r * z.r + z.i * z.i));    /* 1 / Z per Hz */
+        y[0][j] = z.r * w;
+        y[1][j] = -z.i * w;
+    }
+    o[2] = f * ne_curve(x, y[0], NE_CLIP_NOX, f);
+    o[3] = f * ne_curve(x, y[1], NE_CLIP_NOX, f);
+    for (uint32_t j = 0; j < ns; j++) {
+        const struct ne_cf z = nk_true(&r->s[j < NK_LOW ? j : NK_LOW + (j - NK_LOW) * NK_GAINS + g], nk_short[j]);
+
+        x[j] = ne_node(nk_short[j]);
+        y[0][j] = z.r;
+        y[1][j] = z.i / x[j];
+    }
+    y[1][0] = y[1][1];                                  /* (100 Hz's own X is noise) */
+    o[0] = ne_curve(x, y[0], ns, f);
+    o[1] = f * ne_curve(x, y[1], ns, f);
     return 1;
 }
 

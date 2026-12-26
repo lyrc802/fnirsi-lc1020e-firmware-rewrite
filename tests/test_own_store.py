@@ -73,6 +73,56 @@ def u2f(v):
     return struct.unpack('<f', struct.pack('<I', v & 0xFFFFFFFF))[0]
 
 
+# ---- what goes between the frequencies measured, worked out another way ----
+
+def curve(x, y, at):
+    """The cubic of Hermite on each piece, slopes after Fritsch and Butland, at the ends the parabola's, held back."""
+    n = len(x)
+    if at <= x[0] or n == 1:
+        return y[0]
+    if at >= x[-1]:
+        return y[-1]
+    d = [(y[k + 1] - y[k]) / (x[k + 1] - x[k]) for k in range(n - 1)]
+    if n == 2:
+        return y[0] + d[0] * (at - x[0])
+
+    def end(h0, h1, d0, d1):
+        m = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1)
+        if m * d0 <= 0:
+            return 0.0
+        return 3 * d0 if d0 * d1 < 0 and abs(m) > 3 * abs(d0) else m
+    h = [x[k + 1] - x[k] for k in range(n - 1)]
+    m = [end(h[0], h[1], d[0], d[1])]
+    for k in range(1, n - 1):
+        w1, w2 = 2 * h[k] + h[k - 1], h[k] + 2 * h[k - 1]
+        m.append((w1 + w2) / (w1 / d[k - 1] + w2 / d[k]) if d[k - 1] * d[k] > 0 else 0.0)
+    m.append(end(h[-1], h[-2], d[-1], d[-2]))
+    k = max(j for j in range(n - 1) if x[j] <= at)
+    t = (at - x[k]) / h[k]
+    return ((2 * t ** 3 - 3 * t ** 2 + 1) * y[k] + (t ** 3 - 2 * t ** 2 + t) * h[k] * m[k]
+            + (3 * t ** 2 - 2 * t ** 3) * y[k + 1] + (t ** 3 - t ** 2) * h[k] * m[k + 1])
+
+
+def over(f, y, at, powers):
+    """The powers of f that fit y best from 1 kHz up (normal equations), what they miss on the curve."""
+    g = [(a / 1e5, b) for a, b in zip(f, y) if a >= 1000]
+    if len(g) <= len(powers):
+        return curve(f, y, at)
+    M = [[sum(a ** (p + q) for a, _ in g) for q in powers] + [sum(b * a ** p for a, b in g)] for p in powers]
+    for i in range(len(M)):
+        k = max(range(i, len(M)), key=lambda j: abs(M[j][i]))
+        M[i], M[k] = M[k], M[i]
+        for j in range(len(M)):
+            if j != i:
+                r = M[j][i] / M[i][i]
+                M[j] = [u - r * v for u, v in zip(M[j], M[i])]
+    c = [M[i][-1] / M[i][i] for i in range(len(M))]
+
+    def eq(a):
+        return sum(k * (a / 1e5) ** p for k, p in zip(c, powers))
+    return eq(at) + curve(f, [b - eq(a) for a, b in zip(f, y)], at)
+
+
 # ---- the bench ----
 
 class DRig:
@@ -170,7 +220,7 @@ class Cal:
         return complex(*d)
 
 
-PLACE = {100: 0, 120: 0, 60: 0, 1000: 1, 10000: 2, 100000: 3}
+PLACE = {100: 0, 60: 0, 1000: 1, 10000: 2, 100000: 3}
 
 
 def gain_call(rig, codes, v, i, si=0.0, freq=1000, bias=0.0, z=1 + 0j, func=1):
@@ -231,15 +281,21 @@ def s02_not_known():
 
 @case
 def s03_between_and_a_calibration():
-    """5 kHz without a frequency term: between 1 and 10 kHz by the weight of own_fcal. While a calibration runs: nothing."""
+    """120 Hz, 5 and 40 kHz without a frequency term: the curve through 100 Hz .. 100 kHz, at the frequency made; a neighbor that
+    does not know the gain: no correction. While a calibration runs: nothing."""
     cal = Cal(random.Random(3))
     rig = DRig(cal.rec())
     c, v, i = (2, 3, 1), 800.0, 1200.0
-    w = math.log(5.0) / math.log(10.0)
-    a, b = (cal.cell(q, c) + cal.bend(q, c, v, i) for q in (1, 2))
-    r, fl, f = gain_call(rig, c, v, i, freq=5000)
-    check(r == 1 and fl == GF['ON'] | GF['BEND'], 'says 0x%X' % fl)
-    near(f, cmath.exp(a + w * (b - a)), '5 kHz', 3e-5)          # (own_fcal's logarithm is a quick one)
+    y = [cal.cell(q, c) + cal.bend(q, c, v, i) for q in range(4)]
+    for hz, made in ((120, 120.0), (5000, 5000.0), (40000, 72e6 / 1792)):
+        r, fl, f = gain_call(rig, c, v, i, freq=hz)
+        check(r == 1 and fl == GF['ON'] | GF['BEND'], 'says 0x%X' % fl)
+        x = [100.0, 1e3, 1e4, 1e5]
+        near(f, cmath.exp(complex(curve(x, [k.real for k in y], made), curve(x, [k.imag for k in y], made))), '%d Hz' % hz)
+    cal.s[3][0]['nuok'] &= ~(1 << 2)
+    dark = DRig(cal.rec())
+    check(gain_call(dark, c, v, i, freq=40000)[:2] == (0, GF['NONE']), 'above 10 kHz 100 kHz is needed')
+    check(gain_call(dark, c, v, i, freq=5000)[0] == 1, 'below 10 kHz it is not')
     rig.wr(OWN_AMP + 4, 3)
     check(gain_call(rig, c, v, i)[:2] == (0, 0), 'a calibration runs: corrected')
 
@@ -418,6 +474,87 @@ def s09_holding_over_usb():
     rig.run(1.5)
     d = look()[1]
     check(d[7] == 0 and struct.unpack_from('<f', d, 60)[0] == 0.0, 'still held: %s' % d.hex())
+
+
+NODES = (20, 50, 100, 1000, 10000, 20000, 30000, 50000, 70000, 100000)
+
+
+def made(rig, hz):
+    rig.call('own_fact', hz)
+    return rig.s01().real
+
+
+@case
+def s10_the_curve():
+    """ne_curve against the model: random points, few and many, peaks, flat pieces, both ends; never past its two neighbors."""
+    rnd = random.Random(10)
+    rig = DRig()
+    for _ in range(300):
+        n = rnd.randrange(2, 11)
+        x = sorted(rnd.sample(NODES, n))
+        y = [u2f(f2u(rnd.choice((0.0, 1.0)) if rnd.random() < 0.2 else rnd.uniform(-1, 1))) for _ in x]
+        at = u2f(f2u(rnd.choice([10.0, 2e5, float(rnd.choice(x))] + [math.exp(rnd.uniform(math.log(x[0]), math.log(x[-1]))) for _ in range(6)])))
+        rig.wr(PAY, struct.pack('<%df' % n, *map(float, x)))
+        rig.wr(PAY + 64, struct.pack('<%df' % n, *y))
+        rig.fl(at)
+        rig.call('ne_curve', PAY, PAY + 64, n)
+        got, want = rig.s01().real, curve([float(k) for k in x], y, at)
+        check(abs(got - want) < 1e-6, '%r %r at %g: %r, expected %r' % (x, y, at, got, want))
+        k = max([j for j in range(n) if x[j] <= at] or [0])
+        a, b = y[k], y[min(k + 1, n - 1)]
+        check(min(a, b) - 1e-6 <= got <= max(a, b) + 1e-6, 'past a point')
+
+
+@case
+def s11_the_terms():
+    """gc_term: at the ten frequencies what is kept, bit for bit; between them the equation and the curve at the frequency really
+    made; a neighbor without the cell: none; too few for an equation: the curve alone; the frequency the generator makes of the
+    ten is the one the code takes for it."""
+    rnd = random.Random(11)
+    rig = DRig()
+    m = rig.m
+    m.app_pages = m.app_pages | frozenset((FCAL, FCAL + 0x800))
+    real = [made(rig, f) for f in NODES]
+    check([f2u(a) for a in real] == [f2u(72e6 / 1040 if f == 70000 else float(f)) for f in NODES], 'made: %r' % real)
+    V, I, masks, body = [], [], [], b''
+    for f in NODES:
+        x = f / 1e5
+        V.append([complex(.04 * x * x * rnd.uniform(.5, 1) + rnd.uniform(-3e-4, 3e-4), .4 * x * rnd.uniform(.9, 1.1)) for _ in range(8)])
+        I.append([complex(.02 * x * x * rnd.uniform(.5, 1) + rnd.uniform(-3e-4, 3e-4), .3 * x * rnd.uniform(.9, 1.1)) for _ in range(32)])
+        if f == 1000:
+            V[-1], I[-1] = [0j] * 8, [0j] * 32
+        mk = [0xFFFFFFFF] * 8
+        if f == 30000:
+            mk[1] &= ~(1 << 9)
+        if f in (20000, 30000, 50000, 70000):
+            mk[2] &= ~(1 << 5)
+        masks.append(mk)
+        body += struct.pack('<I16f64f8I', f, *[k for z in V[-1] for k in (z.real, z.imag)], *[k for z in I[-1] for k in (z.real, z.imag)], *mk)
+    rig.wr(PAY - 0x2000, body)
+    check(rig.call('fc_store', PAY - 0x2000, len(body)) == 0, 'fc_store')
+    f32 = lambda z: complex(u2f(f2u(z.real)), u2f(f2u(z.imag)))
+
+    def term(c5, cell, hz):
+        r = rig.call('gc_term', c5, cell, hz, PAY)
+        return complex(*struct.unpack('<2f', rig.rd(PAY, 8))) if r else None
+    worst = 0.0
+    for c5, cell in ((0, 0), (3, 17), (7, 31), (1, 9), (2, 5), (4, 26)):
+        has = [k for k in range(10) if masks[k][c5] >> cell & 1]
+        y = [f32(V[k][c5]) - f32(I[k][cell]) for k in range(10)]
+        for k, f in enumerate(NODES):
+            check(term(c5, cell, f) == (f32(y[k]) if k in has else None), 'at %d Hz not what is kept' % f)
+        for hz in (25, 60, 120, 333, 999, 2000, 5000, 12345, 15000, 25000, 40000, 60000, 69000, 71000, 85000, 99000):
+            at = made(rig, hz)
+            lo, hi = max(k for k in range(10) if real[k] <= at), min(k for k in range(10) if real[k] >= at)
+            got = term(c5, cell, hz)
+            if lo not in has or hi not in has:
+                check(got is None, '%r at %d Hz: a neighbor is missing' % ((c5, cell), hz))
+                continue
+            x = [real[k] for k in has]
+            want = complex(over(x, [y[k].real for k in has], at, (2, 3, 4)), over(x, [y[k].imag for k in has], at, (0, 1)))
+            worst = max(worst, abs(got - want))
+    check(worst < 1e-6, 'off by %.2e' % worst)
+    NOTES.append('the terms between the ten: within %.1e of the model' % worst)
 
 
 def main():

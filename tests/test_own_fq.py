@@ -166,7 +166,7 @@ def offset_points(rig, rnd, z1k):
 
 
 def q03_offset(rig, otruth):
-    """The trailer and fcal_ofs against the offset truth (the gauge: only Vo[c5] + Io[c8] counts)."""
+    """The trailer and eng_cal.c gc_ofs against the offset truth (the gauge: only Vo[c5] + Io[c8] counts)."""
     from unicorn import arm_const as A
     m = rig.m
     Vo, Io, T3 = otruth
@@ -177,27 +177,25 @@ def q03_offset(rig, otruth):
     mask = struct.unpack_from('<I', t, 196)[0]
     print('  offset mask 0x%x, ref c5 %d' % (mask, rig.rd(FQ + REF)))
     check(mask == 0x77FE, 'q03: mask 0x%x' % mask)
-    vfreq = _equ('V_FREQ', INC)
-
     def ofs(c5, c6, c8, f):
-        rig.wr(vfreq, int(f))
-        r = rig.call('fcal_ofs', c5, c8, c6)
-        return r and complex(*[u2f(m.uc.reg_read(getattr(A, 'UC_ARM_REG_S%d' % k))) for k in (0, 1)])
+        m.uc.reg_write(A.UC_ARM_REG_SP, O.SP_TOP - 16)
+        m.uc.mem_write(O.SP_TOP - 16, struct.pack('<I', O.PAY))         # the fifth of a call: on the stack
+        r = m.call(m.app_sym['gc_ofs'], c5, c8, c6, int(f))
+        check(r is not None and not m.st['viol'], 'q03: gc_ofs did not return')
+        return r and complex(*struct.unpack('<2f', rig.rd(O.PAY, 8)))
 
     def t3(c5, c6, f):
-        a, b = (10000, 100000) if f > 10000 else (1000, 10000)
-        i = {1000: 0, 10000: 1}[a]
-        w = min(max((f - a) / (b - a), 0), 1)
-        return T3[c5, c6][i] * (1 - w) + T3[c5, c6][i + 1] * w
+        y = T3[c5, c6]
+        return complex(*(O.curve([1e3, 1e4, 1e5], p, f) for p in ([k.real for k in y], [k.imag for k in y])))
     worst = {0: 0.0, 3: 0.0}
     for cells in OCELLS:
         for c5, c6, c8 in cells:
             for f in (100, 1000, 4000, 10000, 55000, 100000):
                 if c8 < 3 and f > 10000:
                     continue
+                got, f = ofs(c5, c6, c8, f), O.made(rig, f)
                 o = t3(c5, c6, f) if c8 == 3 else Vo[c5][0] + Io[c8][0] + (Vo[c5][1] + Io[c8][1]) * f / 1e5
-                got = ofs(c5, c6, c8, f)
-                check(got != 0, 'q03: fcal_ofs refused c5 %d c6 %d c8 %d' % (c5, c6, c8))
+                check(got != 0, 'q03: gc_ofs refused c5 %d c6 %d c8 %d' % (c5, c6, c8))
                 k = 3 * (c8 == 3)
                 worst[k] = max(worst[k], abs(got - o))
     print('  worst |O - O_true| c8 0..2 %.2e, c8 3 %.2e' % (worst[0], worst[3]))
@@ -208,7 +206,7 @@ def q03_offset(rig, otruth):
     near(ofs(3, 7, 3, 1000), T3[3, 6][0])
     near(ofs(6, 6, 3, 1000), T3[3, 6][0] + ofs(6, 2, 0, 1000) - ofs(3, 2, 0, 1000))     # another c5: the row of c5 3
     near(ofs(1, 4, 3, 1000), (T3[1, 3][0] + T3[1, 5][0]) / 2)       # c5 1: its own row
-    check(ofs(0, 4, 3, 1000) == 0 and ofs(0, 2, 1, 1000) == 0, 'q03: fcal_ofs gave a cell with no pairs')
+    check(ofs(0, 4, 3, 1000) == 0 and ofs(0, 2, 1, 1000) == 0, 'q03: gc_ofs gave a cell with no pairs')
     # a record of 1.02.78 ("OFS2": no row of c5 1): still read, c5 1 by the row of c5 2
     want = ofs(2, 4, 3, 1000) + ofs(1, 2, 1, 1000) - ofs(2, 2, 1, 1000)
     old = m.get(FCAL, 16 + 10 * FN + 488)
@@ -249,7 +247,7 @@ def lnl(rig, hz, codes, av, ai):
 
 
 def q04_level():
-    """gc_lnl: at 100 Hz, 1, 10, 100 kHz the curves of there (100 Hz: 1 kHz's), between them blended by own_fcal's weight; signals
+    """gc_lnl: at 100 Hz, 1, 10, 100 kHz the curves of there (100 Hz: 1 kHz's), between them the smooth curve through the three; signals
     that were not measured, or a gain without a curve: 0."""
     cal = O.Cal(random.Random(4))
     cal.s[1][0]['cvok'] = 0x7F
@@ -258,11 +256,10 @@ def q04_level():
     n = 0
     for c in ((0, 0, 0), (3, 5, 1), (6, 7, 3), (7, 0, 0)):
         for v, i in ((900.0, 1100.0), (300.5, 2000.0), (1500.0, 260.25), (100.0, 900.0)):
-            for hz, a, b in ((100, 0, 0), (1000, 1, 1), (10000, 2, 2), (100000, 3, 3), (31600, 2, 3), (20, 0, 0)):
-                rig.call('own_fcal', hz)
-                w = rig.s01().real
-                check(hz != 31600 or 0.45 < w < 0.55, 'q04: weight %g' % w)
-                want = at(a, c, v, i) + w * (at(b, c, v, i) - at(a, c, v, i))
+            y = [at(q, c, v, i) for q in (1, 2, 3)]
+            for hz in (20, 100, 1000, 3000, 10000, 31600, 85000, 100000):
+                f = O.made(rig, hz)
+                want = complex(*(O.curve([1e3, 1e4, 1e5], p, f) for p in ([k.real for k in y], [k.imag for k in y])))
                 got = lnl(rig, hz, c, v, i)
                 check(abs(got - want) < 2e-7, 'q04: %d Hz %r %r: %r, expected %r' % (hz, c, (v, i), got, want))
                 n += 1
@@ -271,7 +268,7 @@ def q04_level():
 
 
 def q05_apply():
-    """gc_gain end to end (curves + an FCT1 record with the OFS1 trailer): at 31.6 kHz F = F_1k exp(-T) L_f / L_1k; offset on: also
+    """gc_gain end to end (curves + an FCT1 record with the OFS1 trailer): at 31.6 kHz F = F_1k exp(-T) L_f / L_1k, T by gc_over; offset on: also
     exp(-O); at 1 kHz with the offset on: F_1k exp(-O) only."""
     rig = O.DRig(O.Cal(random.Random(5)).rec())
     m = rig.m
@@ -301,10 +298,12 @@ def q05_apply():
     f1k, fl1k = F(1000, 0)
     check(fl1k & 0x10, 'q05: 1 kHz curve not applied (flags 0x%x)' % fl1k)
     o = lambda f: Vo[3][0] + Vo[3][1] * f / 1e5 + Io[1][0] + Io[1][1] * f / 1e5
-    lf, l1 = lnl(rig, 31600, codes, av, ai), lnl(rig, 1000, codes, av, ai)
+    lf, l1, f31 = lnl(rig, 31600, codes, av, ai), lnl(rig, 1000, codes, av, ai), O.made(rig, 31600)
+    x = [72e6 / 1040 if f == 70000 else float(f) for f in HZ]
+    T = complex(*(O.over(x, [0.0 if f == 1000 else p for f in HZ], f31, q) for p, q in ((T.real, (2, 3, 4)), (T.imag, (0, 1)))))
     worst = 0.0
     for freq, bias, want in ((31600, 0, f1k * cmath.exp(-T + lf - l1)),
-                             (31600, 0.5, f1k * cmath.exp(-T + lf - l1 - o(31600))),
+                             (31600, 0.5, f1k * cmath.exp(-T + lf - l1 - o(f31))),
                              (1000, 0.5, f1k * cmath.exp(-o(1000)))):
         got, fl = F(freq, bias)
         d = abs(got / want - 1)

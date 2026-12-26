@@ -7,7 +7,8 @@
  *   v, i   (c1 + c2 a) a, a = signal in counts / 1000 - 1.141: what a gain changes with the size of its signal,
  * each for 100 Hz, 1, 10 and 100 kHz, each as size (ln) and angle (rad). So everything is added up as it stands, and one e^x at
  * the end gives the correction; nothing is a table with steps.
- *   Other frequencies: 1 kHz's numbers and the frequency term of the gain (fcal.s), the curve between its two neighbors.
+ *   Other frequencies: 1 kHz's numbers and the frequency term of the gain (fcal.s), known at ten; between them an equation and
+ *   smooth curves, never straight lines, all of it over the frequency really made (gc_over).
  *   With the offset on: its term too (fcal.s), but not for a capacitor, which lets no DC through.
  *
  * In the flash: two copies, written in turn, so a power cut leaves the one before; the newest good one counts at a start.
@@ -35,6 +36,27 @@ struct gc_rec {
 };
 _Static_assert(sizeof(struct gc_rec) == 2640, "gc_rec");
 
+/* What fcal.s keeps in the flash and fq.s finds: the frequency terms, and behind the nodes what the offset does (own.inc FN_, OF_). */
+#define FC_NODES        11U
+struct fc_rec {
+    uint32_t magic, len, crc, n;
+    struct fc_node {
+        uint32_t f;                     /* Hz as set */
+        cf v[8], i[32];                 /* T = v[c5] - i[8 c8 + c6], where mask[c5] has the bit */
+        uint32_t mask[8];
+    } node[];
+};
+struct of_rec {
+    uint32_t magic;
+    float k[12][4];                     /* V[c5], I[c8]: a re, im, b re, im: a + b f / 100 kHz */
+    uint32_t mask;                      /* of the 12, then of the 3 rows */
+    int16_t c[3][3][8][2];              /* row, frequency, c6: re, im, 2e-6 each */
+};
+_Static_assert(sizeof(struct fc_node) == FN_SIZE && sizeof(struct of_rec) == OF_SIZE, "fcal.s");
+const struct fc_rec *fcal_rec(void);
+int gc_term(uint32_t c5, uint32_t cell, uint32_t hz, cf *t);
+int gc_ofs(uint32_t c5, uint32_t c8, uint32_t c6, uint32_t hz, cf *o);
+
 #define GC              ((const struct gc_rec *)NE_W(OWN_GC + GC_REC))          /* the copy in use, 0 = none */
 #define GC_STAGE        ((struct gc_rec *)PSRAM_BASE)
 #define GC_RAWF(o)      NE_F(OWN_GC + GC_RAW + (o))
@@ -42,10 +64,7 @@ _Static_assert(sizeof(struct gc_rec) == 2640, "gc_rec");
 const void *clip_page(uint32_t page);                                   /* clips.s */
 uint32_t clip_write(uint32_t page, const void *x, uint32_t bytes);
 uint32_t clip_crc(const void *x, uint32_t bytes);
-uint32_t ne_a_term(uint32_t c5, uint32_t cell, uint32_t hz, cf *t);     /* eng_shim.s */
-uint32_t ne_a_ofs(uint32_t c5, uint32_t c8, uint32_t c6, cf *o);
-uint32_t ne_a_ctl(void);
-void ne_a_fcal(uint32_t hz, uint32_t *w);
+uint32_t ne_a_ctl(void);                                                /* eng_shim.s */
 uint32_t usb_dtr(void);
 void meas_restart_dac(void);
 
@@ -161,9 +180,178 @@ cf ne_exp(cf x)
     return p;
 }
 
-static uint32_t gc_place(uint32_t hz)                   /* 100, 120 and 60 Hz share one */
+/* ---- between the frequencies measured ---- */
+
+static const float gc_f[4] = { 1e2f, 1e3f, 1e4f, 1e5f };        /* the four places */
+
+/* nc_slope - of the curve at point i: between the slopes of its two sides, 0 at a peak; at an end what three points tell. */
+static float nc_slope(const float *x, const float *y, uint32_t n, uint32_t i)
 {
-    return hz == 100000U ? 3U : hz == 10000U ? 2U : hz == 1000U ? 1U : 0U;
+    const uint32_t end = i == 0U || i == n - 1U, a = i ? i - 1U : 0U, b = !end ? i : i ? i - 2U : 1U;
+    const float h = x[a + 1U] - x[a], d = (y[a + 1U] - y[a]) / h;
+    float g, e, v;
+
+    if (n < 3U)
+        return d;
+    g = x[b + 1U] - x[b];
+    e = (y[b + 1U] - y[b]) / g;
+    if (!end)
+        return (d > 0.0f) != (e > 0.0f) ? 0.0f : 3.0f * (h + g) / ((2.0f * g + h) / d + (g + 2.0f * h) / e);
+    v = d + (d - e) * h / (h + g);
+    if ((v > 0.0f) != (d > 0.0f))
+        return 0.0f;
+    return (d > 0.0f) != (e > 0.0f) && __builtin_fabsf(v) > 3.0f * __builtin_fabsf(d) ? 3.0f * d : v;
+}
+
+/* ne_curve - through n points (x rising), at `at`: cubics that meet with one slope and never swing past a point (Fritsch and
+ * Butland's); beyond an end the end. */
+float ne_curve(const float *x, const float *y, uint32_t n, float at)
+{
+    uint32_t i = 0;
+    float h, u, d, a, b;
+
+    if (!(at > x[0]))
+        return y[0];
+    if (at >= x[n - 1U])
+        return y[n - 1U];
+    while (at >= x[i + 1U])
+        i++;
+    h = x[i + 1U] - x[i];
+    d = (y[i + 1U] - y[i]) / h;
+    u = at - x[i];
+    a = nc_slope(x, y, n, i);
+    b = nc_slope(x, y, n, i + 1U);
+    return y[i] + u * (a + u / h * (3.0f * d - 2.0f * a - b + u / h * (a + b - 2.0f * d)));
+}
+
+static float gc_dot(const float *a, const float *b, uint32_t from, uint32_t n)
+{
+    float s = 0.0f;
+
+    for (; from < n; from++)
+        s += a[from] * b[from];
+    return s;
+}
+
+/* gc_over - y, known at the n frequencies f, at the frequency `at`: the equation of m powers of f, from f^lo on, that fits it
+ * best from 1 kHz up (least squares, a power at a time, each freed of the ones before), and what it misses at the known ones on a
+ * smooth curve. (y is used up.) */
+static __attribute__((noinline)) float gc_over(const float *f, float *y, uint32_t n, float at, uint32_t lo, uint32_t m)
+{
+    float q[3][FC_NODES + 1U], c, sum = 0.0f;
+    uint32_t low = 0;
+
+    while (low < n && f[low] < 1e3f)
+        low++;
+    if (n - low <= m)
+        m = 0;                                          /* too few for an equation */
+    for (uint32_t k = 0; k < m; k++) {
+        for (uint32_t j = 0; j <= n; j++) {
+            const float u = 1e-5f * (j < n ? f[j] : at);
+
+            q[k][j] = k ? u * q[k - 1U][j] : lo ? u * u : 1.0f;
+        }
+        for (uint32_t l = 0; l < k; l++) {
+            c = gc_dot(q[k], q[l], low, n) / gc_dot(q[l], q[l], low, n);
+            for (uint32_t j = 0; j <= n; j++)
+                q[k][j] -= c * q[l][j];
+        }
+        c = gc_dot(y, q[k], low, n) / gc_dot(q[k], q[k], low, n);
+        for (uint32_t j = 0; j < n; j++)
+            y[j] -= c * q[k][j];
+        sum += c * q[k][n];
+    }
+    return sum + ne_curve(f, y, n, at);
+}
+
+/* gc_term - T: what a gain pair's correction at a frequency is other than at 1 kHz (ln; size, angle); 0 = not known: the ones
+ * measured next to it on both sides must know it. */
+int gc_term(uint32_t c5, uint32_t cell, uint32_t hz, cf *t)
+{
+    const struct fc_rec *r = fcal_rec();
+    float f[FC_NODES], y[2][FC_NODES], at;
+    uint32_t n = 0, below = 1, above = 2;
+
+    if (!r)
+        return 0;
+    for (uint32_t j = 0; j < r->n; j++) {
+        const struct fc_node *p = &r->node[j];
+
+        if (p->f != hz)
+            continue;
+        *t = (cf){ p->v[c5].r - p->i[cell].r, p->v[c5].i - p->i[cell].i };      /* one of them: as it was measured */
+        return p->mask[c5] >> cell & 1U;
+    }
+    at = own_fact(hz);
+    for (uint32_t j = 0; j < r->n; j++) {
+        const struct fc_node *p = &r->node[j];
+        const uint32_t has = p->mask[c5] >> cell & 1U;
+        const float x = ne_node(p->f);
+
+        if (x <= at)
+            below = has;
+        if (x >= at && above == 2U)
+            above = has;
+        if (!has)
+            continue;
+        f[n] = x;
+        y[0][n] = p->v[c5].r - p->i[cell].r;
+        y[1][n++] = p->v[c5].i - p->i[cell].i;
+    }
+    if (!below || !above || !n)
+        return 0;
+    *t = (cf){ gc_over(f, y[0], n, at, 2, 3), gc_over(f, y[1], n, at, 0, 2) };  /* f^2, f^3, f^4: a roll-off; a + b f: a delay */
+    return 1;
+}
+
+/* gc_ofs - O: what the DC offset adds to that (fq.s); 0 = not known. V[c5] + I[c8], each a + b f; in range 100 kohm by current gain at
+ * 1, 10 and 100 kHz, measured with three voltage gains: the nearest one known. */
+int gc_ofs(uint32_t c5, uint32_t c8, uint32_t c6, uint32_t hz, cf *o)
+{
+    static const uint8_t near[3][3] = { { 2, 0, 1 }, { 0, 1, 2 }, { 1, 0, 2 } };        /* rows: gain 2, 3, 1 */
+    static const float at[3] = { 0.01f, 0.1f, 1.0f };
+    const struct fc_rec *r = fcal_rec();
+    const float f = 1e-5f * own_fact(hz);
+    const struct of_rec *t;
+    uint32_t len, kind, need = 1U << c5, row = 3;
+    float y[2][3];
+    cf s = { 0.0f, 0.0f };
+
+    if (!r)
+        return 0;
+    len = r->len - r->n * sizeof r->node[0];
+    if (len != OF_SIZE && len != OF_SIZE2 && len != OF_SIZE1)
+        return 0;
+    t = (const struct of_rec *)&r->node[r->n];
+    kind = t->magic - OF_MAGIC;                         /* 0: without the part by current gain */
+    if (kind & ~(3U * OF_MAGICD))
+        return 0;
+    if (kind && c8 == 3U) {
+        for (uint32_t j = 3; j-- > 0U; )
+            if (t->mask >> (12U + near[c5 < 2U ? 0 : c5 == 2U ? 1 : 2][j]) & 1U)
+                row = near[c5 < 2U ? 0 : c5 == 2U ? 1 : 2][j];
+        if (row == 3U)
+            return 0;
+        for (uint32_t j = 0; j < 3U; j++)
+            for (uint32_t i = 0; i < 2U; i++)
+                y[i][j] = 2e-6f * (float)t->c[row][j][c6][i];
+        s = (cf){ ne_curve(at, y[0], 3, f), ne_curve(at, y[1], 3, f) };
+        row = row == 2U ? 1U : row + 2U;                /* its voltage gain */
+        need = row == c5 ? 0U : need | 1U << row;
+    } else {
+        row = 8U + c8;
+        need |= 1U << row;
+    }
+    if ((t->mask & need) != need)
+        return 0;
+    if (need) {
+        const float *a = t->k[c5], *b = t->k[row], g = row < 8U ? -1.0f : 1.0f;
+
+        s.r += a[0] + a[2] * f + g * (b[0] + b[2] * f);
+        s.i += a[1] + a[3] * f + g * (b[1] + b[3] * f);
+    }
+    *o = s;
+    return 1;
 }
 
 /* gc_cell - ln of the correction of a gain pair (c5; cell = 8 c8 + c6) at place q, without the curves; 0 = not known. */
@@ -210,19 +398,19 @@ static int gc_bend(uint32_t q, uint32_t codes, float v, float i, cf *y)
     return 1;
 }
 
-/* gc_lnl - the curves' part at any frequency: between two places by the weight the readings use (own_fcal). */
+/* gc_lnl - the curves' part at any frequency: a smooth curve through 1, 10 and 100 kHz (below 1 kHz: as there). */
 cf gc_lnl(uint32_t hz, uint32_t codes, float v, float i)
 {
-    struct { uint32_t a, b, own; float w, f; } c;
-    cf y, z;
+    const float at = own_fact(hz);
+    float y[2][3];
+    cf d;
 
-    ne_a_fcal(hz, &c.a);
-    gc_bend(gc_place(c.a), codes, v, i, &y);
-    if (c.w != 0.0f) {
-        gc_bend(gc_place(c.b), codes, v, i, &z);
-        y = (cf){ y.r + c.w * (z.r - y.r), y.i + c.w * (z.i - y.i) };
+    for (uint32_t q = 0; q < 3U; q++) {
+        gc_bend(q + 1U, codes, v, i, &d);
+        y[0][q] = d.r;
+        y[1][q] = d.i;
     }
-    return y;
+    return (cf){ ne_curve(gc_f + 1, y[0], 3, at), ne_curve(gc_f + 1, y[1], 3, at) };
 }
 
 /* gc_part - ln of the correction at place q, curves and all -> what gc_flags says of it. */
@@ -238,18 +426,44 @@ static uint32_t gc_part(uint32_t q, uint32_t c5, uint32_t cell, uint32_t codes, 
     return GF_ON | GF_BEND;
 }
 
+/* gc_rough - the same at a frequency without a term: a smooth curve through the places that know the gain, its neighbors do. */
+static uint32_t gc_rough(uint32_t c5, uint32_t cell, uint32_t codes, uint32_t hz, cf *y)
+{
+    const float at = own_fact(hz);
+    uint32_t n = 0, below = GF_ON | GF_BEND, above = 0;
+    float f[4], v[2][4];
+    cf d;
+
+    for (uint32_t q = 0; q < 4U; q++) {
+        const uint32_t fl = gc_part(q, c5, cell, codes, &d);
+
+        if (gc_f[q] <= at)
+            below = fl;
+        if (gc_f[q] >= at && !(above & 0x100U))
+            above = fl | 0x100U;
+        if (fl == GF_NONE)
+            continue;
+        f[n] = gc_f[q];
+        v[0][n] = d.r;
+        v[1][n++] = d.i;
+    }
+    if (!(below & above & GF_ON))
+        return GF_NONE;
+    *y = (cf){ ne_curve(f, v[0], n, at), ne_curve(f, v[1], n, at) };
+    return below & above;
+}
+
 /* gc_gain - z = a reading as it was measured (the raw record holds its gains and signals) -> 1, f = its correction; 0 = none. */
 uint32_t gc_gain(cf z, cf *f)
 {
     const uint32_t codes = NE_W(OWN_GC + GC_RAW + RW_C5), hz = NE_W(V_FREQ), func = NE_W(V_FUNC);
     const uint32_t c5 = codes & 7U, c6 = codes >> 8 & 7U, c8 = codes >> 16 & 3U, cell = 8U * c8 + c6;
-    struct { uint32_t a, b, own; float w, f; } c;
     uint32_t fl = 0;
     float n;
     cf y, t;
 
     if (GC && !NE_W(OWN_AMP + AM_ST)) {                 /* (a calibration wants its readings as they are) */
-        if (hz != 1000U && ne_a_term(c5, cell, hz, &t) && gc_cell(1, c5, cell, &y)) {
+        if (hz != 1000U && gc_term(c5, cell, hz, &t) && gc_cell(1, c5, cell, &y)) {
             fl = GF_ON | GF_TERM;
             y = (cf){ y.r - t.r, y.i - t.i };
             if (gc_bend(1, codes, GC_RAWF(RW_AV), GC_RAWF(RW_AI), &t)) {
@@ -257,21 +471,13 @@ uint32_t gc_gain(cf z, cf *f)
                 y = (cf){ y.r + t.r, y.i + t.i };
                 fl |= GF_BEND;
             }
-        } else {
-            ne_a_fcal(hz, &c.a);
-            fl = gc_part(gc_place(c.a), c5, cell, codes, &y);
-            if (fl != GF_NONE && c.w != 0.0f) {
-                fl &= gc_part(gc_place(c.b), c5, cell, codes, &t);
-                y = (cf){ y.r + c.w * (t.r - y.r), y.i + c.w * (t.i - y.i) };
-                if (!(fl & GF_ON))
-                    fl = GF_NONE;
-            }
-        }
+        } else
+            fl = gc_rough(c5, cell, codes, hz, &y);
     }
     NE_W(OWN_GC + GC_FL) = fl;
     if (!(fl & GF_ON))
         return 0;
-    if (NE_F(V_BIAS) != 0.0f && func != 2U && (func & 1U || __builtin_fabsf(z.r) + z.i >= 0.0f) && ne_a_ofs(c5, c8, c6, &t))
+    if (NE_F(V_BIAS) != 0.0f && func != 2U && (func & 1U || __builtin_fabsf(z.r) + z.i >= 0.0f) && gc_ofs(c5, c8, c6, hz, &t))
         y = (cf){ y.r - t.r, y.i - t.i };               /* (R, L; Z only when it is no capacitor) */
     *f = ne_exp(y);
     n = GC_RAWF(RW_SI) / (64.0f * GC_RAWF(RW_AI) * GC_RAWF(RW_AI));
@@ -287,7 +493,7 @@ cf clip_gain(uint32_t c5, uint32_t cell, uint32_t hz)
 {
     cf y, t = { 0.0f, 0.0f };
 
-    if ((hz != 1000U && !ne_a_term(c5, cell, hz, &t)) || !gc_1k(c5, cell, &y))
+    if ((hz != 1000U && !gc_term(c5, cell, hz, &t)) || !gc_1k(c5, cell, &y))
         return (cf){ 0.0f, 0.0f };
     return ne_exp((cf){ y.r - t.r, y.i - t.i });
 }

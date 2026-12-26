@@ -311,6 +311,10 @@ struct ne_sol {                         /* CS_*: ln Z is too large by nu + z + c
 #define NE_CODES        (*(volatile uint16_t *)0x200011C5U | (uint32_t)*(volatile uint8_t *)0x200011C8U << 16)
 #define NE_NO_PLAN()    (REG(OWN_FUNC + MF_FPF) = 0)    /* meas.s own_fplan works the plan out again */
 float own_fact(uint32_t word);          /* meas.s: the frequency made */
+float own_fact(uint32_t word);          /* meas.s: the frequency the generator makes of it */
+#define NE_F70          (72e6f / 1040.0f)       /* what it makes of the one calibrated frequency it cannot make exactly, 70 kHz */
+static inline float ne_node(uint32_t hz) { return hz == 70000U ? NE_F70 : (float)hz; }
+float ne_curve(const float *x, const float *y, uint32_t n, float at);   /* eng_cal.c: a smooth curve through n points */
 uint32_t own_fplan(uint32_t word);      /* meas.s: the plan of a frequency, into MF_FPP / MF_FPNK */
 void meas_restart_dac(void);            /* meas.s: generator and capture start again */
 #define NE_W(a)         REG(a)

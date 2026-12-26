@@ -10,28 +10,6 @@
 	.section .text.own.engshim,"ax",%progbits
 	.p2align 2
 
-@ ne_a_term - r0 = c5, r1 = 8 c8 + c6, r2 = Hz, r3 = 2 floats -> r0 = 1, the frequency term there (fcal.s); 0 = none.
-	.global	ne_a_term
-	.thumb_func
-	.type	ne_a_term, %function
-ne_a_term:
-	push	{r4, lr}
-	mov	r4, r3
-	bl	fcal_term_f
-	vstmia	r4, {s0-s1}
-	pop	{r4, pc}
-
-@ ne_a_ofs - r0 = c5, r1 = c8, r2 = c6, r3 = 2 floats -> the same for the offset's term at the frequency set.
-	.global	ne_a_ofs
-	.thumb_func
-	.type	ne_a_ofs, %function
-ne_a_ofs:
-	push	{r4, lr}
-	mov	r4, r3
-	bl	fcal_ofs
-	vstmia	r4, {s0-s1}
-	pop	{r4, pc}
-
 @ ne_a_ctl -> r0 = NC_.. (own.inc): what the control core is doing (ctl.inc). Changes r1, r2.
 	.global	ne_a_ctl
 	.thumb_func

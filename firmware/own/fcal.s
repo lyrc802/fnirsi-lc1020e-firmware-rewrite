@@ -2,10 +2,9 @@
 @ fcal.s - the frequency terms (full coverage P2 "apply"): per cell, how much the reading at a
 @ frequency f differs from the reading at 1 kHz, computed on the PC from logged resistor runs
 @ (lyrc802's tools/ppm/cal_terms.py --bin) and written over USB (FCAL_WRITE) into the 2 free
-@ pages 0x08067000..0x08067FFF. gc_gain uses them at every frequency but 1 kHz:
-@ F = F_1k exp(-T(f)), F_1k the cell's 1 kHz gain (GAIN + id 6 at the window's amplitudes), T
-@ interpolated between the two nearest nodes in log f (below the first / above the last node:
-@ that node's term). A cell without a term, or without the 1 kHz gain, keeps the path of before.
+@ pages 0x08067000..0x08067FFF. gc_gain (eng_cal.c) uses them at every frequency but 1 kHz:
+@ F = F_1k exp(-T(f)), F_1k the cell's 1 kHz gain at the window's amplitudes, T(f) what gc_term makes of
+@ the nodes. A cell without a term, or without the 1 kHz gain, takes its gains of 100 Hz .. 100 kHz.
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
 @
 @ Record (own.inc FCAL_*, FH_*, FN_*): header magic "FCT1" (programmed last, so a write that
@@ -30,124 +29,24 @@
 	.section .text.own.fcal,"ax",%progbits
 
 @ ----------------------------------------------------------------------------
-@ fcal_term - r0 = c5 (0..7), r1 = 8 c8 + c6 (0..31) -> r0 = 1 and s0 / s1 = T at the set
-@   frequency (V_FREQ) for that cell, or r0 = 0 (no record, or a node needed has no term for
-@   the cell). On a node, below the first or above the last: that node alone. Between nodes A
-@   and B: T = T_A + w (T_B - T_A), w = log2 (f / f_A) / log2 (f_B / f_A) (meas_log2), clamped
-@   to 0..1; both nodes must have the cell. the angle with w = (f - f_A) / (f_B - f_A):
-@   the amplifiers' and the sampling's delays make it grow evenly with f. Changes r1..r3, r12, s0..s3, s8.
+@ fcal_rec -> r0 = the record in use, its header first (eng_cal.c gc_term, gc_ofs), 0 = none. Changes r1.
 @ ----------------------------------------------------------------------------
-	.global	fcal_term
+	.global	fcal_rec
 	.thumb_func
-	.type	fcal_term, %function
-fcal_term:
-	ldr	r2, =V_FREQ
-	ldr	r2, [r2]
-	.global	fcal_term_f
-	.thumb_func
-	.type	fcal_term_f, %function
-fcal_term_f:				@ the same, r2 = the frequency
-	push	{r4, r5, r6, r7, r8, lr}
-	mov	r6, r0			@ r6 = c5
-	mov	r7, r1			@ r7 = 8 c8 + c6
-	ldr	r4, =FCAL_BASE
-	ldr	r0, [r4]
-	ldr	r1, =FCAL_MAGIC
-	cmp	r0, r1
-	bne	.Lft_no
-	ldr	r5, [r4, #FH_N]		@ r5 = N
-	subs	r0, r5, #1
-	cmp	r0, #FN_MAX
-	bhs	.Lft_no			@ N 0 or above FN_MAX
-	adds	r4, r4, #FH_SIZE	@ r4 = node 0
-	mov	r8, r2
-	mov	r0, r4
-	ldr	r1, [r4, #FN_F]
-	cmp	r8, r1
-	bls	.Lft_one		@ at or below the first node: its term
-	movs	r3, #1
-.Lft_find:
-	cmp	r3, r5
-	bhs	.Lft_top
-	movw	r12, #FN_SIZE
-	mla	r0, r3, r12, r4		@ r0 = node r3
-	ldr	r1, [r0, #FN_F]
-	cmp	r8, r1
-	beq	.Lft_one		@ on a node: its term
-	blo	.Lft_pair		@ between node r3 - 1 and node r3
-	adds	r3, r3, #1
-	b	.Lft_find
-.Lft_top:
-	movw	r12, #FN_SIZE
-	subs	r0, r5, #1
-	mla	r0, r0, r12, r4		@ above the last node: its term
-.Lft_one:
-	bl	fc_node
-	pop	{r4, r5, r6, r7, r8, pc}
-.Lft_pair:
-	mov	r4, r0			@ r4 = node B
-	subw	r5, r0, #FN_SIZE	@ r5 = node A
-	ldr	r0, [r5, #FN_F]
-	ldr	r1, [r4, #FN_F]
-	vmov	s3, r8
-	vcvt.f32.u32	s3, s3
-	bl	meas_logw
-	vmov	r8, s0			@ r8 = w
-	ldr	r0, [r5, #FN_F]
-	ldr	r1, [r4, #FN_F]
-	vmov	s1, r0
-	vcvt.f32.u32	s1, s1
-	vmov	s2, r1
-	vcvt.f32.u32	s2, s2
-	vsub.f32	s3, s3, s1
-	vsub.f32	s2, s2, s1
-	vdiv.f32	s3, s3, s2
-	vmov	r2, s3			@ r2 = the angle's w (fc_node keeps it)
-	mov	r0, r4
-	bl	fc_node			@ T_B (keeps r3, r12)
-	cbz	r0, .Lft_out
-	vmov	r3, s0
-	vmov	r12, s1
-	mov	r0, r5
-	bl	fc_node			@ T_A
-	cbz	r0, .Lft_out
-	vmov	s2, r3
-	vmov	s3, r12
-	vmov	s8, r8
-	vsub.f32	s2, s2, s0
-	vsub.f32	s3, s3, s1
-	vmla.f32	s0, s8, s2	@ T = T_A + w (T_B - T_A)
-	vmov	s8, r2
-	vmla.f32	s1, s8, s3
-.Lft_out:
-	pop	{r4, r5, r6, r7, r8, pc}
-.Lft_no:
-	movs	r0, #0
-	pop	{r4, r5, r6, r7, r8, pc}
-
-@ fc_node - r0 = node, r6 = c5, r7 = 8 c8 + c6 -> r0 = 1 and s0 / s1 = V[c5] - I[8 c8 + c6]
-@   when the node's mask has the cell, else r0 = 0. Changes r1, s0..s3.
-	.thumb_func
-	.type	fc_node, %function
-fc_node:
-	add	r1, r0, #FN_MASK
-	ldr	r1, [r1, r6, lsl #2]
-	lsrs	r1, r1, r7
-	tst	r1, #1
-	beq	.Lfn_no
-	add	r1, r0, r6, lsl #3
-	vldr	s0, [r1, #FN_V]
-	vldr	s1, [r1, #FN_V + 4]
-	add	r1, r0, r7, lsl #3
-	vldr	s2, [r1, #FN_I]
-	vldr	s3, [r1, #FN_I + 4]
-	vsub.f32	s0, s0, s2
-	vsub.f32	s1, s1, s3
-	movs	r0, #1
-	bx	lr
-.Lfn_no:
-	movs	r0, #0
-	bx	lr
+	.type	fcal_rec, %function
+fcal_rec:
+	push	{r2, lr}
+	ldr	r0, =FCAL_BASE
+	ldr	r1, [r0]
+	ldr	r2, =FCAL_MAGIC
+	cmp	r1, r2
+	bne	1f
+	ldr	r1, [r0, #FH_N]
+	subs	r1, r1, #1
+	cmp	r1, #FN_MAX
+	blo	2f
+1:	movs	r0, #0			@ (N 0 or above FN_MAX: neither)
+2:	pop	{r2, pc}
 
 @ ----------------------------------------------------------------------------
 @ h_fcal_write - FCAL_WRITE: confirmation u16 0x4F4B, offset u16, total u16, body CRC-32 u32
@@ -299,177 +198,6 @@ h_fcal_write:
 .Lfw_busy:
 	movs	r1, #0
 	pop	{r4, r5, r6, r7, r8, pc}
-
-@ ----------------------------------------------------------------------------
-@ fcal_ofs - r0 = c5, r1 = c8, r2 = c6 -> r0 = 1 and s0 / s1 = O of the cell at V_FREQ when the record
-@   has the offset trailer (own.inc OF_*, written by fq.s) and it knows the cell; else r0 = 0.
-@   gc_gain applies exp(-O) while the offset is on, not to a capacitor. Changes r1..r3, r12, s0..s3, s8..s13.
-@ ----------------------------------------------------------------------------
-	.global	fcal_ofs
-	.thumb_func
-	.type	fcal_ofs, %function
-fcal_ofs:
-	push	{r4, r5, r6, r7, lr}
-	cmp	r0, #8
-	bhs	.Lfo_no
-	cmp	r1, #4
-	bhs	.Lfo_no
-	cmp	r2, #8
-	bhs	.Lfo_no
-	mov	r5, r0			@ r5 = c5
-	mov	r6, r1			@ r6 = c8
-	mov	r7, r2			@ r7 = c6
-	ldr	r4, =FCAL_BASE
-	ldr	r2, [r4]
-	ldr	r3, =FCAL_MAGIC
-	cmp	r2, r3
-	bne	.Lfo_no
-	ldr	r2, [r4, #FH_N]
-	cmp	r2, #FN_MAX
-	bhi	.Lfo_no
-	movw	r3, #FN_SIZE
-	mul	r2, r2, r3
-	ldr	r3, [r4, #FH_LEN]
-	subs	r3, r3, r2
-	cmp	r3, #OF_SIZE
-	it	ne
-	cmpne	r3, #OF_SIZE2
-	it	ne
-	cmpne	r3, #OF_SIZE1
-	bne	.Lfo_no			@ no trailer
-	add	r4, r4, #FH_SIZE
-	add	r4, r4, r2		@ r4 = the trailer
-	ldr	r2, [r4]
-	ldr	r3, =OF_MAGIC
-	subs	r2, r2, r3		@ r2 = 0 "OFS1", OF_MAGICD "OFS2", 2 OF_MAGICD "OFS3"
-	bics	r3, r2, #3 * OF_MAGICD
-	bne	.Lfo_no
-	ldr	r1, =V_FREQ
-	vldr	s2, [r1]
-	vcvt.f32.u32	s2, s2
-	ldr	r1, =0x3727C5AC		@ 1e-5
-	vmov	s3, r1
-	vmul.f32	s2, s2, s3	@ s2 = f / 100 kHz
-	ldr	r3, [r4, #OF_MASK]
-	cbz	r2, 1f
-	cmp	r6, #3
-	beq	.Lfo_t3
-1:	mov	r0, r5
-	bl	fo_term			@ Vo[c5]
-	vmov.f32	s8, s0
-	vmov.f32	s9, s1
-	add	r0, r6, #8
-	bl	fo_term			@ Io[c8]
-.Lfo_add:
-	vadd.f32	s0, s0, s8
-	vadd.f32	s1, s1, s9
-.Lfo_yes:
-	movs	r0, #1
-	pop	{r4, r5, r6, r7, pc}
-.Lfo_t3:
-	lsrs	r3, r3, #12		@ the known rows: bit 0 c5 2, 1 c5 3, 2 c5 1
-	adr	r2, .Lfo_ord		@ the nearest known one
-	cmp	r5, #2
-	it	eq
-	addeq	r2, r2, #4
-	it	hi
-	addhi	r2, r2, #8
-2:	ldrsb	r0, [r2], #1
-	cmp	r0, #0
-	blt	.Lfo_no			@ none
-	lsr	r1, r3, r0
-	tst	r1, #1
-	beq	2b
-	add	r1, r4, #OF_T3
-	add	r1, r1, r7, lsl #2
-	movs	r6, #96
-	mla	r1, r0, r6, r1		@ its values
-	cmp	r0, #2
-	ite	eq
-	moveq	r6, #1			@ r6 = its c5
-	addne	r6, r0, #2
-	vldr	s3, .Lfo_01		@ between which two frequencies, t = 0..1 (linear in f)
-	vldr	s0, .Lfo_001
-	vldr	s1, .Lfo_009
-	vcmp.f32	s2, s3
-	vmrs	APSR_nzcv, fpscr
-	ble	4f
-	vmov.f32	s0, s3
-	vldr	s1, .Lfo_09
-	adds	r1, r1, #32
-4:	vsub.f32	s0, s2, s0
-	vdiv.f32	s10, s0, s1
-	vmov.f32	s3, #1.0
-	vcmp.f32	s10, s3
-	vmrs	APSR_nzcv, fpscr
-	it	gt
-	vmovgt.f32	s10, s3
-	vcmp.f32	s10, #0
-	vmrs	APSR_nzcv, fpscr
-	bge	5f
-	vsub.f32	s10, s10, s10
-5:	ldrsh	r2, [r1]
-	vmov	s8, r2
-	ldrsh	r2, [r1, #2]
-	vmov	s9, r2
-	ldrsh	r2, [r1, #32]
-	vmov	s0, r2
-	ldrsh	r2, [r1, #34]
-	vmov	s1, r2
-	vcvt.f32.s32	s8, s8
-	vcvt.f32.s32	s9, s9
-	vcvt.f32.s32	s0, s0
-	vcvt.f32.s32	s1, s1
-	vsub.f32	s0, s0, s8
-	vsub.f32	s1, s1, s9
-	vmla.f32	s8, s0, s10
-	vmla.f32	s9, s1, s10
-	vldr	s3, .Lfo_u
-	vmul.f32	s8, s8, s3
-	vmul.f32	s9, s9, s3
-	vmov.f32	s0, s8
-	vmov.f32	s1, s9
-	cmp	r5, r6
-	beq	.Lfo_yes
-	mov	r0, r6
-	bl	fo_term
-	vsub.f32	s8, s8, s0	@ - Vo[the row's c5]
-	vsub.f32	s9, s9, s1
-	mov	r0, r5
-	bl	fo_term
-	b	.Lfo_add
-.Lfo_no:
-	movs	r0, #0
-	pop	{r4, r5, r6, r7, pc}
-
-@ fo_term - r0 = 0..7 Vo[c5], 8..11 Io[c8]; r4 = the trailer, s2 = f / 100 kHz -> s0 / s1 = a + b f;
-@   without its mask bit: fcal_ofs ends with r0 = 0. Changes r0, r1, s3.
-	.thumb_func
-	.type	fo_term, %function
-fo_term:
-	ldr	r1, [r4, #OF_MASK]
-	lsrs	r1, r1, r0
-	tst	r1, #1
-	beq	.Lfo_no
-	add	r1, r4, r0, lsl #4
-	vldr	s0, [r1, #OF_VO]
-	vldr	s3, [r1, #OF_VO + 8]
-	vmla.f32	s0, s3, s2
-	vldr	s1, [r1, #OF_VO + 4]
-	vldr	s3, [r1, #OF_VO + 12]
-	vmla.f32	s1, s3, s2
-	bx	lr
-	.p2align 2
-.Lfo_ord:	.byte	2, 0, 1, -1		@ the rows by nearness: c5 0 / 1, c5 2, c5 3 and up
-		.byte	0, 1, 2, -1
-		.byte	1, 0, 2, -1
-.Lfo_001:	.float	0.01
-.Lfo_009:	.float	0.09
-.Lfo_01:	.float	0.1
-.Lfo_09:	.float	0.9
-.Lfo_u:		.float	2e-6			@ the table's unit
-
-	.ltorg
 
 @ fc_seal - r0 = body length, r1 = its CRC-32 (body programmed and checked) -> r0 = FL_*: length,
 @   CRC and N programmed, then the magic last. Changes r1..r3, r12.

@@ -37,7 +37,8 @@ which turned FNIRSI's firmware into source code. Thank you, zombu4. [Who made wh
   can tell them apart. So the meter flips its test signal upside down several times a second. The reading flips with it, the
   hum doesn't, and the hum cancels out. It does this at 50 or 60 Hz, whichever you set, and at every multiple below 500 Hz. On
   my meter, 2.1 MΩ at 60 Hz wandered between 2.03 and 2.10 MΩ without it. With it, the reading stayed within 0.02 %.
-- **Your own frequency and level,** and a 0.5 V DC offset.
+- **Your own frequency and level,** and a 0.5 V DC offset. The generator can't make every frequency exactly: it takes the
+  closest one it can measure cleanly, shows it, and calculates with that one.
 
 ### Calibration
 
@@ -51,7 +52,7 @@ Everything happens on the meter, without a computer.
 - **It uses curves, not straight lines.** The factory calibration knows one resistance per decade (… 1 kΩ, 10 kΩ, 100 kΩ …) and
   draws straight lines in between. Here every gain has its own curve over the strength of the signal. I checked it at 1 kHz with
   resistors alone, in series and in parallel: from 330 Ω to 40 kΩ the sums came out right within 0.03 %. The same readings
-  worked out with straight lines were up to 0.3 % off.
+  worked out with straight lines were up to 0.3 % off. Between the ten calibrated frequencies it's curves, too.
 - **Precision resistors are welcome.** If you know a resistor's exact value, the meter uses it as its reference.
 
 <p align="center">
