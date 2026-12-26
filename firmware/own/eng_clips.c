@@ -263,29 +263,33 @@ static struct ne_cf nk_true(const struct ne_clippt *p, uint32_t f)
     return (struct ne_cf){ z.r * g.r - z.i * g.i, z.r * g.i + z.i * g.r };
 }
 
-/* nk_cable - the cable on the input of the current amplifier makes every reading too small by 1 - K R f^2, R the range
- * resistor (calibration-sockets.md): K, from the Open in the ranges 100 and 10 kohm: the same leads, so what is left between
- * the two is the cable. In the socket there is none: what it has is the meter's own. */
-float ne_clip_k(const struct ne_cf *hi, const struct ne_cf *lo)
+/* nk_cable - the cable on the input of the current amplifier makes every reading 1 - K R f^2 of what it is, R the range
+ * resistor, K complex (smaller and turned; measuring/08-clips-probes.md): K, from the Open in the ranges 100 and 10 kohm:
+ * the same leads, so what is left between the two is the cable. In the socket there is none: what it has is the meter's own. */
+struct ne_cf ne_clip_k(const struct ne_cf *hi, const struct ne_cf *lo)
 {
-    float s = 0.0f, w = 0.0f;
+    struct ne_cf s = { 0.0f, 0.0f };
+    float w = 0.0f;
 
     for (uint32_t j = 0; j < NE_CLIP_NO - NE_CLIP_NOX; j++) {
         const float f = ne_node(nk_open[NE_CLIP_NOX + j]) * 1e-5f, u = f * f;
         const struct ne_cf q = nk_div(hi[j], lo[j]);
+        const struct ne_cf k = nk_div((struct ne_cf){ 1.0f - q.r, -q.i }, (struct ne_cf){ 1e5f - 1e4f * q.r, -1e4f * q.i });
 
-        s += u * (1.0f - q.r) / (1e5f - 1e4f * q.r);    /* K x 1e10 x f^4 */
+        s.r += u * k.r;                                 /* K x 1e10 x f^4 */
+        s.i += u * k.i;
         w += u * u;
     }
-    return s / w * 1e-10f;
+    w = 1e-10f / w;
+    return (struct ne_cf){ s.r * w, s.i * w };
 }
 
-static float nk_cable(const struct ne_cliprec *r, uint32_t set)
+static struct ne_cf nk_cable(const struct ne_cliprec *r, uint32_t set)
 {
     struct ne_cf z[2][3];
 
     if (set == 2U)
-        return 0.0f;
+        return (struct ne_cf){ 0.0f, 0.0f };
     for (uint32_t j = 0; j < 3U; j++) {
         z[0][j] = nk_true(&r->o[NE_CLIP_NOX - 3U + j], nk_open[NE_CLIP_NOX + j]);
         z[1][j] = nk_true(&r->o[NE_CLIP_NOX + j], nk_open[NE_CLIP_NOX + j]);
@@ -302,11 +306,13 @@ const struct ne_cliprec *ne_clip_rec(uint32_t set)
 }
 
 /* nk_factor - what a reading at f in range c8 is to be multiplied by, k of nk_cable. */
-static float nk_factor(float k, uint32_t c8, float f)
+static struct ne_cf nk_factor(struct ne_cf k, uint32_t c8, float f)
 {
     static const float r[4] = { 100.0f, 1e3f, 1e4f, 1e5f };
 
-    return 1.0f / (1.0f - k * r[c8] * f * f);
+    const float x = r[c8] * f * f;
+
+    return nk_div((struct ne_cf){ 1.0f, 0.0f }, (struct ne_cf){ 1.0f - k.r * x, -k.i * x });
 }
 
 /* ne_clip_zy - the clips at f for the current gain c = 8 c8 + c6: o = Zs, Yo, the cable's factor. Between the frequencies measured
@@ -315,22 +321,26 @@ int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o)
 {
     const struct ne_cliprec *r = ne_clip_rec(set);
     const uint32_t g = c >= 8U ? 0U : c < NK_GAINS ? c : NK_GAINS - 1U, ns = sizeof nk_short / 4U;
-    float x[NE_CLIP_NOX], y[2][NE_CLIP_NOX], k;
+    float x[NE_CLIP_NOX], y[2][NE_CLIP_NOX];
+    struct ne_cf k, a;
 
     if (!r || NE->opt & NE_O_OLDCLIPS)
         return 0;
     if (f == 69231.0f)                                  /* (the points of the resistors: as it was set) */
         f = NE_F69;
     k = nk_cable(r, set);
-    o[4] = nk_factor(k, c >> 3, f);
+    a = nk_factor(k, c >> 3, f);
+    o[4] = a.r;
+    o[5] = a.i;
     for (uint32_t j = 0; j < NE_CLIP_NOX; j++) {
         const struct ne_cf z = nk_true(&r->o[j], nk_open[j]);
         float w;
 
         x[j] = ne_node(nk_open[j]);
-        w = 1.0f / (x[j] * nk_factor(k, 3, x[j]) * (z.r * z.r + z.i * z.i));    /* 1 / Z per Hz */
-        y[0][j] = z.r * w;
-        y[1][j] = -z.i * w;
+        a = nk_factor(k, 3, x[j]);
+        w = 1.0f / (x[j] * (a.r * a.r + a.i * a.i) * (z.r * z.r + z.i * z.i));  /* 1 / Z per Hz */
+        y[0][j] = (z.r * a.r - z.i * a.i) * w;
+        y[1][j] = -(z.r * a.i + z.i * a.r) * w;
     }
     o[2] = f * ne_curve(x, y[0], NE_CLIP_NOX, f);
     o[3] = f * ne_curve(x, y[1], NE_CLIP_NOX, f);

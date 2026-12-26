@@ -11,7 +11,7 @@
 	.p2align 2
 
 @ clip_act - the leads of the reading on screen -> r0 = 1: s24 / s25 = Zs, s26 / s27 = Yo, r8 = 1 (meas_cz's inputs),
-@   s28 = what the reading is to be multiplied by first (the cable, eng_clips.c nk_cable);
+@   s28 + j s29 = what the reading is to be multiplied by first (the cable, eng_clips.c nk_cable);
 @   the leads in use not measured yet: nothing in line, nothing across; r0 = 0: the clips or probes have an old Short / Open in the
 @   user table (its open is not FNIRSI's own of the factory table any more), or switched off (that one then). clip_fix - r0 = fi, r1 =
 @   cell of a point of the resistors: the same for the socket, where the resistors are read. clip_fq - r0 = Hz: the same at gain 0. All change
@@ -34,6 +34,7 @@ clip_act:
 	mov	r0, r4
 	mov	r4, r1			@ r4 = the set
 	bl	clip_get
+	vmov.f32	s29, s5
 	cbnz	r0, 1f
 	cmp	r4, #2			@ (the socket: the Kelvin clips' old Short / Open are not its own)
 	beq	2f
@@ -45,6 +46,7 @@ clip_act:
 2:	vmov	s24, r0			@ not measured: as it reads
 	vmov	s25, r0
 	vmov.f32	s28, #1.0
+	vmov	s29, r0
 	mov	r8, r0
 	movs	r0, #1
 1:	pop	{r4, pc}
@@ -87,12 +89,12 @@ clip_fix:
 	movs	r1, #2			@ the socket (falls into clip_get)
 	.thumb_func
 	.type	clip_get, %function
-clip_get:				@ s0 = Hz, r0 = 8 c8 + c6, r1 = set
+clip_get:				@ s0 = Hz, r0 = 8 c8 + c6, r1 = set; also s5 = the factor's Im (s29: fq.s needs it)
 	push	{r4, lr}
 	sub	sp, #24
 	mov	r2, sp
 	bl	ne_clip_zy
-	vldmia	sp, {s0-s4}
+	vldmia	sp, {s0-s5}
 	add	sp, #24
 	cbz	r0, 1f
 	vmov.f32	s24, s0
@@ -113,7 +115,7 @@ clip_dz:
 	vpush	{s16-s18}
 	vmov.f32	s16, s0
 	mov	r4, r0
-	sub	sp, #20
+	sub	sp, #24			@ (ne_clip_zy: six words)
 	lsrs	r5, r1, #3		@ 8 c8 + c6
 	beq	9f			@ gain 0 of 100 ohm
 	cmp	r5, #8
@@ -147,7 +149,7 @@ clip_dz:
 9:	movs	r0, #0
 	vmov	s0, r0
 	vmov	s1, r0
-8:	add	sp, #20
+8:	add	sp, #24
 	vpop	{s16-s18}
 	pop	{r4, r5, pc}
 

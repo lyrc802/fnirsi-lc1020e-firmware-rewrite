@@ -581,7 +581,7 @@ uint32_t ne_tab_step(void)
             z[j] = nt_true(t, &t->r->o[NE_CLIP_NOX - 3U + j], 4U + j);
             z[3U + j] = nt_true(t, &t->r->o[NE_CLIP_NOX + j], 4U + j);
         }
-        t->k = t->set == 2U ? ne_clip_k(z, z + 3) : 0.0f;
+        t->k = t->set == 2U ? ne_clip_k(z, z + 3).r : 0.0f;
         break;
     }
     case 3: {

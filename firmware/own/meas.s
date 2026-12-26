@@ -763,12 +763,15 @@ meas_comp:
 	push	{r6, r8, r9, r10, r11, lr}
 	sub	sp, #48			@ b'_k at sp + 4 k, k = 1..10 (the layout meas_interp reads); at sp what
 	mov	r0, #0x3F800000		@   the window's Z is multiplied by first: 1.0
-	str	r0, [sp]
+	str	r0, [sp]		@   + j 0, at sp + 44
+	mov	r0, #0
+	str	r0, [sp, #44]
 	bl	gc_on
 	cbz	r0, 1f
 	bl	clip_act		@ the leads as eng_clips.c measured them
 	cbz	r0, 1f
 	vstr	s28, [sp]		@ their cable
+	vstr	s29, [sp, #44]
 	b	.Lco_zdut
 1:
 	bl	co_act			@ the set in use: s23..s27, r8
@@ -843,8 +846,11 @@ meas_comp:
 	bl	co_cap			@ a corrected reading: the open's loss angle (1.02.38, 1.02.55)
 .Lco_zdut:
 	vldr	s2, [sp]
+	vldr	s3, [sp, #44]
 	vmul.f32	s0, s16, s2
+	vmls.f32	s0, s17, s3
 	vmul.f32	s1, s17, s2
+	vmla.f32	s1, s16, s3
 	bl	meas_cz			@ Zdut of the window
 	cmp	r0, #0
 	bne	.Lco_ovl
@@ -914,8 +920,11 @@ meas_compl:
 	pop	{r0, r1, r2, r3}
 	vpop	{s0, s1}
 	str	r12, [sp]
-	itt	ne
+	mov	r12, #0			@ (the flags stay)
+	str	r12, [sp, #44]
+	ittt	ne
 	vstrne	s28, [sp]		@ their cable
+	vstrne	s29, [sp, #44]
 	bne	.Lco_zdut
 	bl	co_lead
 	cmp	r0, #0

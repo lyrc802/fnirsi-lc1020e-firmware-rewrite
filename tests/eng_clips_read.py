@@ -3,7 +3,7 @@
 in Python: true = (D - Zs) / (1 - (D - Zs) Yo), D = the same part read in the socket without a record. Socket and Kelvin set;
 the planted points: 20 mohm / 50 nH, 3.5 pF, the same in every range, so the clips' cable factor is 1. The two files: a stored correction of a meter
 (without one the leads' own way is not used), 0x08067000 and 0x08062000 (a CAL1 record)."""
-import cmath, math, os, struct, sys
+import binascii, cmath, math, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import meter_model as MM
 MM.APP_END = 0x08056000
@@ -30,6 +30,19 @@ def planted(f, c5, c6, c8, lv, z):
 
 
 page = clip_page(1, raw=planted)
+K = complex(1.07e-16, -3.6e-17)                 # a cable (eng_clips.c nk_cable) as his clips have it: smaller and turned
+cable = lambda c8, f: 1 - K * (1e2, 1e3, 1e4, 1e5)[c8] * f * f
+
+
+def cable_page():
+    """The same leads read through the cable: the Open's last three in range 10 kohm."""
+    b = bytearray(clip_page(1, raw=planted)[8:]); fo = (20, 50, 100, 1000, 10000, 20000, 30000, 50000, 69231, 100000, 50000, 69231, 100000)
+    for j, f in enumerate(fo):
+        c = (0, 7, 3) if j < 10 else (0, 4, 2); q = planted(f, *c, .2, 1 / (2j * math.pi * f * 3.5e-12)) * cable(c[2], O.made(C, f))
+        struct.pack_into('<2BH4f', b, 8 + 20 * (34 + j), c[0] | c[1] << 3 | c[2] << 6, 0, 2000, q.real, q.imag, 900., 900.)
+    return struct.pack('<2I', 0x34504C43, binascii.crc32(bytes(b))) + bytes(b)
+
+
 load, plant = MM.Meter.load_own, []
 def load_own(self, *a, **k):
     r = load(self, *a, **k)
@@ -52,4 +65,16 @@ for kind, v, fs in (('R', 1.0, (1000, 100000)), ('R', 10.0, (100, 12000, 100000)
         e = [abs(z[n, f] / want - 1) for n in ('socket', 'kelvin')]; ok = max(e) < 2e-4; bad += not ok
         print('%s %g, %6d Hz: as is %.6g %+.4f deg, socket %.6g %+.4f, the sum %.6g %+.4f; off %.1e, Kelvin %.1e %s' % (kind, v, f, *(g(x) for x in (z['none', f], z['socket', f], want)
               for g in (abs, lambda q: math.degrees(cmath.phase(q)))), *e, 'ok' if ok else 'BAD'), flush=True)
+z = {}
+for name, probes in (('none', 2), ('kelvin', 0)):       # and through the cable
+    plant[:] = [(0x08056000, cable_page())] if probes == 0 else []
+    rig = T.own_rig(DutSource('R', 470e3, noise_lsb=.3), usb=False, freq=20000, cpi=2); rig.wr(0x2000117C, probes)
+    for f in (20000, 100000):
+        rig.wr(T.V_FREQ, f); rig.run(4.0)
+        z[name, f] = cmath.rect(T.flt(rig.rd(T.V_Z)), math.radians(T.flt(rig.rd(0x200050CC))))
+for f in (20000, 100000):
+    w = 2 * math.pi * O.made(C, f); D = z['none', f] / cable(3, O.made(C, f)) - complex(.02, w * 5e-8); want = D / (1 - D * 1j * w * 3.5e-12)
+    e = abs(z['kelvin', f] / want - 1); bad += e > 3e-4
+    print('cable, R 470000, %6d Hz: as is %.6g %+.4f deg, clips %.6g %+.4f, the sum %.6g %+.4f; off %.1e %s' % (f, *(g(x) for x in (z['none', f], z['kelvin', f], want)
+          for g in (abs, lambda q: math.degrees(cmath.phase(q)))), e, 'ok' if e <= 3e-4 else 'BAD'), flush=True)
 sys.exit(bool(bad))

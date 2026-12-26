@@ -389,9 +389,9 @@ void ne_measure(void);                  /* own_measure: once per main-loop pass 
 int ne_mine(void);                      /* may it measure now? */
 void ne_point(void);                    /* amp.s: a point of the calibration sweep begins, its lock and test level set */
 int ne_clip_begin(uint32_t what);        /* the clips' Short (0) or Open (1), + 2 = keep it; 0 = not now */
-int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o);    /* the leads at f for 8 c8 + c6: Zs, Yo, the cable's factor; 0 = not measured */
+int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o);    /* the leads at f for 8 c8 + c6: Zs, Yo, the cable's factor (six); 0 = not measured */
 const struct ne_cliprec *ne_clip_rec(uint32_t set);     /* the points of a set of leads, Short and Open; 0 = not both there */
-float ne_clip_k(const struct ne_cf *hi, const struct ne_cf *lo);        /* the cable, from the Open in two ranges */
+struct ne_cf ne_clip_k(const struct ne_cf *hi, const struct ne_cf *lo); /* the cable, from the Open in two ranges */
 uint32_t ne_tab_own(void);              /* eng_tab.c: the correction in use: 0 none, 1 that of ne_tab_begin, 2 the fit of the resistors */
 int ne_tab_begin(uint32_t set);         /* eng_tab.c: the meter's own correction from the factory table, a Short and an Open */
 uint32_t ne_tab_step(void);
