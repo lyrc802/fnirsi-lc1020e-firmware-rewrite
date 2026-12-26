@@ -33,7 +33,11 @@ which turned FNIRSI's firmware into source code. Thank you, zombu4. [Who made wh
 - **You name the kind of capacitor,** electrolytic, tantalum, ceramic or film, and it uses the right test for it.
 - **Gentle by default.** Every part is tested with 0.2 V. A larger capacitor stays at 0.2 V even if you set more, so an
   electrolytic or tantalum connected the wrong way round isn't harmed.
-- **Your own frequency and level,** a 0.5 V DC offset, and a mains setting that keeps 50 or 60 Hz hum out of the reading.
+- **It cancels mains hum, even at the mains frequency itself.** At 60 Hz, hum looks exactly like the test signal, so no filter
+  can tell them apart. So the meter flips its test signal upside down several times a second. The reading flips with it, the
+  hum doesn't, and the hum cancels out. It does this at 50 or 60 Hz, whichever you set, and at every multiple below 500 Hz. On
+  my meter, 2.1 MΩ at 60 Hz wandered between 2.03 and 2.10 MΩ without it. With it, the reading stayed within 0.02 %.
+- **Your own frequency and level,** and a 0.5 V DC offset.
 
 ### Calibration
 
@@ -44,6 +48,10 @@ Everything happens on the meter, without a computer.
 - **The whole meter calibrates itself with seven ordinary resistors:** 10 Ω, 47 Ω, 1 kΩ, 10 kΩ, 120 kΩ, 470 kΩ and 2.2 MΩ.
   Each may be up to 10 % off. It takes a few hours, and you can pause at any time. On my meter, the readings of one
   resistor at 1 kHz then agreed within about 0.01 %, over all ranges and levels.
+- **It uses curves, not straight lines.** The factory calibration knows one resistance per decade (… 1 kΩ, 10 kΩ, 100 kΩ …) and
+  draws straight lines in between. Here every gain has its own curve over the strength of the signal. I checked it at 1 kHz with
+  resistors alone, in series and in parallel: from 330 Ω to 40 kΩ the sums came out right within 0.03 %. The same readings
+  worked out with straight lines were up to 0.3 % off.
 - **Precision resistors are welcome.** If you know a resistor's exact value, the meter uses it as its reference.
 
 <p align="center">
