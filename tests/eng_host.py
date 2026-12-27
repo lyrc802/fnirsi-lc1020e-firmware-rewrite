@@ -84,7 +84,7 @@ class Shift(C.Structure):
 
 
 class Wave(C.Structure):
-    _fields_ = [('f', C.c_uint32), ('a', C.c_uint32, 17), ('per', C.c_uint32, 6), ('d', C.c_int32, 9), ('n', C.c_uint8), ('k', C.c_uint8), ('m', C.c_uint16, 15), ('wait', C.c_uint16, 1)]
+    _fields_ = [('f', C.c_uint32), ('a', C.c_uint32, 17), ('per', C.c_uint32, 6), ('d', C.c_int32, 9), ('n', C.c_uint8), ('k', C.c_uint8), ('m', C.c_uint16, 14), ('wait', C.c_uint16, 2)]
 
 
 HEAD = struct.Struct('<7IfHHBBBB')

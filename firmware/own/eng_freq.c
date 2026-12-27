@@ -31,6 +31,12 @@
 #define NF_WAIT_K       15U             /* periods in a batch at most, */
 #define NF_WAIT_T       288000U         /*   2 ms where they are more than one */
 #define NF_WAIT_NEAR    4.0f            /* Hz: so far from the frequency asked for at most, by steps of NF_NEAR (over 2 only 8656 and 8819) */
+#define NF_DENSE_HZ     360U            /* up to here nf_dense */
+#define NF_DENSE        360U            /* ticks between two conversions there: 2.5 us, */
+#define NF_DENSE_SHORT  236U            /*   1.6 us below NF_DENSE_LOW Hz, */
+#define NF_DENSE_LOW    23U
+#define NF_DENSE_OFF    22U             /*   more or less by so much at most */
+#define NF_DENSE_FEW    550U            /* entries a period at least */
 #define NF_WAIT_FEW     64U             /* entries a period at least, else as without nf_wait */
 
 /* The frequencies of the FREQ key and of the calibration: what was calibrated stays as it is. */
@@ -60,6 +66,21 @@ uint32_t ne_apart(uint32_t t)
     for (uint32_t q = (t + NF_WAIT_MAX - 1U) / NF_WAIT_MAX; q && t / q >= NF_WAIT; q++)
         if (t % q == 0U)
             return q;
+    return 0;
+}
+
+/* ne_dense - how many conversions are averaged into one of t ticks at f Hz so that they are as near NF_DENSE apart as they can be; 0 =
+ * not within NF_DENSE_OFF. */
+uint32_t ne_dense(uint32_t f, uint32_t t)
+{
+    const uint32_t aim = f < NF_DENSE_LOW ? NF_DENSE_SHORT : NF_DENSE;
+
+    for (uint32_t d = 0; d <= NF_DENSE_OFF; d++) {
+        if (t % (aim - d) == 0U)
+            return t / (aim - d);
+        if (t % (aim + d) == 0U)
+            return t / (aim + d);
+    }
     return 0;
 }
 
@@ -142,7 +163,7 @@ static void nf_free(uint32_t f, struct ne_wave *w, float best)
                     best = e;
                     if (e <= NF_NEAR)
                         least = miss;
-                    *w = (struct ne_wave){ f, a, k, over, (uint8_t)n, (uint8_t)k, (uint16_t)m & 0x7FFFU, 0 };
+                    *w = (struct ne_wave){ f, a, k, over, (uint8_t)n, (uint8_t)k, (uint16_t)m & 0x3FFFU, 0 };
                     if (e > NF_NEAR)
                         break;
                 }
@@ -174,7 +195,7 @@ static void nf_search(uint32_t f, struct ne_wave *w)
                 m = nf_table(f, n, k, n * a, many);
                 if (m) {
                     best = e;
-                    *w = (struct ne_wave){ f, a, k, 0, (uint8_t)n, (uint8_t)k, (uint16_t)m & 0x7FFFU, 0 };
+                    *w = (struct ne_wave){ f, a, k, 0, (uint8_t)n, (uint8_t)k, (uint16_t)m & 0x3FFFU, 0 };
                 }
             }
         }
@@ -219,7 +240,7 @@ static uint32_t nf_wait(uint32_t f, float near, struct ne_wave *w)
                         most = m / k;
                     else {
                         best = e;
-                        *w = (struct ne_wave){ f, a, k, 0, (uint8_t)n, (uint8_t)k, (uint16_t)m & 0x7FFFU, 1 };
+                        *w = (struct ne_wave){ f, a, k, 0, (uint8_t)n, (uint8_t)k, (uint16_t)m & 0x3FFFU, 1 };
                     }
                 }
             }
@@ -227,6 +248,42 @@ static uint32_t nf_wait(uint32_t f, float near, struct ne_wave *w)
             return 0;
     }
     return 1;
+}
+
+/* nf_dense - up to NF_DENSE_HZ. There the signal of a small capacitor is weak and its spikes, one a stair, have to be caught by many
+ * conversions: the noise of one is 17 counts when they are 1.6 us apart, 39 at 2.5, 80 from 8 us on (220 pF, whatever the frequency). The
+ * error that depends on that time is 0 near 2.55 us: 2.5 us is the best of both, at 20 Hz 1.6; from about 360 Hz on nf_wait is as good.
+ * Few stairs make spikes the converter cannot hold (220 pF: 520 and fewer clip, 543 do not). So of the plans near enough the one with
+ * the time nearest to that and the most entries; exact ones first. 0 = there is none. */
+static uint32_t nf_dense(uint32_t f, struct ne_wave *w)
+{
+    const uint32_t far = NF_FAR / f, lim = far < NF_FAR_K ? far : NF_FAR_K, aim = f < NF_DENSE_LOW ? NF_DENSE_SHORT : NF_DENSE;
+
+    for (float near = 0.001f; near < NF_WAIT_NEAR; near = near < 0.1f ? 0.1f : 2.0f * near) {
+        uint32_t best = 0xFFFFU;
+
+        for (uint32_t n = NE_BATCH; n >= NF_N_MIN; n -= 4U) {
+            const uint32_t a0 = (uint32_t)(NE_CLOCK / ((float)n * (float)f));
+
+            for (uint32_t q = a0 / (aim + NF_DENSE_OFF); q <= a0 / (aim - NF_DENSE_OFF) + 1U; q++)
+                for (uint32_t a = q ? a0 / q * q : 1U, end = a + q; q && a <= end; a += q) {
+                    const uint32_t t = n * a, many = ne_dense(f, a), s = many ? a / many : 0U;
+                    const float d = NE_CLOCK / (float)t - (float)f;
+                    const uint32_t off = s < aim ? aim - s : s - aim;
+
+                    if (!many || (d < 0.0f ? -d : d) > near)
+                        continue;
+                    for (uint32_t m = FP_NMAX; m >= NF_DENSE_FEW && off + (FP_NMAX - m) / 8U < best; m--)
+                        if (t % m == 0U && nf_first(NE_SHIFTS * n * many, 1, m, lim) == lim) {
+                            best = off + (FP_NMAX - m) / 8U;
+                            *w = (struct ne_wave){ f, a, 1, 0, (uint8_t)n, 1, (uint16_t)m & 0x3FFFU, 2 };
+                        }
+                }
+        }
+        if (best != 0xFFFFU)
+            return 1;
+    }
+    return 0;
 }
 
 /* ne_wave - the plan of a frequency word, worked out once per frequency. */
@@ -237,6 +294,10 @@ const struct ne_wave *ne_wave(uint32_t word)
 
     if (word && w->f == word)
         return w;
+    if (f <= NF_DENSE_HZ && !(NE->opt & NE_O_CLOSE) && nf_dense(f, w)) {
+        w->f = word;
+        return w;
+    }
     if (f <= (uint32_t)NE_SPIKE_HZ && !(NE->opt & NE_O_CLOSE))
         for (float near = NF_NEAR; near <= NF_WAIT_NEAR; near += NF_NEAR)
             if (nf_wait(f, near, w)) {

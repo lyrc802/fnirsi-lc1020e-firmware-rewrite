@@ -141,6 +141,35 @@ def apart(t):
     return next((q for q in range(max(-(-t // 1700), 1), t // 1152 + 1) if t % q == 0), 0)
 
 
+def spread(f, t):
+    """eng_freq.c ne_dense: so many conversions averaged into one of t ticks that they are as near 2.5 us (below 23 Hz 1.6) apart as they can be, 0 = not possible."""
+    aim = 236 if f < 23 else 360
+    return next((t // s for d in range(23) for s in (aim - d, aim + d) if t % s == 0), 0)
+
+
+def dense(f):
+    """eng_freq.c nf_dense: up to 360 Hz about 2.5 us from conversion to conversion and 550 entries a period at least; exact frequencies first."""
+    lim, aim, near = min(20000000 // f, 100000), 236 if f < 23 else 360, f32(.001)
+    while near < 4:
+        best, w = 0xFFFF, None
+        for n in range(128, 63, -4):
+            a0 = int(f32(f32(TICK) / f32(float(n) * f)))
+            for q in range(max(a0 // (aim + 22), 1), a0 // (aim - 22) + 2):
+                for a in (a0 // q * q, a0 // q * q + q):
+                    t, many = n * a, spread(f, a)
+                    if not a or not many or abs(f32(f32(f32(TICK) / f32(t)) - f)) > near:
+                        continue
+                    off = abs(a // many - aim)
+                    for m in range(625, 549, -1):
+                        if off + (625 - m) // 8 >= best:
+                            break
+                        if t % m == 0 and first(16 * n * many, 1, m, lim) >= lim:
+                            best, w = off + (625 - m) // 8, dict(n=n, k=1, a=a, d=0, many=many, m=m, per=1)
+        if w:
+            return w
+        near = f32(.1) if near < f32(.1) else f32(2 * near)
+
+
 def wait(f, near=NEAR):
     """eng_freq.c nf_wait: up to 9 kHz the conversions far apart, the most entries a period, at most near Hz off."""
     c, w = [], None
@@ -168,6 +197,9 @@ def wait(f, near=NEAR):
 
 def wave(f):
     f = min(max(f, 20), 100000)
+    w = None if CLOSE or f > 360 else dense(f)
+    if w:
+        return w
     for near in () if CLOSE or f > 9000 else [NEAR * j for j in range(1, 9)]:
         w = wait(f, near)
         if w:

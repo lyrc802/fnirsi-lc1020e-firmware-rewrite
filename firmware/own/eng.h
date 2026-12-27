@@ -49,8 +49,8 @@ struct ne_wave {
     uint32_t a : 17, per : 6;           /* ticks from sample to sample; periods in the generator's table */
     int32_t  d : 9;                     /* the k periods are so many ticks longer than the n samples */
     uint8_t  n, k;                      /* samples, periods in a batch */
-    uint16_t m : 15;                    /* entries of the table */
-    uint16_t wait : 1;                  /* 1 = by nf_wait: the conversions far apart (ne_apart) */
+    uint16_t m : 14;                    /* entries of the table */
+    uint16_t wait : 2;                  /* 1 = by nf_wait: the conversions far apart (ne_apart); 2 = by nf_dense (ne_dense) */
 };
 #define NE_TURN(w)      ((uint32_t)((int32_t)((w)->n * (w)->a) + (w)->d))       /* ticks of the k periods */
 
@@ -413,7 +413,8 @@ void ne_init(void);
 const struct ne_wave *ne_wave(uint32_t word);           /* eng_freq.c: the plan of a frequency */
 uint32_t ne_many(uint32_t n, uint32_t k, uint32_t t);
 uint32_t ne_apart(uint32_t t);
-static inline uint32_t ne_avg(const struct ne_wave *w) { return NE->opt & NE_O_PLAIN ? 1U : w->wait ? ne_apart(w->a) : ne_many(w->n, w->k, w->a); }
+uint32_t ne_dense(uint32_t f, uint32_t t);
+static inline uint32_t ne_avg(const struct ne_wave *w) { return NE->opt & NE_O_PLAIN ? 1U : w->wait == 1U ? ne_apart(w->a) : w->wait ? ne_dense(w->f, w->a) : ne_many(w->n, w->k, w->a); }
 void ne_arm(const struct ne_wave *w);   /* the capture starts again */
 void ne_change(uint32_t ms);            /* a setting or a gain is about to change */
 void ne_irq(void);                      /* DMA2 channel 5, half and full (src/vectors.s) */
