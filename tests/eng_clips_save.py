@@ -13,7 +13,7 @@ DutSource.RS = 136.0
 import test_own_control as O; O.OwnMeter.app_top = 0x08056000       # the clips' pages: real flash operations, not program
 SET = ['kelvin', 'probes', 'socket'].index(sys.argv[1]) if len(sys.argv) > 1 else 0
 PAGES = [0x08056000 + 0x800 * k for k in range(6)]
-NS, NO, LEN = 34, 13, 16 + 47 * 20 + 56 * 12
+NS, NO, LEN = 34, 13, 16 + 47 * 20 + 56 * 12 + 56 + 240      # points, gain steps, ne_path, the Open's extra points
 def rec(m, k):
     d = m.get(PAGES[k], LEN)
     mg, crc, seq, ns, no = struct.unpack('<3I2H', d[:16])
