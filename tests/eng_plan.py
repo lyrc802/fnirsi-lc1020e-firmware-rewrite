@@ -141,8 +141,8 @@ def apart(t):
     return next((q for q in range(max(-(-t // 1700), 1), t // 1152 + 1) if t % q == 0), 0)
 
 
-def wait(f):
-    """eng_freq.c nf_wait: up to 9 kHz the conversions far apart, the most entries a period."""
+def wait(f, near=NEAR):
+    """eng_freq.c nf_wait: up to 9 kHz the conversions far apart, the most entries a period, at most near Hz off."""
     c, w = [], None
     for k in range(1, 16):
         for n in range(128, 63, -4):
@@ -152,7 +152,7 @@ def wait(f):
                 continue
             for a in range(max(a0, 1152), a0 + 4):
                 t, q, e = n * a, apart(a), abs(f32(f32(f32(f32(TICK) * k) / f32(n * a)) - f))
-                if not q or k > 1 and (q > 1 or t > 288000) or e > NEAR:
+                if not q or k > 1 and (q > 1 or t > 288000) or e > near:
                     continue
                 lim = min(20000000 // f * k, 100000)
                 m = next((m for m in range(min(625, t // 40), 64 * k - 1, -1) if t % m == 0 and first(16 * n * q, k, m, lim) >= lim), 0)
@@ -168,9 +168,10 @@ def wait(f):
 
 def wave(f):
     f = min(max(f, 20), 100000)
-    w = None if CLOSE or f > 9000 else wait(f)
-    if w:
-        return w
+    for near in () if CLOSE or f > 9000 else [NEAR * j for j in range(1, 9)]:
+        w = wait(f, near)
+        if w:
+            return w
     return fixed(f) if f in FIXED else search(f)
 
 

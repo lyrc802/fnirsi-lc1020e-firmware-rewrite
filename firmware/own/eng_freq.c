@@ -30,6 +30,7 @@
 #define NF_WAIT_MAX     1700U           /*   and at most */
 #define NF_WAIT_K       15U             /* periods in a batch at most, */
 #define NF_WAIT_T       288000U         /*   2 ms where they are more than one */
+#define NF_WAIT_NEAR    4.0f            /* Hz: so far from the frequency asked for at most, by steps of NF_NEAR (over 2 only 8656 and 8819) */
 #define NF_WAIT_FEW     64U             /* entries a period at least, else as without nf_wait */
 
 /* The frequencies of the FREQ key and of the calibration: what was calibrated stays as it is. */
@@ -183,10 +184,10 @@ static void nf_search(uint32_t f, struct ne_wave *w)
 
 /* nf_wait - up to NE_SPIKE_HZ. A small capacitor's reading depends on the time between two conversions, whatever the frequency
  * (220 pF: -0.12 % at 2.0 and 4.2 us, +0.1 % at 3.0, nothing from 8 us on), and on the stairs when they are few (1000 Hz with 180:
- * +0.09 %): seen 2026-12-27, a resistor shows neither. So the conversions far apart, and of the plans within NF_NEAR the one with
+ * +0.09 %): seen 2026-12-27, a resistor shows neither. So the conversions far apart, and of the plans within near Hz the one with
  * the most entries a period, or up to a tenth fewer when that is nearer. Echoes: those that all NE_SHIFTS moments of sampling
  * together leave. 0 = there is none. */
-static uint32_t nf_wait(uint32_t f, struct ne_wave *w)
+static uint32_t nf_wait(uint32_t f, float near, struct ne_wave *w)
 {
     const uint32_t far = NF_FAR / f;
     uint32_t most = 0;
@@ -208,7 +209,7 @@ static uint32_t nf_wait(uint32_t f, struct ne_wave *w)
                     uint32_t m = t / NF_STEP < FP_NMAX ? t / NF_STEP : FP_NMAX;
                     const uint32_t least = pass ? most - most / 10U : most + 1U, lo = least > NF_WAIT_FEW ? least : NF_WAIT_FEW;
 
-                    if (!many || (k > 1U && (many > 1U || t > NF_WAIT_T)) || e > NF_NEAR || (pass && e >= best))
+                    if (!many || (k > 1U && (many > 1U || t > NF_WAIT_T)) || e > near || (pass && e >= best))
                         continue;
                     while (m >= lo * k && (t % m || nf_first(NE_SHIFTS * n * many, k, m, lim) != lim))
                         m--;
@@ -236,10 +237,12 @@ const struct ne_wave *ne_wave(uint32_t word)
 
     if (word && w->f == word)
         return w;
-    if (f <= (uint32_t)NE_SPIKE_HZ && !(NE->opt & NE_O_CLOSE) && nf_wait(f, w)) {
-        w->f = word;
-        return w;
-    }
+    if (f <= (uint32_t)NE_SPIKE_HZ && !(NE->opt & NE_O_CLOSE))
+        for (float near = NF_NEAR; near <= NF_WAIT_NEAR; near += NF_NEAR)
+            if (nf_wait(f, near, w)) {
+                w->f = word;
+                return w;
+            }
     *w = nf_fixed[5];                   /* (never left so: every whole Hz has a plan, tests/eng_wave.py) */
     for (uint32_t j = 0;; j++) {
         if (j == sizeof nf_fixed / sizeof nf_fixed[0]) {
