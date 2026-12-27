@@ -209,7 +209,7 @@ The zombu4 command CALIBRATE (0x27, capability bits 7 and 25) is gone: status 1.
 | cmd | Name | Request | Answer |
 |---|---|---|---|
 | 0x3A | ENG 14 | u8 = 14, leads u8 (0 Kelvin clips, 1 probes, 2 socket), step u8; 3 bytes | the record below, 28 bytes, with every status but 2 |
-| 0x3A | ENG 15 | u8 = 15, leads u8, u8 = 0, frequency f32 (20 .. 100000 Hz); 7 bytes | 4 x f32: the Short's R and X in ohm, the Open's G and B in siemens: what readings with these leads are freed of at that frequency. Status 3: their Short or their Open is not stored |
+| 0x3A | ENG 15 | u8 = 15, leads u8, u8 = 0, frequency f32 (20 .. 100000 Hz); 7 bytes | 4 x f32: the Short's R and X in ohm, the Open's G and B in siemens: what readings with these leads are freed of at that frequency (at voltage gain 0; the small part that goes with the gain is not in it). Status 3: their Short or their Open is not stored |
 
 Step 0 starts the Short, 1 the Open, 2 stops what runs and closes the calibration's screens as the power key does (what was
 stored before stays), 3 only looks. A start is Start on the meter: the measuring screen behind the run, and these leads are the ones in use from then on. Status 3: saves

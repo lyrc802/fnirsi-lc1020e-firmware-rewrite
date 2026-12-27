@@ -42,6 +42,10 @@ What the firmware does and how, part by part. The [README](README.md) has the sh
   one is in use. Measured at 1.1 V; from the points an equation gives the correction at every frequency. For the clips the cable itself is taken out too.
 - **The whole meter** with seven resistors from 10 ohm to 2.2 Mohm, step by step on the screen. For every gain an error in size and angle and
   how it changes with the signal and the frequency: equations fitted to all points, applied to every reading as it stands. It can be paused, and single resistors redone.
+- **What the meter adds by itself** (`firmware/own/eng_path.c`): a hump near 9 kHz in the voltage and one near 74 kHz that goes with the voltage
+  gain, a climb below 100 Hz, and a leak between the voltage and the current channel. The form of each is one equation; its numbers come from extra
+  points at the end of the socket's Short and Open, so every meter finds its own. Points that don't fit the equation: nothing is corrected. Used
+  with a whole-meter calibration; Save calculates in three rounds, because the gains and these errors depend on each other.
 - Kept apart from FNIRSI's calibration, which stays as it is: the Shorts and Opens at 0x08056000..0x08058FFF, the whole meter's at
   0x08062000..0x08063FFF, each in two copies written in turn.
 - **Over USB** the Short and the Open of each set are started as on the meter's own screen, and what is stored of them is read back
@@ -160,7 +164,8 @@ All run in an emulator of the chip, its USB device and the measurement hardware:
 - power-off (`test_own_power.py`) and English only with the reset path (`test_own_lang.py`);
 - the measurement engine: with recorded signals on the computer (`test_eng_host.py`) and in the emulator (`test_own_eng.py`, `test_own_measure.py`);
 - the display and instrument functions and 60 Hz (`test_own_func.py`);
-- the calibration screens, by keys and over USB (`test_own_ampui.py`), a Short and Open into the flash (`eng_clips_save.py`), the resistors
+- the calibration screens, by keys and over USB (`test_own_ampui.py`), a Short and Open into the flash (`eng_clips_save.py`), what the meter adds by itself,
+  made up and found again (`eng_path_run.py`, `eng_side_run.py`), the resistors
   (`test_own_amp.py`); the factory mode's sweep (`test_own_cal.py`);
 - the open / short compensation and the bias wait (`test_own_comp.py`);
 - the kept calibration and what a reading gets out of it (`test_own_store.py`);

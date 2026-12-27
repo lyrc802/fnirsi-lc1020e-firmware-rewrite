@@ -102,6 +102,9 @@ equation, nothing is corrected.
 They also get in the way of the seven resistors. So Save works in three rounds: first the gains, then the gains again without the humps and the
 leak, then once more with the small capacitance that every resistor has.
 
+**How well it works so far:** worked out with recorded readings of my meter. Six parts that weren't used for the calibration scattered by 0.022 %
+at 100 kHz, instead of 0.045 % before. The next step is to see the same on the meter itself.
+
 **Still in work:** a meter with more than one hump in the same region, and the hump near 9 kHz in the current (it only matters for a few pF and
 for megohms).
 

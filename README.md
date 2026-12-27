@@ -15,7 +15,7 @@ a health check for capacitors, and a clear new look.
 
 It shows every key, every screen and every calibration, step by step, and it's made to be printed. This page is only the overview.
 
-**Current version: 1.02.88.** Built on [zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite),
+**Current version: 1.02.89.** Built on [zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite),
 which turned FNIRSI's firmware into source code. Thank you, zombu4.
 [How this version differs from theirs](#how-this-version-differs-from-zombu4s) is at the end of this page.
 
@@ -48,8 +48,8 @@ which turned FNIRSI's firmware into source code. Thank you, zombu4.
 Everything happens on the meter, without a computer. The meter first finds out what it does wrong itself, then what the leads
 add: [how the calibration works](CALIBRATION.md).
 
-- **Socket, Kelvin clips and pointy probes each have their own calibration.** Each takes about 5 minutes: once shorted, once
-  open. Switch between them whenever you like, without calibrating again.
+- **Socket, Kelvin clips and pointy probes each have their own calibration.** Each takes about 5 minutes, the socket a
+  little longer: once shorted, once open. Switch between them whenever you like, without calibrating again.
 - **The whole meter calibrates itself with seven ordinary resistors:** 10 Ω, 47 Ω, 1 kΩ, 10 kΩ, 120 kΩ, 470 kΩ and 2.2 MΩ.
   Each may be up to 10 % off. It takes a few hours, and you can pause at any time. On my meter, the readings of one
   resistor at 1 kHz then agreed within about 0.01 %, over all ranges and levels.
@@ -57,6 +57,11 @@ add: [how the calibration works](CALIBRATION.md).
   draws straight lines in between. Here every gain has its own curve over the strength of the signal. I checked it at 1 kHz with
   resistors alone, in series and in parallel: from 330 Ω to 40 kΩ the sums came out right within 0.03 %. The same readings
   worked out with straight lines were up to 0.3 % off. Between the ten calibrated frequencies it's curves, too.
+- **It finds the meter's own resonances.** Near certain frequencies the electronics add a small error by themselves, whatever is
+  connected. The meter finds these spots in the Short and Open of its socket and takes them out, together with a small leak
+  between its two channels. Every meter looks for its own; no numbers are copied from mine. This part is new. So far I've
+  checked it with recorded readings: at 100 kHz, six parts that weren't used for the calibration scattered by 0.022 % instead
+  of 0.045 %.
 - **Precision resistors are welcome.** If you know a resistor's exact value, the meter uses it as its reference.
 
 <p align="center">
@@ -103,6 +108,9 @@ everyone builds it from their own copy of FNIRSI's update file. See [Building](#
 - **After that:** updates go over USB, with nothing to open or press:
 
       python3 -I tools/lc1020e.py update firmware/build/own/APP_OWN.uf2 --yes
+
+- **Coming from 1.02.88 or earlier:** your settings stay, but calibrations are stored in a new way now. Do the ones you use again
+  after the update. FNIRSI's factory calibration isn't touched.
 
 ## For developers
 
@@ -181,6 +189,7 @@ of zombu4's is in use, the last column says so.
 | Waiting for a steady DC level (`eng_core.c`) | **Redesigned** | New | Works out how much is still to come, and whether that still matters for the reading | |
 | Taking out spikes (`eng_isr.c`) | **New** | New | Single samples thrown off by a spike from the mains are left out | |
 | Taking out the generator's own errors (`eng_isr.c`) | **New** | New | The generator makes its wave in small steps, and those disturb the reading of small capacitors. The moment of sampling keeps moving a little, so the errors cancel out | |
+| Taking out what the meter adds by itself (`eng_path.c`, `eng_clips.c`) | **New** | New | Small errors near the electronics' own resonances and at the lowest frequencies, and a leak between the voltage and the current channel. Each meter finds its own in the Short and Open of its socket | |
 | Canceling mains hum (`eng_isr.c`, `eng_core.c`) | **New** | New | Also at 50 or 60 Hz itself and its multiples | |
 | PREC (`eng_core.c`, `eng_meas.c`) | **New** | New | Averages for as long as the part stays connected, and works out how certain the reading is. That decides how many digits you see | |
 | Custom frequency and level (`view.s`, `eng_freq.c`) | **New** | New | A custom frequency between 20 Hz and 100 kHz: within 0.5 Hz nearly everywhere, and never more than about 2 Hz off. A custom level between 0.05 and 1.1 V, in steps of 0.01 V | |
