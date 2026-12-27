@@ -677,7 +677,11 @@ fq_cols:
 	ldr	r1, =fq_hz
 	ldr	r1, [r1, r0, lsl #2]
 	mov	r0, r6
-	bl	ne_own_turn
+	bl	ne_own_turn		@ s0 = its turn t = -w R C
+	vmov.f32	s1, #0.5	@ the size: |1 / (1 + j (b + x))| against |1 / (1 + j b)|, b = the sockets' (-s18), x = -t:
+	vmul.f32	s1, s0, s1	@   -(b x + x^2 / 2), -0.11 % on 120 kOhm at 100 kHz
+	vadd.f32	s1, s1, s18
+	vmls.f32	s17, s0, s1
 	vadd.f32	s18, s18, s0
 14:	add	r7, r4, r6, lsl #3
 	vstr	s17, [r7, #QS_DQ]

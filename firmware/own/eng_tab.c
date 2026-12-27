@@ -148,7 +148,7 @@ void ne_fit_steps(void)
             FT_X[i] = 0.0f;
         for (uint32_t i = 0; i < 2U; i++) {
             const uint32_t c = g + i;
-            const float n = i ? v->hi : v->lo, a = n * 1e-3f - 1.141f, q = i ? s : -s;
+            const float n = i ? v->hi : v->lo, a = ne_size(n), q = i ? s : -s;
             uint16_t *lo = &FT_RNGS[1][0][c], *hi = &FT_RNGS[1][1][c];
 
             if (n * 16.0f < (float)*lo)         /* the curve holds as far as it has rows */

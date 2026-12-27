@@ -176,10 +176,14 @@ class DRig:
 
 # ---- the record, and what a reading must get out of it ----
 
+LOG = 0x200                             # GC_LOG, in the kind: the curves go by the logarithm of the signal
+
+
 class Cal:
     """The eight sets and the ranges, as the fit leaves them: s[place][0 size, 1 angle]."""
 
-    def __init__(self, rnd=None):
+    def __init__(self, rnd=None, kind=3):
+        self.kind = kind
         u = (lambda a: rnd.uniform(-a, a)) if rnd else (lambda a: 0.0)
         self.s = [[dict(nu=[u(.02) for _ in range(8)], z=[u(.02) for _ in range(32)],
                         cv=[[u(4e-3), u(4e-3)] for _ in range(8)], ci=[[u(4e-3), u(4e-3)] for _ in range(8)],
@@ -197,8 +201,8 @@ class Cal:
         check(len(b) == FT_SIZE, 'size')
         return b
 
-    def rec(self, seq=1, kind=3):
-        b = struct.pack('<2I', seq, kind) + self.body()
+    def rec(self, seq=1, kind=None):
+        b = struct.pack('<2I', seq, self.kind if kind is None else kind) + self.body()
         return struct.pack('<2I', MAGIC, zlib.crc32(b)) + b
 
     def cell(self, q, c):
@@ -215,7 +219,8 @@ class Cal:
         ok = (self.s[q][0]['nuok'] & self.s[q][1]['nuok'] & a['cvok']) >> c5 & a['ciok'] >> c6 & 1
         if not ok or not (16 * v <= r[1][c5] and 16 * i <= r[3][c6]):
             return None
-        x, y = max(v, r[0][c5] / 16) / 1000 - 1.141, max(i, r[2][c6] / 16) / 1000 - 1.141      # below what was measured: the end's value
+        size = (lambda n: math.log(n / 1141)) if self.kind & LOG else lambda n: n / 1000 - 1.141
+        x, y = size(max(v, r[0][c5] / 16)), size(max(i, r[2][c6] / 16))      # below what was measured: the end's value
         d = [(s['ci'][c6][0] + s['ci'][c6][1] * y) * y - (s['cv'][c5][0] + s['cv'][c5][1] * x) * x for s in (a, b)]
         return complex(*d)
 
@@ -322,7 +327,7 @@ def s05_save_and_start():
         at = STORE + (n % 2) * COPY
         for _ in range(2):
             check(rig.rd(GC['REC']) == at, 'save %d: copy 0x%08X in use' % (n, rig.rd(GC['REC'])))
-            check(rig.copy(n % 2) == cal.rec(n + 1, 3 + n % 2), 'save %d: what is kept is not what was found' % n)
+            check(rig.copy(n % 2) == cal.rec(n + 1, 3 + n % 2 | LOG), 'save %d: what is kept is not what was found' % n)
             rig.call('gc_start')
     check(rig.call('gc_none') == 0 and rig.call('gc_kind') == 3, 'none / kind')
     rig.m.flash[STORE + 1000 - 0x08000000] ^= 4                # copy 0 (the third) damaged: the second counts
@@ -381,7 +386,7 @@ def s07_power_cut():
             at = rig2.rd(GC['REC'])
             check(at in (STORE, STORE + COPY), 'cut %d/%d: nothing left' % (n, how))
             got = rig2.copy((at - STORE) // COPY)
-            check(got in (b.rec(2), c.rec(3)), 'cut %d/%d: neither the old nor the new one' % (n, how))
+            check(got in (b.rec(2, 3 | LOG), c.rec(3, 3 | LOG)), 'cut %d/%d: neither the old nor the new one' % (n, how))
     NOTES.append('s07: cut at %d places' % len(cuts))
 
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """test_own_fq.py - the frequency-terms fit on the meter (firmware/own/fq.s), emulator case q01.
-Synthetic resistor points (decoded record form) with known terms V[c5], I[cell], a leak g and own C
-per part >= 3 kOhm go through fq_rec node by node (the record pool itself is not used: fit_chunk is
+Synthetic resistor points (decoded record form) with known terms V[c5], I[cell], own C per part >= 3 kOhm and a leak g from 200 kOhm
+up (below, a part is a resistor and its own C) go through fq_rec node by node (the record pool itself is not used: fit_chunk is
 skipped), then fq_cols / fq_step solve and write; the FCT1 record (fcal.s) must give T = V - I of
 the truth on every masked cell. dq (meas.s co_lead) is zeroed after fq_cols: the points carry none.
 
@@ -11,6 +11,7 @@ Run: PYTHONPATH=$PWD/tests venv/bin/python tests/test_own_fq.py
 import cmath
 import math
 import random
+import re
 import zlib
 import struct
 import sys
@@ -28,6 +29,15 @@ HZ = (20, 50, 100, 1000, 10000, 20000, 30000, 50000, 69231, 100000)
 FIS = (5, 6, 0, 2, 3, 7, 8, 9, 10, 4)
 REC = PSRAM + 0x3F00
 FN = 356
+
+
+def total(name):
+    """an .equ of own.inc that is a sum of others"""
+    x = re.search(r'\.equ\s+%s,\s*([^@\n]+)' % name, open(INC).read()).group(1)
+    return sum(int(t, 0) if t[0].isdigit() else total(t) for t in x.replace(' ', '').replace('\t', '').split('+'))
+
+
+HOLD = total('OWN_RAM') + total('O_SIDE') + total('SD_HOLD')
 f2u = lambda v: struct.unpack('<I', struct.pack('<f', v))[0]
 u2f = lambda u: struct.unpack('<f', struct.pack('<I', u))[0]
 
@@ -39,7 +49,8 @@ CELLS = [[(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 0), (1, 1, 0), (1, 2, 0)], [
 G_US = 0.4
 
 
-def main():
+def main(last=False):
+    """last: the fit's last round, the own C of the parts below 200 kOhm given: angle and size"""
     rnd = random.Random(7)
     G5 = [complex(rnd.uniform(-.01, .01), rnd.uniform(-.01, .01)) for _ in range(8)]      # ln: what a gain reads too much at 1 kHz
     G6 = [complex(rnd.uniform(-.01, .01), rnd.uniform(-.01, .01)) for _ in range(32)]
@@ -59,6 +70,8 @@ def main():
     for p, (R, cp) in enumerate(PARTS):                      # a big part's phase at 1 kHz is its own C
         z1k[p] = R * cmath.exp(1j * (rnd.uniform(-2e-3, 2e-3) if R < 3000 else -math.atan(2e-9 * math.pi * R * cp)))
     check(rig.call('fq_start') is not None, 'fq_start')
+    if last:
+        rig.wr(HOLD, struct.pack('<I16f', 1, *[-2e-7 * math.pi * R * cp for R, cp in PARTS], *[0.0] * 9))
     passes = 0
     while rig.rd(FQ + SUB) != 0 and passes < 400:
         passes += 1
@@ -83,6 +96,9 @@ def main():
             lq = -cmath.log(1 + R * (G_US * 1e-6 * k * (1 + p) * (f > 1000) + 1j * wf * cp)) + cmath.log(1 + 1j * w1 * R * cp)
             if R < 3000:                                 # the scale: nothing of their own; the big ones each their loss
                 lq = 0
+            elif R < 2e5:
+                lq = -cmath.log(1 + 1j * wf * R * cp) + cmath.log(1 + 1j * w1 * R * cp)
+                lq = lq if last else 1j * lq.imag        # (the size counts in the last round: before, the C is not known)
             for (c5, c6, c8) in CELLS[p]:
                 cell = 8 * c8 + c6
                 for lad in (0, 1):
@@ -123,7 +139,9 @@ def main():
     print('  masked (c5, cell) checks %d, worst |T - T_true| %.2e' % (nbits, worst))
     check(nbits >= 9 * 10, 'too few masked cells: %d' % nbits)
     check(worst < 2e-5, 'terms differ from the truth by %.2e' % worst)
-    print('q01: PASS (%d passes)' % passes)
+    print('q01: PASS (%d passes%s)' % (passes, ', last round' if last else ''))
+    if last:
+        return
     q03_offset(rig, otruth)
     q02_usb_write(rig, m.get(FCAL, 16 + 10 * FN))
 
@@ -246,10 +264,25 @@ def lnl(rig, hz, codes, av, ai):
     return rig.s01()
 
 
+def hump(y, f):
+    """a + b f + c h(f) through 1, 10 and 100 kHz, h = 1 / (1 + (f / 10 kHz - 10 kHz / f)^2)"""
+    f = max(f, 1e3)
+    h = lambda x: 1 / (1 + (x / 1e4 - 1e4 / x) ** 2)
+    line = lambda x: y[0] + (y[2] - y[0]) * (x - 1e3) / 99e3
+    return line(f) + (y[1] - line(1e4)) * (h(f) - h(1e3)) / (1 - h(1e3))
+
+
 def q04_level():
-    """gc_lnl: at 100 Hz, 1, 10, 100 kHz the curves of there (100 Hz: 1 kHz's), between them the smooth curve through the three; a signal
+    """as q04_of, for the fits of before 2026-12-27 and for the present ones (GC_LOG)"""
+    for kind in (3, 3 | O.LOG):
+        q04_of(kind)
+
+
+def q04_of(kind):
+    """gc_lnl: at 100 Hz, 1, 10, 100 kHz the curves of there (100 Hz: 1 kHz's), between them the smooth curve through the three (GC_LOG: a line and a
+    hump); a signal
     smaller than was measured: the curve's end; one larger, or a gain without a curve: 0."""
-    cal = O.Cal(random.Random(4))
+    cal = O.Cal(random.Random(4), kind)
     cal.s[1][0]['cvok'] = 0x7F
     rig = O.DRig(cal.rec())
     at = lambda q, c, v, i: cal.bend(q, c, v, i) or 0j
@@ -259,12 +292,12 @@ def q04_level():
             y = [at(q, c, v, i) for q in (1, 2, 3)]
             for hz in (20, 100, 1000, 3000, 10000, 31600, 85000, 100000):
                 f = O.made(rig, hz)
-                want = complex(*(O.curve([1e3, 1e4, 1e5], p, f) for p in ([k.real for k in y], [k.imag for k in y])))
+                want = hump(y, f) if kind & O.LOG else complex(*(O.curve([1e3, 1e4, 1e5], p, f) for p in ([k.real for k in y], [k.imag for k in y])))
                 got = lnl(rig, hz, c, v, i)
                 check(abs(got - want) < 2e-7, 'q04: %d Hz %r %r: %r, expected %r' % (hz, c, (v, i), got, want))
                 n += 1
     check(at(1, (3, 5, 1), 900.0, 1100.0) and not at(1, (7, 0, 0), 900.0, 1100.0), 'q04: input')
-    print('q04: PASS (%d checks)' % n)
+    print('q04: PASS (kind 0x%x, %d checks)' % (kind, n))
 
 
 def q05_apply():
@@ -320,5 +353,6 @@ def q05_apply():
 
 if __name__ == '__main__':
     main()
+    main(last=True)
     q04_level()
     q05_apply()

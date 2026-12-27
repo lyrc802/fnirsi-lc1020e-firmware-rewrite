@@ -8,8 +8,8 @@
 @ Model per point (Python original: lyrc802's tools/ppm/amp_qr32.py; the test model
 @ tests/fit_model.py computes every step below in the same float32 order):
 @   y = ln |Z_nom| (magnitude) or arg Z_nom (phase) = P[part] + nu[c5] + zeta[8 c8 + c6]
-@       + c_V[c5](a_V) - c_I[c6](a_I),  c(a) = (c1 + c2 a) a,  a = counts / 1000 - 1.141
-@   (1.141 = zombu4's gauge node A[2] = 1141 counts; the curves are 0 there, so nu / zeta are the gains at that signal).
+@       + c_V[c5](a_V) - c_I[c6](a_I),  c(a) = (c1 + c2 a) a,  a = ln (counts / 1141)
+@   (1141 = zombu4's gauge node A[2] = 1141 counts; the curves are 0 there, so nu / zeta are the gains at that signal).
 @ Passes (each re-reads the points): 1 kHz magnitude with P free (P[lowest part] = 0, nu[most
 @ used c5] = 0), then the gauge; 1 kHz phase (true phase 0: no P, but a free phase constant for
 @ each link part, end record flags bit 2: the 120k / 180k parts, owner's 4a 1.02.57, pinned by the
@@ -166,8 +166,7 @@
 	.equ	FR_POOR,	0x100
 	.equ	F_POOR,		0x3A83126F	@ 0.001
 @ floats
-	.equ	F_C16K,		0x3883126F	@ 1 / 16000
-	.equ	F_A0,		0x3F920C4A	@ 1.141
+	.equ	F_A0X,		0x468EA000	@ 16 x 1141
 	.equ	F_LN2,		0x3F317218
 	.equ	F_EPS,		0x358637BD	@ 1e-6
 	.equ	F_LN100,	0x40935D8E
@@ -1489,25 +1488,24 @@ fit_wt:
 
 	.ltorg
 
-@ fit_amps - r5 = record -> s16 = a_V, s17 = a_I (a = A / 1000 - 1.141). Changes r0, s2, s3.
+@ fit_amps - r5 = record -> s16 = a_V, s17 = a_I (a = ln (A / 1141)). Changes r0..r3, s0..s7.
 	.thumb_func
 	.type	fit_amps, %function
 fit_amps:
-	ldr	r0, =F_C16K
-	vmov	s2, r0
-	ldr	r0, =F_A0
-	vmov	s3, r0
+	push	{r4, lr}
 	ldrh	r0, [r5, #4]
-	vmov	s16, r0
-	vcvt.f32.u32	s16, s16
-	vmul.f32	s16, s16, s2
-	vsub.f32	s16, s16, s3
+	bl	1f
+	vmov.f32	s16, s0
 	ldrh	r0, [r5, #6]
-	vmov	s17, r0
-	vcvt.f32.u32	s17, s17
-	vmul.f32	s17, s17, s2
-	vsub.f32	s17, s17, s3
-	bx	lr
+	bl	1f
+	vmov.f32	s17, s0
+	pop	{r4, pc}
+1:	vmov	s0, r0
+	vcvt.f32.u32	s0, s0
+	ldr	r0, =F_A0X
+	vmov	s1, r0
+	vdiv.f32	s0, s0, s1
+	b	fit_ln
 
 @ fit_curve - s0 = c1, s1 = c2, s2 = a -> s0 = (c1 + c2 a) a. Changes s1.
 	.thumb_func
@@ -1558,22 +1556,16 @@ fit_set_clear:
 
 	.ltorg
 
-@ fit_z - r0 = point record -> s0, s1 = re, im, without what the meter adds to V at the V gains from 4 on (eng_path.c). Changes r0..r3, s2..s7.
+@ fit_z - r0 = point record -> s0, s1 = re, im, without what the meter adds by itself (eng_path.c: the leak at every gain, the rest at V gains from 4 on). Changes r0..r3, s2..s7.
 	.global	fit_z
 	.thumb_func
 	.type	fit_z, %function
 fit_z:
-	vldr	s0, [r0, #8]
-	vldr	s1, [r0, #12]
-	ldrb	r1, [r0]
-	lsls	r1, r1, #29
-	bpl	1f			@ (bit 2 of c5)
 	push	{r12, lr}
 	vpush	{s8-s15}
 	bl	ne_path_pt
 	vpop	{s8-s15}
 	pop	{r12, pc}
-1:	bx	lr
 
 @ ----------------------------------------------------------------------------
 @ fit_ymag - r0 = point record -> s0 = ln |Z| = ln(re^2 + im^2) / 2. fit_yph - s0 = arg Z =
@@ -2070,7 +2062,7 @@ fit_anchor:
 	vmov.f32	s9, s18
 	bl	.Lar_near
 	beq	.Lar_no
-	bl	fit_amps		@ (keeps s4 and up)
+	bl	fit_amps		@ (keeps s8 and up)
 	ldr	r0, =F_AK
 	ldr	r1, =FIT_RAM + FT_03V
 	ldr	r1, [r1]
@@ -2079,17 +2071,13 @@ fit_anchor:
 	tst	r1, #1
 	it	ne
 	movne	r0, #F_ONE		@ read at 0.3 V
-	vmov	s4, r0
-	ldr	r0, =F_A0
-	vmov	s5, r0
-	vadd.f32	s16, s16, s5
-	vmul.f32	s16, s16, s4
-	vsub.f32	s16, s16, s5
-	vdiv.f32	s6, s18, s19
-	vmul.f32	s4, s4, s6
-	vadd.f32	s17, s17, s5
-	vmul.f32	s17, s17, s4
-	vsub.f32	s17, s17, s5
+	vmov	s0, r0
+	bl	fit_ln
+	vadd.f32	s16, s16, s0
+	vadd.f32	s17, s17, s0
+	vdiv.f32	s0, s18, s19
+	bl	fit_ln
+	vadd.f32	s17, s17, s0
 	bl	.Lar_lvl
 	vmov.f32	s20, s0		@ the curves with the true 10 k
 	vdiv.f32	s0, s10, s19

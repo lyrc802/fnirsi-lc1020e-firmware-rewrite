@@ -4,7 +4,8 @@
  *
  * What is kept is what the fit found (fit.s, eng_tab.c), as it found it. A reading Z is wrong by a factor e^(V + I + v - i):
  *   V, I   one number for each of the 8 gains of the voltage side and for each of the 32 (4 resistors x 8) of the current side,
- *   v, i   (c1 + c2 a) a, a = signal in counts / 1000 - 1.141: what a gain changes with the size of its signal,
+ *   v, i   (c1 + c2 a) a, a = ln (signal in counts / 1141): what a gain changes with the size of its signal (from FNIRSI's
+ *          table, and in the fits of before 2026-12-27: a = counts / 1000 - 1.141),
  * each for 100 Hz, 1, 10 and 100 kHz, each as size (ln) and angle (rad). So everything is added up as it stands, and one e^x at
  * the end gives the correction; nothing is a table with steps.
  *   Other frequencies: 1 kHz's numbers and the frequency term of the gain (fcal.s), known at ten; between them an equation and
@@ -24,6 +25,7 @@
 #define GC_HOLD_MS      30000U          /* held over USB: let go when nothing is heard for so long */
 
 #define GC_SIDED        0x100U          /* in the kind */
+#define GC_LOG          0x200U          /* the curves go by ln (counts / 1141) */
 
 typedef struct ne_cf cf;
 
@@ -164,7 +166,7 @@ uint32_t gc_save(uint32_t kind)
         return AW_FITBAD;
     n->magic = GC_MAGIC;
     n->seq = GC ? GC->seq + 1U : 1U;
-    n->kind = kind | (NE_SIDE->on ? GC_SIDED : 0U);
+    n->kind = kind | (NE_SIDE->on ? GC_SIDED : 0U) | (kind != FT_KIND_TAB ? GC_LOG : 0U);
     n->crc = clip_crc(&n->seq, sizeof *n - 8U);
     for (uint32_t j = 0; j < 2U; j++) {                 /* the second page first: the mark is the last word of all */
         if (clip_write(at + 1U, (const uint8_t *)n + FLASH_PAGE, sizeof *n - FLASH_PAGE) || clip_write(at, n, FLASH_PAGE))
@@ -387,6 +389,12 @@ int gc_1k(uint32_t c5, uint32_t cell, cf *y)
     return gc_cell(1, c5, cell, y);
 }
 
+/* ne_size - what the curves of the resistors' fit go by, n = counts; 0 at zombu4's gauge node. */
+float ne_size(float n)
+{
+    return fit_ln(n * (1.0f / 1141.0f));
+}
+
 /* gc_bend - ln of the curves' part at place q for signals of v and i counts; a signal smaller than any that was measured: the curve's
    value at its end; 0 (and 0 0) above what was measured. */
 static int gc_bend(uint32_t q, uint32_t codes, float v, float i, cf *y)
@@ -410,15 +418,29 @@ static int gc_bend(uint32_t q, uint32_t codes, float v, float i, cf *y)
         v = 0.0625f * r->vlo[c5];
     if (16.0f * i < r->ilo[c6])
         i = 0.0625f * r->ilo[c6];
-    v = v * 0.001f - 1.141f;
-    i = i * 0.001f - 1.141f;
+    if (g->kind & GC_LOG) {
+        v = ne_size(v);
+        i = ne_size(i);
+    } else {
+        v = v * 0.001f - 1.141f;
+        i = i * 0.001f - 1.141f;
+    }
     for (uint32_t k = 0; k < 2U; k++)
         d[k] = (s[k].ci[c6][0] + s[k].ci[c6][1] * i) * i - (s[k].cv[c5][0] + s[k].cv[c5][1] * v) * v;
     *y = (cf){ d[0], d[1] };
     return 1;
 }
 
-/* gc_lnl - the curves' part at any frequency: a smooth curve through 1, 10 and 100 kHz (below 1 kHz: as there). */
+/* gc_hump - 1 at 10 kHz, as much as at 1 and 100 kHz taken off. */
+static float gc_hump(float f)
+{
+    const float x = 1e-4f * f - 1e4f / f;
+
+    return (1.0f / (1.0f + x * x) - 0.0101010f) * 1.0102041f;
+}
+
+/* gc_lnl - the curves' part at any frequency (below 1 kHz: as there): a + b f + c h(f) through 1, 10 and 100 kHz, h a hump around
+ * 10 kHz; in the older fits (no GC_LOG) a smooth curve through the three. */
 cf gc_lnl(uint32_t hz, uint32_t codes, float v, float i)
 {
     const float at = own_fact(hz);
@@ -429,6 +451,13 @@ cf gc_lnl(uint32_t hz, uint32_t codes, float v, float i)
         gc_bend(q + 1U, codes, v, i, &d);
         y[0][q] = d.r;
         y[1][q] = d.i;
+    }
+    if (GC && GC->kind & GC_LOG) {
+        const float f = at < 1e3f ? 1e3f : at, h = gc_hump(f), u = (f - 1e3f) * (1.0f / 99e3f) - h * (1.0f / 11.0f);
+
+        for (uint32_t k = 0; k < 2U; k++)
+            y[k][0] += u * (y[k][2] - y[k][0]) + h * (y[k][1] - y[k][0]);
+        return (cf){ y[0][0], y[1][0] };
     }
     return (cf){ ne_curve(gc_f + 1, y[0], 3, at), ne_curve(gc_f + 1, y[1], 3, at) };
 }

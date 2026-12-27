@@ -449,6 +449,7 @@ struct ne_cf ne_side_y(const struct ne_side *s, float f, uint32_t c5);  /* 1 / o
 void ne_side_new(uint32_t now);         /* eng_clips.c: worked out again; now = 0: only if the calibration kept was made with it */
 int gc_sided(void);                     /* eng_cal.c: it was */
 float fit_ln(float x);                  /* fit.s */
+float ne_size(float n);                 /* eng_cal.c: what the curves of the resistors' fit go by, n = counts */
 struct ne_cf ne_clip_k(const struct ne_cf *hi, const struct ne_cf *lo); /* the cable, from the Open in two ranges */
 uint32_t ne_tab_own(void);              /* eng_tab.c: the correction in use: 0 none, 1 that of ne_tab_begin, 2 the fit of the resistors */
 int ne_tab_begin(uint32_t set);         /* eng_tab.c: the meter's own correction from the factory table, a Short and an Open */

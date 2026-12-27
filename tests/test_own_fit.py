@@ -208,7 +208,7 @@ def full(recs, what, table=None, factory=factory_table()):
         diff = [i for i in range(ln) if body[i] != mb[i]]
         raise AssertionError('%s: %d body bytes differ from the model, first at 0x%x (fw %s model %s)'
                              % (what, len(diff), diff[0], body[diff[0]:diff[0] + 8].hex(), mb[diff[0]:diff[0] + 8].hex()))
-    check(rig.r.rd(O.GC['REC']) == O.STORE + O.COPY and rig.r.call('gc_kind') == model['gk'], '%s: not in use after Save' % what)      # (its second round)
+    check(rig.r.rd(O.GC['REC']) == O.STORE and rig.r.call('gc_kind') == model['gk'], '%s: not in use after Save' % what)      # (its third round)
     print('  %s: %d passes, gauge kind %d g %.6f, body %d bytes, %.1f s' % (what, n, model['gk'], model['g'], ln, time.time() - t))
     return rig, model
 

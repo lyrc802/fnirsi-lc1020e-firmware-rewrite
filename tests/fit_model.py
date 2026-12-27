@@ -24,8 +24,7 @@ def f2u(x):
 
 
 NMAX = 88
-A0 = f32(1.141)
-C16K = f32(1.0 / 16000.0)
+A0X = 16 * 1141.0
 LN2 = f32(math.log(2.0))
 SQRT2_BITS = 0x3FB504F3
 EPS_ID = f32(1e-6)
@@ -299,12 +298,9 @@ def anchor(recs, s, tab10k, at03):
     z, t = f32(math.sqrt(f32(f32(re * re) + f32(im * im)))), f32(tab10k)
     if abs(t - 1e4) > 500.0 or abs(z - 1e4) > 1000.0:
         return None
-    a0, c16 = u2f(0x3F920C4A), u2f(0x3883126F)
-    k = 1.0 if w[0] >> 8 & 0xFF in at03 else u2f(0x3F71E7A4)
-    a = f32(f32(float(w[1] & 0xFFFF) * c16) - a0)
-    b = f32(f32(float(w[1] >> 16) * c16) - a0)
-    a = f32(f32(f32(a + a0) * k) - a0)
-    b = f32(f32(f32(b + a0) * f32(k * f32(z / t))) - a0)
+    k = lnf(1.0 if w[0] >> 8 & 0xFF in at03 else u2f(0x3F71E7A4))
+    a = f32(lnf(f32((w[1] & 0xFFFF) / A0X)) + k)
+    b = f32(f32(lnf(f32((w[1] >> 16) / A0X)) + k) + lnf(f32(z / t)))
     c = lambda q, x: f32(f32(q[0] + f32(q[1] * x)) * x)
     g = f32(lnf(f32(1e4 / t)) + f32(c(s['cv'][1], a) - c(s['ci'][1], b)))
     return f32(f32(g + s['nu'][1]) + s['z'][17])
@@ -394,8 +390,8 @@ def fit(recs, table=None, cs=None, fac=None, tab10k=None):
             if ('nu', p['c5']) in cols:
                 x[cols[('nu', p['c5'])]] = 1.0
             x[cols[('z', 8 * p['c8'] + p['c6'])]] = 1.0
-            av = f32(f32(float(p['av16']) * C16K) - A0)
-            ai = f32(f32(float(p['ai16']) * C16K) - A0)
+            av = lnf(f32(p['av16'] / A0X))
+            ai = lnf(f32(p['ai16'] / A0X))
             if curves:
                 x[cols[('cv', p['c5'], 1)]] = av
                 x[cols[('cv', p['c5'], 2)]] = f32(av * av)
