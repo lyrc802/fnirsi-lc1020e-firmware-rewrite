@@ -981,8 +981,11 @@ def c20_open_fail_restores_what_the_start_found():
     rig = cal_rig(DutSource(z=lambda f: complex(1e6, 0.0)), block=bytes(b), usb=True)
 
     def at_word(uc, a, size, u):                     # since option A an open never fails low: a stall at point 12 instead, after
-        if rig.rd(OWN_CAL + CAO_PT) == 12:           # cal_point's fn_08009f10 (again and again: our engine starts itself anew)
-            rig.meas.write(rig.m, TIM1_CTRL1, 4, 0)
+        if rig.rd(OWN_CAL + CAO_PT) == 12:           # cal_point's fn_08009f10 (again and again: our engine starts itself anew),
+            t1 = rig.meas.tim[TIM1_CTRL1]            # but not while a start waits for its trigger: the model has no such write
+            rig.meas._tim_commit(t1, rig.m.now())
+            if t1.trig_at is None:
+                rig.meas.write(rig.m, TIM1_CTRL1, 4, 0)
     a_w = rig.s['cal_step_word'] & ~1
     rig.m.uc.hook_add(UC_HOOK_CODE, at_word, begin=a_w, end=a_w)
     rig.run(1.0)

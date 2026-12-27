@@ -1556,6 +1556,23 @@ fit_set_clear:
 
 	.ltorg
 
+@ fit_z - r0 = point record -> s0, s1 = re, im, without what the meter adds to V at the V gains from 4 on (eng_path.c). Changes r0..r3, s2..s7.
+	.global	fit_z
+	.thumb_func
+	.type	fit_z, %function
+fit_z:
+	vldr	s0, [r0, #8]
+	vldr	s1, [r0, #12]
+	ldrb	r1, [r0]
+	lsls	r1, r1, #29
+	bpl	1f			@ (bit 2 of c5)
+	push	{r12, lr}
+	vpush	{s8-s15}
+	bl	ne_path_pt
+	vpop	{s8-s15}
+	pop	{r12, pc}
+1:	bx	lr
+
 @ ----------------------------------------------------------------------------
 @ fit_ymag - r0 = point record -> s0 = ln |Z| = ln(re^2 + im^2) / 2. fit_yph - s0 = arg Z =
 @   atan(im / re) (fit_keep checked re > 0, |im| <= re / 2). Both change r0..r3, s0..s7.
@@ -1566,8 +1583,7 @@ fit_set_clear:
 	.type	fit_ymag, %function
 fit_ymag:
 	push	{lr}
-	vldr	s0, [r0, #8]
-	vldr	s1, [r0, #12]
+	bl	fit_z
 	vmul.f32	s0, s0, s0
 	vmul.f32	s1, s1, s1
 	vadd.f32	s0, s0, s1
@@ -1580,8 +1596,9 @@ fit_ymag:
 	.thumb_func
 	.type	fit_yph, %function
 fit_yph:
-	vldr	s0, [r0, #8]
-	vldr	s1, [r0, #12]
+	push	{r4, lr}
+	bl	fit_z
+	pop.w	{r4, lr}
 	vdiv.f32	s0, s1, s0
 	@ fall into fit_atan
 @ fit_atan - s0 = x (|x| <= 0.5) -> s0 = atan x: t = x / (sqrt(x^2 + 1) + 1), atan x = 2 atan t,

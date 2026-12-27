@@ -368,8 +368,8 @@ fq_rec:
 	ldr	r0, [r4, #QS_FI]
 	cmp	r8, r0
 	bne	.Lqr_out
-2:	vldr	s0, [r5, #8]		@ re
-	vldr	s1, [r5, #12]		@ im
+2:	mov	r0, r5
+	bl	fit_z			@ re, im (fit.s)
 	vcmp.f32	s0, #0
 	vmrs	APSR_nzcv, fpscr
 	ble	.Lqr_out		@ re <= 0 or not ordered

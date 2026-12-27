@@ -465,8 +465,12 @@ static int nm_correct(cf z, float *x)
     uint32_t r = 0;
     const uint32_t gain = gc_gain(z, &f);
 
-    if (gain)
+    if (gain) {
+        const uint32_t r = OWN_GC + GC_RAW, held = NE_W(r + RW_TAMP);
+
+        z = ne_path_z(ne_clip_path(), z, own_fact(NE_W(V_FREQ)), NE_W(r + RW_C5) & 7U, fit_ln((held ? NE_F(r + RW_TAMP) : NE_F(V_LEVEL)) / 0.35f), NE_F(r + RW_AV));
         z = nm_mul(z, f);
+    }
     if (!(nm_p(z) < 1e30f))                             /* (not a number either) */
         return 0;
     ne_a_fcal(NE_W(V_FREQ), &c.a);

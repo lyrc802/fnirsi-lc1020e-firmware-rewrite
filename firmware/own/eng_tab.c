@@ -439,7 +439,7 @@ static void nt_angles(struct ne_tab *t)
     float *const x = FT_X;
     const struct ne_cliprec *r = t->r;
     const struct ne_clippt *o1 = &r->o[3];
-    const float own = fit_atan(-o1->z.r / o1->z.i), ohm = r->s[1].z.r;
+    const float own = fit_atan(-o1->z.r / o1->z.i), ohm = ne_clip_pt(&r->s[1], 1e3f).r;
 
     nt_open(ND_N);
     for (uint32_t j = 0; j < 7U; j++) {
@@ -459,12 +459,12 @@ static void nt_angles(struct ne_tab *t)
     for (uint32_t j = 4; j < NT_NODES; j++) {
         const struct ne_clippt *p = &r->s[NE_CLIP_SPT(j + 1U)];       /* 50, 70, 100 kHz at gain 0 */
 
-        nt_drow(x, p->cell, (float)nt_hz[j] * 1e-4f);
-        nt_add(fit_atan((ohm - p->z.r) / p->z.i), 1e-3f);
-        if (j > 4U) {
-            p = &r->s[NE_CLIP_NSX + j - 5U];
+        for (uint32_t i = 0; i < (j > 4U ? 2U : 1U); i++) {           /* (then range 1 kohm) */
+            const struct ne_cf z = ne_clip_pt(p, ne_node(nt_hz[j]));
+
             nt_drow(x, p->cell, (float)nt_hz[j] * 1e-4f);
-            nt_add(fit_atan((ohm - p->z.r) / p->z.i), 1e-3f);
+            nt_add(fit_atan((ohm - z.r) / z.i), 1e-3f);
+            p = &r->s[NE_CLIP_NSX + j - 5U];
         }
         p = &r->o[NE_CLIP_NOX + j - 4U];
         nt_drow(x, p->cell, (float)nt_hz[j] * 1e-4f);

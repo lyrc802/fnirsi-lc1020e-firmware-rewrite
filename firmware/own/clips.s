@@ -216,5 +216,6 @@ clip_write:
 
 	.ltorg
 	.p2align 2
+	.global	clip_fihz
 clip_fihz:				@ Hz of fi 0..14 (amp.s amp_freqs / amp_fis; fi 1 = 120 Hz)
 	.word	100, 120, 1000, 10000, 100000, 20, 50, 20000, 30000, 50000, 69231, 100, 1000, 10000, 100000

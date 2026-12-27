@@ -260,6 +260,18 @@ struct ne_logged {
 #define NE_LOG          PSRAM_FIT
 #define NE_LOGS         511U
 
+/* what the meter adds to the voltage by itself (eng_path.c), found in the socket's Short */
+#define NE_PATH_N       13U
+struct ne_path {
+    float    x[NE_PATH_N];              /* a, b, c; fa, f0 kHz; Q; s; the factors of the V gains 4, 6, 7 against 5 */
+    float    left;                      /* of the fit, against the readings' error; 0 = not measured */
+};
+struct ne_pathpt {                      /* a reading of the Short for it: */
+    float    khz, l, ai;                /* ln(level / 0.35 V); the current, counts, */
+    uint32_t c5;
+    struct ne_cf v;                     /*   the voltage against it, counts */
+};
+
 /* The clips' Short or Open being measured, or measured last (eng_clips.c); same place, so gone with the next fit or log. */
 struct ne_clip {
     uint32_t f;                         /* Hz */
@@ -278,6 +290,7 @@ struct ne_gstep {
 };
 #define NE_CLIP_STEPS1  21U             /* those at 1 kHz */
 #define NE_CLIP_STEPS   28U
+#define NE_CLIP_NX      24U
 struct ne_clips {
     uint32_t magic, open;               /* 1 = the Open */
     uint32_t n;                         /* points done */
@@ -289,6 +302,9 @@ struct ne_clips {
     uint32_t sn, sub;                   /* the gain steps: how many are done; of the next one: 0 low, 1 high, 2 low again */
     struct ne_cf sa, sh;                /* of the next one: the signal at the low gain, at the high one, counts */
     struct ne_gstep st[28];
+    uint32_t xn;                        /* socket, Short: the points for ne_path done; */
+    struct ne_cf x[NE_CLIP_NX];         /*   as measured, ohm */
+    struct ne_path path;
 };
 /* and what the flash keeps of a set of leads (clips.s: 2 pages a set, written in turn), all points as measured */
 #define NE_CLIP_NS      34U             /* Short: 100 Hz, 1 kHz at gain 0; 10, 20, 30, 50, 70, 100 kHz at gains 0..4 each; */
@@ -307,6 +323,7 @@ struct ne_cliprec {
     uint16_t ns, no;                    /* points there: all or 0 */
     struct ne_clippt s[NE_CLIP_NS], o[NE_CLIP_NO];
     struct ne_gstep st[2][NE_CLIP_STEPS];       /* measured with the Short: I; with the Open: V */
+    struct ne_path path;                /* socket (a record without it: from before 2026-12-27) */
 };
 #define NE_CLIPREC_MAGIC 0x34504C43U    /* "CLP4" */
 #define NE_SETS         3U              /* Kelvin clips, probes, socket */
@@ -393,7 +410,14 @@ uint32_t ne_clip_has(uint32_t set);     /* bit 0 their Short is stored, bit 1 th
 uint32_t ne_clip_seq(uint32_t set);     /* one more with every Short or Open kept */
 uint32_t ne_clip_now(uint32_t *o);      /* of the run: turns done, of how many, point, of how many, Hz, mV; 1 = done and stored */
 int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o);    /* the leads at f for 8 c8 + c6: Zs, Yo, the cable's factor (six); 0 = not measured */
+const struct ne_path *ne_clip_path(void);               /* the socket's, 0 = not measured */
+struct ne_cf ne_clip_pt(const struct ne_clippt *p, float f);    /* a point at f Hz without it */
 const struct ne_cliprec *ne_clip_rec(uint32_t set);     /* the points of a set of leads, Short and Open; 0 = not both there */
+struct ne_cf ne_mul(struct ne_cf a, struct ne_cf b);     /* eng_path.c */
+struct ne_cf ne_div(struct ne_cf a, struct ne_cf b);
+void ne_path_fit(struct ne_path *o, const struct ne_pathpt *p, uint32_t n);
+struct ne_cf ne_path_z(const struct ne_path *p, struct ne_cf z, float f, uint32_t c5, float l, float av);      /* a reading without it, l = ln(level / 0.35 V) */
+float fit_ln(float x);                  /* fit.s */
 struct ne_cf ne_clip_k(const struct ne_cf *hi, const struct ne_cf *lo); /* the cable, from the Open in two ranges */
 uint32_t ne_tab_own(void);              /* eng_tab.c: the correction in use: 0 none, 1 that of ne_tab_begin, 2 the fit of the resistors */
 int ne_tab_begin(uint32_t set);         /* eng_tab.c: the meter's own correction from the factory table, a Short and an Open */
