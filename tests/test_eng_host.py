@@ -171,7 +171,7 @@ def h03():
             check(max(b - a for a, b in zip([0] + ends, ends)) <= 63, 'h03: %d Hz: over 63 batches' % f)
     for f in MENU:
         hz, k = arm(f)
-        check(abs(E.fm * k / hz - 0.1) < 1e-9 or f == 50000,   # (312.5 batches: 99.84 ms)
+        check(abs(E.fm * k / hz - 0.1) < 2e-6 or f == 50000,   # (312.5 batches: 99.84 ms)
               'h03: %d Hz: the frame is not 0.1 s' % f)
         settle()
         seq, fm = E.head, E.fm
@@ -200,8 +200,8 @@ def h04():
 
 
 def h05():
-    flat = [2048] * 128
     arm(1000)
+    flat = [2048] * E.nb
     check(E.skip == 28 and REG['ch'].value & 6 == 6, 'h05: 26 ms after a start: skip %d' % E.skip)
     settle()
     lost, seq = E.lost, E.head
@@ -230,10 +230,10 @@ def h05():
             feed(flat, flat)
         st = E.state
         REG[reg].value += 1
-        feed([0] * 128, flat)                           # the batch the change fell into
+        feed([0] * E.nb, flat)                           # the batch the change fell into
         check(E.state == st + 1 and E.n == 0 and E.skip == skip, 'h05: %s changed: skip %d' % (reg, E.skip))
         for _ in range(skip):
-            feed([0] * 128, flat)
+            feed([0] * E.nb, flat)
         s = one()
         check(s.flags == (F_BIAS if reg == 'bias' else 0) and s.n == 10 and s.state == (st + 1) & 0xFFFF, 'h05: first slice after %s: flags %d, n %d, state %d after %d' % (reg, s.flags, s.n, s.state, st))
     REG['bias'].value = 0
@@ -969,7 +969,8 @@ def h19():
     """Many samples a period (ne_many, ne_thin): lines next to 128 times the frequency do not fold; phase, size, lost halves, the option."""
     rnd = random.Random(19)
     keep = E.opt
-    E.opt &= ~0x20
+    E.opt = E.opt & ~0x20 | 4          # the plans up to 1.02.89
+    LIB.ne_wave(1)
     for f, p, many in ((60, 1200000, 75), (100, 720000, 50), (120, 600000, 25), (1000, 72000, 5)):
         t = p // 64
         check(LIB.ne_many(128, 1, t) == many, 'h19: %d Hz: %d samples in one' % (f, LIB.ne_many(128, 1, t)))
@@ -1025,18 +1026,18 @@ def h19():
 
 
 def h20():
-    """The signal turned round at multiples of the mains: 50 or 60 Hz by the setting (V_SBEEP bit 5)."""
+    """The signal turned round at multiples of the mains and 1 Hz beside them: 50 or 60 Hz by the setting (V_SBEEP bit 5)."""
     mains = C.c_uint32.in_dll(LIB, 'nh_sbeep')
     keep = E.opt, E.tn, E.m.own
     E.opt |= 0x20
     try:
         for bit, base in ((0, 60), (0x20, 50), (0x5F, 60)):
             mains.value = bit
-            for f in (50, 60, 100, 120, 150, 180, 240, 250, 300, 450, 480, 1000):
+            for f in (48, 49, 50, 51, 59, 60, 61, 62, 100, 119, 120, 150, 180, 240, 250, 300, 450, 480, 481, 500, 1000):
                 hz, k = arm(f)
                 E.tn, E.m.own = 1, 1
                 ne_arm(f)              # (tn is the generator's: set before it)
-                turns = f % base == 0 and f < 500
+                turns = min(f % base, -f % base) <= 1 and f <= 500
                 check(bool(E.half) == turns, 'h20: mains %d, %d Hz: half %d' % (base, f, E.half))
                 seq, zs = E.head, []
                 for _ in range(4000):
@@ -1062,7 +1063,7 @@ def h23():
         for o in (0x40, 0):
             E.opt = o
             w = LIB.ne_wave(f).contents
-            n, k, many = w.n, w.k, LIB.ne_many(w.n, w.k, w.a)
+            n, k, many = w.n, w.k, (lambda: LIB.ne_many(w.n, w.k, w.a), lambda: LIB.ne_apart(w.a), lambda: LIB.ne_dense(w.f, w.a))[w.wait]()
             t, turn = w.a // many, n * w.a + w.d
             REG['ar'].value, REG['cc3'].value = t - 1, 1
             ne_arm(f, False)

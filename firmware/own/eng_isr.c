@@ -371,10 +371,10 @@ void ne_arm(const struct ne_wave *w)
     for (uint32_t c = 0; c < 3U; c++)
         e->da[c] = e->rem[c] = 0;
     e->half = 0;
-    if (e->tn && w->k == 1U && e->hz < NE_TURN_HZ) {
-        const float x = e->hz / (NE_MAINS50() ? 50.0f : 60.0f), d = x - (float)(uint32_t)(x + 0.5f);
+    if (e->tn && w->k == 1U && e->hz <= NE_TURN_HZ) {
+        const float mains = NE_MAINS50() ? 50.0f : 60.0f, x = e->hz / mains, d = e->hz - mains * (float)(uint32_t)(x + 0.5f);
 
-        if (x > 0.5f && d > -0.01f && d < 0.01f) {
+        if (x > 0.5f && d > -NE_TURN_NEAR && d < NE_TURN_NEAR) {
             e->half = (uint16_t)(NE_TURN_S * e->hz + 0.5f);
             e->fm = (uint16_t)(2U * e->half);
             e->fs = 1;

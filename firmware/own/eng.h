@@ -36,10 +36,12 @@
 #define NE_O_PLAIN      0x20U           /* 128 samples a period at low frequencies, none averaged (ne_many) */
 #define NE_ONE          1024.0f         /* the weight of the first batch after a change */
 
-/* At a multiple of the mains frequency hum cannot be told from the signal, so the signal is turned round (its table) in the
- * middle of every slice and counted the other way: it stays, hum goes (+ - | - + | + -: hum drifting along goes too). */
+/* At a multiple of the mains frequency hum cannot be told from the signal, and 1 Hz beside it averaging needs seconds for that. So
+ * the signal is turned round there (its table) in the middle of every slice and counted the other way: it stays, hum goes
+ * (+ - | - + | + -: hum drifting along goes too). */
 #define NE_MAINS50()    (NE_WORD(V_SBEEP) & SB_MAINS50)         /* the Mains setting: 50 Hz, else 60 */
 #define NE_TURN_HZ      500.0f          /* up to here; from here on each batch counts by 1 / its noise power (ne_weigh): below, the hum cancels only if all count the same */
+#define NE_TURN_NEAR    1.5f            /* Hz from the multiple: 2 off both ways are alike, 3 .. 4 off the turns themselves beat with the hum */
 #define NE_TURN_S       0.05f           /* s between two turns that count, and what is dropped after one */
 #define NE_TURN_SET     0.025f
 
