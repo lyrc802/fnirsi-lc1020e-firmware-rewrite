@@ -51,7 +51,8 @@ All these readings go into one large calculation (least squares). It looks for t
 
 - the real value of each resistor,
 - the error of each gain, in size and in angle,
-- **a curve for each gain over the strength of the signal**, because an amplifier's gain changes a little when the signal gets larger,
+- **a curve for each gain over the strength of the signal**, because an amplifier's gain changes a little when the signal gets larger (it goes
+  by the logarithm of the signal),
 - how each gain changes with the frequency,
 - what the DC offset adds.
 
@@ -63,9 +64,10 @@ only right at those two points.
 
 ## What happens to every reading
 
-1. The errors of the gains in use are taken out: size and angle, for this signal strength, this frequency, with or without the offset.
-2. The Short and the Open of the leads in use are taken out. For the clips, the cable itself too.
-3. From what's left, R, C, L, D, Q and the rest are worked out.
+1. What the meter adds by itself is taken out (see below).
+2. The errors of the gains in use are taken out: size and angle, for this signal strength, this frequency, with or without the offset.
+3. The Short and the Open of the leads in use are taken out. For the clips, the cable itself too.
+4. From what's left, R, C, L, D, Q and the rest are worked out.
 
 It's one formula for every part, level and frequency, also for frequencies you type in yourself.
 
@@ -83,21 +85,25 @@ It's one formula for every part, level and frequency, also for frequencies you t
 - It can't correct leads that move. At high frequencies that's the largest error left; twist the leads and keep them in one shape.
 - Above about 50 kHz it's less exact than at 1 kHz. That's what I'm working on.
 
-## In work, not in the firmware yet
+## What the meter adds by itself
 
-Measurements with empty sockets showed two more errors of the meter itself at high frequencies:
+Empty sockets and a bare plate showed errors that don't belong to a gain at all. The meter makes them itself, and they'd be there with a
+perfect calibration too:
 
-- **A hump.** Near 74 kHz a small extra current appears, and it grows with the voltage gain. It rises and falls with the frequency like a
-  resonance. It matters most for parts above about 10 kΩ.
+- **Two humps.** Near 9 kHz a small extra voltage appears, near 74 kHz a small extra current that grows with the voltage gain. Both rise and
+  fall with the frequency like a resonance. The second one matters most for parts above about 10 kΩ.
+- **A climb at the low end.** Below 100 Hz the voltage reads a little too high again. It only shows when the voltage is very small.
 - **A leak between the channels.** About 0.06 % of the current signal shows up in the voltage signal, and the other way around.
 
-Other meters may have their humps elsewhere, or more than one. So the plan is that the calibration looks for them by itself:
+The *form* of these errors is the same equation for every meter. The *numbers* aren't: where a hump sits, how wide and how high it is, comes
+from the Short and the Open in your own meter's socket. Both measure a few extra points at their end for that. If the readings don't fit the
+equation, nothing is corrected.
 
-1. It measures a few frequencies far apart, then a second round shifted by half a step.
-2. It fits a curve to the first round and foretells the second. Where the forecast is right, nothing special happens there, and it moves on.
-3. Where it's wrong, it measures more, closer and closer together, until the curve fits.
-4. It takes as many readings at each frequency as *this* meter needs: it goes on until its own uncertainty is small enough.
-5. It adds a second or third hump only if the readings clearly ask for one, and it says so if something still doesn't fit.
+They also get in the way of the seven resistors. So Save works in three rounds: first the gains, then the gains again without the humps and the
+leak, then once more with the small capacitance that every resistor has.
+
+**Still in work:** a meter with more than one hump in the same region, and the hump near 9 kHz in the current (it only matters for a few pF and
+for megohms).
 
 ## What comes from where
 
