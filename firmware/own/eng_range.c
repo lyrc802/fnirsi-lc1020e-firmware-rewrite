@@ -1,10 +1,10 @@
 /* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md. */
-/* eng_range.c - RANGE as on a multimeter: a step means "up to this value" (owner 2026-12-23), not the meter's own
+/* eng_range.c - RANGE as on a multimeter: a step means "up to this value", not the meter's own
  * resistor. The meter ranges by itself inside every step (V_RANGE 0): a step by hand only decides what is too large (OL).
  *
  *   R, Z              RANGE picks a step (ne_range_key); in AUTO the field shows the step the reading falls in
  *   L                 the items of view.s vl_l are the steps, each with its frequency
- *   C                 RANGE picks the part type, no steps (owner 2026-12-25)
+ *   C                 RANGE picks the part type, no steps
  *   Func AUTO         RANGE does nothing before a part is found; the field as before while it looks at a capacitor
  *
  * A part up to NR_OVER above a step still belongs to it (a 1 k resistor of 1.05 k is a 1 k). */

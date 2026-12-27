@@ -799,7 +799,7 @@ def a19_health_offset_stays_out():
 
 @case
 def a20_amplifier_noise():
-    """Noise at the current amplifier's input (ADC3 p-p, 400 here) refuses no point (owner's meter 2026-12-24: a limit of 60 ended every
+    """Noise at the current amplifier's input (ADC3 p-p, 400 here) refuses no point (a limit of 60 ended every
     resistor at its first reading); states that clip do."""
     def run(kind):
         sim = Sim()

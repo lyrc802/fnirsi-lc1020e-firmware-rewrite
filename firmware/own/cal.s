@@ -1703,8 +1703,8 @@ cal_font_f1:
 @ the frequency words of the points by frequency index (app_02.s 760-806)
 cal_freqs:
 	.word	100, 120, 1000, 10000, 100000, CA_FCHK	@ (the last: the check point only)
-@ the level words by level index: 0.1, 0.3, 0.6 V, the literals of fn_0800bd5c (owner 2026-12-26: a calibration as the
-@ factory did it; 0.2 V in the middle from v1.02.14 until then). A reading from 0.2 to below 0.5 V takes the middle one.
+@ the level words by level index: 0.1, 0.3, 0.6 V, the literals of fn_0800bd5c (a calibration as the
+@ factory did it; 0.2 V in the middle from v1.02.14 to 1.02.88). A reading from 0.2 to below 0.5 V takes the middle one.
 cal_levels:
 	.word	0x3DCCCCCD, F_LVL03, 0x3F19999A
 @ cal_rk - the limits of cal_ores for n = 2..9 windows (cal_rkn computes the rest): x / (n (n - 1)),
@@ -1728,7 +1728,7 @@ cal_tse:
 @ cal_tc - the target of an open point (cal_acc): 2 pi x 0.05e-12 F; T = f cal_tc
 cal_tc:
 	.word	0x2AB0DB1F
-@ cal_cmax - the gate's bound of cal_ores (the owner's 200 pF, for probe leads; was 50 pF): 2 pi x
+@ cal_cmax - the gate's bound of cal_ores (200 pF, for probe leads; was 50 pF): 2 pi x
 @   200e-12; B <= f cal_cmax is C = B / (2 pi f) <= 200 pF
 cal_cmax:
 	.word	0x30ACB5FC

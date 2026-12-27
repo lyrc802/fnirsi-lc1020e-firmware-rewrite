@@ -23,7 +23,7 @@
 @   built again, an old panel object is gone with the old screen).
 @ RAM: OWN_KEYS +0 the panel object (0: closed), +4 the page 0 / 1.
 @
-@ The Sorting dialog (menu item 0; owner 2026-12-02: Norm / Tol gone, a stack of three rows): Warn
+@ The Sorting dialog (menu item 0; Norm / Tol gone, a stack of three rows): Warn
 @   BAD / OK / BOTH, Beep OFF|ON, LED OFF|ON. own_sort_show draws it (ui_43.s mode 0 calls it in
 @   place of the vendor's five tiles); own_keys_key takes its short keys: UP / DOWN the row (word
 @   0x200011B4, 0..2), LEFT / RIGHT the value (own_warn_down / own_warn_up; the words 0x20001170 /
@@ -86,8 +86,8 @@ own_keys_key:
 	pop	{r4, lr}
 	b	so_key
 .Lk_menu:
-	cmp	r0, #4			@ RIGHT on Sorting, Calibration, System, Keys: as OK (owner
-	bne	.Lk_left		@ 2026-12-02: their row shows a right triangle)
+	cmp	r0, #4			@ RIGHT on Sorting, Calibration, System, Keys: as OK
+	bne	.Lk_left		@ (their row shows a right triangle)
 	ldr	r2, [r3, #K_MENU]
 	cmp	r2, #8
 	bhs	.Lk_sbeep		@ Settle beep, Probes: RIGHT switches them
@@ -566,7 +566,7 @@ own_rb_yes:
 @ own_rb_style - the reset dialog's last call: r0 = the CANCEL label, r1 = its text. Then both
 @   buttons (each label's parent): the selected one (YES when word 0x200011B4 = 1, else CANCEL, as
 @   the vendor's border choice) solid accent blue with dark text, the other the card colour with a
-@   muted outline and white text (owner 2026-12-02: which one is selected was hard to tell).
+@   muted outline and white text (which one is selected was hard to tell).
 	.global	own_rb_style
 	.thumb_func
 	.type	own_rb_style, %function
@@ -718,7 +718,7 @@ ky_muted:
 
 
 @ ----------------------------------------------------------------------------
-@ The buttons and lines of the calibration screen (v1.02.1, owner 2026-12-03).
+@ The buttons and lines of the calibration screen (v1.02.1).
 @ pc_btext_f - r0 = button box, r1 = text, r2 = font, r3 = text colour; the box blue when r3 is
 @   cs_dark (chosen). For ampui.s. AAPCS.
 	.global	pc_btext_f			@ also ampui.s
@@ -819,7 +819,7 @@ own_cal_show:
 	.equ	SV_T,		0x8		@ tick of the last move
 	.equ	SV_EAT,		0xC		@ 1: key events eaten until no key is held
 	.equ	SV_MOVE_MS,	4000
-@ Screen saver timer (owner 2026-12-03): V_SBEEP bits 1..2 = level 0 OFF, 1 5min, 2 10min, 3 20min.
+@ Screen saver timer: V_SBEEP bits 1..2 = level 0 OFF, 1 5min, 2 10min, 3 20min.
 @ A level is allowed only when it is shorter than Off Time (NO: every level).
 @ sv_ok - r0 = level -> r0 = its ms when allowed, else 0 (level 0: 0). Uses r0..r2.
 	.thumb_func
@@ -1061,7 +1061,7 @@ rb_sel:		.byte	0x5C, 0xB8, 0xFF, 0x5C, 0xB8, 0xFF, 0x0A, 0x14, 0x24	@ fill, edge
 rb_off:		.byte	0x12, 0x22, 0x3A, 0x9D, 0xB3, 0xCC, 0xEE, 0xF6, 0xFF
 so_fact:	.asciz	"(FACT)"
 		.p2align 2
-@ 2 pages x 6 rows x (key, short press, long press); owner's boards Keys1 / Keys2, shortened to fit
+@ 2 pages x 6 rows x (key, short press, long press), shortened to fit
 ky_rows:
 	.word	k_auto, s_part, s_none
 	.word	k_sec, s_mode, s_none

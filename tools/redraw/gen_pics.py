@@ -30,7 +30,7 @@ def font(path, px):
     return ImageFont.truetype(path, px)
 
 
-MU_SLANT = 0.22     # the micro sign leans like an italic one (owner: as on the mock-ups)
+MU_SLANT = 0.22     # the micro sign leans like an italic one (as on the mock-ups)
 
 
 def slant(im, x0, x1, base, k=MU_SLANT):
@@ -218,7 +218,7 @@ def settings_row(w, h, sel):
 
 
 def chevron(w, h):
-    # owner 2026-12-02: a filled right-pointing triangle (was a ">" stroke): RIGHT now opens the row
+    # a filled right-pointing triangle (was a ">" stroke): RIGHT now opens the row
     def f(d, s):
         cx = w / 2
         d.polygon([((cx - 3) * s, 3 * s), ((cx + 4) * s, h / 2 * s), ((cx - 3) * s, (h - 3) * s)], fill=rgba(TEXT))
@@ -261,7 +261,7 @@ def led(w, h):
 
 
 def toggle(w, h, on):
-    """OFF | ON in one switch (owner 2026-12-02: the words are the switch): the chosen half filled
+    """OFF | ON in one switch (the words are the switch): the chosen half filled
     (ON blue with dark text, OFF the edge colour with white text), the other word muted."""
     def f(d, s):
         d.rounded_rectangle((0, 1 * s, (w - 1) * s, (h - 2) * s), radius=(h / 2 - 1.5) * s, fill=rgba(BAR), outline=rgba(EDGE), width=1 * s)
@@ -315,7 +315,7 @@ for lab, u in zip(['d_08036b24', 'd_08036cd8', 'd_08036e8c', 'd_08037040', 'd_08
     D[lab] = (lambda t: lambda w, h: plain_text(w, h, t, MUTED, 17, MED))(u)
 D['d_08038ea8'] = lambda w, h: field_box(w, h, False)
 D['d_0803a114'] = lambda w, h: field_box(w, h, True)
-D['d_0803b15c'] = lambda w, h: pill(w, h, BAR, r=6)     # the part letter's box, no 1ST / 2ND (owner 2026-12-02)
+D['d_0803b15c'] = lambda w, h: pill(w, h, BAR, r=6)     # the part letter's box, no 1ST / 2ND
 D['d_0803c1a4'] = lambda w, h: pill(w, h, BAR, r=6)
 D['d_0803c404'] = lambda w, h: label_pill(w, h, 'HOLD', size=14)
 D['d_0803cdc4'] = lambda w, h: plain_text(w, h, 'AUTO', ORANGE, 16, BOLD)

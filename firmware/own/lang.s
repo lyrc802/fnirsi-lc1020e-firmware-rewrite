@@ -351,7 +351,7 @@ om_page:
 	movge	r0, #MENU_PAGE3
 	movge	r1, #MENU_LAST + 1
 	bx	lr
-@ the menu order (owner 2026-12-02: System stays last; 2026-12-22: one Calibration): position ->
+@ the menu order (System stays last; 2026-12-22: one Calibration): position ->
 @ vendor item, item -> position
 om_item:
 	.byte	9, 5, 12, 2, 3, 4, 0, 8, 11, 7, 6	@ Probes, Calibration, Mains, Brightness, Volume |

@@ -92,7 +92,7 @@
 	.equ	LED_B,		0x1000		@ PB12
 	.equ	CNT_MAX,	999
 	.equ	T_BEEP,		200		@ ms (fn_08008120(200) in fn_0800a7ec)
-	.equ	LED_MS,		1000		@ own_led: how long the LED stays lit (owner 2026-12-01: 500 doubled)
+	.equ	LED_MS,		1000		@ own_led: how long the LED stays lit (500 doubled)
 	.equ	T_GAP,		150		@ ms (fn_08011c68(0x96))
 	.equ	KEY_RESET,	0x0100		@ the counter reset: long press of this mask
 	.equ	TOL_LEN,	15		@ TOLERANCE_SET payload bytes
@@ -1054,7 +1054,7 @@ own_tol_set:
 @ WarnType names by value (dialog: own_warn_text; USB SETTINGS_TABLES: cmd.s set_tab)
 	.global	own_warn_names
 own_warn_names:
-	.word	txt_warn_bad, d_08051150, txt_warn_both	@ BAD (was the vendor's NG; owner 2026-12-02), OK, BOTH
+	.word	txt_warn_bad, d_08051150, txt_warn_both	@ BAD (was the vendor's NG), OK, BOTH
 txt_warn_both:
 	.asciz	"BOTH"
 txt_warn_bad:

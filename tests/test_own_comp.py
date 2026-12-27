@@ -332,7 +332,7 @@ class MidDut(TDut):
 
 @case
 def m46_bias_transient():
-    """S4.4 on screen 1 (owner 2026-12-02: readings during the wait; it was: none until steady): after a
+    """S4.4 on screen 1 (readings during the wait; it was: none until steady): after a
     bias change (0x2000113C 0 -> 0.5 written at t_b) the DC midpoints decay by 150 e^(-(t - t_b) / tau)
     counts (150 keeps a 3600 p-p signal off the rails). tau = 1 s: publishes go on at the window rate
     (the first within 1 s of the change), while the wait (MF_BIASP != 0) ends at the first close whose

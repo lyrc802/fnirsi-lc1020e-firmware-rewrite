@@ -256,7 +256,7 @@ for t, c, u, want in [(0, 82, 0, 100000), (1, 10, 0, 100000), (2, 100, 1, 1000),
     check(got == want, 'first frequency type %d %d/%d: %d, want %d' % (t, c, u, got, want))
 # the verdict: ESR % (ELCO), D %, C deviation %, worst class
 for t, c, u, v, esr, d, cm, want in [
-        (0, 82, 0, 200, 0.23, 0.0344, 80000.0, (round(23 / zmodel(82, 200)), 23, -2, 1)),   # the owner's 82 uF / 200 V
+        (0, 82, 0, 200, 0.23, 0.0344, 80000.0, (round(23 / zmodel(82, 200)), 23, -2, 1)),   # a real 82 uF / 200 V
         (0, 82, 0, 200, 0.23, 0.0344, 60000.0, (None, 23, -27, 2)),
         (0, 82, 0, 200, 0.23, 0.0344, 50000.0, (None, 23, -39, 3)),
         (0, 82, 0, 200, 0.23, 0.40, 80000.0, (None, 267, -2, 3)),

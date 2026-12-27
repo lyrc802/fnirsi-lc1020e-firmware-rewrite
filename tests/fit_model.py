@@ -455,7 +455,7 @@ def fit(recs, table=None, cs=None, fac=None, tab10k=None):
         if free:
             for qn in pm:
                 P[qn] = g(('P', qn))[0]         # (no column: 0)
-            # gauge (owner D1 = G3: known values, else G2 factory readings, else G1)
+            # gauge (D1 = G3: known values, else G2 factory readings, else G1)
             kv = [(lnf(u2f(ends[p][1])), p) for p in pm if finite(ends[p][1]) and 9.0 <= u2f(ends[p][1]) <= 2.42e6]
             fv = [(lnf(u2f(ends[p][0])), p) for p in pm if finite(ends[p][0]) and u2f(ends[p][0]) > 0.0
                   and LN100 <= lnz0[p] <= LN1E5]

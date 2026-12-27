@@ -19,7 +19,7 @@
 @ - R, |Z|, X (ohm), C (nF) and L (uH):
 @   - OL when the value is not finite or its magnitude lies above the manual's measurement range
 @     (UM 1543: R 0..10 Mohm, C 0..100 mF, L 0..100 H; |Z| and X by the R row);
-@   - a finite negative value by its quantity (revision 14 rule 1, owner 2026-11-24; it corrects
+@   - a finite negative value by its quantity (revision 14 rule 1; it corrects
 @     revision 13, which showed every negative as 0): the true value lies at one end of its range.
 @     Quantities proportional to a near-zero component, series R (Rs = Re Z), parallel C (Cp = Im
 @     Y / w), series L (Ls = Xs / w): 0, the vendor formatter's own text of 0 ("0.0000" ohm, index
@@ -177,7 +177,7 @@ own_fmt_q:
 					@ fall through to fmt_dq
 
 @ ----------------------------------------------------------------------------
-@ fmt_dq - D and Q beside a C or L shown as 0 (revision 15, owner 2026-11-24): own_fmt_d /
+@ fmt_dq - D and Q beside a C or L shown as 0 (revision 15): own_fmt_d /
 @   own_fmt_q's registers (s0 = D or Q, r0..r2 the vendor interface, r3 = K_DQ and its rule).
 @   When the main row (byte 0x200011E4, fn_0800d3d8's case: 2 C, 3 L) is C or L, that value
 @   (0x200050BC / 0x200050C0) is formatted by own_fmt_c / own_fmt_l into buffers on the stack;
@@ -875,7 +875,7 @@ fmt_reduce:
 @ ----------------------------------------------------------------------------
 @ fmt_limits - fmt_core's registers (r7 kind, r10 the rule, s16 value): MF_RMAXC / MF_RMAXD for
 @   fmt_reduce. USB and every caller but the display (MF_DISP 0): 19,999 counts, 4 decimals (S2.4
-@   as before). The display (owner 2026-12-01, the accuracy of the meter): 9,999 counts (4 digits)
+@   as before). The display (the accuracy of the meter): 9,999 counts (4 digits)
 @   for R, C, L, |Z|, X (in PREC fewer when the standard error is larger: at most 1 / (2 e)
 @   counts, at least 99, v1.02.13); D 3 decimals; Q 1 decimal below 100, none from 100; theta 1
 @   decimal. In PREC D, Q and theta follow the standard error too (v1.02.42). Two errors (meas.s
@@ -999,8 +999,8 @@ fmt_pad:
 
 @ own_c_disp - the display's C formatter (fmt_core with MF_DISP, in place of 0x0800DB24): s0 = C
 @   in nF (fmt_core gives the magnitude), r0 = text, r1 = unit text, r2 = index word, as the
-@   vendor's. Units so the value reads 1 .. 999 (owner 2026-12-01): pF below 1 nF ("%0.1f"), nF
-@   below 1000 nF, uF below 10,000 uF (the owner prefers 1000 uF to 1 mF), mF up to the vendor's
+@   vendor's. Units so the value reads 1 .. 999: pF below 1 nF ("%0.1f"), nF
+@   below 1000 nF, uF below 10,000 uF (1000 uF, not 1 mF), mF up to the vendor's
 @   end (120 mF); the vendor's decimals per decade (fmt_reduce then keeps 4 digits) and its unit
 @   texts / indexes (1 pF, 2 nF, 3 uF, 4 mF: fmt_scale). The vendor's OL rule for a value whose
 @   bits lie above 0xBB03126F, and above the table. AAPCS.
@@ -1056,7 +1056,7 @@ own_c_disp:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ own_r_disp - the display's ohm formatter (owner 2026-12-01): fn_0800e028's interface (s0, r0
+@ own_r_disp - the display's ohm formatter: fn_0800e028's interface (s0, r0
 @   text, r1 unit text, r2 index word). Below 1 ohm (magnitude): the value in mohm, "%0.3f" below
 @   10, "%0.2f" below 100, else "%0.1f", unit "m" + ohm, index 4 (the vendor's unused mohm picture
 @   0x08036b24); the sign word 0x20001198 as the vendor. Else (also NaN): fn_0800e028.
@@ -1209,7 +1209,7 @@ own_row_draw:
 	movs	r2, #0x10
 	movs	r1, #0x70
 	movs	r0, #0xF0
-	bl	rgb_to_565_0801d792	@ dark orange (owner 2026-12-01; was the vendor's amber 0xFD, 0xD0, 0x1B)
+	bl	rgb_to_565_0801d792	@ dark orange (was the vendor's amber 0xFD, 0xD0, 0x1B)
 	uxth	r6, r0			@ r6 = RGB565
 	movs	r4, #0
 .Lrw_on:
@@ -1278,8 +1278,8 @@ own_row_draw:
 	pop	{r3, r4, r5, r6, r7, r8, r9, pc}
 
 @ ----------------------------------------------------------------------------
-@ row_ol_word - r0 = row, r1 = text: a text "0L.." for the display (USB keeps "0L"; owner
-@   2026-12-13, as on bench meters): "SHORT" in Func C or L for shorted probes (|Z| below 1 ohm,
+@ row_ol_word - r0 = row, r1 = text: a text "0L.." for the display (USB keeps "0L";
+@   as on bench meters): "SHORT" in Func C or L for shorted probes (|Z| below 1 ohm,
 @   finite; C: theta from -45 degrees up, as Cs = -1 / (w Xs) of Xs near 0; L: theta up to +45, so
 @   a large L of low |Z| stays OL); else "----" within CHG_QUIET_MS of a setting change (no reading
 @   yet: the restart may publish open once; view.s vw_chg_ms); else "0L" stays (open probes or
@@ -1543,7 +1543,7 @@ cdisp_tab:				@ the format gives 4 digits at the decade's start
 	.word	fmt_formats + 8, cd_uf, 3		@ 100.0 uF
 	.float	10000000.0
 	.float	0.001
-	.word	fmt_formats + 0, cd_uf, 3		@ 1000 uF (the owner: not 1 mF)
+	.word	fmt_formats + 0, cd_uf, 3		@ 1000 uF (not 1 mF)
 	.float	80000000.0
 	.float	0.000001
 	.word	fmt_formats + 16, cd_mf, 4		@ 10.00 mF

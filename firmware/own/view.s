@@ -1,5 +1,5 @@
 @ Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
-@ view.s - the measure screen as one reading (owner's design, 2026-12-01): one big value in the
+@ view.s - the measure screen as one reading: one big value in the
 @ middle, its name top left ("[C]", "C:D", "C:ESR" ...), RANGE picks the kind of part, the ESR
 @ health check of an electrolytic, and the compare screen reached from the settings.
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly).
@@ -20,7 +20,7 @@
 @     FREQ / AMP / BIAS / circuit no longer match it. Other modes: the vendor ranges.
 @   OK or long RANGE on the HEALTH item: the input window again (the rest of the long press goes
 @     to the window, which eats it). HOLD (short and long) as the vendor's: long HOLD opens
-@     the compare screen (owner 2026-12-01: auto-hold removed). Every other key as before.
+@     the compare screen (auto-hold removed). Every other key as before.
 @ Part lists: item 0 AUTO sets only range AUTO. F_AUTOF items take the frequency from the value
 @   (vw_autofreq, IEC 60384 style: 100 kHz below 1 nF, 1 kHz below 10 uF,
 @   120 Hz above; 25 % hysteresis, two publishes agreeing).
@@ -242,7 +242,7 @@ own_vw_key:
 	ldr	r7, [r0]
 	cmp	r7, #2
 	bne	.Lk_scr
-	cmp	r6, #KEY_0400		@ HOLD on the checker (owner 2026-12-03): the Sorting dialog
+	cmp	r6, #KEY_0400		@ HOLD on the checker: the Sorting dialog
 	bne	.Lk_ck
 	cmp	r5, #KEY_CODE_SHORT
 	bne	.Lk_ck
@@ -346,7 +346,7 @@ own_vw_key:
 	bne	.Lk_m1
 	cmp	r5, #KEY_CODE_HELD
 	bne	.Lk_m2
-	movs	r0, #FED_F		@ long FREQ: the custom frequency (owner 2026-12-01)
+	movs	r0, #FED_F		@ long FREQ: the custom frequency
 .Lk_fed:
 	bl	vw_fed_open
 	str	r6, [r4, #VW_FKEY]	@ the held key repeats and its release: eaten
@@ -362,7 +362,7 @@ own_vw_key:
 	bne	.Lk_m2
 	cmp	r5, #KEY_CODE_HELD
 	bne	.Lk_m2
-	movs	r0, #FED_L		@ long LEVEL: the custom level (owner 2026-12-22)
+	movs	r0, #FED_L		@ long LEVEL: the custom level
 	b	.Lk_fed
 .Lk_m2:
 	cmp	r5, #KEY_CODE_SHORT
@@ -386,7 +386,7 @@ own_vw_key:
 	b	.Lk_pass
 .Lk_pg:
 	bl	vw_hview		@ LEFT / RIGHT on the result: the page before / after, around
-	cmp	r0, #0			@ (owner 2026-12-03), else the vendor's cursor
+	cmp	r0, #0			@ none: the vendor's cursor
 	beq	.Lk_pass
 	ldrb	r1, [r4, #VW_HNC]
 	adds	r1, r1, #1		@ pages
@@ -401,8 +401,8 @@ own_vw_key:
 	str	r0, [r4, #VW_HPG]
 	bl	own_vw_paint
 	b	.Lk_eat
-.Lk_sec:				@ (a mode AUTO found goes back to AUTO on a lift all the same, owner
-	bl	vw_sec_next		@   2026-12-25: only the Func key makes a mode the user's own)
+.Lk_sec:				@ (a mode AUTO found goes back to AUTO on a lift all the same:
+	bl	vw_sec_next		@   only the Func key makes a mode the user's own)
 	b	.Lk_eat
 .Lk_func:
 	movs	r0, #0
@@ -437,7 +437,7 @@ own_vw_key:
 	bl	vw_step
 	b	.Lk_eat
 .Lk_rnext:
-	ldr	r0, =V_FUNC		@ Func AUTO: no RANGE before a part is found (owner 2026-12-25)
+	ldr	r0, =V_FUNC		@ Func AUTO: no RANGE before a part is found
 	ldr	r0, [r0]
 	cmp	r0, #0
 	beq	.Lk_eat
@@ -729,8 +729,8 @@ own_vw_step:
 	bl	own_sort_open
 	b	.Ls_out
 .Ls_1:
-	ldr	r0, =V_ROOT		@ the hidden row's unit picture kept hidden (owner 2026-12-02:
-	ldr	r0, [r0]		@ AUTO, unclipping: the secondary theta's degree sign showed
+	ldr	r0, =V_ROOT		@ the hidden row's unit picture kept hidden
+	ldr	r0, [r0]		@ (AUTO, unclipping: the secondary theta's degree sign showed
 	cbz	r0, .Ls_unit		@ for a moment under "----", shown by a vendor update after
 	bl	vw_shown_row		@ the last paint)
 	eor	r0, r0, #1
@@ -742,13 +742,13 @@ own_vw_step:
 	str	r1, [r4, #VW_CMPGO]
 	bl	vw_manual		@ a setting changed by hand since our last pass: MANUAL
 	bl	vw_enter		@ a list not entered yet (start-up: VW_OLDL 0, or a mode changed
-					@ another way): its first item, C: ELCO (owner, 2026-12-01)
+					@ another way): its first item, C: ELCO
 	bl	vw_bauto		@ the offset: off when the part comes off; the health check's (v1.02.17)
 	bl	vw_bred			@ the OFFSET value white on red while an offset is on
 	bl	vw_lred			@ the LEVEL value on amber while a capacitor holds it down
 	bl	vw_rblue		@ the RANGE value on darker blue while a hand-picked type stays
 	bl	vw_mains		@ the Mains setting changed: 100 <-> 120 Hz (v1.02.18)
-	bl	vw_finder		@ Func AUTO: R / C / L by the part (owner 2026-12-02)
+	bl	vw_finder		@ Func AUTO: R / C / L by the part
 	bl	vw_slow			@ FAST (v1.02.13): no level check, auto frequency, L band hunt
 	cbz	r0, .Ls_fast1
 	bl	vw_lcfind		@ C / L: the level check (before auto frequency)
@@ -779,10 +779,10 @@ vw_slow:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ Manual means manual (owner 2026-12-10): each Func starts AUTO; a hand change of RANGE, FREQ,
+@ Manual means manual: each Func starts AUTO; a hand change of RANGE, FREQ,
 @   LEVEL or OFFSET (keys, the frequency editor, USB) turns MANUAL on (OWN_MAN MN_ON): no
 @   automatic change at all (vw_rfind, vw_lfind, vw_autofreq stop; vw_busy waits for none of them),
-@   but the finder goes on (vw_finder, owner 2026-12-25). The Func key (V_FUNC changed), RANGE back to
+@   but the finder goes on (vw_finder). The Func key (V_FUNC changed), RANGE back to
 @   AUTO (R / Z: V_RANGE 0) or a lift in a mode the finder chose turn it off; a RANGE item in C (part
 @   type, a preset) too, an L band by hand turns it on. Found by a snapshot of the settings taken at the end of every
 @   own_vw_step (vw_msnap): what differs at the next pass was changed by hand.
@@ -859,13 +859,13 @@ vw_manual:
 	cbz	r1, .Lmn_off
 	b	.Lmn_on
 .Lmn_fl:
-	ldr	r1, =V_FUNC		@ Func Z: AUTO is the range only (owner 2026-12-14): its frequency,
+	ldr	r1, =V_FUNC		@ Func Z: AUTO is the range only: its frequency,
 	ldr	r1, [r1]		@ level and offset are the user's test conditions, no MANUAL
 	cmp	r1, #4
 	beq	.Lmn_out
 	cmp	r0, #6
 	bne	.Lmn_free		@ FREQ / LEVEL: MANUAL (1)
-	ldr	r1, [r4, #MN_ON]	@ OFFSET only (1.02.53, owner 2026-12-20): MN_BIAS, MANUAL until
+	ldr	r1, [r4, #MN_ON]	@ OFFSET only (1.02.53): MN_BIAS, MANUAL until
 	cmp	r1, #1			@   the offset goes off again (a lift, vw_bauto, or OFFSET by hand):
 	beq	.Lmn_out		@   then AUTO; MANUAL from another change stays MANUAL
 	ldr	r3, =V_BIAS
@@ -882,8 +882,8 @@ vw_manual:
 	cbz	r1, .Lmn_off
 	b	.Lmn_on
 .Lmn_free:				@ R: a range vw_rfind locked fits the level it was found at and nobody chose
-	ldr	r3, =V_RANGE		@   it: the meter ranges by itself again (else a higher LEVEL reads 0L; owner
-	ldr	r0, [r3]		@   2026-12-25)
+	ldr	r3, =V_RANGE		@   it: the meter ranges by itself again (else a higher LEVEL reads 0L)
+	ldr	r0, [r3]
 	cbz	r0, .Lmn_on
 	ldr	r1, [r2, #VW_RLR]
 	cmp	r0, r1
@@ -898,8 +898,8 @@ vw_manual:
 	movs	r1, #0
 .Lmn_set:
 	str	r1, [r4, #MN_ON]
-.Lmn_out:				@ the small AUTO / MANUAL tag above the RANGE title (owner
-	movw	r0, #VW_MPIC		@   2026-12-10; the RANGE field itself never says either)
+.Lmn_out:				@ the small AUTO / MANUAL tag above the RANGE title
+	movw	r0, #VW_MPIC		@   (the RANGE field itself never says either)
 	bl	vw_mkpic
 	movs	r4, r0
 	beq	.Lmn_ret
@@ -950,7 +950,7 @@ vw_mkpic:
 	mov	r0, r4
 	pop	{r4, r5, r6, pc}
 
-@ vw_bred - the OFFSET value in white on red while an offset is on (v1.02.17, owner 2026-12-14: DC on the
+@ vw_bred - the OFFSET value in white on red while an offset is on (v1.02.17: DC on the
 @   part, red clip +): the vendor's value label (V_OFFVAL, ui_41.s) gets an opaque red background (radius 3,
 @   padding 2), a clear one again at 0. MN_CPIC = the label made red (0: none; cleared with the root,
 @   own_vw_root vw_lbls). Changes r0..r3, r12.
@@ -967,7 +967,7 @@ vw_bred:
 	b	vw_lbg
 
 @ vw_lred - the LEVEL value white on amber while the meter holds the level below the one set, because the
-@   part is a capacitor (lvl_step, owner 2026-12-22); it blinks for the first 2 s.
+@   part is a capacitor (lvl_step); it blinks for the first 2 s.
 	.equ	V_LVLVAL,	0x200059FC	@ the LEVEL field's value label (0x200059F8[1])
 	.thumb_func
 	.type	vw_lred, %function
@@ -980,7 +980,7 @@ vw_lred:
 	ldr	r3, =V_TICK
 	ldr	r3, [r3]
 	ldr	r2, [r4, #LV_CLS]	@ only for a capacitor (1, 2): the offset's 0.35 V with open probes or
-	adds	r2, r2, #1		@   another part is no warning (owner 2026-12-23)
+	adds	r2, r2, #1		@   another part is no warning
 	lsls	r2, r2, #30
 	it	pl
 	movpl	r1, #0
@@ -1008,7 +1008,7 @@ vw_lred:
 	pop	{r4, pc}
 
 @ vw_rblue - the RANGE value label (RL_OBJ) on a darker blue while a part type picked by hand stays
-@   (EN_PNAME, Func C; owner 2026-12-17, v1.02.45; shade between the upper row's blue and the
+@   (EN_PNAME, Func C; v1.02.45; shade between the upper row's blue and the
 @   navy). MN_RPIC as MN_CPIC. Changes r0..r3, r12.
 	.thumb_func
 	.type	vw_rblue, %function
@@ -1074,7 +1074,7 @@ vw_lbg:
 	pop	{r3, r4, r5, r6, r7, pc}
 	.ltorg
 
-@ vw_bauto - the offset (V_BIAS) by itself (v1.02.17; one measuring mode, owner 2026-12-14): an offset is
+@ vw_bauto - the offset (V_BIAS) by itself (v1.02.17; one measuring mode): an offset is
 @   only ever set by hand (OFFSET key) or by the health check (vw_hbias). An offset set by hand goes back
 @   to 0 when the part comes off: a publish of a part (MN_BPART), then a publish of open probes (vw_is_open; the overload /
 @   no-reading set counts as open, 1.02.50); during the bias wait (MF_BIASP != 0) only clean ones count, an open BA_N in a row; publishes with a DC
@@ -1119,7 +1119,7 @@ vw_bauto:
 	ldr	r0, =OWN_FUNC		@ while the DC still settles after a bias change (S4.4 wait) a published
 	ldr	r0, [r0, #MF_BIASP]	@   transient can look open (0.1 V, 1.02.49): only readings with no ADC at a
 	cbz	r0, .Lba_set		@   rail and ADC3 quiet count, and a lift needs BA_N of them in a row
-	ldr	r2, =V_MAXV		@   (1.02.80; before, a lift was ignored for up to 11 s, owner 2026-12-22)
+	ldr	r2, =V_MAXV		@   (1.02.80; before, a lift was ignored for up to 11 s)
 	ldrh	r0, [r2]
 	ldrh	r1, [r2, #8]
 	cmp	r0, r1
@@ -1141,13 +1141,13 @@ vw_bauto:
 .Lba_set:
 	ldr	r0, =V_THETA
 	ldr	r0, [r0]
-	ldr	r1, =0xC3C80000		@ theta -400, the overload / no-reading set: open (1.02.50, owner 2026-12-20:
+	ldr	r1, =0xC3C80000		@ theta -400, the overload / no-reading set: open (1.02.50:
 	cmp	r0, r1			@   a lift with the offset took 3-4 s; 1.02.19 made it neutral for a large
 	beq	.Lba_open		@   ELCO charging after the offset went on: that is inside the bias wait)
 .Lba_lock:
 	ldr	r0, =OWN_GC		@ only with the codes locked (held, 1.02.51: a lift moves the DC
 	ldr	r0, [r0, #GC_LOCK]	@   off center too, and autorange steps down when the offset lacks room;
-	tst	r0, #LOCK_ON		@   on 1.02.50 a lift still took 3-4 s, owner 2026-12-20):
+	tst	r0, #LOCK_ON		@   on 1.02.50 a lift still took 3-4 s):
 	beq	.Lba_judge
 	ldr	r2, =0x200011D0		@ neither with a channel's DC midpoint off center (a locked high gain
 	ldrh	r0, [r2]		@   without headroom for the offset: garbage): ADC1, ADC2 at +8
@@ -1165,7 +1165,7 @@ vw_bauto:
 .Lba_judge:
 	bl	vw_is_open
 @ a capacitor is "open" to vw_is_open in R (theta) and L, so its lift
-	ldr	r1, =OWN_LVL		@   left the offset on (owner 2026-12-23): lvl_step knows it is a part
+	ldr	r1, =OWN_LVL		@   left the offset on: lvl_step knows it is a part
 	ldr	r1, [r1, #LV_CLS]
 	adds	r1, r1, #1
 	lsls	r1, r1, #30		@ 1, 2: mi
@@ -1227,7 +1227,7 @@ vw_hbias:
 	ldr	r0, [r4, #VW_HPH]
 	cmp	r0, #3
 	beq	.Lhb_zero		@ done: its result shown
-	ldr	r1, =B5			@ at every step, the 100 kHz ESR step too (owner 2026-12-14; 1.02.18..1.02.21
+	ldr	r1, =B5			@ at every step, the 100 kHz ESR step too (1.02.18..1.02.21
 					@   limited it to 1 kHz after two restarts with a big capacitor, cause not proven)
 	movs	r0, #1
 	pop	{r4, pc}
@@ -1249,7 +1249,7 @@ vw_cval:
 	movs	r1, #0
 	bx	lr
 
-@ own_lowf - r0 = the low test frequency of the mains setting (v1.02.18, owner 2026-12-14): 100 Hz on
+@ own_lowf - r0 = the low test frequency of the mains setting (v1.02.18): 100 Hz on
 @   60 Hz mains (default: 120 Hz is its 2nd harmonic), 120 Hz on 50 Hz mains (V_SBEEP SB_MAINS50).
 @   own_lowf_pop: the same, returning with pop {r4, pc}. Changes r0, r12.
 	.global	own_lowf
@@ -1442,13 +1442,13 @@ vw_autofreq:
 	cmp	r0, #0
 	beq	.Laf_reset		@ no list, or (below) no auto frequency: nothing asked (a band
 	ldr	r0, [r0, #IT_FLAGS]	@ asked under CERAMIC / FILM kept vw_busy waiting after RANGE to
-	tst	r0, #F_AUTOF		@ ELCO or a Func change: owner 2026-12-02)
+	tst	r0, #F_AUTOF		@ ELCO or a Func change)
 	beq	.Laf_reset
 	ldr	r0, =V_FREQ
 	ldr	r0, [r0]
 	ldr	r1, [r4, #VW_AFSET]
 	cmp	r0, r1
-	bne	.Laf_reset		@ FREQ changed by hand: it stays (owner, 2026-12-01)
+	bne	.Laf_reset		@ FREQ changed by hand: it stays
 	ldr	r0, [r4, #VW_LCK]
 	cmp	r0, #4
 	bne	.Laf_reset		@ the level check first (vw_lcfind)
@@ -1482,7 +1482,7 @@ vw_autofreq:
 	cmp	r1, #0
 	beq	.Laf_have		@ a step down, not sent up before: by C alone
 .Laf_loss:
-	ldr	r1, =V_D		@ a parallel R (owner 2026-12-10): D ~ 1 / f, so x = D x f stays;
+	ldr	r1, =V_D		@ a parallel R: D ~ 1 / f, so x = D x f stays;
 	vldr	s0, [r1]		@   the band must be >= 1.25 x, else the first of 1k / 10k /
 	vabs.f32	s0, s0		@   100k that is (theta then below -45 degrees)
 	ldr	r1, [r6]
@@ -1546,8 +1546,8 @@ vw_autofreq:
 @ vw_lfind - an L list with AUTO (item 0) in force: at each publish of a part (no hold), once
 @   the reading has settled (vw_stable), the band item of its L (vw_lbands: 0-100u, 0.1-10m,
 @   10m-1, 1+) is applied. Lifting the probes after a part (VW_FOUND: a part seen since the
-@   list item was set) always returns to AUTO, also from a band or FREQ set by hand (owner).
-@   Owner, 2026-12-01: measure roughly in AUTO, then the band for the better reading.
+@   list item was set) always returns to AUTO, also from a band or FREQ set by hand.
+@   The use: a rough reading in AUTO, then the band for the better one.
 	.thumb_func
 	.type	vw_lfind, %function
 vw_lfind:
@@ -1579,7 +1579,7 @@ vw_lfind:
 	beq	.Llf_part
 	bl	vw_lcwait
 	bne	.Llf_out		@ right after our level change: no lift
-	ldr	r0, [r4, #VW_FOUND]	@ open after a part: AUTO again (owner: always, also after a
+	ldr	r0, [r4, #VW_FOUND]	@ open after a part: AUTO again (always, also after a
 	cmp	r0, #0			@ band or FREQ set by hand)
 	beq	.Llf_reset
 	movs	r0, #0
@@ -1633,9 +1633,9 @@ vw_lfind:
 @   settled (vw_stable), the range the meter's auto-ranging uses (V_C8) is forced (RANGE shows its
 @   name) and the frequency set by the value: 100 Hz from 100 kohm (the probes' stray capacitance
 @   matters less), else 1 kHz. Lifting the probes after a part (VW_FOUND) returns to range AUTO at
-@   1 kHz, also from a range or FREQ set by hand (owner, 2026-12-01, as L). Func Z the same
-@   (owner 2026-12-02), but the frequency stays the one in force (lock and lift). A part change
-@   without a lift also undoes our lock (owner 2026-12-02: a short, then a 1 kohm, stayed on the
+@   1 kHz, also from a range or FREQ set by hand (as L). Func Z the same
+@   way, but the frequency stays the one in force (lock and lift). A part change
+@   without a lift also undoes our lock (a short, then a 1 kohm, stayed on the
 @   100 ohm range the short had locked, 0.3 % high): max(|Z|, 1 ohm) of a publish more than 3 x
 @   above or below that at the lock (VW_RLZ), with V_RANGE still the range we forced (VW_RLR; a
 @   range set by hand stays), returns to range AUTO as a lift does (VW_FOUND kept).
@@ -1863,7 +1863,7 @@ vw_lcwait:
 	cmp	r0, #0
 	bx	lr
 
-@ vw_lchk - what is left of the level check (owner 2026-12-10; its steps were removed with the Circuit IN / OUT
+@ vw_lchk - what is left of the level check (its steps were removed with the Circuit IN / OUT
 @   setting, v1.02.15, and deleted in v1.02.23): a part's publish (VW_LCK 1..3) ends it at once (VW_LCK 4, done),
 @   which is what vw_lcfind's start and vw_autofreq (CERAMIC / FILM auto frequency waits for 4) look at.
 @   Changes r0, r1.
@@ -1928,8 +1928,8 @@ vw_lcfind:
 	vcmpe.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
 	bgt	.Lcf_real
-	ldr	r0, =V_THETA		@ a short (|Z| <= 1 ohm, |theta| < 20: the owner shorts probes and
-	vldr	s2, [r0]		@   cap before each part, meter 2026-12-10) is no part either
+	ldr	r0, =V_THETA		@ a short (|Z| <= 1 ohm, |theta| < 20: probes and a cap are often
+	vldr	s2, [r0]		@   shorted before a part goes on) is no part either
 	vabs.f32	s2, s2
 	vmov.f32	s3, #20.0
 	vcmpe.f32	s2, s3
@@ -1994,7 +1994,7 @@ vw_rzfreq:
 	ldreq	r0, [r0]
 	bx	lr
 
-@ vw_band - s0 = C, nF -> r0 = the frequency for it: 100 kHz below 1 nF (owner 2026-12-02: was
+@ vw_band - s0 = C, nF -> r0 = the frequency for it: 100 kHz below 1 nF (was
 @   10 kHz for 0.1..1 nF), 1 kHz below 10 uF, from there own_lowf (100 Hz, 120 Hz on 50 Hz mains). Changes r0..r2, s1.
 	.thumb_func
 	.type	vw_band, %function
@@ -2107,8 +2107,8 @@ vw_step:
 	cmp	r3, r2
 	it	ge
 	subge	r3, r3, r2
-	cbnz	r3, .Lsp_set		@ L: item 0 (AUTO) only by long RANGE (owner 2026-12-10;
-	cbz	r6, .Lsp_set		@   r1 0: the item again)
+	cbnz	r3, .Lsp_set		@ L: item 0 (AUTO) only by long RANGE
+	cbz	r6, .Lsp_set		@   (r1 0: the item again)
 	ldr	r1, =vl_l
 	cmp	r0, r1
 	beq	.Lsp_next
@@ -2142,7 +2142,7 @@ vw_step:
 	cmp	r1, r3
 	beq	.Lsp_apply
 	ldr	r1, [r5, #IT_NAME]	@ C: a part type picked by hand stays for every C reading
-	str	r1, [r2, #EN_PNAME]	@   (owner 2026-12-17, v1.02.45)
+	str	r1, [r2, #EN_PNAME]	@   (v1.02.45)
 .Lsp_apply:
 	mov	r0, r5
 	bl	vw_apply
@@ -2174,7 +2174,7 @@ vw_apply:
 	bl	vw_cval			@ level and offset under the Circuit setting
 	bl	lvl_keep		@ CERAMIC / FILM: the level set stays
 	bl	vw_cput
-	ldr	r0, [r4, #IT_CIRC]	@ (series only where a part type needs it, owner 2026-12-01)
+	ldr	r0, [r4, #IT_CIRC]	@ (series only where a part type needs it)
 	bl	ds_circuit		@ the word and its icon
 	movs	r1, #0
 	ldr	r2, =V_RANGE
@@ -2202,7 +2202,7 @@ own_vw_range:
 .Lr_s1:
 	cmp	r0, #1
 	bne	.Lr_none		@ the measure screen only
-	bl	vw_item		@ the RANGE field never says MANUAL (owner 2026-12-10: the small
+	bl	vw_item		@ the RANGE field never says MANUAL (the small
 	cbz	r0, .Lr_out		@   MANUAL picture above it does, vw_manual)
 	ldr	r0, [r0, #IT_NAME]
 	ldr	r1, =vt_auto
@@ -2294,7 +2294,7 @@ vw_sec_next:
 @   ELCO; AUTO items set range and circuit AUTO). Func AUTO: vi_find stands for its list in
 @   VW_LIST, so entering AUTO any way (also Func key Z -> AUTO, which kept Z's frequency before,
 @   2026-12-03) applies the finder's settings once. Leaving a list for R or Z: circuit AUTO, once
-@   (owner 2026-12-01: ELCO's series stuck), and VW_LIST 0, so the list comes back at its item 0.
+@   (ELCO's series stuck), and VW_LIST 0, so the list comes back at its item 0.
 	.thumb_func
 	.type	vw_enter, %function
 vw_enter:
@@ -2408,7 +2408,7 @@ vw_keep:
 
 @ vw_pmatch - r0 = list (kept): r1 = the item of the part type picked by hand (EN_PNAME): the same
 @   name, else the first of the same family (vw_fam: ELCO / TANTAL / ceramic / film), r2 = 1; none
-@   (or nothing picked): r1 = 0, r2 = 0 (owner 2026-12-17, v1.02.45). Changes r1..r3, r12.
+@   (or nothing picked): r1 = 0, r2 = 0 (v1.02.45). Changes r1..r3, r12.
 	.thumb_func
 	.type	vw_pmatch, %function
 vw_pmatch:
@@ -2547,9 +2547,9 @@ own_vw_paint:
 	cbz	r0, .Lq_unext
 	movs	r1, #Y_U		@ moved only: fn_0800d294 / fn_0800d3d8 show or hide it after
 					@ each row draw (hidden for unit index 0: D, Q, OL); shown here it
-					@ was a stale ohm beside Q (owner, 2026-12-01)
+					@ was a stale ohm beside Q
 	ldr	r2, [r0, #0x24]		@ its image (fn_08021c14)
-	ldr	r3, =d_08040a28		@ the degree sign: at the top, not the bottom (owner 2026-12-01)
+	ldr	r3, =d_08040a28		@ the degree sign: at the top, not the bottom
 	cmp	r2, r3
 	it	eq
 	mvneq	r1, #(-Y_DEG - 1)
@@ -3037,7 +3037,7 @@ vw_hvl:
 .Lvl_out:
 	pop	{r4, r5, r6, pc}
 
-@ vw_pages - the result page VW_HPG (owner 2026-12-03): the page number top left ("< 2/4 >" with
+@ vw_pages - the result page VW_HPG: the page number top left ("< 2/4 >" with
 @   triangles), the title (FONT_L, the class colour: the verdict, or the check and its word) and
 @   the text (FONT_S, colour commands, OWN_HTXT): page 0 a line per check run (its %, its word),
 @   page k the check VW_HORD[k - 1]: its value and limit, what it means, " est." note. AAPCS.
@@ -3296,7 +3296,7 @@ vw_wcat:
 	pop	{r4, r6, r7, pc}
 
 @ vw_labels_hide - r0 = how many of vw_lbls to hide (3: the result pages; 6: all the health ones; 9: also MEASURING
-@   and the tags, our screen-1 labels, on the compare screen: owner 2026-12-02, the health lines
+@   and the tags, our screen-1 labels, on the compare screen, where the health lines
 @   stayed over the checker). AAPCS.
 	.thumb_func
 	.type	vw_labels_hide, %function
@@ -3822,7 +3822,7 @@ vw_hflim:
 @ vw_hstray - r0 = 1 when the reading is the probes' own capacitance, not the part (lifted Kelvin
 @   probes read ~23-60 pF, more than the open calibration's ~3.7 pF, so vw_is_open misses them):
 @   ELCO / tantalum only, nearly pure capacitance (theta below -80 degrees) under 1 nF. Ceramic
-@   and film types: vw_is_open alone (small parts are valid there). Owner 2026-12-01: was
+@   and film types: vw_is_open alone (small parts are valid there). Before, it was
 @   "under 1/8 of the C set", which hid a real 10 uF part with a stale 82 uF set. Changes r0,
 @   r1, s0, s1.
 	.thumb_func
@@ -4005,13 +4005,13 @@ vw_dlimit:
 .Ldl_ret:
 	pop	{r4, r5, r6, pc}
 
-@ vw_finder - Func AUTO is a finder (owner 2026-12-02): once its class (MF_AUTO 1 R, 2 C, 3 L) has
+@ vw_finder - Func AUTO is a finder: once its class (MF_AUTO 1 R, 2 C, 3 L) has
 @   held over a settled reading (vw_stable, catch VW_FN), Func is set to it (ds_func) as the Func
 @   key would: R -> R AUTO (vw_rfind), L -> L AUTO (list item 0, vw_lfind), C -> CERAMIC as picked
 @   with RANGE (EN_PNAME; auto frequency, no bias: the polarity is unknown). VW_FIND marks
 @   the mode as the finder's: lifting the part (two open publishes in a row, 1 s or more after the
 @   switch) returns to Func AUTO with the finder's settings (vi_find: 1 kHz, 0.6 V, no bias, range
-@   AUTO), whatever was set by hand meanwhile (owner 2026-12-25: AUTO is the gate); only another Func (key,
+@   AUTO), whatever was set by hand meanwhile (AUTO is the gate); only another Func (key,
 @   USB) clears VW_FIND: the user's own pick stays. HEALTH stays too, for its result and the next part.
 @   FREQ, LEVEL, OFFSET set by hand in Func AUTO (MANUAL) do not stop it: they are taken along.
 	.thumb_func
@@ -4107,7 +4107,7 @@ vw_finder:
 	movs	r0, #IDX_CERAMIC
 	str	r0, [r4, #VW_CH]	@ so vw_enter keeps it (no ELCO)
 	ldr	r0, =vn_ceramic		@ as picked with RANGE: the same capacitor mode, the type stays for
-	ldr	r1, =OWN_ENG		@   X / D / Q (vw_pmatch; owner 2026-12-25)
+	ldr	r1, =OWN_ENG		@   X / D / Q (vw_pmatch)
 	str	r0, [r1, #EN_PNAME]
 	ldr	r0, =OWN_LVL
 	str	r5, [r0, #LV_SET]	@ the level set by hand (ds_func went through ELCO, which cuts it: lvl_apply)
@@ -4144,7 +4144,7 @@ vw_finder:
 
 	.ltorg
 
-@ vw_busy - MEASURING. / .. / ... (18 px, gray, under the reading; owner 2026-12-02) from the first
+@ vw_busy - MEASURING. / .. / ... (18 px, gray, under the reading) from the first
 @   publish of a part until the reading is final: settled (vw_stable) with no automatic switch
 @   still to come (CERAMIC / FILM auto frequency asking another band: VW_AFF; L AUTO item 0 with
 @   an inductor: vw_lfind applies a band; Func R range AUTO: vw_rfind locks it; Func AUTO with a
@@ -4180,7 +4180,7 @@ vw_busy:
 	ldr	r2, [r4, #VW_BITEM]
 	cmp	r5, r2
 	bne	.Lby_new
-	ldr	r0, =OWN_FUNC		@ a part change of meas.s (owner 2026-12-02: a quick swap or
+	ldr	r0, =OWN_FUNC		@ a part change of meas.s (a quick swap or
 	ldr	r0, [r0, #MF_PCHG]	@ re-clip with no open publish between): measuring again
 	ldr	r1, [r4, #VW_BPCH]
 	cmp	r0, r1
@@ -4231,8 +4231,8 @@ vw_busy:
 	str	r0, [r4, #VW_BPSEQ]
 	bl	vw_is_open
 	cbnz	r0, .Lby_nopart
-	ldr	r0, =OWN_FUNC		@ the main row shows ---- / SHORT: no part either (owner
-	ldr	r0, [r0, #MF_DASH]	@ 2026-12-02: one lead on a cap gave MEASURING under ----)
+	ldr	r0, =OWN_FUNC		@ the main row shows ---- / SHORT: no part either
+	ldr	r0, [r0, #MF_DASH]	@ (one lead on a cap gave MEASURING under ----)
 	cbz	r0, .Lby_part
 .Lby_nopart:
 	ldr	r0, [r4, #VW_BST]
@@ -4320,7 +4320,7 @@ vw_busy:
 .Lby_ready:
 	movs	r0, #2
 	str	r0, [r4, #VW_BST]
-	ldr	r0, =V_SBEEP		@ Settle beep ON (owner 2026-12-02): one short beep now (not
+	ldr	r0, =V_SBEEP		@ Settle beep ON: one short beep now (not
 	ldr	r0, [r0]		@ on a health item: its verdict beeps)
 	tst	r0, #1
 	beq	.Lby_show
@@ -4402,7 +4402,7 @@ vw_busy:
 	.type	vw_stable, %function
 vw_stable:
 	ldr	r1, =OWN_FUNC		@ the S4.4 wait of a bias change (meas.s): readings shown, but
-	ldr	r1, [r1, #MF_BIASP]	@ not settled (owner 2026-12-02); the catch starts over after it
+	ldr	r1, [r1, #MF_BIASP]	@ not settled; the catch starts over after it
 	cbz	r1, .Lsb_go
 	movs	r1, #0
 	str	r1, [r0]
@@ -4451,7 +4451,7 @@ vw_stable:
 	bx	lr
 
 @ vw_hfrozen - r0 = 1 while the health check measures a step after its first: the reading
-@   shown stays the first step's (own_ah_tail; owner 2026-12-01: the 120 Hz ESR shown during the
+@   shown stays the first step's (own_ah_tail; the 120 Hz ESR shown during the
 @   ELCO check confused). Changes r0..r3, r12.
 	.thumb_func
 	.type	vw_hfrozen, %function
@@ -4877,7 +4877,7 @@ vw_win_close:
 	pop	{r4, pc}
 
 @ ----------------------------------------------------------------------------
-@ The custom frequency (owner 2026-12-01, replaces the sweep): long FREQ on screen 1 opens a window
+@ The custom frequency (replaces the sweep): long FREQ on screen 1 opens a window
 @   with the frequency as 6 digits ("00[1]325 Hz") and the frequency the meter makes from it
 @   (own_fact, "= 1325.10 Hz"). LEFT / RIGHT move between the digits, UP / DOWN
 @   change the one under the cursor (held: repeated), OK sets it (clamped to 20 Hz .. 100 kHz)
@@ -4886,7 +4886,7 @@ vw_win_close:
 @   meas.s own_freq_step), and save.s
 @   stage_freq_fix never saves it (1 kHz instead). The window shares VW_WIN with the health
 @   window (VW_FED marks it).
-@ The custom level (owner 2026-12-22): long LEVEL opens the same window with "0.[3]5 V" and the
+@ The custom level: long LEVEL opens the same window with "0.[3]5 V" and the
 @   limits (LVL_MIN .. LVL_MAX, with the offset on LVL_MAXO). LEFT / RIGHT: tenths / hundredths; UP / DOWN
 @   add or take one of them, carried, within the limits; the other keys as above. It joins the
 @   LEVEL cycle (MF_CUSTL, meas.s own_level_step) until power-off (save.s load_fix: another
@@ -5029,7 +5029,7 @@ vw_fed_key:
 	beq	.Lfk_set
 	cmp	r5, #KEY_CODE_HELD
 	bne	.Lfk_eat
-	bl	vw_win_close		@ long OK: cancelled (owner 2026-12-02, as the health window)
+	bl	vw_win_close		@ long OK: cancelled (as the health window)
 	movs	r0, #1
 	str	r0, [r4, #VW_SWAL]	@ the rest of this long press is eaten
 	b	.Lfk_eat
@@ -5766,7 +5766,7 @@ vw_utoa:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ The level by the part (owner 2026-12-22): a capacitor from about 0.1 uF up counts as an ELCO / TANTAL in every Func:
+@ The level by the part: a capacitor from about 0.1 uF up counts as an ELCO / TANTAL in every Func:
 @   at most 0.2 V, 0.35 V once the 0.5 V offset has settled, so it never gets more reverse voltage than that. Until
 @   two readings say the part is something else (or nothing is clipped in), 0.2 V too. FILM / CERAMIC in force in Func C
 @   (by hand or by AUTO): no limit once LEVEL is pressed with the part on; ELCO / TANTAL there: a higher level cannot be set at all. OWN_LVL: LV_SET the level set, LV_EFF the one put out last (0: a setter ran),
@@ -5857,7 +5857,7 @@ lvl_ulim:
 	.thumb_func
 	.type	lvl_lim, %function
 lvl_lim:
-@ only with LEVEL pressed for this very part (lvl_rel; owner 2026-12-23: open
+@ only with LEVEL pressed for this very part (lvl_rel; open
 	str	lr, [sp, #-4]!		@   probes wait at 0.2 V and every part is looked at first, CERAMIC / FILM too)
 	bl	lvl_open
 	ldr	lr, [sp], #4
@@ -5903,7 +5903,7 @@ lvl_pol:
 	bx	lr
 
 	.section .text.own.view,"ax",%progbits
-@ lvl_cer - r0 = 1 (ne): the type in force is CERAMIC / FILM (Func C), whoever set it (owner 2026-12-25), else 0 (eq). r2 = V_FUNC. Changes r3.
+@ lvl_cer - r0 = 1 (ne): the type in force is CERAMIC / FILM (Func C), whoever set it, else 0 (eq). r2 = V_FUNC. Changes r3.
 	.thumb_func
 	.type	lvl_cer, %function
 lvl_cer:
@@ -6133,18 +6133,18 @@ lvl_step:
 	.word	\name, \hz, \ci, \fl
 	.endm
 @ the part lists (RANGE): count, items
-@ C lists: ELCO first (applied when the mode is entered: the owner tests mostly electrolytics),
-@ no AUTO item (owner 2026-12-10: AUTO is long RANGE, not a RANGE choice)
+@ C lists: ELCO first (applied when the mode is entered: electrolytics are the parts tested most),
+@ no AUTO item (AUTO is long RANGE, not a RANGE choice)
 vi_find:	item	vt_auto, 1000, CA, 0	@ Func AUTO (the finder): 1 kHz, 0.6 V, no bias
 vl_c:	.word	4
-	item	vn_elco, 120, CS, 0	@ no offset (owner 2026-12-10: in circuit, polarity unknown)
-	item	vn_tant, 120, CS, 0		@ tantalum: as ELCO (owner 2026-12-02)
-	item	vn_ceramic, 1000, CA, F_AUTOF	@ start at 1 kHz (owner)
+	item	vn_elco, 120, CS, 0	@ no offset (in circuit, polarity unknown)
+	item	vn_tant, 120, CS, 0		@ tantalum: as ELCO
+	item	vn_ceramic, 1000, CA, F_AUTOF	@ start at 1 kHz
 	item	vn_film, 1000, CA, F_AUTOF
 vl_esr:	.word	4
 	item	vn_elco, 100000, CS, 0	
 	item	vn_tant, 100000, CS, 0
-	item	vn_ceramic, 100000, CS, 0	@ MLCC ESR (v1.02.45, owner 2026-12-20)
+	item	vn_ceramic, 100000, CS, 0	@ MLCC ESR (v1.02.45)
 	item	vn_film, 100000, CS, 0
 vl_health:	.word	6			@ C:HEALTH: the type (HT_*); RANGE the next + its window
 	item	vn_elco, 100000, CS, F_HEALTH	@ no offset: Bias ON in the window (vw_hbias)
@@ -6177,7 +6177,7 @@ vw_fams:	.word	vn_elco, 0, vn_tant, 1, vn_ceramic, 2, vn_x7r, 2, vn_c0g, 2
 vw_cycles:
 	.word	vc_r, vc_r, vc_c, vc_l, vc_z, vc_ch
 vc_r:	.byte	2, 0xFF, 1
-vc_c:	.byte	6, 0xFF, 0, 4, 2, 3, 1		@ by use (owner): ESR PHASE D Q X
+vc_c:	.byte	6, 0xFF, 0, 4, 2, 3, 1		@ by use: ESR PHASE D Q X
 vc_ch:	.byte	7, 0xFF, 0, VC_HEALTH, 4, 2, 3, 1	@ Func C: ESR HEALTH PHASE D Q X
 vc_l:	.byte	5, 0xFF, 3, 0, 4, 1
 vc_z:	.byte	2, 0xFF, 4
@@ -6212,7 +6212,7 @@ vw_dtab:
 	.p2align 2
 @ TANTAL D limits at 120 Hz by C, thousandths: about the 90th percentile of the KYOCERA AVX TAJ ratings
 @   (599 parts; the TCJ polymers lie within), raised so no TAJ part's own maximum is above 2x the
-@   limit (owner 2026-12-03: an in-spec part reads CHECK at worst, never BAD): up to C uF
+@   limit (an in-spec part reads CHECK at worst, never BAD): up to C uF
 vw_ttab:
 	.float	4.7, 60.0
 	.float	68.0, 100.0
@@ -6292,7 +6292,7 @@ tan_tab:
 	.float	0.343233, 0.667137, 1.29443, 2.4801, 4.82053, 9.35317, 17.9204	@ POLY
 @ esr_std: ELCO Standard: ESR = k / C (ohm uF) per rated voltage (vw_volts). The Peak Atlas ESR
 @   table of typical ESR for standard grade electrolytics at 100 kHz (Velleman ESR70 manual, 10..250 V,
-@   4.7..10000 uF) is k / C within 3 %: k = its largest row value x C (owner 2026-12-03: no good
+@   4.7..10000 uF) is k / C within 3 %: k = its largest row value x C (no good
 @   part called BAD). 50 / 100 / 200 V log-interpolated; 6.3 V extrapolated (V^-0.344) and 350..450 V
 @   the 250 V value: est. (vw_hest).
 	.p2align 2
@@ -6390,7 +6390,7 @@ vt_f0:		.asciz	"%0.0f"
 vt_uf:		.asciz	"uF"
 vt_est:		.asciz	" est."
 vt_whint:	.asciz	"OK start, long OK cancel"
-vt_hb0:		.asciz	"DC offset OFF"		@ (owner 2026-12-14: "DC offset", ON or OFF)
+vt_hb0:		.asciz	"DC offset OFF"		@ ("DC offset", ON or OFF)
 vt_hb1:		.asciz	"DC offset ON"
 vt_hb0c:	.asciz	"DC offset [OFF]"
 vt_hb1c:	.asciz	"DC offset [ON]"
@@ -6473,7 +6473,7 @@ vv_12:	.asciz	"400"
 vv_13:	.asciz	"450"
 
 @ ============================================================================
-@ The checker (compare screen, screen 2; owner 2026-12-02). RANGE is TYPE there: ELCO, TANTAL,
+@ The checker (compare screen, screen 2). RANGE is TYPE there: ELCO, TANTAL,
 @   CERAMIC, FILM, RES, IND (ck_types); a type sets the Func (through the vendor's Func key path),
 @   frequency, level, bias, circuit (vw_apply) and the tolerance. The row NOM / TOL / CNT is a second
 @   cursor row: UP from the bottom bar (its highlight off, V_DISP_A8 4), DOWN back; LEFT / RIGHT the
@@ -6846,7 +6846,7 @@ ck_type_next:
 	bl	fn_0800f854
 	pop	{r4, r5, r6, pc}
 
-@ ck_from_item - at the checker's build (owner 2026-12-02): in Func C with a part type in force on
+@ ck_from_item - at the checker's build: in Func C with a part type in force on
 @   the measure screen (vw_item: the RANGE item, or the health check's type; ck_imap), TYPE becomes
 @   it, and its frequency, level and bias are applied when they no longer match (the health check
 @   and C:ESR leave 100 kHz: an ELCO read wild there). A new TYPE also takes its tolerance. AAPCS.

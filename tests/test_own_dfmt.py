@@ -3,7 +3,7 @@
 """test_own_dfmt.py - the display-row formatters of fmt.s (own_dfmt_*), in the emulator.
 
 The two display rows call own_dfmt_*: the own_fmt_* of the same name with MF_DISP 1. Since v1.02.12
-there is no value hold (owner 2026-12-13): every value shows as it is, at every speed; MF_DISP is 0
+there is no value hold: every value shows as it is, at every speed; MF_DISP is 0
 again after each call. The expected texts come from fresh calls of the same wrapper (test_own_func.py
 checks the formats themselves). row_ol_word (the display word for "0L", v1.02.12): SHORT in Func C / L
 for shorted probes, "----" just after a setting change, else "0L" (open or beyond the range).
@@ -261,7 +261,7 @@ def d06_prec_hold_zero():
 
 @case
 def d08_high_q_is_a_floor():
-    """Owner 2026-12-25 (eng_q.c): more than 10 % of doubt in Q: ">" and the least it can be, two digits, rounded down; else the number; USB always the number."""
+    """eng_q.c: more than 10 % of doubt in Q: ">" and the least it can be, two digits, rounded down; else the number; USB always the number."""
     rig = base_rig()
     own = rig.s['ne_tab_own'] & ~1
     code = bytes(rig.m.uc.mem_read(own, 4))

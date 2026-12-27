@@ -342,7 +342,7 @@ def q05_apply():
         d = abs(got / want - 1)
         worst = max(worst, d)
         check(d < 3e-6, 'q05: %d Hz bias %g: F %r, expected %r (flags 0x%x)' % (freq, bias, got, want, fl))
-    on = f1k * cmath.exp(-o(1000))                  # not for a capacitor (owner 2026-12-22): Func C, or below -45 deg in Func Z
+    on = f1k * cmath.exp(-o(1000))                  # not for a capacitor: Func C, or below -45 deg in Func Z
     for func, x, want in ((2, 1 + 0j, f1k), (2, 0.1 - 1j, f1k), (1, 1 + 0j, on), (1, 0.1 - 1j, on), (3, 0.1 + 1j, on), (4, 1 + 0j, on),
                           (4, 0.1 + 1j, on), (4, 1 - 0.9j, on), (4, 0.9 - 1j, f1k), (4, -0.1 - 1j, f1k)):
         got = F(1000, 0.5, func, x)[0]

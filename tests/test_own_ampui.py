@@ -470,7 +470,7 @@ def u13_steady_wait():
 
 @case
 def u15_no_noise_shown():
-    """The calibration shows no noise (owner 2026-12-25): a part that drifts slowly (30 ppm a second, no jump) starts after its 5 s, and no
+    """The calibration shows no noise: a part that drifts slowly (30 ppm a second, no jump) starts after its 5 s, and no
     screen of the run says ppm."""
     rig = new_rig(5e8, leads=(0, 2), whole=True)
     tx = Texts(rig)
@@ -552,7 +552,7 @@ def u16_pause_goes_on():
 
 @case
 def u14_first_reading():
-    """The run's first reading is taken, also with the noise of the real current amplifier (ADC3; owner's meter 2026-12-24: 'The resistor
+    """The run's first reading is taken, also with the noise of the real current amplifier (ADC3; 'The resistor
     moved' each time, with a good 10.005 Ohm)."""
     rig = new_rig(10.0, leads=(0, 2), whole=True)
     rnd = __import__('random').Random(1)
@@ -580,7 +580,7 @@ def u09_begun():
 
 
 def signal(rig, what):
-    """1.02.80 (owner 2026-12-22): a step is done: 3 beeps with the light green, red, green; then it stays green."""
+    """1.02.80: a step is done: 3 beeps with the light green, red, green; then it stays green."""
     leds, beeps, last = [], 0, 0
     for _ in range(110):
         led, b = rig.rd(OWN_FUNC + 0x70), rig.rd(OWN_FUNC + 0x7C)
@@ -677,7 +677,7 @@ def u11_moved():
 
 @case
 def u17_starts_over_once():
-    """Owner 2026-12-25: a resistor whose reading wandered starts over by itself, once; the second time, or when it cannot start within a
+    """A resistor whose reading wandered starts over by itself, once; the second time, or when it cannot start within a
     minute, or for another reason, it is not kept: one long beep, the light red until the next one measures or the screen is left."""
     rig = new_rig(1000.0, leads=(0, 2), whole=True)
     tx = Texts(rig)
@@ -733,7 +733,7 @@ def u17_starts_over_once():
 
 @case
 def u18_power_key_is_home():
-    """Owner 2026-12-25: the power key, short: the measuring screen from anywhere. A calibration step stops, a resistor keeps its place;
+    """The power key, short: the measuring screen from anywhere. A calibration step stops, a resistor keeps its place;
     held, the key still turns the meter off."""
     rig = new_rig(10.0, leads=(0, 2), whole=True)
     tx = Texts(rig)

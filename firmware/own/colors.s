@@ -19,7 +19,7 @@
 own_r2_img:
 	.word	0x02803909, pk_0803d2fc_n, pk_0803d2fc	@ packed cf 9, 14 x 20: the R of 0x0803d2fc
 
-@ The selected setting field of the bottom bar (owner 2026-12-01: flat, not the gradient), in the
+@ The selected setting field of the bottom bar (flat, not the gradient), in the
 @ place of the vendor picture d_0803a114. Used by fn_0800da6c (ui_42.s 0x0800DB00).
 	.p2align 2
 	.global	own_sel_img

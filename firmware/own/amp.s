@@ -14,7 +14,7 @@
 @   with no usable window, or a change of the cell, starts again. Settled when the newest block
 @   differs from the one 20 s before by < 30 ppm, or (1.02.76) by less than the blocks' own scatter
 @   and 300 ppm; from F_ZHI (50 k) up at 1 V, from the first block on; after 5 min it starts anyway with flag bit 0
-@   ("not settled", owner 2026-12-15), or ends with AW_NOPART when no block was ever filled.
+@   ("not settled"), or ends with AW_NOPART when no block was ever filled.
 @ - steps (amp_freqs / amp_fis): 0..2 = 1 kHz, 10 kHz, 100 kHz (ladder sweep per cell), 3..9 =
 @   100 Hz, 20 Hz, 50 Hz, 20 kHz, 30 kHz, 50 kHz, 70 kHz (one point per entry; 100 Hz like the others since
 @   1.02.80: at 0.2 V only, the V code 7 and c8 0 c6 0 cells got none), 10..13 = the offset pass at 100 Hz, 1 kHz, 10 kHz, 100 kHz (B4, below), 14 = the 1 kHz
@@ -49,7 +49,7 @@
 @   resistor that stands still. |Z| more than 1000 ppm from Z0 (or no reading) REF_TRY times in a
 @   row: a clip or the resistor moved, the sweep ends AW_MOVED (never a good one: AW_LOST); ampui.s then starts it over by itself, once (au_over).
 @   The known value goes into the end record x the last AM_SCL (it is the settled resistor's).
-@ - pause (owner 2026-12-25): a run ended by Pause, the power key or a left screen, with its first reference read, keeps its
+@ - pause: a run ended by Pause, the power key or a left screen, with its first reference read, keeps its
 @   place (amp_hold: the last reference stored once more, so that the drift curve of the points before the pause ends there;
 @   recs.s pool_hold). amp_resume, hours or days later: the settle check, then the reference in the same cell at the same
 @   drive. |Z| within 500 ppm of the last one before the pause (F_RES2: its own noise is 10..50 ppm, but the room's warmth moves
@@ -60,9 +60,9 @@
 @   drive k (not the probe's) whose predicted smaller amplitude min(A_V, A_I) x L[k] / 0.2 >=
 @   204 counts, then up (the probe's drive skipped) to the first overload / clip or the ladder's
 @   end; then down on every third drive from the top - 3 while k >= that lowest drive (the
-@   script's down pass, owner's choice B 2026-12-15). Probe overloaded / clipped: from the
+@   script's down pass). Probe overloaded / clipped: from the
 @   ladder's first drive up, down to it, like the script. The ladder: 0.05 x 2^(m / 3), m 0..13,
-@   then 1.1 V (zombu4's ocal_run LADDER, rounded to 6 decimals as the script); step 8 is 0.3 V, FNIRSI's own (owner, 2026-12-25; was 0.31748).
+@   then 1.1 V (zombu4's ocal_run LADDER, rounded to 6 decimals as the script); step 8 is 0.3 V, FNIRSI's own (was 0.31748).
 @ - one point: GC_LOCK = the cell, GC_DAMP = the drive (meas_restart_dac when the drive
 @   changes; both before the next acquisition, so no other state is ever driven). A window is the
 @   point's when its number is above the one at the change, RW_TAMP = the drive and its codes are
@@ -884,7 +884,7 @@ amp_settle:
 	ldr	r0, [r4, #AM_RES]
 	cbnz	r0, .Lse_nopart		@ after a pause: not as steady as it was (AW_DIFF, amp_hold)
 	ldr	r0, [r4, #AM_FL]
-	orr	r0, r0, #1		@ not settled after 5 min: on anyway (owner 2026-12-15)
+	orr	r0, r0, #1		@ not settled after 5 min: on anyway
 	str	r0, [r4, #AM_FL]
 .Lse_go:
 	ldr	r0, [r4, #AM_RES]

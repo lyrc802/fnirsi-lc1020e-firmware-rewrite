@@ -1,5 +1,5 @@
 # Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
-"""The small AUTO / MANUAL tags above the RANGE title (owner 2026-12-10; the Circuit tags IN CIRCUIT / OUT OF CIRCUIT of
+"""The small AUTO / MANUAL tags above the RANGE title (the Circuit tags IN CIRCUIT / OUT OF CIRCUIT of
 1.02.15 / 16 are gone since 1.02.17): Chakra Petch SemiBold, 8 px cap height, 4 colours (cf 8: one colour at 4 opacities).
 AUTO sky blue, MANUAL orange.
 

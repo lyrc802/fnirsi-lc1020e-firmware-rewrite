@@ -39,7 +39,7 @@
         .equ    A3_OV,          60              @   26 at most in normal use, 90 .. 900 overdriven;
         .equ    A3_FHI,         50000 / 256     @   from 50 kHz up 12 at most, from 35 (0.05 V)
         .equ    A3_OVH,         24
-        .equ    F_MAX_HZ,       100000          @ the highest frequency of the meter (owner 2026-12-22): list, custom, calibration
+        .equ    F_MAX_HZ,       100000          @ the highest frequency of the meter: list, custom, calibration
         .equ    V_LEVEL,        0x20001138      @ level, float volts: 0.1 / 0.3 / 0.6
         .equ    V_BIAS,         0x2000113C      @ bias, float volts: 0.0 / 0.5
         .equ    V_FUNC,         0x20001148      @ Func: 0 AUTO, 1 R, 2 C, 3 L, 4 Z

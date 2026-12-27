@@ -1,5 +1,5 @@
 # Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
-"""test_own_freq.py - the custom frequency (owner 2026-12-01): eng_freq.c ne_wave (the plan), meas.s own_fact / own_fcal /
+"""test_own_freq.py - the custom frequency: eng_freq.c ne_wave (the plan), meas.s own_fact / own_fcal /
 own_open_lim / own_freq_step and view.s vw_fed* / vw_ftext / own_freq_label.
 
 Checks, calling the functions of the built image in a stopped own_rig (test_own_measure):
@@ -211,7 +211,7 @@ check(rdw(V_FREQ) == 1309 and rdw(OWN_PICK + VW_WIN) == 0, 'cancel: frequency ke
 key(0xFE, 0x2000)
 key(0xFF, 0x2000)
 key(1, 0x0002)                             # 2309
-key(0xFE, 0x0008)                          # long OK: cancelled (owner 2026-12-02)
+key(0xFE, 0x0008)                          # long OK: cancelled
 check(rdw(V_FREQ) == 1309 and rdw(OWN_PICK + VW_WIN) == 0 and rdw(OWN_PICK + VW_FED) == 0, 'long OK: cancelled, kept')
 check(rdw(OWN_PICK + 0x5C) == 1, 'long OK: the rest of the press marked eaten')
 key(0xFE, 0x0008)

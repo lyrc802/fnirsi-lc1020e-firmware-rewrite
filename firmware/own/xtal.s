@@ -57,7 +57,7 @@
 	.equ	SYST_ON_NOINT,	5		@ CLKSOURCE processor clock | ENABLE, TICKINT 0
 	.equ	SYST_COUNTFLAG,	0x10000
 	.equ	XT_X,		16		@ left margin of the text
-	.equ	XT_SECONDS,	20		@ the time the text stays (owner, 2026-11-21)
+	.equ	XT_SECONDS,	20		@ the time the text stays
 	.equ	XT_TICKS,	100		@ COUNTFLAG periods per second
 	.equ	XT_NUM_W,	40		@ width of the cleared number area (two digits and " s")
 	.equ	XT_LINE_H,	19		@ height of the cleared number area

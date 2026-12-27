@@ -1,5 +1,5 @@
 # Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
-"""test_own_auto.py - Func AUTO as the gate (view.s vw_finder, owner 2026-12-25), in the emulator.
+"""test_own_auto.py - Func AUTO as the gate (view.s vw_finder), in the emulator.
 
 Usage (from the repository root, after `make -C firmware own`):
     PYTHONPATH=tests venv/bin/python tests/test_own_auto.py [case-name-prefix ...]
@@ -166,7 +166,7 @@ def a05_range_in_auto():
 
 @case
 def a09_level_as_in_capacitor_mode():
-    """A capacitor AUTO found is capacitor mode itself (owner 2026-12-25): 1 V set in AUTO, 1 uF on: held at 0.2 V; LEVEL up: 1 V;
+    """A capacitor AUTO found is capacitor mode itself: 1 V set in AUTO, 1 uF on: held at 0.2 V; LEVEL up: 1 V;
     X / D / Q keeps CERAMIC; the lift: AUTO. Then the same without a level set before: LEVEL up goes to 0.6 V."""
     F = lambda v: struct.unpack('<I', struct.pack('<f', v))[0]
     rig, src = start()

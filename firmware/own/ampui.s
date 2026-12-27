@@ -165,7 +165,7 @@
 	.equ	T_TEXT,		400		@ ms between live texts
 	.equ	T_CLIP,		250		@ ms between CLIP checks
 	.equ	T_OVER,		60000		@ ms CLIP waits for the start after au_over
-	.equ	N_STEADY,	5		@ s in the window before the start (owner 2026-12-24: pushing the leads in makes
+	.equ	N_STEADY,	5		@ s in the window before the start (pushing the leads in makes
 						@   and breaks contact; a jump of 0.2 % starts over: ne_calm)
 	.equ	NREQ,		7		@ required resistors (req_win)
 	.equ	REQ_ALL,	(1 << NREQ) - 1
@@ -289,7 +289,7 @@ au_holds:
 1:	bx	lr
 
 @ ----------------------------------------------------------------------------
-@ The calibration of a set of leads over USB (eng_usb.c, C_ENG 14; owner 2026-12-26: the meter's own one, started from the computer).
+@ The calibration of a set of leads over USB (eng_usb.c, C_ENG 14; the meter's own one, started from the computer).
 @ au_usb - r0 = the leads (0 Kelvin clips, 1 probes, 2 socket), r1 = 0 their Short, 1 their Open: Start on their screen, at the
 @   next au_step; r1 = 2: what runs stops and the screens close, as with the power key. -> r0 = S_OK, or why not now: S_BUSY,
 @   S_SAFETY (gc_busy); S_NOT_NOW also while saves are held, in factory mode, with a dialog of the settings open and within the whole-meter run.
@@ -414,7 +414,7 @@ au_look:
 
 @ ----------------------------------------------------------------------------
 @ au_key - the key event in the slot (view.s own_vw_key) -> r0 = 1 ours (consumed there), 0 not. The power key, short,
-@   is Home everywhere (owner 2026-12-25): from any of our screens, the settings and the checker to the measuring screen;
+@   is Home everywhere: from any of our screens, the settings and the checker to the measuring screen;
 @   ctl.s key_step has stopped a sweep then, its place kept as after Pause. Not while the fit is saved.
 @ ----------------------------------------------------------------------------
 	.global	au_key
@@ -998,7 +998,7 @@ au_step:
 	cmp	r1, #AW_DONE
 	beq	5f
 	pop	{r4, lr}
-	cmp	r1, #AW_MOVED		@ the reading wandered: the whole resistor again, once (owner 2026-12-25)
+	cmp	r1, #AW_MOVED		@ the reading wandered: the whole resistor again, once
 	bne	au_lost
 	ldr	r0, =OWN_AMP
 	ldr	r0, [r0, #AM_FL]
@@ -1219,7 +1219,7 @@ ck_ended:
 2:	pop	{r4, lr}
 	b	ck_list
 
-@ au_signal - a resistor, short or open is done (owner 2026-12-22): three beeps with the light green, red,
+@ au_signal - a resistor, short or open is done: three beeps with the light green, red,
 @   green, then green until the next one measures or the screen is left (cmp.s own_cmp_step).
 	.thumb_func
 	.type	au_signal, %function
@@ -1230,7 +1230,7 @@ au_signal:
 	movs	r0, #3
 	b.w	own_beep
 
-@ au_lost - a resistor is not kept: FAIL; one long beep, the light red as long as au_signal's is green (owner 2026-12-25).
+@ au_lost - a resistor is not kept: FAIL; one long beep, the light red as long as au_signal's is green.
 	.thumb_func
 	.type	au_lost, %function
 au_lost:

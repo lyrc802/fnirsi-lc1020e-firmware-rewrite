@@ -393,7 +393,7 @@ own_fact:
 @ own_fcal - r0 = frequency word -> r0 / r1 = the calibrated frequencies A <= B (of fn_080090a4)
 @   whose entries are blended, s0 = w, the weight of B (0: A alone). The six of the FREQ key: their
 @   own entry (60 Hz the 100 Hz one, S2.12), w = 0. Any other: the frequency made (own_fact)
-@   between two of fplan_cal, w = log2 (f / A) / log2 (B / A) (owner 2026-12-01: blend the two
+@   between two of fplan_cal, w = log2 (f / A) / log2 (B / A) (blend the two
 @   nearest by log frequency); below 100 Hz the 100 Hz entry, 100 kHz made: that entry.
 @   r2 = 1 for the five with an entry of their own; else (60 Hz too: the 100 Hz entry's open is
 @   not its own) r2 = 0 and s3 = the frequency made (meas_publish's lead model, B2).
@@ -615,7 +615,7 @@ meas_restart_dac:
 @   fn_0800d940 (ui_42.s 542-545). The word 0x20001144 steps through freq_cycle, both directions
 @   wrapping as the vendor's (up 60 -> 100 -> 120 -> 1000 -> 10000 -> 100000 -> 60; down the
 @   reverse, 100000 -> 10000 -> 1000 -> 120 -> 100 -> 60 -> 100000), with the custom frequency
-@   set last (MF_CUST, view.s vw_fed*; one, until power-off; owner 2026-12-01) sorted in: the
+@   set last (MF_CUST, view.s vw_fed*; one, until power-off) sorted in: the
 @   next above (up) / below (down) the frequency now, around; step 0: no change. Then the vendor's exit .L0800da38: pop {r4, r5, r6, r7}, b.w fn_08009f10
 @   (the measurement restarts at the new frequency).
 @ ============================================================================
@@ -781,8 +781,8 @@ meas_comp:
 	bl	gc_on		@ the gain applied: no S4.2 (K) references
 	cmp	r0, #0
 	bne	.Lco_gain
-	bl	co_kel			@ pointy probes: the references by the Kelvin set (owner
-	mov	r11, r0			@   2026-12-03, v1.02.2); r11 = 1: the set in use again after
+	bl	co_kel			@ pointy probes: the references by the Kelvin set
+	mov	r11, r0			@   (v1.02.2); r11 = 1: the set in use again after
 	movs	r9, #1			@ r9 = k
 .Lco_ref:
 	add	r10, r7, r9, lsl #2	@ r10 = &b_k

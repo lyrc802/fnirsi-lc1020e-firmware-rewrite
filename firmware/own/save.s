@@ -679,7 +679,7 @@ stage_freq_fix:
 	ldr	r1, =OWN_STAGE + (V_RANGE - V_BLOCK)	@ lyrc802 1.02.51: the range our R / Z AUTO lock forced
 	ldr	r2, [r1]			@   (vw_rfind) is saved as AUTO (0): loaded back it was a hand range,
 	ldr	r3, =OWN_PICK + VW_RLR		@   so another part on the probes showed dashes and a lift did
-	ldr	r3, [r3]			@   not free it (owner 2026-12-20, after updates); a range
+	ldr	r3, [r3]			@   not free it (after updates); a range
 	cmp	r2, r3				@   set by hand is kept
 	itt	eq
 	moveq	r2, #0
@@ -885,7 +885,7 @@ load_fix:
 	str	r3, [r0, #V_LEVEL - V_BLOCK]	@ else the default 0.2
 .Llf_bias:
 	movs	r1, #0			@ v1.02.17: never an offset at power-on (it is set by hand
-	str	r1, [r0, #V_BIAS - V_BLOCK]	@   for one part, owner 2026-12-14)
+	str	r1, [r0, #V_BIAS - V_BLOCK]	@   for one part)
 	ldr	r1, [r0, #V_SBEEP - V_BLOCK]
 	bic	r1, r1, #0x18		@ bits 3..4: the Circuit setting of 1.02.14..16, unused now
 	str	r1, [r0, #V_SBEEP - V_BLOCK]
@@ -1637,7 +1637,7 @@ save_accept_a:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ The other probes' calibration (v1.02.1, owner 2026-12-03: Kelvin clips and Pointy probes each
+@ The other probes' calibration (v1.02.1: Kelvin clips and Pointy probes each
 @   keep a calibration; Settings "Probes" picks the one in use). The set in use is the user
 @   table itself (short type 0 and open type 11 of the 15 points, magnitudes and phases); the
 @   other one is OWN_PRB, stored after the block of each copy (own.inc EXT_*), always valid in

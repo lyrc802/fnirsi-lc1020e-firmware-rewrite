@@ -38,7 +38,7 @@ Application mode (our build, `make own` in firmware/):
       words 0x1FFFF7F0 / 0x1FFFF7F4 / 0x1FFFF7F8 (the serial number); no store there
   A2  no word / constructed value 0x40022008, 0x4002201C, 0x40022020 and no store to them (W2, D1)
   A3  the routines that load or build a flash-controller address are functions of save.s only
-      (ALLOWED_OWN_EXTRA below names further ones by the owner's decision; it is empty)
+      (ALLOWED_OWN_EXTRA below names further ones; it is empty)
   A4  every flash address (0x08000000..0x08080000) constructed in a save.s function, and every word
       of a save.s data label (up to the next symbol), lies in the gate: copy B 0x08066000..
       0x08067000, the leads' pages 0x08056000..0x08059000, the record pages 0x08068000..0x08069000, slots A / B 0x0806F000..0x0807B000,
@@ -266,9 +266,9 @@ OWN_ELF = os.path.join(REPO, 'firmware', 'build', 'own', 'app_own.elf')
 APP_BASE = 0x08006000
 UID_WORDS = (0x1FFFF7F0, 0x1FFFF7F4, 0x1FFFF7F8)        # chip UID, 96 bits (own.inc CHIP_UID)
 # Functions outside save.s allowed to hold a flash-controller address: {name: set of the
-# 'store +0x..' / 'held 0x..' entries allowed}. Empty: only the owner can decide an entry.
+# 'store +0x..' / 'held 0x..' entries allowed}. Empty, and meant to stay so.
 ALLOWED_OWN_EXTRA = {
-    # Owner's goal "nothing can brick the meter" (2026-11-20 decision): the vendor flash routines
+    # The own build must never be able to brick the meter: the vendor flash routines
     # stay in the image but are switched off in the own build (firmware/src/periph_34.s .ifdef OWN:
     # fn_08008d30 page erase and fn_08008dc0 word program return at once, fn_08008e04 unlock
     # returns at once, so FLASH_CTRL stays locked for every vendor routine); their remaining

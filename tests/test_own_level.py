@@ -285,13 +285,13 @@ class Phases(M.OpenGauss):
 
 @case
 def c08_offset_kept_while_dc_unsettled():
-    """v1.02.49 (owner chose B, 2026-12-20; 0.1 V lost the offset in P0): a publish that looks open does not end a
+    """v1.02.49 (0.1 V lost the offset in P0): a publish that looks open does not end a
     hand offset (a) while the bias wait runs (MF_BIASP != 0: DC midpoints decaying 300 e^(-t / 1 s) counts after the
     OFFSET press) with an ADC at a rail (from 1 to 2 s after it, then the part again), (a2) but does when no ADC is: a part taken off
-    before the DC has settled (1.02.80; it was ignored for up to 11 s, owner 2026-12-22); or (b) with the codes locked (held over USB)
+    before the DC has settled (1.02.80; it was ignored for up to 11 s); or (b) with the codes locked (held over USB)
     while a DC midpoint is more than 600 counts off 2048 (+1700 counts, open, 2 s, long after the wait); (c) a
     real lift (open, midpoints centered) still ends it; (d) unlocked the off-center open is a lift and ends it
-    within 3 s (1.02.52, owner 2026-12-20)."""
+    within 3 s (1.02.52)."""
     src = Phases(DutSource('R', 1000.0))
     rig = rig_for(1, 0, src)
     rig.run(2.5)
@@ -346,7 +346,7 @@ def c08_offset_kept_while_dc_unsettled():
 
 @case
 def c09_level_and_offset_measure_again():
-    """1.02.80 (owner 2026-12-22): a new level or offset shows MEASURING again (VW_BST 1) until the reading is steady (2, where the
+    """1.02.80: a new level or offset shows MEASURING again (VW_BST 1) until the reading is steady (2, where the
     settle beep sounds), as a new frequency or range does."""
     rig = rig_for(1, 0, DutSource('R', 1000.0))
     bst = lambda: rd(rig, OWN_PICK + 0x18C)
@@ -390,7 +390,7 @@ def watch(rig, secs, step=0.1):
 
 @case
 def c10_capacitor_held_at_02v():
-    """1.02.83 (owner 2026-12-22): whatever the level set, a part is identified at 0.2 V. A capacitor stays there in every Func (amber
+    """1.02.83: whatever the level set, a part is identified at 0.2 V. A capacitor stays there in every Func (amber
     LEVEL value); a resistor goes to the level set; open probes wait at 0.2 V."""
     for func in (1, 4, 0):
         blk = M.block_with(**{'0x%08x' % V_FUNC: func, '0x%08x' % V_LEVEL: LV6})
@@ -588,7 +588,7 @@ def c13_func_c_types():
 
 @case
 def c18_ceramic_by_hand():
-    """make eng (owner 2026-12-23): CERAMIC / FILM by hand: open probes wait at 0.2 V, a capacitor is held there (amber); LEVEL with it
+    """make eng: CERAMIC / FILM by hand: open probes wait at 0.2 V, a capacitor is held there (amber); LEVEL with it
     on = the level set, until it is unclipped; RANGE to CERAMIC keeps the level set. A 1 nF part gets the level set."""
     if os.environ.get('OWN_BUILD') != 'eng':
         return

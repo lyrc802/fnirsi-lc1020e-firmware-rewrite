@@ -107,7 +107,7 @@ d_0802af4e:
 
 @ Our build: the vendor's F1 tables (glyph bitmaps, glyph entries, code lists, ranges, kerning;
 @ 0x0802afd8..0x0802ce43, 7788 bytes) are freed: our fonts replace them (own/fonts.s, the font
-@ record's +0..+0x13 point there); 7788 mod 4 = 0 bytes left (owner 2026-12-02).
+@ record's +0..+0x13 point there); 7788 mod 4 = 0 bytes left.
 .ifndef OWN
 @ 0x0802afd8: glyph bitmap block of the font whose descriptor is at 0x0802ce44 (record +0).
 	.global d_0802afd8
@@ -244,7 +244,7 @@ d_0802ce5c:
 
 @ Our build: the vendor's F2 tables (glyph bitmaps, glyph entries, code lists, ranges, kerning;
 @ 0x0802ce78..0x0802f0bf, 8776 bytes) are freed: our fonts replace them (own/fonts.s, the font
-@ record's +0..+0x13 point there); 8776 mod 4 = 0 bytes left (owner 2026-12-02).
+@ record's +0..+0x13 point there); 8776 mod 4 = 0 bytes left.
 .ifndef OWN
 @ 0x0802ce78: glyph bitmap block of the font at 0x0802f0d8 (record +0).
 	.global d_0802ce78
@@ -389,7 +389,7 @@ d_0802f0d8:
 
 @ Our build: the vendor's F3 tables (glyph bitmaps, glyph entries, code lists, ranges;
 @ 0x0802f0f4..0x0802f5cf, 1244 bytes) are freed: our fonts replace them (own/fonts.s, the font
-@ record's +0..+0x13 point there); 1244 mod 4 = 0 bytes left (owner 2026-12-02).
+@ record's +0..+0x13 point there); 1244 mod 4 = 0 bytes left.
 .ifndef OWN
 @ 0x0802f0f4: glyph bitmap block of the font at 0x0802f5e8 (record +0), read as [dsc+0] +
 @ bitmap_index by fn_08020894.

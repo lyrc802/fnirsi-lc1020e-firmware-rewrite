@@ -805,7 +805,7 @@ def c13_noise_limited_open():
 
 @case
 def c14_open_low_not_resolved():
-    """Option A (owner, 2026-12-03: probe leads): an open of 1 Mohm that reads 50 kohm resistive at 10 kHz no
+    """Option A (probe leads): an open of 1 Mohm that reads 50 kohm resistive at 10 kHz no
     longer fails the sweep: points 9..11 (10 kHz) are refused by the gate (no capacitive stray) and stored "not
     resolved" (1e10 / +400); the sweep finishes (status 2), every point by the open rule."""
     src = DutSource(z=lambda f: complex(5e4 if f == 10000 else 1e6, 0.0))
@@ -1067,7 +1067,7 @@ def find_text(rig, fb, text):
 
 @case
 def c21_progress_and_fail_text_on_the_panel():
-    """Revision 10 item 6 (the owner, 2026-11-23: the dialog counted to 12, then showed 3, 4, 5): a short sweep
+    """Revision 10 item 6 (the dialog counted to 12, then showed 3, 4, 5): a short sweep
     with the panel model; the panel log is cleared at every cal_point, so the replay holds what was drawn
     since. 0.5 s after cal_point(12): the status object's string is "13/16" (the number and the
     formatter) and it is on the panel whole, every glyph from the leading "1" on (the text object and
@@ -1392,7 +1392,7 @@ def c23_open_gate_and_fill():
 
 @case
 def c24_quick_mode():
-    """Full / Quick (owner, 2026-12-03): CAO_QUICK 0 after the start (Full); set to 1 (the calibration
+    """Full / Quick: CAO_QUICK 0 after the start (Full); set to 1 (the calibration
     screens do it for the probes, ampui.s ck_start); a short sweep of c1's short with noise then ends every point at
     CA_QMAX windows at most, each stored by expect_point with that cap; status 2, the settings and range back."""
     rig = cal_rig(DutSource(z=lambda f: complex(0.05, 2 * math.pi * f * 780e-9), counts_per_volt=0.94,

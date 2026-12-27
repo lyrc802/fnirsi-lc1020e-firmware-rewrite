@@ -1,5 +1,5 @@
 /* Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
- * eng_draw.c - pictures made of shapes instead of pixels (owner's idea 2026-12-26): boxes with round corners, dashed borders,
+ * eng_draw.c - pictures made of shapes instead of pixels: boxes with round corners, dashed borders,
  * slanted sides; painted row by row where a stored picture would be unpacked (pics.s own_img_row), so they need no memory.
  *
  * Descriptor: header with bits 8 and 9 (cf 9), the list (numbers of shapes, bottom one first, DR_END), 16 colors b g r a.

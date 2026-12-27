@@ -1,5 +1,5 @@
 @ Modified by lyrc802 (2026): changed from zombu4's original; see README.md.
-@ logo.s - start-up without a splash (v1.02.12, owner 2026-12-13: the meter starts on the measuring
+@ logo.s - start-up without a splash (v1.02.12: the meter starts on the measuring
 @ screen; the version is only in Settings -> System, rodata_03.s "Version:").
 @ Part of the FNIRSI LC1020E firmware rewrite (Thumb-2 assembly). See ~/projects/lc1020e/notes/redraw.md.
 @

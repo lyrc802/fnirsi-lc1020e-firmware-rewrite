@@ -12,21 +12,21 @@
 @   (1141 = zombu4's gauge node A[2] = 1141 counts; the curves are 0 there, so nu / zeta are the gains at that signal).
 @ Passes (each re-reads the points): 1 kHz magnitude with P free (P[lowest part] = 0, nu[most
 @ used c5] = 0), then the gauge; 1 kHz phase (true phase 0: no P, but a free phase constant for
-@ each link part, end record flags bit 2: the 120k / 180k parts, owner's 4a 1.02.57, pinned by the
+@ each link part, end record flags bit 2: the 120k / 180k parts, 1.02.57, pinned by the
 @ cells they share with the other parts; immune to the clip-in's own 0.4-2 pF); 10 kHz, 100 kHz magnitude
 @ (P fixed) and phase; 100 Hz magnitude and phase with the 1 kHz curves on the right-hand side.
 @ At 10 and 100 kHz each part above 11 kOhm (its first 1 kHz point) has its own constant too, in
 @ magnitude and phase (1.02.76; before: P fixed, 100 kHz phase D2): its stray C takes 3 % (120 k) to
 @ 30 % (470 k) off |Z| at 100 kHz, which went into the level curves of every cell. Phase rows need Re Z > 0 and |Im Z| <= Re Z / 2.
-@ Gauge (owner's D1 = G3, 2026-12-15), after the 1 kHz magnitude pass, one shift g of every P
+@ Gauge (D1 = G3), after the 1 kHz magnitude pass, one shift g of every P
 @ (and -g of every 1 kHz zeta): known values (end record word 3, 9 Ohm..2.42 MOhm) -> the mean
-@ of ln known - P weighted by 1 / u^2 (1.02.34, owner 2026-12-17: u = tolerance / sqrt 3 for a
+@ of ln known - P weighted by 1 / u^2 (1.02.34: u = tolerance / sqrt 3 for a
 @ 0.1 / 0.05 / 0.02 / 0.01 % part, 0.02 % for a measured one; end record flags bits 4..6; 1.02.71:
 @ u^2 + e^2, e = 2 mOhm / R + R x 0.1 nS: what the short / open leave at the ends); else the factory readings (word 2) of parts with |Z| 100 Ohm..100 kOhm -> the
 @ median of ln reading - P; else the mean of ln |Z| (first 1 kHz point) - P.
-@ (owner, 2026-12-24): without a known value the scale is FNIRSI's own at 10 kOhm, 1 kHz, 0.3 V (fit_anchor, gauge kind 4);
+@ Without a known value the scale is FNIRSI's own at 10 kOhm, 1 kHz, 0.3 V (fit_anchor, gauge kind 4);
 @ the median only when that point is missing.
-@ Fixture (1.02.36, owner 2026-12-17): each row's y has the Kelvin clips taken out first, the term
+@ Fixture (1.02.36): each row's y has the Kelvin clips taken out first, the term
 @   meas_comp will add back (fit_fix): q = Zm / R for a true R through the stored short / open of
 @   the point's frequency at 0.2 V; magnitude y - ln |q|, phase y - arg q. A fit saved before
 @   1.02.36 is refitted by Save (the points stay valid).
@@ -44,7 +44,7 @@
 @ = AM_KEY (any key, gc_key) or the power-off path, at every pass. B6 (lyrc802 2026-12-21):
 @ the passes and a coverage scan (FG_COVER) end idle with AW_FITRDY / AW_FITCOV and nothing
 @ written; Save (amp_save_start) then runs FG_SAVE (build + commit in one pass) and FG_FQ (fq.s),
-@ both not stoppable, shown as "Saving..."; then all of it twice more, FT_AGAIN (owner 2026-12-25): the
+@ both not stoppable, shown as "Saving..."; then all of it twice more, FT_AGAIN: the
 @ socket's Short / Open, taken out of the points, are corrected with the record in use (eng_clips.c
 @ nk_true), in the first round the one from before; a third would change under 15 ppm. RAM: FIT_RAM (own.inc, no-init, set up by
 @ amp_fit_start), R + z in the parity SRAM PSRAM_BASE (16 KB: up to NMAX = 88 unknowns; it
@@ -1745,7 +1745,7 @@ fit_givens:
 @   (110 ppm)^2 / (u^2 + e^2), u = 0.02 %, e = 2 mOhm / R + R x 0.1 nS (the leads). Without them the
 @   points say almost nothing about the ratio of the parts: a gain step doubles the signal, so the level
 @   curves can take any power of |Z| (2.2M / 10 Ohm moved by several % with the shape of the curves;
-@   0.05 % with the rows, owner 2026-12-23). Then the gain steps of the socket's Open (eng_tab.c). Keeps r4..r11.
+@   0.05 % with the rows). Then the gain steps of the socket's Open (eng_tab.c). Keeps r4..r11.
 @ ----------------------------------------------------------------------------
 	.equ	F_TW,		0x324FE05D	@ (110e-6)^2
 	.equ	F_TU2,		0x332BCC77	@ (2e-4)^2
@@ -2020,7 +2020,7 @@ fit_store_curves:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ fit_anchor - the scale (owner, 2026-12-24, 2026-12-25): a true 10 kOhm at 1 kHz and 0.3 V, in the cell FNIRSI measured in (1 1 2), reads
+@ fit_anchor - the scale: a true 10 kOhm at 1 kHz and 0.3 V, in the cell FNIRSI measured in (1 1 2), reads
 @   raw what FNIRSI's read (their table, 0.3 V column) and comes out as 10 kOhm. Its signals from the sweep's point of the 10 k part in that
 @   cell at 0.3 V (older runs: 0.31748 V, brought to it): the current as much less as the part reads less. Leads: FNIRSI took its Short out of the number itself,
 @   its Open is 1e-8 of it, and the fit's sets know no leads: nothing to take out here.

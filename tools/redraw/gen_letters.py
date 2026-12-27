@@ -1,5 +1,5 @@
 # Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
-"""The letters of the big reading's words OVER / SHORT (owner 2026-12-02; was "0L") and the ">" of a Q floor: one 28 x 47
+"""The letters of the big reading's words OVER / SHORT (was "0L") and the ">" of a Q floor: one 28 x 47
 picture each, drawn as gen_pics.digit draws the digits, 16 colours (cf 9).
 
 Run in the clone's firmware/ folder: ../venv/bin/python -I <this> [--sheet out.png]
