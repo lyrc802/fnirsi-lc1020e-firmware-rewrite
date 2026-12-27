@@ -33,9 +33,9 @@
 #define NF_WAIT_NEAR    4.0f            /* Hz: so far from the frequency asked for at most, by steps of NF_NEAR (over 2 only 8656 and 8819) */
 #define NF_DENSE_HZ     360U            /* up to here nf_dense */
 #define NF_DENSE        360U            /* ticks between two conversions there: 2.5 us, */
-#define NF_DENSE_SHORT  236U            /*   1.6 us below NF_DENSE_LOW Hz, */
-#define NF_DENSE_LOW    23U
-#define NF_DENSE_OFF    22U             /*   more or less by so much at most */
+#define NF_DENSE_SHORT  240U            /*   1.67 us below NF_DENSE_LOW Hz, */
+#define NF_DENSE_LOW    51U
+#define NF_DENSE_OFF    15U             /*   more or less by so much at most (225 = the fastest used) */
 #define NF_DENSE_FEW    550U            /* entries a period at least */
 #define NF_WAIT_FEW     64U             /* entries a period at least, else as without nf_wait */
 
@@ -252,7 +252,8 @@ static uint32_t nf_wait(uint32_t f, float near, struct ne_wave *w)
 
 /* nf_dense - up to NF_DENSE_HZ. There the signal of a small capacitor is weak and its spikes, one a stair, have to be caught by many
  * conversions: the noise of one is 17 counts when they are 1.6 us apart, 39 at 2.5, 80 from 8 us on (220 pF, whatever the frequency). The
- * error that depends on that time is 0 near 2.55 us: 2.5 us is the best of both, at 20 Hz 1.6; from about 360 Hz on nf_wait is as good.
+ * error that depends on that time is smaller at 2.5 us from 70 Hz up; up to 50 Hz it is the same at 1.67, where a reading is steady in
+ * an eighth of the time. From about 360 Hz on nf_wait is as good.
  * Few stairs make spikes the converter cannot hold (220 pF: 520 and fewer clip, 543 do not). So of the plans near enough the one with
  * the time nearest to that and the most entries; exact ones first. 0 = there is none. */
 static uint32_t nf_dense(uint32_t f, struct ne_wave *w)
