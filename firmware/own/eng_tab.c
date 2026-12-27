@@ -7,8 +7,9 @@
  *     and Open taken out; and the gain steps. Unknown: nu[c5], one term a range, one a current gain, a curve over the
  *     amplitude for each gain. The reference that fits worst is dropped, one after the other; exact at 10 kohm, 0.3 V.
  *   Degrees (FNIRSI's do not fit a reading): the meter's error is a delay, one a gain and range: the gain steps' angles at
- *     10 kHz; ranges 100 ohm and 1 kohm from the Short (a pure inductance beside its 1 kHz ohms), 10 kohm from the Open (its
- *     angle at 1 kHz is its own); range 100 kohm the same at every frequency by itself, it is no plain delay.
+ *     10 kHz; range 100 ohm from the Short (a pure inductance beside its 1 kHz ohms), 10 kohm from the Open (its angle at 1 kHz
+ *     is its own); range 1 kohm counts as none: in it something is added to the Short, as large as the socket's Short itself
+ *     (12 deg at 100 kHz came of it); range 100 kohm the same at every frequency by itself, it is no plain delay.
  *   Ohms at other frequencies: those of 1 kHz; from the socket's own Open also what the input's capacitance takes (nk_cable).
  * The same ohms at 1 kHz also say how large the seven resistors are, before their own fit (ne_val_step). */
 #include "eng.h"
@@ -458,14 +459,10 @@ static void nt_angles(struct ne_tab *t)
     }
     for (uint32_t j = 4; j < NT_NODES; j++) {
         const struct ne_clippt *p = &r->s[NE_CLIP_SPT(j + 1U)];       /* 50, 70, 100 kHz at gain 0 */
+        const struct ne_cf z = ne_clip_pt(p, ne_node(nt_hz[j]));
 
-        for (uint32_t i = 0; i < (j > 4U ? 2U : 1U); i++) {           /* (then range 1 kohm) */
-            const struct ne_cf z = ne_clip_pt(p, ne_node(nt_hz[j]));
-
-            nt_drow(x, p->cell, (float)nt_hz[j] * 1e-4f);
-            nt_add(fit_atan((ohm - z.r) / z.i), 1e-3f);
-            p = &r->s[NE_CLIP_NSX + j - 5U];
-        }
+        nt_drow(x, p->cell, (float)nt_hz[j] * 1e-4f);
+        nt_add(fit_atan((ohm - z.r) / z.i), 1e-3f);
         p = &r->o[NE_CLIP_NOX + j - 4U];
         nt_drow(x, p->cell, (float)nt_hz[j] * 1e-4f);
         nt_add(fit_atan(-p->z.r / p->z.i) - own, 1e-3f);
