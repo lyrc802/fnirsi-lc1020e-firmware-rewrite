@@ -97,17 +97,17 @@ S_OK, S_UNKNOWN, S_BAD_ARG, S_NOT_NOW, S_BUSY, S_STORAGE, S_SAFETY, S_XFER_CRC =
 SF_HELD, SF_RESTART = 0x01, 0x80
 C = dict(INFO=0x00, PING=0x01, RESET=0x02, BATTERY=0x03, POWER_OFF=0x05, FACTORY_MODE=0x06, STATE=0x10,
          STREAM=0x11, SCREEN=0x12, KEY=0x13, LCR_TABLES=0x20, LCR_SET=0x21, MEASURE=0x22, MEASURE_STREAM=0x23,
-         COMPARE=0x24, COMPARE_SET=0x25, HOLD=0x26, CALIBRATE=0x27, TOL_SET=0x28,
+         COMPARE=0x24, COMPARE_SET=0x25, HOLD=0x26, TOL_SET=0x28,
          ENG=0x3A, SET_TABLES=0x50, SET_SET=0x51,
          SET_SAVE=0x52, CAL_READ=0x53, RESTORE_DEF=0x54, RESTORE_B=0x55, ACCEPT_A=0x56, WRITE_BLOCK=0x57,
          SETUP_LANGUAGE=0x58, ACCEPT_B=0x59, ACCEPT_DEF=0x5A, SCREENSHOT=0x60, MEM_READ=0xF0,
          UPDATE_MODE=0x84, BOOT_BEGIN=0x85, BOOT_DATA=0x86, BOOT_END=0x87, BOOT_INSTALL=0x88, BOOT_STATUS=0x89)
 E_KEY, E_SCREEN, E_SETTING, E_POWERED_OFF, E_MEASURE, E_SAVE, E_CAL = 0x90, 0x91, 0x93, 0x94, 0x95, 0x96, 0x97
 OK2, OFF2 = struct.pack('<H', 0x4F4B), struct.pack('<H', 0x4F46)
-CAPS_ALL, INFO_SIZE, STATE_SIZE, MEASURE_SIZE, COMPARE_SIZE = 0x0BEFFFFF, 58, 32, 66, 50   # bit 20 clear,
+CAPS_ALL, INFO_SIZE, STATE_SIZE, MEASURE_SIZE, COMPARE_SIZE = 0x49EFFF7F, 58, 32, 66, 50   # bits 7, 20 clear,
                                      # bit 21 direct set, bits 22..24 the stage-2 features
-                                     # (60 Hz, tolerance modes, MEASURE marker byte 64 / SV_SAME), bit 25
-                                     # the stage-3 sweep (own/cal.s), bit 26 not used, bit 27 the start-up diagnostics (own/boot.s, INFO
+                                     # (60 Hz, tolerance modes, MEASURE marker byte 64 / SV_SAME), bit 30
+                                     # the leads' calibration (ampui.s au_usb), bits 25, 26 not used, bit 27 the start-up diagnostics (own/boot.s, INFO
                                      # 46..57, revision 17); MEASURE 64 + 2, COMPARE 29 + 21
 # own.inc (revision 17, safe clock start-up and start-up diagnostics): no-init progress words, stages, clock flags; ctl.inc
 # CT_RSTF; own.inc O_FUNC + MF_SECPICK; RCC (manual 6.3.2, 6.3.3, 6.3.11)
@@ -1352,15 +1352,14 @@ def k20_restore_defaults_and_recovery_refusals():
     blk = bytearray(rig.rd(V_BLOCK, BLK))
     blk[0xBEC:0xBF0] = b'\x00\x00\x00\x00'
     check(rig.m.get(SET_A, BLK) == blk and rig.m.get(SET_B, BLK) == blk, 'defaults not saved to both copies')
-    # held saves: RESTORE_DEFAULTS and CALIBRATE refused
+    # held saves: RESTORE_DEFAULTS and the leads' calibration (C_ENG 14) refused
     erased = b'\xff' * 0x1000
     rig = Ctl(a=erased, b=erased).up()
     check(rig.rd(SAVE_FLAGS) & SF_HELD, 'saves not held without a valid copy')
     check(rig.ask('RESTORE_DEF', OK2)[0] == S_NOT_NOW, 'RESTORE_DEFAULTS while held')
-    check(rig.ask('CALIBRATE', b'\x00' + OK2)[0] == S_NOT_NOW, 'CALIBRATE while held')
+    check(rig.ask('ENG', b'\x0e\0\0')[0] == S_NOT_NOW, 'the clips\' Short while held')
     check(rig.ask('SET_SAVE', OK2, timeout=5.0)[0] == S_NOT_NOW, 'SETTINGS_SAVE while held')
-    check(rig.ask('CALIBRATE', b'\x05' + OK2)[0] == S_BAD_ARG, 'CALIBRATE type 5 outside factory mode')
-    check(rig.ask('CALIBRATE', b'\x00\x00\x00')[0] == S_BAD_ARG, 'CALIBRATE without confirmation')
+    check(rig.ask('ENG', b'\x0e\3\0')[0] == S_BAD_ARG, 'leads 3 accepted')
     st, d = rig.ask('ACCEPT_DEF', OK2, timeout=5.0)
     check(st == S_OK and not rig.rd(SAVE_FLAGS) & SF_HELD, 'ACCEPT_DEFAULTS: status %d flags 0x%X'
           % (st, rig.rd(SAVE_FLAGS)))
@@ -1648,7 +1647,7 @@ def k29_watchdog_stretch_of_every_command():
             ('COMPARE_SET', struct.pack('<ffBBB', 2200.0, 1.0, 0, 0, 0)), ('HOLD', b'\x01'), ('HOLD', b'\x00'),
             ('SET_TABLES', b''), ('SET_TABLES', b'\x01'), ('SET_SET', struct.pack('<BH', 1, 50)),
             ('SET_SAVE', OK2), ('CAL_READ', struct.pack('<BHH', 1, 0, 256)), ('SCREENSHOT', b'\x00'),
-            ('MEM_READ', struct.pack('<IH', APP, 256)), ('BOOT_STATUS', b''), ('CALIBRATE', b'\x05' + OK2),
+            ('MEM_READ', struct.pack('<IH', APP, 256)), ('BOOT_STATUS', b''), ('ENG', b'\x0e\0\3'),
             ('RESTORE_B', OK2), ('ACCEPT_A', OK2), ('ACCEPT_B', OK2), ('ACCEPT_DEF', OK2),
             ('BOOT_BEGIN', struct.pack('<BII', 2, len(data), zlib.crc32(data))),
             ('BOOT_DATA', struct.pack('<I', 0) + data[:256]), ('BOOT_END', b''), ('RESTORE_DEF', OK2)]

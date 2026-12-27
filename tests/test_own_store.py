@@ -213,9 +213,9 @@ class Cal:
         a, b = self.s[p]
         r = self.r[p]
         ok = (self.s[q][0]['nuok'] & self.s[q][1]['nuok'] & a['cvok']) >> c5 & a['ciok'] >> c6 & 1
-        if not ok or not (r[0][c5] <= 16 * v <= r[1][c5] and r[2][c6] <= 16 * i <= r[3][c6]):
+        if not ok or not (16 * v <= r[1][c5] and 16 * i <= r[3][c6]):
             return None
-        x, y = v / 1000 - 1.141, i / 1000 - 1.141
+        x, y = max(v, r[0][c5] / 16) / 1000 - 1.141, max(i, r[2][c6] / 16) / 1000 - 1.141      # below what was measured: the end's value
         d = [(s['ci'][c6][0] + s['ci'][c6][1] * y) * y - (s['cv'][c5][0] + s['cv'][c5][1] * x) * x for s in (a, b)]
         return complex(*d)
 

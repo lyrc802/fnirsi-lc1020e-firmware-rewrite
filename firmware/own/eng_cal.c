@@ -378,7 +378,8 @@ int gc_1k(uint32_t c5, uint32_t cell, cf *y)
     return gc_cell(1, c5, cell, y);
 }
 
-/* gc_bend - ln of the curves' part at place q for signals of v and i counts; 0 (and 0 0) outside what was measured. */
+/* gc_bend - ln of the curves' part at place q for signals of v and i counts; a signal smaller than any that was measured: the curve's
+   value at its end; 0 (and 0 0) above what was measured. */
 static int gc_bend(uint32_t q, uint32_t codes, float v, float i, cf *y)
 {
     const uint32_t c5 = codes & 7U, c6 = codes >> 8 & 7U, p = q ? q : 1U;      /* 100 Hz: 1 kHz's curves */
@@ -394,8 +395,12 @@ static int gc_bend(uint32_t q, uint32_t codes, float v, float i, cf *y)
     r = &g->r[p];
     if (!(g->s[q][0].nuok >> c5 & s->cvok >> c5 & s->ciok >> c6 & 1U))
         return 0;
-    if (!(16.0f * v >= r->vlo[c5] && 16.0f * v <= r->vhi[c5] && 16.0f * i >= r->ilo[c6] && 16.0f * i <= r->ihi[c6]))
+    if (!(16.0f * v <= r->vhi[c5] && 16.0f * i <= r->ihi[c6]))
         return 0;                                       /* (not a number: neither) */
+    if (16.0f * v < r->vlo[c5])
+        v = 0.0625f * r->vlo[c5];
+    if (16.0f * i < r->ilo[c6])
+        i = 0.0625f * r->ilo[c6];
     v = v * 0.001f - 1.141f;
     i = i * 0.001f - 1.141f;
     for (uint32_t k = 0; k < 2U; k++)
@@ -523,7 +528,7 @@ void gc_key(void)
 /* gc_barred - 1: not in this state of the meter (another screen, switched off, the old calibration of FNIRSI's). */
 static int gc_barred(void)
 {
-    return NE_W(V_SCREEN) != 1U || NE_W(V_CAL_RUN) || ne_a_ctl() & (NC_OFF | NC_CAL);
+    return NE_W(V_SCREEN) != 1U || NE_W(V_CAL_RUN) || ne_a_ctl() & NC_OFF;
 }
 
 /* gc_drive - the generator is about to start (eng_hw.c): the test level held (a float's bits), 0 = the one set on the screen. */
@@ -541,7 +546,7 @@ void gc_step(void)
     if (NE_W(OWN_GC + GC_LOCK))
         return;
     NE_W(OWN_GC + GC_DAMP) = 0;
-    if (NE->m.drive && !NE_W(V_CAL_RUN) && !(ne_a_ctl() & NC_CAL))
+    if (NE->m.drive && !NE_W(V_CAL_RUN))
         meas_restart_dac();                             /* the level on the screen again */
 }
 
@@ -550,7 +555,6 @@ void gc_step(void)
 uint32_t gc_usb(uint32_t what, uint32_t x)
 {
     const union { uint32_t u; float f; } v = { x };
-    const uint32_t ctl = ne_a_ctl();
     const int off = (what == 1U && x == 0xFFFFFFU) || (what == 2U && !x);
 
     if (what < 3U && !off) {
@@ -558,7 +562,7 @@ uint32_t gc_usb(uint32_t what, uint32_t x)
             return S_BAD_ARG;
         if (NE_W(OWN_AMP + AM_ST))
             return S_BUSY;
-        if (NE_W(V_CAL_RUN) || ctl & NC_CAL)
+        if (NE_W(V_CAL_RUN))
             return S_SAFETY;
         if (gc_barred() || (what == 2U && !NE_W(OWN_GC + GC_LOCK)))
             return S_NOT_NOW;
@@ -584,7 +588,7 @@ uint32_t gc_busy(uint32_t key)
 
     if (ctl & NC_OFF)
         return S_NOT_NOW;
-    if (NE_W(V_CAL_RUN) || ctl & NC_CAL)
+    if (NE_W(V_CAL_RUN))
         return S_SAFETY;
     if ((ctl & NC_JOB && !(key && ctl & NC_KEY)) || NE_W(OWN_AMP + AM_ST) || NE_W(own_save_flags) & SF_REWRITE_A)
         return S_BUSY;

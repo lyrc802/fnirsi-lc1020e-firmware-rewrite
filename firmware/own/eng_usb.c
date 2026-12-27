@@ -11,12 +11,16 @@
  *   5, opt u16             nothing: NE_O_.. from now on, the generator starts again; status 3 as above
  *   6, on u16              nothing: the log of the readings (eng.h NE_LOG) starts empty (1) or stops (0); status 3 as above
  *   7, first u16           u32: readings in the log; then those from number first on, 16 bytes each, as many as fit
- *   8, open u16            nothing: measure the clips' Short (0) or Open (1), + 2 = and keep it; status 3 = not now
  *   9, first u16           36 bytes of ne_clips, then its points from number first on, as many as fit
  *   10, 0 u16              u32: gain steps done of the clips' run; then the 21 of them, 12 bytes each (eng.h ne_gstep)
  *   11, x u16, x2 u8       hold the gains c5 | c6 << 8 | c8 << 16 (0xFFFFFF: let go; eng_cal.c gc_usb)
  *   12, 0 u16, level f32   hold this test level while gains are held (0: the one set on the screen)
  *   13, 0 u16              just look; all three answer with the raw record of the last reading, 64 bytes (own.inc RW_..)
+ *   14, leads u8, step u8  the calibration of a set of leads (0 Kelvin clips, 1 probes, 2 socket) on its own screen: step 0 = Start of
+ *                          the Short, 1 = of the Open, 2 = stop and close the screens, 3 = just look; status 0 or why not now
+ *                          (ampui.s au_usb), with either: struct ne_leads
+ *   15, leads u8, 0, f32   what readings with these leads are freed of at so many Hz (20 .. 100000): 4 floats, the Short's R and X
+ *                          (ohm), the Open's G and B (siemens); status 3 = their Short or Open is not stored
  * tools: tests/eng_host.py has the records, lc1020e/tools/ppm/e3_rec.py reads them.
  */
 #include "eng.h"
@@ -26,6 +30,8 @@
 typedef uint32_t ne_any __attribute__((aligned(1), may_alias));      /* a word at any address */
 
 uint32_t gc_usb(uint32_t what, uint32_t x);     /* eng_cal.c */
+uint32_t au_usb(uint32_t leads, uint32_t step); /* ampui.s */
+uint32_t au_look(void);
 
 struct ne_head {
     uint32_t head;                      /* slices made since the start */
@@ -118,6 +124,34 @@ static uint32_t ne_send_now(uint8_t *out)
     return sizeof o;
 }
 
+/* the calibration of the leads */
+struct ne_leads {
+    uint32_t look;                      /* ampui.s au_look: what the screen does, leads, step, why it failed */
+    uint8_t  has[NE_SETS], pad;         /* stored of each: bit 0 the Short, bit 1 the Open */
+    uint32_t seq[NE_SETS];              /* one more with every Short or Open kept: how a host knows that its own is */
+    uint16_t turn, of;                  /* while it measures: turns done, of how many, */
+    uint32_t hz;                        /*   at this frequency */
+};
+
+static uint32_t ne_send_leads(uint8_t *out)
+{
+    struct ne_leads o = { au_look(), { 0 }, 0, { 0 }, 0, 0, 0 };
+    uint32_t w[6];
+
+    for (uint32_t j = 0; j < NE_SETS; j++) {
+        o.has[j] = (uint8_t)ne_clip_has(j);
+        o.seq[j] = ne_clip_seq(j);
+    }
+    if ((o.look & 0xFFU) == 1U && NE_W(OWN_AMP + AM_ST) == AS_CLIP) {
+        ne_clip_now(w);
+        o.turn = (uint16_t)w[0];
+        o.of = (uint16_t)w[1];
+        o.hz = w[4];
+    }
+    ne_put(out, &o, sizeof o);
+    return sizeof o;
+}
+
 /* ne_step - once per main-loop pass: the estimate, and the restart asked for by request 4 or 5. */
 void ne_step(void)
 {
@@ -188,8 +222,6 @@ uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
         }
         return ne_ans(S_OK, 4U + 16U * k);
     }
-    case 8:
-        return ne_ans(ne_clip_begin(a) ? S_OK : S_NOT_NOW, 0);
     case 9: {
         const struct ne_clips *c = NE_CLIPS;
         uint8_t *o = ne_put(out, c, 36);
@@ -221,6 +253,25 @@ uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
             return ne_ans(st, 0);
         ne_put(out, (const void *)(uintptr_t)(OWN_GC + GC_RAW), RAW_SIZE);
         return ne_ans(S_OK, RAW_SIZE);
+    }
+    case 14: {
+        const uint32_t leads = req[1], step = req[2];
+
+        if (len != 3U || leads >= NE_SETS || step > 3U)
+            break;
+        a = step == 3U ? S_OK : au_usb(leads, step);
+        return ne_ans(a, ne_send_leads(out));
+    }
+    case 15: {
+        const union { uint32_t u; float f; } f = { len == 7U ? *(const ne_any *)(req + 3) : 0U };
+        float o[6];
+
+        if (req[1] >= NE_SETS || !(f.f >= 20.0f && f.f <= 1e5f))
+            break;
+        if (!ne_clip_zy(f.f, 0, req[1], o))
+            return ne_ans(S_NOT_NOW, 0);
+        ne_put(out, o, 16);
+        return ne_ans(S_OK, 16);
     }
     default:
         break;

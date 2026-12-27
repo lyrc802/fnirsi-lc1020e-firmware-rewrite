@@ -91,7 +91,7 @@ are parsed, (6) a pending answer is sent. No step waits.
   pending action (restart, update mode, power-off) runs, or a screenshot capture runs. Bytes sent
   meanwhile wait in the receive buffer. Hosts send the next request only after the answer of the
   previous one (and, for SCREENSHOT, after the capture has ended).
-- Commands that change something through the meter's keys (KEY, CALIBRATE) run as a **job**: a
+- Commands that change something through the meter's keys (KEY) run as a **job**: a
   program of steps, one step per pass, each step either pressing one key through the injection
   (section 7), waiting for the meter to handle it, or checking a RAM word. A job answers when its
   program ends or fails, or when its time limit passes (status 4). BOOT_BEGIN is a job too (one
@@ -119,7 +119,6 @@ is 1 ms.
 | SETTINGS_SAVE, RESTORE_DEFAULTS, SETTINGS_RESTORE_B / ACCEPT_A / ACCEPT_B / ACCEPT_DEFAULTS, the last SETTINGS_WRITE_BLOCK chunk | one save inside the pass: up to 1.5 s (four page erases and the programming of two copies, one retry each; the watchdog is fed inside) | 4 s |
 | SCREEN, LCR_SET, HOLD, SETTINGS_SET, COMPARE_SET | direct (bit 21): the next pass without a key event or a held key, at most 2000 ms (status 4 when a key stays held that long; nothing is changed then) | 4 s with bit 21 set; without it (older firmware: jobs of key presses) 23 s, COMPARE_SET 63 s |
 | KEY | job, 20 000 ms + the hold time | 23 s + hold |
-| CALIBRATE | job, 360 000 ms with capability bit 25 (15 points of at most 20 s each, 30 s for the bias wait after the start, which is not counted as a point's time, plus 30 s for the menu steps); 120 000 ms without it | 366 s with bit 25, 126 s without it |
 | BOOT_BEGIN | job, 10 000 ms (12 pages, one erase per pass) | 13 s |
 | BOOT_INSTALL | one record write (with a page erase when the record page is full) | 4 s |
 
@@ -152,7 +151,7 @@ is their data length. RESET, UPDATE_MODE and the BOOT_* commands take no confirm
 |---|---|---|---|
 | 0x10 | STATE | - | STATE record (section 6.1), 32 bytes |
 | 0x11 | STREAM | period u16 ms, 0 stops | none; STATE records follow as stream frames cmd 0x10 every period (section 11) |
-| 0x12 | SCREEN | screen u8: 1 measure, 2 compare, 3 settings | STATE. Direct (section 5.3.4): the meter's own screen builder of the requested screen runs (from the settings screen an open sorting or calibration dialog is closed first). Status 6 while a calibration runs and from the settings screen while the restore-defaults dialog (item 6) is open; from the calibration dialog (item 5) with no calibration running the dialog is closed (status 0; firmware before revision 10 answered 6); status 3 in screen 0 (the vendor's language chooser; it never occurs: the firmware is English only, section 5.6) |
+| 0x12 | SCREEN | screen u8: 1 measure, 2 compare, 3 settings | STATE. Direct (section 5.3.4): the meter's own screen builder of the requested screen runs (from the settings screen an open sorting dialog is closed first). Status 6 while a calibration runs and from the settings screen while the restore-defaults dialog (item 6) is open; status 3 from the settings screen while its Calibration menu is open (ENG 14 with step 2 closes it, section 5.3.3), and in screen 0 (the vendor's language chooser; it never occurs: the firmware is English only, section 5.6) |
 | 0x13 | KEY | key bit u8 0..13, hold u16 ms (optional, 0 or missing: short press) | STATE after the meter handled the key. Status 6 when the key is refused (section 7.3) or the guard stopped a flash write or defaults change; status 4 when a physical key ended the injection or the time limit passed; status 3 in powered-off mode |
 
 ### 5.3 Measurement
@@ -166,7 +165,6 @@ is their data length. RESET, UPDATE_MODE and the BOOT_* commands take no confirm
 | 0x24 | COMPARE | - | COMPARE record (section 6.3), 50 bytes (29 before capability bit 23) |
 | 0x25 | COMPARE_SET | nominal f32, tolerance f32 (percent), warn type u8, warn sound u8, warn LED u8 (11 bytes, all required) | COMPARE. Direct, in screens 1..3 (section 5.3.1): the values as the sorting editor stores them; the screen stays; RAM only. A changed tolerance returns the tolerance mode of TOLERANCE_SET to 0 |
 | 0x26 | HOLD | u8: 0 off, 1 on | STATE. Screens 1 and 2 only (else status 3). Direct: the hold word 0x200011A4 and the HOLD mark, as key 0x400 sets them. A change of frequency, level, bias, range, speed or circuit mode ends hold (Func and secondary do not) |
-| 0x27 | CALIBRATE | type u8, confirmation u16 at byte 1 (3 bytes) | calibration status u8 (0x200050EC: 0 start, 1 busy, 2 finish, 3 fail), type u8 (0x200050E0), save status u32 (section 9.1), failed point u8 (0..14, 0xFF none), reason u8 (section 5.3.3); 8 bytes (6 before capability bit 25), with every status (section 5.3.3) |
 | 0x28 | TOLERANCE_SET | mode u8, lower i32, upper i32, letter u8, secondary kind u8, secondary value f32 (15 bytes; section 5.3.5) | COMPARE, with every status. Capability bit 23. RAM only, answered at once; status 2 for a bad argument, 3 for the pF mode with a quantity other than C |
 
 Settings of LCR_SET (the work of the meter's measure-screen handler 0x08009614 for the press of
@@ -177,10 +175,10 @@ its key that lands on the value; the key is named for reference, it is not press
 | 0 Func | 0 AUTO, 1 R, 2 C, 3 L, 4 Z (word 0x20001148) | 0x0200 | AUTO: the Func picture; R..Z: main row and secondary = the value (R -> X, C -> D, L -> Q, Z -> theta) with their pictures; then the Func text, the measurement restart; in the compare screen its rule (C / L kept as the compare quantity, any other value: R); the result display |
 | 1 secondary | 0 R, 1 X, 2 D, 3 Q, 4 theta (word 0x200011E8) | 0x0040 | the result display |
 | 2 frequency | 0: 100 Hz, 1: 120 Hz, 2: 1 kHz, 3: 10 kHz, 4: 100 kHz, 5: 60 Hz (capability bit 22; word 0x20001144) | 0x2000 | cursor on FREQ, the measurement restart, the cursor row redrawn |
-| 3 level | 0: 0.1 V, 1: 0.3 V, 2: 0.6 V (float 0x20001138) | 0x0800 | cursor on AMP, the measurement restart, the cursor row |
-| 4 bias | 0: 0 V, 1: 0.5 V (float 0x2000113C) | 0x0100 | cursor on BIAS; 0.5 V with the level 0.6 V sets the level to 0.3 V (as the key does); the measurement restart, the cursor row |
+| 3 level | 0: 0.1 V, 1: 0.2 V, 2: 0.6 V (float 0x20001138); any other level is typed on the meter | 0x0800 | cursor on AMP, the measurement restart, the cursor row |
+| 4 bias | 0: 0 V, 1: 0.5 V (float 0x2000113C) | 0x0100 | cursor on BIAS; while it is on a level above 0.35 V is held at 0.35 V and comes back when it goes off; the measurement restart, the cursor row |
 | 5 range | 0 AUTO, 1: 100 ohm, 2: 1 kohm, 3: 10 kohm, 4: 100 kohm (word 0x2000114C) | 0x0080 | cursor on RANGE, the cursor row (no restart, as the key) |
-| 6 speed | 0, 1, 2 (word 0x20001150) | 0x1000 | the speed icon, the measurement restart |
+| 6 speed | 1 PREC (0 is the same), 2 FAST (word 0x20001150) | 0x1000 | the speed icon, the measurement restart |
 | 7 circuit mode | 0 auto, 1 series, 2 parallel (word 0x20001154) | 0x1000 long | the circuit icon |
 
 #### 5.3.1 Limits of COMPARE_SET
@@ -198,67 +196,44 @@ its key that lands on the value; the key is named for reference, it is not press
 - In the settings screen with the sorting dialog open, the dialog is redrawn; in the compare screen
   the deviation, OK / NG and the nominal are recomputed and redrawn.
 
-#### 5.3.2 What the jobs press
+#### 5.3.2 Jobs
 
-- Where a step has two keys, the job presses one and swaps them when the value did not move or
-  moved away from the target. Every step has a press limit; a value not reached within it ends the
-  job with status 3. CALIBRATE (5.3.3) is the only command with such a program; KEY presses one key.
+KEY is the only command that presses a key; the settings of 5.3.4 are set directly.
 
-#### 5.3.3 CALIBRATE
+#### 5.3.3 The calibration of the leads over USB (lyrc802, capability bit 30)
 
-- Types: 0 short, 11 open; 1..10 (the factory resistor references) only in factory mode
-  (FACTORY_MODE = 2), else status 2. Any other type: status 2.
-- Refused with status 3 while saves are held or a restart is pending (section 9.2: the result
-  could not be saved), with status 4 while a calibration already runs.
-- The job runs the meter's own procedure with the guard off: settings screen, menu item 5, key
-  0x008 (dialog, checked), keys 0x004 / 0x010 to the type, key 0x008 (start; checked: the
-  calibration-running word 0x200050E4 must be 1, else status 3). Then the meter's sweep runs from
-  the main loop; the job waits for status 2 (finish; the meter saves the result itself) -> answer
-  status 0, or 3 (fail) -> status 3. When the running word goes to 0 for 1000 ms without one of
-  them: status 3 (counted from the start of the waiting step). After the sweep's end (finish or
-  fail; revision 10) the job presses long key 0x008 until the dialog is
-  closed and then returns to the screen it found at the request (1, 2 or 3), so no physical key is
-  needed afterwards; the calibration status, the failed point and the reason stay for the answer.
-  When a check of the start fails (status 3) the job ends there. Progress comes as CALIBRATION
-  events (section 10). The answer's save status is the save status word at the end of the job
-  (after a finished calibration: the result of the meter's own save of it).
-- The sweep of firmware with capability bit 25 (firmware/own/cal.s): 15 points in the vendor's
-  order (100, 120, 1000, 10000, 100000 Hz, each at 0.1, 0.3, 0.6 V). Each point takes complete
-  measurement windows only. A short (and a factory reference) point: the result is the median of
-  its last 3 windows when all 3 lie within a factor 2 of it; a no-reading window starts its
-  windows again. An open point (revisions 10 and 11): every usable window is kept (a no-reading or
-  non-finite window is skipped, nothing is dropped); the point ends at its 7th usable window or at
-  its 20-s limit. Its result is the mean of the windows' open admittances (each window's |Z| and
-  phase, less the point's short), stored in the entry's form (|Zo| minus the short, phase of Zo)
-  when the mean stands clear of the windows' scatter (2 or more windows and n (n - 1) |mean|^2 /
-  sum |Y - mean|^2 above the 0.999 quantile of F(2, 2n - 2)) and (revision 14) when it is a lead
-  stray: the mean admittance G + jB has B >= |G| and B > 0 (its phase from +45 to +135
-  degrees: capacitive, G of either sign by noise) and B / (2 pi f) at most 50 pF; a mean below 100 kohm is kept (it fails the sweep,
-  reason 3). Otherwise, and with fewer than 2 usable windows, it is stored "not resolved" (|Z|
-  1e10, phase entry +400), and the measurement applies no open correction at that point (the
-  short only). With leads open at 100 and 120 Hz the window scatter is far above the fixture's
-  stray admittance, so those points are normally "not resolved"; after the 15th point (revision
-  14) each 100 / 120 Hz open point "not resolved" takes the capacitance of the first resolved
-  point of: the same level at 1 kHz, the same level at 10 kHz, the other 1 kHz levels ascending,
-  stored as a pure susceptance at its own frequency (none resolved: it stays "not resolved"); 60
-  Hz uses the 100 Hz entry. The sweep goes on in either case; an open point never fails by its time. The results stay in RAM and are written to the user table only after all 15
-  points (a save during the sweep, by the power key or a host command, holds the old table and the
-  settings of before the sweep). The finish restores the frequency, level, bias, speed and type of
-  before the sweep, then saves once. The factory table is never written.
-- Answer bytes 6 and 7 (capability bit 25): the point 0..14 at which the sweep ended without a
-  result (0xFF when it finished or never started) and the reason: 0 none, 1 no acquisition for
-  1.5 s, 2 a short or reference point's 20-s limit with fewer than 3 windows (the limit does not run while the
-  measurement's bias wait holds publication after the start moved the bias to 0: a window is
-  published once the DC midpoints are steady, at the latest 30 s after the bias change), 3 an open point below 100 kohm, 4 the
-  vendor's store check (the table is written back as it was), 5 the point's limit with 3 windows
-  that do not agree, 6 ended by a key, the dialog closed or the screen left. With status 3 the
-  meter shows "Fail n/15" and the reason in the dialog; during the sweep "n/15" with the point's
-  frequency (Hz, k for 1000) and level, for example "13/15" and "100k 0.1V".
-- While CALIBRATE runs, every other request waits (section 4.1) and every injected key is refused.
-- A calibration can also be started with KEY (key 0x008 on menu item 5 opens the dialog, key 0x008
-  in it starts the sweep; revision 10) or with the meter's keys: it is the same sweep with the same
-  finish and save. While any calibration runs, KEY, SCREEN, LCR_SET and the other direct changes
-  answer status 6 (section 7.3).
+The Short and the Open of the Kelvin clips, the probes or the meter's own socket: the meter's own calibration, on its own
+screen (Settings, Calibration), started, watched and stopped from here. Somebody still puts the wire in and takes it out.
+The zombu4 command CALIBRATE (0x27, capability bits 7 and 25) is gone: status 1.
+
+| cmd | Name | Request | Answer |
+|---|---|---|---|
+| 0x3A | ENG 14 | u8 = 14, leads u8 (0 Kelvin clips, 1 probes, 2 socket), step u8; 3 bytes | the record below, 28 bytes, with every status but 2 |
+| 0x3A | ENG 15 | u8 = 15, leads u8, u8 = 0, frequency f32 (20 .. 100000 Hz); 7 bytes | 4 x f32: the Short's R and X in ohm, the Open's G and B in siemens: what readings with these leads are freed of at that frequency. Status 3: their Short or their Open is not stored |
+
+Step 0 starts the Short, 1 the Open, 2 stops what runs and closes the calibration's screens as the power key does (what was
+stored before stays), 3 only looks. A start is Start on the meter: the measuring screen behind the run, and these leads are the ones in use from then on. Status 3: saves
+held or a restart pending (9.2), factory mode, a dialog of the settings open, the whole-meter calibration open; 4: a calibration or a job runs, or
+a screen is about to change; 6: the factory mode's sweep runs.
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u8 | 0 no such screen open, 1 it measures or is about to, 2 its screen waits for the user, 3 it failed |
+| 1 | u8 | leads of the screen |
+| 2 | u8 | its step: 0 Short, 1 Open (after a step that ended well: the next one) |
+| 3 | u8 | with 3, why: 2 stopped, 3 the screen was left, 4 no readings came in, 33 it could not be stored, 34 no steady reading, 35 that is not a Short / Open, 255 it could not start |
+| 4 | 3 x u8 | stored of the clips, the probes, the socket: bit 0 the Short, bit 1 the Open |
+| 7 | u8 | 0 |
+| 8 | 3 x u32 | a number for each of them that goes up by one with every Short or Open stored |
+| 20 | u16 | while it measures: points done |
+| 22 | u16 | of how many |
+| 24 | u32 | at this frequency, Hz |
+
+A step has ended well when the number of its leads has gone up. Ask only every few seconds: at 100 kHz a request disturbs the
+measurement for about 10 ms. A computer on its charger puts hum into the Open: run it on its battery. `tools/lc1020e.py`: `leads`, `calibrate`.
+
+The resistors of the whole-meter calibration cannot be started from here. In factory mode item 5 of the settings still is FNIRSI's own
+calibration (firmware/own/cal.s: 100, 120, 1000, 10000, 100000 Hz, each at 0.1, 0.3, 0.6 V); its progress comes as CALIBRATION events (section 10).
 
 #### 5.3.4 Direct changes: checks and differences from the jobs
 
@@ -450,15 +425,13 @@ value 0, unit 0, decimals 0 and an empty text (validity 3 or 2 as above, else 0)
 The measured values (firmware/own/meas.s): theta (offset 45) is the phase of the measured
 impedance in degrees from -180 to 180, not folded into -90..90 as the vendor firmware V1.1 did, so
 a part with a negative resistive part keeps its sign in R (0x200050B8 in series mode). A new result
-comes once per averaging window: 1 or 4 per second for speed 0 or 2 (a window holds at least
-3 acquisitions, so it can last longer when an acquisition is slow). Speed 1 is PREC in our build (was
-MEDIUM; 0 now also means PREC): 4 results per second, each the average of all acquisitions since the window last started
-(a part or setting change, a range step, no reading, overload, hold), so the result settles further
-the longer a part stays on. Series / parallel in circuit
-mode auto: series below 1 kohm, parallel above 10 kohm, the mode in use kept in between (after a
-change of frequency, level, bias or speed: series below 3.16 kohm). In AUTO the main quantity
-changes R -> C below -11 degrees, R -> L above 11 degrees and back to R above -9 / below 9 degrees;
-R shows theta as its secondary. An overload (ADC saturated with no range step left, or no
+comes 4 times per second. Speed 1 (0 is the same) is PREC: each result is the average of everything since the part or a setting last
+changed (a range step, no reading, overload and hold start it again), with a memory of up to 60 s, so it settles further the longer a part stays on, and
+the digits shown follow from its standard error. Speed 2 is FAST: the average of the last moments only. Series / parallel in circuit
+mode auto: series below 1 kohm, parallel above 10 kohm, the mode in use kept in between (at first, after a change of a
+setting: series below 3.16 kohm). In Func AUTO the kind of part comes from the reactance X (firmware/own/eng_kind.c): what the leads may
+store themselves is taken off first (1 mohm, 0.3 uH, 0.3 pF); is more than 1/6 of |Z| left, it is a C (X below 0) or an L, else
+an R; another kind counts after two readings in a row. R shows theta as its secondary. An overload (ADC saturated with no range step left, or no
 finite value) and the no-reading result (no in-band acquisition for 2 s) carry |Z| 1e10 and theta
 -400, the vendor firmware's values; while hold is on no result is published.
 
@@ -598,15 +571,12 @@ with the same status 6 while a calibration runs and for SCREEN from the dialog o
 | Condition (RAM words the meter's key handler reads) | Why | Use instead |
 |---|---|---|
 | screen 0 (0x20001168 = 0): every key (never occurs, section 5.6) | the language chooser's keys store the first-start flag and save | - |
-| a calibration runs (0x200050E4 != 0, or the sweep of cal.s still in progress for the pass after the running word was cleared) or CALIBRATE is active: every key | keys of item 5 abort a calibration (with bit 25 nothing is stored and the settings are put back; without it the start has already changed the calibration table) | wait for its end |
+| the factory mode's sweep runs (0x200050E4 != 0, or the sweep of cal.s still in progress for the pass after the running word was cleared): every key | keys of item 5 abort it (nothing is stored and the settings are put back) | wait for its end |
 | a hold of the power key (bit 0) | the meter's power-off path switches the meter off | POWER_OFF |
 | key 0x0008 in screen 3 on menu item 6 while a dialog is open (0x200011AC != 0) | confirms the restore of the defaults | RESTORE_DEFAULTS |
 
-Key 0x0008 on menu item 5 is not refused (revision 10; refused before):
-with the dialog closed it opens the calibration dialog, in the dialog it starts the calibration,
-the same sweep with the same finish and save as from the meter's keys or CALIBRATE (5.3.3); the
-keys 0x004 / 0x010 there choose the type, a long key 0x008 closes the dialog. With bit 25 the
-calibration table is written only after its 15th point.
+Key 0x0008 on menu item 5 is not refused: it opens the meter's calibration screens, which keys then drive as on the meter (from a
+program better ENG 14, section 5.3.3); in factory mode it opens FNIRSI's calibration dialog and, in it, starts the sweep.
 
 Guard: while the meter's key handler processes an injected event, and while a direct change runs,
 the settings save and the menu's call of the defaults routine return without acting; the job or
@@ -614,15 +584,12 @@ the direct command then answers status 6 (no direct change reaches either). A di
 opened by injected keys and confirmed with a physical key is a user action: the guard does not
 apply to physical keys.
 
-Commands that run the meter's own path with the guard off and without these refusals: CALIBRATE,
-POWER_OFF. POWER_OFF is refused with status 6 while a calibration runs.
+The command that runs the meter's own path with the guard off and without these refusals: POWER_OFF. It is refused with status 6 while a calibration runs.
 UPDATE_MODE is refused with status 6 when the next slot bootloader would not honour it.
 
-### 7.4 Jobs and the screen
+### 7.4 The screen
 
-CALIBRATE goes to the settings screen for the sweep and, after its end, closes the calibration
-dialog and returns to the screen it found (revision 10; before, it stayed
-in the dialog and a physical long OK was needed). SETTINGS_SET and COMPARE_SET leave the screen as it is (with bit 21;
+SETTINGS_SET and COMPARE_SET leave the screen as it is (with bit 21;
 the jobs of older firmware went to the settings screen).
 
 ### 7.5 Power-off
@@ -666,8 +633,8 @@ left out (count stays).
 | 0 | Func | 5 | index | "Func" | the meter's Func names (0x20000270) | "" |
 | 1 | secondary | 5 | index | "Secondary" | "R", "X", "D", "Q", "theta" | "" |
 | 2 | frequency | 6 (5 before capability bit 22) | u32 | the meter's cursor label (0x20000234: "FREQ") | "100Hz", "120Hz", "1kHz", "10kHz", "100kHz", "60Hz"; values 100, 120, 1000, 10000, 100000, 60 | "Hz" |
-| 3 | level | 3 | f32 | cursor label ("AMP") | "0.1V", "0.3V", "0.6V"; values 0.1, 0.3, 0.6 | "V" |
-| 4 | bias | 2 | f32 | cursor label ("BIAS") | "0V", "0.5V"; values 0.0, 0.5 | "V" |
+| 3 | level | 3 | f32 | cursor label ("LEVEL") | "0.1V", "0.2V", "0.6V"; values 0.1, 0.2, 0.6 | "V" |
+| 4 | bias | 2 | f32 | cursor label ("OFFSET") | "0V", "0.5V"; values 0.0, 0.5 | "V" |
 | 5 | range | 5 | index | cursor label ("RANGE") | the meter's range names (0x20000244) | "ohm" |
 | 6 | speed | 3 | index | "Speed" | "0", "1", "2" | "" |
 | 7 | circuit mode | 3 | index | "Circuit" | "AUTO", "SERIES", "PARALLEL" | "" |
@@ -742,7 +709,7 @@ read back differs, 6 page not blank after its erase.
 Saves are held (flag 0) when at load neither copy was valid (flag 2: the defaults run in RAM, both
 damaged copies stay in flash), or copy A is damaged and B valid (flag 5: A may hold data B lacks).
 While held, every save of the meter (power-off, defaults, calibration) and SETTINGS_SAVE
-writes nothing (result 1), and RESTORE_DEFAULTS and CALIBRATE are refused. A host first takes a
+writes nothing (result 1), and RESTORE_DEFAULTS and the calibration of the leads (ENG 14) are refused. A host first takes a
 backup (CAL_READ of both copies), then resolves it with one of the commands of 9.3 / 9.4.
 
 ### 9.3 Recovery commands
@@ -789,7 +756,7 @@ come then.
 | 0x94 | POWERED_OFF | none (section 7.5) |
 | 0x95 | MEASURE_DONE | result number u32 (as MEASURE offset 0) |
 | 0x96 | SAVE_RESULT | save status u32, save flags u32 (section 9.1): when the meter's save counter changed (saves and recovery commands) |
-| 0x97 | CALIBRATION | status u8 (0x200050EC), step u8 (0x200050E8), type u8 (0x200050E0): when status or step changed. Step with capability bit 25: 3 x the points done + the windows held for the point in progress (0..2), 45 at the store; without it the vendor's seconds 0..45 |
+| 0x97 | CALIBRATION | status u8 (0x200050EC), step u8 (0x200050E8), type u8 (0x200050E0): of the factory mode's sweep, when status or step changed. Step: 3 x the points done + the windows held for the point in progress (0..2), 45 at the store |
 
 SETTING_CHANGED ids: for every changed 32-bit word of the settings block, its byte offset in the
 block (address - 0x2000057C) with the new word; for the calibration tables (offsets 0x04..0xB43)
@@ -899,8 +866,8 @@ BOOT_STATUS and BOOT_BEGIN (the free slot is erased and written again).
 
 ## 14. Capability bits and versioning
 
-INFO bits (bits 0..19 and 21..29 set in this firmware, 0x3FEFFFFF): 0 STATE / STREAM, 1 SCREEN, 2 KEY,
-3 LCR_TABLES / LCR_SET, 4 MEASURE / MEASURE_STREAM, 5 COMPARE / COMPARE_SET, 6 HOLD, 7 CALIBRATE,
+INFO bits (0x49EFFF7F in this firmware: 0..6, 8..19, 21..24, 27, 30): 0 STATE / STREAM, 1 SCREEN, 2 KEY,
+3 LCR_TABLES / LCR_SET, 4 MEASURE / MEASURE_STREAM, 5 COMPARE / COMPARE_SET, 6 HOLD, 7 not used (zombu4's CALIBRATE),
 8 SETTINGS_TABLES / SET / SAVE, 9 CAL_READ, 10 SCREENSHOT, 11 MEM_READ, 12 events, 13 UPDATE_MODE,
 14 BOOT_*, 15 BATTERY, 16 POWER_OFF, 17 RESTORE_DEFAULTS, 18 settings recovery (SETTINGS_RESTORE_B,
 ACCEPT_A, ACCEPT_B, ACCEPT_DEFAULTS, WRITE_BLOCK), 19 FACTORY_MODE; bit 20 (SETUP_LANGUAGE) is
@@ -912,12 +879,11 @@ section 4.3 by this bit: firmware without it runs these commands as jobs of key 
 1k -> 10k -> 100k -> 60; 60 Hz is never saved: the copies hold 100 and the meter starts at 100 Hz).
 23 TOLERANCE_SET and the COMPARE tail (offsets 29..49, section 5.3.5). 24 the MEASURE marker byte
 64, the display rules of its value texts (section 6.2) and the save result 9 (section 9.1).
-25 the calibration sweep of section 5.3.3: CALIBRATE answers 8 bytes (failed point and reason),
-waits up to 360 000 ms in the meter, and the CALIBRATION step counts windows and points.
-26 not used.
+25, 26 not used.
 27 the start-up diagnostics: INFO bytes 46..57 (the previous start's progress word, this start's,
 RCC_CTRLSTS as read at start; section 6.4), and the update result kept until an INFO answer is
 queued (section 6.4).
+28, 29 not used. 30 the calibration of the leads, ENG 14 and 15 (section 5.3.3).
 
 Rules: the protocol version changes only when the frame format or the meaning of an existing field
 changes. Within a version, records and answers grow only at the end, new commands and events get
@@ -940,7 +906,7 @@ Frames in hex, as on the wire (CRC last, low byte first).
 | MEASURE_STREAM every new result, seq 0x07 | `a5 05 00 07 01 23 00 00 9f 46` |
 | SETTINGS_SAVE (confirmation 4B 4F), seq 0x08 | `a5 05 00 08 01 52 4b 4f 43 a4` |
 | CAL_READ copy A, offset 0, 256 bytes, seq 0x09 | `a5 08 00 09 01 53 00 00 00 00 01 4f e4` |
-| CALIBRATE short (type 0, confirmation), seq 0x0A | `a5 06 00 0a 01 27 00 4b 4f d8 93` |
+| ENG 14: the Kelvin clips' Short, seq 0x0A | `a5 06 00 0a 01 3a 0e 00 00 e5 c2` |
 | POWER_OFF (confirmation 46 4F), seq 0x0B | `a5 05 00 0b 01 05 46 4f 93 e7` |
 | SCREENSHOT all bands, seq 0x0C | `a5 04 00 0c 01 60 ff 69 65` |
 | answer to an unknown command 0x7F (status 1), seq 0x0D | `a5 04 00 0d 02 7f 01 11 57` |

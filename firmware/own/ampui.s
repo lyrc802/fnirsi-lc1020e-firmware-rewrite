@@ -161,6 +161,7 @@
 	.equ	GO_WHOLE,	5		@ Whole meter: its first step, or what is stored
 	.equ	GO_AMP,		6		@ the resistors, on the measuring screen
 	.equ	GO_HOME,	7		@ the power key: the measuring screen, whatever is open
+	.equ	GO_USB,		8		@ the leads' Short / Open asked for over USB (au_usb): Start on their screen
 	.equ	T_TEXT,		400		@ ms between live texts
 	.equ	T_CLIP,		250		@ ms between CLIP checks
 	.equ	T_OVER,		60000		@ ms CLIP waits for the start after au_over
@@ -240,6 +241,7 @@
 	.equ	ORANGE,		0x2000
 	.equ	GREEN,		0x3000
 	.equ	BLUE,		0x4000
+	.equ	RED,		0x6000
 	.equ	BIG,		0x4000
 	.equ	F_1,		0x3F800000	@ 1.0
 	.equ	F_1E3,		0x447A0000	@ 1000.0
@@ -253,7 +255,7 @@
 
 @ ----------------------------------------------------------------------------
 @ au_open - OK / RIGHT on the menu item (keys.s) -> r0 = 0: the screen opens at the next au_step;
-@   1 = not ours, the vendor's dialog: factory mode (its reference sweeps) or the CALIBRATE job of USB.
+@   1 = not ours, the vendor's dialog: factory mode (its reference sweeps).
 @ au_holds - r0 = 1 while a sweep or fit runs behind the screen: a key does not end it (ctl.s).
 @ ----------------------------------------------------------------------------
 	.global	au_open
@@ -265,17 +267,11 @@ au_open:
 	ldr	r0, [r0]
 	cmp	r0, #2
 	beq	1f
-	ldr	r1, =OWN_CTL
-	ldr	r0, [r1, #CT_J_ACTIVE]
-	cbz	r0, 2f
-	ldr	r0, [r1, #CT_J_CMD]
-	cmp	r0, #C_CALIBRATE
-	bne	2f
-1:	movs	r0, #1
-	bx	lr
-2:	ldr	r1, =OWN_AUI
+	ldr	r1, =OWN_AUI
 	str	r2, [r1, #AU_GO]
 	movs	r0, #0
+	bx	lr
+1:	movs	r0, #1
 	bx	lr
 
 	.global	au_holds
@@ -291,6 +287,130 @@ au_holds:
 	it	ne
 	movne	r0, #1
 1:	bx	lr
+
+@ ----------------------------------------------------------------------------
+@ The calibration of a set of leads over USB (eng_usb.c, C_ENG 14; owner 2026-12-26: the meter's own one, started from the computer).
+@ au_usb - r0 = the leads (0 Kelvin clips, 1 probes, 2 socket), r1 = 0 their Short, 1 their Open: Start on their screen, at the
+@   next au_step; r1 = 2: what runs stops and the screens close, as with the power key. -> r0 = S_OK, or why not now: S_BUSY,
+@   S_SAFETY (gc_busy); S_NOT_NOW also while saves are held, in factory mode, with a dialog of the settings open and within the whole-meter run.
+@ au_look -> r0 = byte 0: 0 no such screen open, 1 it measures or is about to, 2 its screen waits, 3 it failed; byte 1 the leads,
+@   byte 2 the step 0 Short, 1 Open; byte 3 with 3 why: AM_WHY, 0xFF = it could not start. Changes r1..r3.
+@ ----------------------------------------------------------------------------
+	.equ	MODES_LEADS,	1 << M_KCHK | 1 << M_KFAIL | 1 << M_LEADS | 1 << M_SPIC
+	.global	au_usb
+	.thumb_func
+	.type	au_usb, %function
+au_usb:
+	push	{r4, r5, r6, lr}
+	ldr	r4, =OWN_AUI
+	mov	r5, r0
+	mov	r6, r1
+	cmp	r1, #2
+	beq	.Lus_leave
+	movs	r0, #0
+	bl	gc_busy
+	cbnz	r0, .Lus_ret
+	ldr	r1, =own_save_flags
+	ldrb	r1, [r1]
+	tst	r1, #SF_HELD | SF_RESTART
+	bne	.Lus_not
+	ldr	r1, [r4, #AU_GO]
+	cbnz	r1, .Lus_busy		@ a screen is about to change
+	ldr	r1, =V_FACTORY
+	ldr	r1, [r1]
+	cmp	r1, #2
+	beq	.Lus_not
+	ldr	r2, [r4, #AU_MODE]
+	movs	r3, #0			@ r3 = what is done on this visit
+	cbz	r2, .Lus_closed
+	cmp	r2, #M_MENU
+	beq	.Lus_go
+	ldr	r1, =MODES_LEADS
+	lsrs	r1, r1, r2
+	lsls	r1, r1, #31
+	beq	.Lus_not
+	ldrb	r1, [r4, #AU_FLOW]
+	cbnz	r1, .Lus_not		@ the whole-meter run
+	ldrb	r1, [r4, #AU_KIND]
+	cmp	r1, r5
+	it	eq
+	ldrbeq	r3, [r4, #AU_KDONE]
+	b	.Lus_go
+.Lus_closed:
+	ldr	r1, =V_SCREEN
+	ldr	r1, [r1]
+	cmp	r1, #3
+	bne	.Lus_go
+	ldr	r1, =V_DIALOG
+	ldr	r1, [r1]
+	cbnz	r1, .Lus_not
+.Lus_go:
+	strb	r5, [r4, #AU_KIND]
+	strb	r6, [r4, #AU_KSTEP]
+	strb	r3, [r4, #AU_KDONE]
+	movs	r0, #0
+	strb	r0, [r4, #AU_FLOW]
+	movs	r0, #GO_USB
+.Lus_set:
+	str	r0, [r4, #AU_GO]
+	bl	gc_key			@ as with any key: what is held is let go, what runs stops
+	movs	r0, #S_OK
+.Lus_ret:
+	pop	{r4, r5, r6, pc}
+.Lus_leave:
+	ldr	r2, [r4, #AU_MODE]
+	ldr	r1, [r4, #AU_GO]
+	movs	r0, #S_OK
+	orrs	r1, r1, r2
+	beq	.Lus_ret		@ nothing is open
+	cmp	r2, #M_SAVING
+	beq	.Lus_busy
+	movs	r0, #GO_HOME
+	b	.Lus_set
+.Lus_busy:
+	movs	r0, #S_BUSY
+	pop	{r4, r5, r6, pc}
+.Lus_not:
+	movs	r0, #S_NOT_NOW
+	pop	{r4, r5, r6, pc}
+
+	.global	au_look
+	.thumb_func
+	.type	au_look, %function
+au_look:
+	ldr	r3, =OWN_AUI
+	ldr	r1, [r3, #AU_GO]
+	ldr	r2, [r3, #AU_MODE]
+	movs	r0, #1
+	cmp	r1, #GO_USB
+	it	ne
+	cmpne	r2, #M_KRUN
+	it	ne
+	cmpne	r2, #M_KASK
+	beq	2f
+	cmp	r2, #M_KFAIL
+	beq	1f
+	ldr	r1, =MODES_LEADS
+	lsrs	r1, r1, r2
+	and	r0, r1, #1
+	lsls	r0, r0, #1
+	b	2f
+1:	ldr	r0, [r3, #AU_RES]
+	cmp	r0, #0
+	ite	ne
+	movne	r0, #0xFF
+	ldreq	r0, =OWN_AMP
+	it	eq
+	ldreq	r0, [r0, #AM_WHY]
+	lsls	r0, r0, #24
+	orr	r0, r0, #3
+2:	ldrb	r1, [r3, #AU_KIND]
+	orr	r0, r0, r1, lsl #8
+	ldrb	r1, [r3, #AU_KSTEP]
+	orr	r0, r0, r1, lsl #16
+	bx	lr
+
+	.ltorg
 
 @ ----------------------------------------------------------------------------
 @ au_key - the key event in the slot (view.s own_vw_key) -> r0 = 1 ours (consumed there), 0 not. The power key, short,
@@ -410,7 +530,7 @@ au_key:
 	cmp	r7, #M_SAVING
 	beq	.Lky_no
 	cbnz	r7, 1f
-	bl	cal_busy		@ (a calibration from the PC)
+	bl	cal_busy		@ (the sweep of the factory mode)
 	cbnz	r0, .Lky_no
 	ldr	r0, =V_SCREEN
 	ldr	r0, [r0]
@@ -774,6 +894,8 @@ au_step:
 	beq	.Lst_whole
 	cmp	r0, #GO_AMP
 	beq	.Lst_amp
+	cmp	r0, #GO_USB
+	beq	.Lst_usb
 	movs	r0, #0
 	strb	r0, [r4, #AUI_SET]	@ the leads of the setting again
 	movs	r0, #M_MENU
@@ -804,6 +926,13 @@ au_step:
 .Lst_kel:
 	pop	{r4, lr}
 	b	ck_open
+.Lst_usb:
+	bl	au_scr1
+	ldrb	r0, [r4, #AU_KIND]
+	adds	r0, r0, #1
+	strb	r0, [r4, #AUI_SET]
+	pop	{r4, lr}
+	b	ck_start
 .Lst_whole:
 	movs	r0, #0
 	str	r0, [r4, #AU_NEW]
@@ -2285,6 +2414,18 @@ au_pic:
 	pop	{r4, r5, r6, lr}
 	b.w	fn_08021c14
 
+@ au_sock - as au_pic, one of the socket's pictures, with the names of the slots.
+	.thumb_func
+	.type	au_sock, %function
+au_sock:
+	push	{r4, lr}
+	mov	r4, r0
+	bl	au_pic
+	mov	r0, r4
+	ldr	r1, =ln_sock
+	pop	{r4, lr}
+	b.w	au_lines
+
 @ au_ktitle - r1 = title label: the leads being calibrated; in the run which step of it that is.
 	.thumb_func
 	.type	au_ktitle, %function
@@ -2314,7 +2455,7 @@ x_spic:
 	it	ne
 	ldrne	r1, =none_img
 	mov	r0, r5
-	bl	au_pic
+	bl	au_sock
 	ldr	r1, =ln_snone
 	cbnz	r6, 1f
 	ldr	r1, =ln_splate
@@ -2806,7 +2947,7 @@ x_clip:
 	bl	au_ptitle
 	mov	r0, r5
 	ldr	r1, =res_img
-	bl	au_pic
+	bl	au_sock
 	mov	r0, r5
 	movs	r2, #0
 	movs	r3, #154
@@ -3404,11 +3545,53 @@ st_card:	.byte	0x12, 0x22, 0x3A, 0x21, 0x38, 0x5A, 8, 1
 st_csel:	.byte	0x12, 0x22, 0x3A, 0x5C, 0xB8, 0xFF, 8, 2
 st_dot:		.byte	0x21, 0x38, 0x5A, 0x21, 0x38, 0x5A, 13, 0
 st_dots:	.byte	0x5C, 0xB8, 0xFF, 0x5C, 0xB8, 0xFF, 13, 0
-@ LEADS, the socket's Short and Open, a resistor (lc1020e/tools/readme/cal_pics.py; packed cf 10: own/pics.s)
+@ LEADS (lc1020e/tools/readme/cal_pics.py; packed cf 10: own/pics.s)
 leads_img:	.word	10 | 0x100 | 300 << 10 | 104 << 21, pk_cal_leads_n, pk_cal_leads
-plate_img:	.word	10 | 0x100 | 300 << 10 | 104 << 21, pk_cal_plate_n, pk_cal_plate
-none_img:	.word	10 | 0x100 | 300 << 10 | 104 << 21, pk_cal_none_n, pk_cal_none
-res_img:	.word	10 | 0x100 | 300 << 10 | 104 << 21, pk_cal_res_n, pk_cal_res
+@ The socket with the plate, without it, with a resistor: shapes (eng_draw.c), the lowest first. Descriptor: list, colors.
+	.macro	SHAPE	x, w, y, h, r, flags, fill, edge, border, slant
+	.hword	\x, \w
+	.byte	\y, \h, \r, \flags, \fill, \edge, \border, (\slant) & 0xFF
+	.endm
+	.equ	NO,		0xFF
+	.equ	DASH,		1
+	.equ	OPEN,		2
+	.p2align 2
+plate_img:	.word	9 | 0x300 | 300 << 10 | 104 << 21, plate_l, sock_pal
+none_img:	.word	9 | 0x300 | 300 << 10 | 104 << 21, none_l, sock_pal
+res_img:	.word	9 | 0x300 | 300 << 10 | 104 << 21, res_l, sock_pal
+	.global	own_shapes
+own_shapes:
+	SHAPE	0, 300, 53, 50, 0, 0, 1, 2, 1, 30		@ 0 the socket's face
+	SHAPE	54, 53, 67, 9, 2, 0, 3, 4, 1, 0			@ 1 .. 3 the slots
+	SHAPE	124, 53, 67, 9, 2, 0, 3, 4, 1, 0
+	SHAPE	194, 53, 67, 9, 2, 0, 3, 4, 1, 0
+	SHAPE	58, 114, 5, 67, 4, 0, 5, 6, 1, 0		@ 4 the U plate
+	SHAPE	101, 28, 32, 40, 14, OPEN, 0, 6, 1, 0		@ 5   its arch
+	SHAPE	102, 26, 53, 19, 0, 0, 1, NO, 0, 0		@ 6   the face seen through it, 7 its upper edge
+	SHAPE	102, 26, 53, 1, 0, 0, 2, NO, 0, 0
+	SHAPE	102, 4, 68, 4, 0, 0, 3, NO, 0, 0		@ 8, 9 the ends of the slots there
+	SHAPE	125, 3, 68, 4, 0, 0, 3, NO, 0, 0
+	SHAPE	58, 114, 5, 67, 4, DASH | OPEN, NO, 7, 2, 0	@ 10, 11 where the plate was
+	SHAPE	100, 30, 31, 41, 15, DASH | OPEN, NO, 7, 2, 0
+	SHAPE	79, 73, 21, 51, 7, OPEN, NO, 9, 3, 0		@ 12 the resistor's wires
+	SHAPE	91, 48, 12, 20, 6, 0, 10, 11, 1, 0		@ 13   its body, 14 .. 18 its rings
+	SHAPE	98, 4, 13, 18, 0, 0, 12, NO, 0, 0
+	SHAPE	105, 4, 13, 18, 0, 0, 13, NO, 0, 0
+	SHAPE	112, 4, 13, 18, 0, 0, 13, NO, 0, 0
+	SHAPE	120, 4, 13, 18, 0, 0, 14, NO, 0, 0
+	SHAPE	129, 4, 13, 18, 0, 0, 15, NO, 0, 0
+	SHAPE	199, 3, 15, 17, 0, 0, 8, NO, 0, 0		@ 19, 20 the arrow down
+	SHAPE	192, 17, 30, 9, 0, 0, 8, NO, 0, -8
+	SHAPE	199, 3, 22, 18, 0, 0, 8, NO, 0, 0		@ 21, 22 the arrow up
+	SHAPE	192, 17, 15, 9, 0, 0, 8, NO, 0, 8
+sock_pal:	.byte	0x24, 0x14, 0x0A, 255, 0x44, 0x2C, 0x1C, 255, 0x4F, 0x3E, 0x32, 255, 0x0E, 0x08, 0x04, 255	@ b g r a: ground, face, edge, slot
+		.byte	0x4F, 0x3E, 0x32, 255, 0x5A, 0xB5, 0xD8, 255, 0x9E, 0xDE, 0xF4, 255, 0x4C, 0x9A, 0xB8, 255	@ its edge, gold, light gold, dashes
+		.byte	0x1C, 0x9F, 0xFF, 255, 0xF5, 0xE6, 0xDC, 255, 0xFF, 0xB8, 0x5C, 255, 0xFF, 0xE2, 0xBF, 255	@ orange, wire, body, its edge
+		.byte	0x21, 0x4A, 0x7A, 255, 0x10, 0x10, 0x10, 255, 0x30, 0x30, 0xE0, 255, 0xC8, 0x46, 0x8A, 255	@ brown, black, red, violet
+plate_l:	.byte	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 19, 20, NO
+none_l:		.byte	0, 1, 2, 3, 10, 11, 21, 22, NO
+res_l:		.byte	0, 1, 2, 3, 12, 13, 14, 15, 16, 17, 18, 19, 20, NO
+	.p2align 2
 @ the ring's picture (indexed, 16 colors) and its colors (b g r a)
 ring_img:	.word	9 | RING_W << 10 | RING_W << 21
 		.word	RING_SIZE
@@ -3465,12 +3648,17 @@ au_cols:	.byte	0x9D, 0xB3, 0xCC	@ MUTED, ORANGE, GREEN, BLUE
 au_green:	.byte	0x4A, 0xDE, 0x80
 		.byte	0x5C, 0xB8, 0xFF
 au_white:	.byte	0xEE, 0xF6, 0xFF
+		.byte	0xFF, 0x5A, 0x5A	@ RED (6)
 	.p2align 2
 @ line tables: text, x | CEN | color, y | BIG
 	.macro	LINE	text, px, py
 	.word	\text
 	.hword	\px, \py
 	.endm
+ln_sock:	LINE	s_hcur, 60 | RED, 121
+		LINE	s_lcur, 140 | GREEN, 121
+		LINE	s_guard, 212 | MUTED, 121
+		.word	0
 ln_menu:	LINE	s_left, 2 | MUTED, 46
 		LINE	s_right, 306 | MUTED, 46
 		LINE	s_up, 246 | MUTED, 199
@@ -3608,6 +3796,9 @@ ln_rkept:	LINE	s_rd3, CEN | MUTED, 132
 		LINE	s_rd4, CEN | MUTED, 151
 		.word	0
 
+s_hcur:		.asciz	"HCUR"
+s_lcur:		.asciz	"LCUR"
+s_guard:	.asciz	"GUARD"
 s_left:		.asciz	"\xe2\x97\x80"
 s_right:	.asciz	"\xe2\x96\xb6"
 s_up:		.asciz	"\xe2\x96\xb2"

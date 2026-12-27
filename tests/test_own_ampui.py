@@ -15,10 +15,11 @@ are taken from the label calls (fn_0802285c text, fn_080228d0 format + arguments
   u06 3 stored: Welcome back; Start over asks, the socket first (back, measured, Skip), erases nothing before the next start; Resume -> resistor
       4: tight tolerance (0.05 %) and measured (6 digits, refused outside 10 %) reach amp.s.
   u07 all 7 stored: the fit by itself (no points: not finished, why); Redo of one, of the clips, of all.
-  u08 the CALIBRATE screen of factory mode is still the vendor's dialog.
+  u08 the calibration screen of factory mode is still the vendor's dialog.
   u09 the run begun, clips stored: Welcome back; clips from another day: Skip.
   u10 the signal of a step done. u11 the resistor moved: Redo / Keep. u12 Settings: Probes, three choices. u15 no noise shown.
   u18 the power key, short, is Home from everywhere.
+  u19 the leads' calibration started, watched, stopped and read over USB (C_ENG 14, 15), and when it is refused.
   u16 paused after the first reference: goes on where it was; another resistor: Try again / Start over.
 
 SHOT=folder: the screen after every step as a picture there.
@@ -932,6 +933,92 @@ def u08_factory_mode():
     tap(rig, KEY_OK)
     rig.run(0.3)
     check(mode(rig) == 0 and rig.rd(V_DIALOG) == 1, 'factory: mode %d dialog %d' % (mode(rig), rig.rd(V_DIALOG)))
+
+
+@case
+def u19_leads_over_usb():
+    rig = new_rig(0.02, leads=(0,))
+    tx = Texts(rig)
+    S_OK, S_BAD, S_NOT, S_BUSY = 0, 2, 3, 4
+
+    def ask(want_, *b):
+        st, d = rig.ask('ENG', bytes((14,) + b))
+        check(st == want_, 'C_ENG 14 %r: status %d, want %d' % (b, st, want_))
+        return struct.unpack('<8B3I2HI', d) if d else None
+    s = ask(S_OK, 0, 3)
+    check(s[0] == 0 and s[4:7] == (3, 0, 0) and s[8:11] == (1, 0, 0), 'look: %r' % (s,))
+    zy = lambda leads, f: rig.ask('ENG', struct.pack('<3Bf', 15, leads, 0, f))
+    st, d = zy(0, 1000.0)
+    r, x, g, b = struct.unpack('<4f', d)
+    w = 2 * math.pi * 1000
+    check(st == S_OK and abs(r - .02) < 1e-4 and abs(x / w - 5e-8) < 1e-9 and abs(b / w - 3.5e-12) < 2e-14 and abs(g) < b / 100,
+          'the clips at 1 kHz: %d, %g ohm %g H, %g S %g F' % (st, r, x / w, g, b / w))
+    check(zy(1, 1000.0)[0] == S_NOT and zy(0, 10.0)[0] == S_BAD and zy(3, 1000.0)[0] == S_BAD, 'C_ENG 15: refusals')
+    ask(S_BAD, 3, 0)
+    ask(S_BAD, 0, 4)
+    ask(S_OK, 0, 2)                               # stop with nothing open: nothing
+    check(rig.rd(OWN_AUI + AU_GO) == 0, 'a stop left something to do')
+    # from the measuring screen: the clips' Short on its screen, stopped over USB
+    freq0 = rig.rd(V_FREQ)
+    tx.take()
+    ask(S_OK, 0, 0)
+    ask(S_BUSY, 0, 1)
+    wait_mode(rig, M_KRUN, 3.0)
+    rig.run(1.0)
+    check(rig.rd(OWN_AMP + AM_ST) == AS_CLIP and rig.rd(PSRAM_FIT + 4) == 0 and rig.rd(V_SCREEN) == 1, 'not running')
+    want(tx.take(), 'Short calibration', 'Stop')
+    s = ask(S_OK, 0, 3)
+    check(s[:3] == (1, 0, 0) and s[12] > s[11] and s[13] == 100, 'while it runs: %r' % (s,))
+    ask(S_BUSY, 1, 0)
+    ask(S_OK, 0, 2)
+    rig.run(1.0)
+    check(mode(rig) == 0 and rig.rd(OWN_AMP + AM_ST) == 0 and rig.rd(V_SCREEN) == 1 and rig.rd(V_FREQ) == freq0,
+          'after the stop: mode %d state %d screen %d' % (mode(rig), rig.rd(OWN_AMP + AM_ST), rig.rd(V_SCREEN)))
+    s = ask(S_OK, 0, 3)
+    check(s[0] == 0 and s[8:11] == (1, 0, 0), 'after the stop: %r' % (s,))
+    # from the settings (screen 3) and from the Calibration menu
+    tap(rig, KEY_OK, 1200)
+    check(rig.rd(V_SCREEN) == 3, 'no settings')
+    ask(S_OK, 1, 0)                               # the probes' Short, over 20 mohm: runs
+    wait_mode(rig, M_KRUN, 3.0)
+    rig.run(0.5)
+    check(rig.rd(V_PROBES) == 1 and rig.rd(OWN_AMP + AM_ST) == AS_CLIP, 'probes %d' % rig.rd(V_PROBES))
+    clips_end(rig)
+    s = ask(S_OK, 0, 3)
+    check(mode(rig) == M_KCHK and s[:3] == (2, 1, 1), 'the Short done, the Open next: mode %d %r' % (mode(rig), s))
+    ask(S_OK, 1, 1)                               # its Open over 20 mohm: refused by the measurement
+    wait_mode(rig, M_KFAIL, 30.0)
+    s = ask(S_OK, 0, 3)
+    check(s[:4] == (3, 1, 1, 35), 'the Open over a short: %r' % (s,))
+    ask(S_OK, 0, 2)
+    rig.run(0.5)
+    open_screen(rig, tx, 2)
+    ask(S_OK, 2, 0)                               # the socket's Short from the menu
+    wait_mode(rig, M_KRUN, 3.0)
+    ask(S_OK, 0, 2)
+    rig.run(1.0)
+    check(mode(rig) == 0 and rig.rd(OWN_AMP + AM_ST) == 0, 'stopped: mode %d' % mode(rig))
+    # not now: a dialog of the settings, the whole-meter run, factory mode
+    tap(rig, KEY_OK, 1200)
+    for _ in range(12):
+        if rig.rd(V_MENU) == 6:                   # System, last
+            break
+        tap(rig, KEY_DOWN)
+    tap(rig, KEY_OK)
+    check(rig.rd(V_DIALOG) == 1, 'no dialog')
+    ask(S_NOT, 0, 0)
+    tap(rig, KEY_OK, 1200)
+    tap(rig, KEY_OK, 1200)
+    check(rig.rd(V_SCREEN) == 1, 'screen %d' % rig.rd(V_SCREEN))
+    open_screen(rig, tx, 3)
+    tap(rig, KEY_OK)
+    rig.run(0.5)
+    check(mode(rig) not in (0, M_MENU), 'the whole-meter run did not open')
+    ask(S_NOT, 0, 0)
+    ask(S_OK, 0, 2)
+    rig.run(0.5)
+    rig.wr(V_FACTORY, 2)
+    ask(S_NOT, 0, 0)
 
 
 def main():

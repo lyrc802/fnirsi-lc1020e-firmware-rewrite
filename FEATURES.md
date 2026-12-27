@@ -4,52 +4,49 @@
 
 What the firmware does and how, part by part. The [README](README.md) has the short version.
 
-## Measurement (`firmware/own/meas.s`)
+## Measurement (`firmware/own/eng_*.c`)
 
-- Every acquisition covers whole signal periods (the timer and DAC periods are corrected).
-- One DFT bin per channel, with its noise estimate.
-- A complex average over a window of 1, 2 or 4 readings per second (the manual's speeds), with rules for
-  outliers and for a part being changed.
-- An acquisition handshake that never uses a buffer re-armed during the reads; the voltage and current
-  buffers start on the same conversion (their DMA channels are switched off and on together).
-- A settle time after every change, and a wait for a steady DC level after a bias change.
-- Saturation and no-reading detection.
+- **Every sample counts**: both converters run without a pause, and each block of samples is added up in its own interrupt into
+  slices of 10 ms, ten of them a frame. Voltage and current start on the same conversion.
+- **Any frequency from 20 Hz to 100 kHz**, typed or by the keys, made within 0.5 Hz up to 5.2 kHz and within 2.1 Hz up to 100 kHz.
+- **Any test level from 0.05 to 1.10 V** in steps of 0.01 V; at most 0.35 V while the 0.5 V offset is on. Capacitors stay at 0.2 V unless a level is
+  set by hand.
+- **Sampling that moves on**: the samples of one signal are taken at 16 places in turn, so the steps of the generator cancel in the sum.
+- **Mains hum**: below 500 Hz the signal is turned round at multiples of the mains period (Settings, Mains: 50 or 60 Hz), so the hum cancels.
+- **Spikes**: a sample more than 6 sigma off the sine is left out.
+- **The range at once**: from one look at the signals the gains are worked out, not searched step by step.
+- **PREC** averages for as long as the part stays on, with a memory of up to 60 s; the digits shown follow from the standard error. A changed part or
+  setting starts it again. **FAST** is the average of the last moments. Both show a new result 4 times a second.
 - The phase is not folded: a negative R keeps its sign.
-- Complex open / short compensation on the measure and compare screens, with the factory resistor
-  references kept as breakpoints through it.
-- The factory calibration table is protected from the calibration sweep and the menu restore.
+- Saturation and no-reading detection; after the offset is switched the reading waits for a steady DC level.
 
-## Display and instrument functions (`firmware/own/fmt.s`, `firmware/own/cmp.s`)
+## Display and instrument functions (`firmware/own/view.s`, `firmware/own/fmt.s`, `firmware/own/cmp.s`)
 
-- **OL** outside the manual's measurement range, and at 60, 100 and 120 Hz above the 10 Mohm the manual
-  specifies there.
-- **Amber digits** when the value lies outside the manual's accuracy table.
-- **Negative values** shown as the end of the range they point to (no passive part has one): series R,
-  parallel C, series L and D as 0; parallel R, series C, parallel L and Q as OL. Beside a C or L shown as
-  0, D is OL and Q is 0.
-- The sign of X and theta is shown; at most 19,999 counts.
-- **AUTO** R / C / L and series / parallel with hysteresis; a secondary picked with its key or over USB
-  stays.
-- A **hold** that ends at a change of a measurement setting.
-- A **60 Hz** test frequency.
-- **Compare mode**: judged once per stable insertion with HI / IN / LO, asymmetric and IEC-letter
-  tolerances, a secondary limit, a non-blocking beeper, an LED that holds the result, counters that stop
-  at 999 and a counter reset key.
+- **One large reading** with its name beside it; X/D/Q steps through the others (D, Q, ESR, phase, X, health), Func returns to the value.
+- **RANGE picks the kind of part** for a capacitor (electrolytic, tantalum, ceramic, film: frequency, level and circuit are set for it) and a step of size for a
+  resistor or a coil.
+- **Func AUTO** (`firmware/own/eng_kind.c`) tells R, C and L by the reactance: what the leads may store themselves is taken off first (1 mohm,
+  0.3 uH, 0.3 pF); is more than 1/6 of |Z| left, its sign decides. Two readings in a row must agree. Lifting the clips goes back to AUTO.
+- **Series / parallel** by itself: parallel above 10 kohm, series below 1 kohm, in between as it was.
+- **AUTO / MANUAL**: in R the range and the frequency follow the part (100 Hz from 100 kohm up, else 1 kHz); a setting made by hand stays.
+- **Health check** of a capacitor: C, D and ESR judged by the type of part, with pages that say why.
+- **`----`** without a reading, **`SHORT`**, **`0L`** and **`OVER`** where a number would mean nothing. Digits in another color when the value lies outside the
+  manual's accuracy table.
+- **Compare screen**: TYPE sets everything for a kind of part, nominal and tolerance are edited in place; judged once per part put in, with HI / IN / LO,
+  a deviation, counters, LED and beeper. Lower and upper limits, IEC letters and a limit for D, Q or ESR over USB.
+- **HOLD**, a **settle beep** when the reading is final, a **screen saver**.
 
-## Calibration (`firmware/own/cal.s`, `firmware/own/eng_cal.c`)
+## Calibration (`firmware/own/eng_clips.c`, `eng_cal.c`, `eng_tab.c`, `ampui.s`, `amp.s`, `fit.s`)
 
-- **Open / short sweep**: complete windows only. Each short point is the median of three agreeing
-  windows. Each open point is the vector mean of the admittances of up to seven usable windows, kept only
-  when it stands out from their scatter (F test at 0.999) and is a lead stray (capacitive, phase +45 ..
-  +135 degrees, at most 50 pF); otherwise it is "not resolved" and only the short correction applies
-  there.
-- The 100 / 120 Hz points that are not resolved take the capacitance of a resolved 1 kHz (else 10 kHz)
-  point. A no-reading window is skipped, never a restart. Open points must read at least 100 kohm.
-- A host can start and leave a calibration like the meter's menu. The results are stored only after all
-  15 points, the settings are put back before the one save, and the dialog shows the progress and the
-  reason of a failure.
-- **What the whole-meter calibration found** is kept by `eng_cal.c` at 0x08062000..0x08063FFF, in two copies written in turn: for every
-  gain an error in size and angle and an equation for how it changes with the signal, applied to every reading as it stands.
+- **Three sets of leads**, each with a Short and an Open of its own: the Kelvin clips, the probes, the meter's own socket. The setting Probes says which
+  one is in use. Measured at 1.1 V; from the points an equation gives the correction at every frequency. For the clips the cable itself is taken out too.
+- **The whole meter** with seven resistors from 10 ohm to 2.2 Mohm, step by step on the screen. For every gain an error in size and angle and
+  how it changes with the signal and the frequency: equations fitted to all points, applied to every reading as it stands. It can be paused, and single resistors redone.
+- Kept apart from FNIRSI's calibration, which stays as it is: the Shorts and Opens at 0x08056000..0x08058FFF, the whole meter's at
+  0x08062000..0x08063FFF, each in two copies written in turn.
+- **Over USB** the Short and the Open of each set are started as on the meter's own screen, and what is stored of them is read back
+  ([`PROTOCOL.md`](PROTOCOL.md) 5.3.3).
+- In FNIRSI's factory mode its own calibration still runs, with a sweep that stores nothing before its end (`firmware/own/cal.s`).
 
 ## Settings and power (`firmware/own/save.s`, `firmware/own/power.s`, `firmware/own/xtal.s`)
 
@@ -72,11 +69,11 @@ What the firmware does and how, part by part. The [README](README.md) has the sh
   the previous one, with the chip's reset-cause flags, and the last update result stays until an INFO
   answer has been queued for the host.
 
-## Interface (`firmware/own/lang.s`, `firmware/own/logo.s`, `firmware/own/fix.s`)
+## Interface (`firmware/own/lang.s`, `firmware/own/keys.s`, `firmware/own/redraw.s`, `firmware/own/fix.s`)
 
-- English only: the language chooser and the Language menu item are gone; the settings menu has six
-  items.
-- Start-up logo "FU\*\*NIRSI", composed from pieces of the vendor's own logo pictures.
+- English only.
+- Settings on three pages: Probes, Calibration, Mains, Brightness, Volume; Off Time, Sorting, Settle beep, Screen saver, Keys; System.
+- Start-up logo and look of its own.
 - Fixes of vendor defects found in the code.
 
 ## USB control (`firmware/own/`, [`PROTOCOL.md`](PROTOCOL.md), [`tools/lc1020e.py`](tools/lc1020e.py))
@@ -85,7 +82,7 @@ A USB serial port (CDC ACM) with a framed request / answer protocol, events and 
 
 - every key, screen, measurement setting and reading; the screen, settings, hold and compare values can
   be set directly, without key presses;
-- the compare mode, the menu settings, calibration;
+- the compare mode, the menu settings, the Short and Open of the leads;
 - settings backup and restore, screenshots, memory read;
 - restart, power off;
 - application updates (the slot bootloader's update drive, entered by command) and bootloader updates
@@ -161,10 +158,10 @@ All run in an emulator of the chip, its USB device and the measurement hardware:
 - the direct changes of screen, measurement settings, hold, menu settings and compare values against
   the meter's own key path, word by word and pixel by pixel (`test_own_dset.py`);
 - power-off (`test_own_power.py`) and English only with the reset path (`test_own_lang.py`);
-- the measurement core against the vendor build and recomputed from the sampled buffers, with a
-  write-watch on the calibration tables in every case (`test_own_measure.py`);
+- the measurement engine: with recorded signals on the computer (`test_eng_host.py`) and in the emulator (`test_own_eng.py`, `test_own_measure.py`);
 - the display and instrument functions and 60 Hz (`test_own_func.py`);
-- the calibration sweep with its aborts, failures and a power-off in the middle (`test_own_cal.py`);
+- the calibration screens, by keys and over USB (`test_own_ampui.py`), a Short and Open into the flash (`eng_clips_save.py`), the resistors
+  (`test_own_amp.py`); the factory mode's sweep (`test_own_cal.py`);
 - the open / short compensation and the bias wait (`test_own_comp.py`);
 - the kept calibration and what a reading gets out of it (`test_own_store.py`);
 - the byte check of the packed image (`check_pack.py`).

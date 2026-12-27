@@ -614,7 +614,6 @@
         .equ    C_COMPARE,      0x24
         .equ    C_COMPARE_SET,  0x25
         .equ    C_HOLD,         0x26
-        .equ    C_CALIBRATE,    0x27
         .equ    C_TOL_SET,      0x28            @ tolerance modes (S2.9, RAM only)
         .equ    C_SET_TABLES,   0x50            @ 4.5 settings, screen, diagnostics
         .equ    C_SET_SET,      0x51
@@ -654,7 +653,6 @@
         .equ    CAP_MEASURE,    1 << 4
         .equ    CAP_COMPARE,    1 << 5
         .equ    CAP_HOLD,       1 << 6
-        .equ    CAP_CALIBRATE,  1 << 7
         .equ    CAP_SETTINGS,   1 << 8
         .equ    CAP_CAL_READ,   1 << 9
         .equ    CAP_SCREENSHOT, 1 << 10
@@ -673,11 +671,8 @@
                                                 @ of S2.8 / S2.9
         .equ    CAP_DISP2,      1 << 24         @ MEASURE byte 64 (S2.1 markers), signed values,
                                                 @ save result SV_SAME (S2.1, S2.2, S2.10)
-        .equ    CAP_CAL3,       1 << 25         @ the calibration sweep of cal.s (stage 3): the
-                                                @ results kept in RAM and stored at the end, the
-                                                @ settings restored, CALIBRATE answer 8 bytes with
-                                                @ the failed point and its reason, CAL_LIMIT_MS
-                                                @ 330 s, step 0x200050E8 = 3 x points done + windows
+        .equ    CAP_LEADS,      1 << 30         @ the calibration of the leads started and read
+                                                @ over USB (eng_usb.c, C_ENG 14 / 15; ampui.s)
         .equ    CAP_BOOTDIAG,   1 << 27         @ start-up diagnostics (boot.s,
                                                 @ revision 17): INFO bytes 46..57 (the previous
                                                 @ start's progress word, this start's, RCC_CTRLSTS)
@@ -1093,8 +1088,8 @@
         .equ    CAO_TPT,        0x14            @ tick at the start of the point
         .equ    CAO_G,          0x18            @ MO_TARM (meas.s) as last seen
         .equ    CAO_TG,         0x1C            @ tick when MO_TARM last changed (the stall test)
-        .equ    CAO_FAILP,      0x20            @ point that failed, 0xFF none (CALIBRATE byte 6)
-        .equ    CAO_WHY,        0x24            @ its reason CAL_R_* (CALIBRATE byte 7)
+        .equ    CAO_FAILP,      0x20            @ point that failed, 0xFF none
+        .equ    CAO_WHY,        0x24            @ its reason CAL_R_*
         .equ    CAO_REC,        0x28            @ 1 once CAO_SFREQ .. CAO_REL hold a recording
         .equ    CAO_SFREQ,      0x2C            @ frequency 0x20001144 before the sweep
         .equ    CAO_SLEVEL,     0x30            @ level 0x20001138
@@ -1146,7 +1141,6 @@
         .equ    NC_OFF,         1               @ switched off, or about to be
         .equ    NC_JOB,         2               @ a USB job runs,
         .equ    NC_KEY,         4               @   it is a key press
-        .equ    NC_CAL,         8               @   it is FNIRSI's calibration
         .equ    GC_RAW,         0xA0            @ the raw record of the last reading (eng_meas.c nm_raw):
         .equ    RW_WIN,         0
         .equ    RW_C5,          4

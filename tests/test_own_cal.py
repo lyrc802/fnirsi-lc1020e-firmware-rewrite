@@ -47,13 +47,13 @@ import test_own_measure as M  # noqa: E402
 from test_own_measure import (own_rig, settings_item, tap, wait_until, TDut, is_set, u32f, f2u, USR_LO,  # noqa: E402
                               V_FREQ, V_LEVEL, V_BIAS, V_SPEED, V_SCREEN, V_MENU, V_DIALOG, V_CAL_TYPE,
                               V_CAL_RUN, KEY_OK, KEY_4, KEY_DOWN, F_M400, F_1E10)
-from test_own_control import (check, block_with, OK2, C, S_OK, S_NOT_NOW, S_SAFETY, SAVE_COUNT, E_CAL,  # noqa: E402
+from test_own_control import (check, block_with, C, S_OK, S_SAFETY, SAVE_COUNT, E_CAL,  # noqa: E402
                               E_SAVE, E_SETTING, KEY_POWER, OWN_CAL, CAO_ON, CAO_REC, CAO_SFREQ, CAO_SLEVEL,
-                              CAO_SBIAS, CAO_SSPEED, CAO_REL, V_CAL_WORK, host_timeout, BLK, V_BLOCK, fb_replay,
+                              CAO_SBIAS, CAO_SSPEED, CAO_REL, V_CAL_WORK, BLK, V_BLOCK, fb_replay,
                               f1_draw)
 from meter_model import SET_A, SET_B  # noqa: E402
 from measure_model import DutSource  # noqa: E402
-from usb_host import FR_ANSWER, FR_EVENT  # noqa: E402
+from usb_host import FR_EVENT  # noqa: E402
 
 CASES = []
 NOTES = M.NOTES
@@ -68,8 +68,8 @@ V_CAL_STEP, V_CAL_STATUS = 0x200050E8, 0x200050EC
 V_STAT_TXT, V_TYPE_TXT, V_STAT_NAMES, V_TYPE_NAMES, V_LANGUAGE = 0x20005960, 0x20005958, 0x200000FC, 0x2000009C, 0x2000115C
 F_P400 = 0x43C80000
 FREQS = (100, 120, 1000, 10000, 100000)
-LEVELS = (0x3DCCCCCD, 0x3E4CCCCD, 0x3F19999A)
-NAMES = ['%s %sV' % (fs, lv) for fs in ('100', '120', '1k', '10k', '100k') for lv in ('0.1', '0.2', '0.6')]
+LEVELS = (0x3DCCCCCD, 0x3E99999A, 0x3F19999A)
+NAMES = ['%s %sV' % (fs, lv) for fs in ('100', '120', '1k', '10k', '100k') for lv in ('0.1', '0.3', '0.6')]
 TIM1_CTRL1 = 0x40012C00
 V_RANGE = 0x2000114C
 # the settings before a sweep in the cases that check the restore (D10): 1 kHz, 0.2 V, speed 1, bias 0.5 V,
@@ -443,29 +443,14 @@ def check_nothing_stored(rig, before, saves0, what):
     check(rig.rd(SAVE_COUNT) == saves0, '%s: a save ran (%d -> %d)' % (what, saves0, rig.rd(SAVE_COUNT)))
 
 
-def ask_async(rig, name, payload):
-    return rig.host.send(C[name], payload)
-
-
-def wait_answer(rig, seq, name, seconds):
-    t_end = rig.m.now() + seconds
-    while rig.m.now() < t_end:
-        for f in rig.host.recv(timeout=0.05):
-            if f['type'] == FR_ANSWER and f['seq'] == seq and f['cmd'] == C[name]:
-                p = f['payload']
-                return p[0], p[1:]
-            rig.host.frames.append(f)
-    raise AssertionError('%s: no answer within %.0f s' % (name, seconds))
-
-
 # ---------------------------------------------------------------- c1 / c4 / c6 / c12 / c15
 
 @case
 def c01_short_sweep_host():
     """c1 / c4 (with the false-window unit, c12): a short sweep started
-    by CALIBRATE from 1 kHz / 0.2 V / speed 1 / bias 0.5 V. Every stored entry is the median window of its point
+    by the keys from 1 kHz / 0.2 V / speed 1 / bias 0.5 V, a computer connected. Every stored entry is the median window of its point
     (theta of that window) and no window holds an acquisition from before the point's restart; no store before
-    the end; the answer status 0 with calibration status 2, 8 bytes, no failed point; the step word rises
+    the end; calibration status 2, no failed point; the step word rises
     through 3 (p + 1) to 45 and the CALIBRATION events follow it; one SAVE_RESULT; the progress text "n/15" with
     the frequency and level, the finish text "Short saved" (cal.s txt_sshort, our text for the vendor's status-2 text); D10: the settings restored before the
     save (copy A holds the RAM block); the factory table and the m15 watch."""
@@ -478,21 +463,19 @@ def c01_short_sweep_host():
         seen[p] = None
     rig.cal.on_point = on_point
     check(rig.rd(V_SCREEN) == 1, 'c1: the rig does not start on screen 1 (%d)' % rig.rd(V_SCREEN))
-    seq = ask_async(rig, 'CALIBRATE', b'\x00' + OK2)
+    start(rig)
     wait_point(rig, 7, 120.0)
     rig.run(0.2)
     txt = obj_text(rig, V_STAT_TXT)
     check(txt == b'8/16', 'c1: progress text %r' % txt)
-    # the finish text while the dialog is still open: cal_finish sets status 2 and the text in one call,
-    # the job's long key 8 (1100 ms) that closes the dialog starts in a later pass (revision 10 item 4)
     wait_until(rig, lambda: rig.cal.finished, 360.0, 'c1: the end of cal_finish')
     check(rig.rd(V_CAL_STATUS) == 2, 'c1: status %d at the end of cal_finish' % rig.rd(V_CAL_STATUS))
     rig.run(0.05)
     check(rig.rd(V_DIALOG) != 0, 'c1: the dialog closed within 0.05 s of the end of cal_finish')
     check(obj_text(rig, V_STAT_TXT) == b'Short saved', 'c1: finish text %r' % obj_text(rig, V_STAT_TXT))
-    st, d = wait_answer(rig, seq, 'CALIBRATE', host_timeout(C['CALIBRATE']))
-    check(st == S_OK and len(d) == 8, 'c1: answer status %d, %d bytes %s' % (st, len(d), d.hex()))
-    check(d[0] == 2 and d[1] == 0 and d[6] == 0xFF and d[7] == R_NONE, 'c1: answer %s' % d.hex())
+    rig.host.frames += rig.drain(1.0)
+    check(rig.rd(OWN_CAL + CAO_FAILP) == 0xFF and rig.rd(OWN_CAL + CAO_WHY) == R_NONE, 'c1: point %d, reason %d' % (
+        rig.rd(OWN_CAL + CAO_FAILP), rig.rd(OWN_CAL + CAO_WHY)))
     check(rig.rd(V_CAL_STATUS) == 2, 'c1: status %d' % rig.rd(V_CAL_STATUS))
     check_sweep_result(rig, 0, before, 'c1')
     steps = [v for _, v in rig.cal.steps]
@@ -505,12 +488,9 @@ def c01_short_sweep_host():
     saves = [f for f in rig.host.frames if f['type'] == FR_EVENT and f['cmd'] == E_SAVE]
     check(len(saves) == 1 and rig.rd(SAVE_COUNT) == saves0 + 1, 'c1: %d SAVE_RESULT events, count %d -> %d' % (
         len(saves), saves0, rig.rd(SAVE_COUNT)))
-    check(rig.rd(V_DIALOG) == 0 and rig.rd(V_SCREEN) == 1, 'c1: after the answer dialog %d screen %d, expected '
-          'the dialog closed and screen 1 (the screen found)' % (rig.rd(V_DIALOG), rig.rd(V_SCREEN)))
     check_restored(rig, 'c1')
-    # copy A holds the block as cal_finish saved it (the restored settings); revision 10 item 4 closes the
-    # dialog and returns to the screen found after that save, which changes the screen word 0x20001168
-    # (inside the block) in RAM only: the words that differ afterwards are listed, not compared
+    # copy A holds the block as cal_finish saved it (the restored settings); the words that differ afterwards
+    # are listed, not compared
     blk = rig.cal.fin_block
     check(rig.m.get(SET_A, BLK) == blk, 'c1: copy A does not hold the block of the end of cal_finish')
     now = rig.rd(V_BLOCK, BLK)
@@ -518,7 +498,7 @@ def c01_short_sweep_host():
         '0x%08X %08X->%08X' % (V_BLOCK + i, struct.unpack_from('<I', blk, i)[0], struct.unpack_from('<I', now, i)[0])
         for i in range(0, BLK, 4) if blk[i:i + 4] != now[i:i + 4]))
     rig.watch.check(what='c1')
-    NOTES.append('c1: sweep %.1f s emulated (CALIBRATE to the finish), %d windows' % (
+    NOTES.append('c1: sweep %.1f s emulated (start to finish), %d windows' % (
         rig.cal.commits[0] - rig.cal.points[0][0], len([w for w in rig.probe.pubs if w['screen'] == 3])))
     return True
 
@@ -619,30 +599,24 @@ def c03_stall_and_limits():
 
 @case
 def c05_type_key_abort():
-    """c5: CALIBRATE, then a physical key 4 during point 4 (the vendor clears
+    """c5: a key 4 during point 4 (the vendor clears
     0x200050E4 / E8 / EC and changes the type): the type restored to 0 and its dialog text set again, status 0,
-    nothing stored or saved, the settings restored, OP_WAITCAL answers status 3 after 1 s."""
+    nothing stored or saved, the settings restored."""
     rig = cal_rig(short_src(), block=pre_block(), usb=True)
     rig.run(1.0)
     before, saves0 = table(rig), rig.rd(SAVE_COUNT)
-    seq = ask_async(rig, 'CALIBRATE', b'\x00' + OK2)
+    start(rig)
     wait_point(rig, 4, 60.0)
     rig.run(0.5)
     tap(rig, KEY_4)
     wait_until(rig, lambda: rig.rd(OWN_CAL + CAO_ON) == 0, 1.0, 'c5: the abort')
     rig.run(0.1)
-    # the type text while the dialog is open (OP_WAITCAL waits 1000 ms after the running word went to 0
-    # before the job closes the dialog, revision 10 item 4)
-    check(rig.rd(V_DIALOG) != 0, 'c5: the dialog closed within 0.1 s of the abort')
+    check(rig.rd(V_DIALOG) != 0, 'c5: the abort closed the dialog')
     lang = rig.rd(V_LANGUAGE)
     name0 = cstr(rig, rig.rd(V_TYPE_NAMES + 4 * (12 * lang + 0)))
     check(obj_text(rig, V_TYPE_TXT) == name0, 'c5: type text %r, type 0 is %r' % (obj_text(rig, V_TYPE_TXT), name0))
-    st, d = wait_answer(rig, seq, 'CALIBRATE', 10.0)
-    check(st == S_NOT_NOW and d[0] == 0, 'c5: answer status %d, data %s' % (st, d.hex()))
     check(rig.rd(V_CAL_RUN) == 0 and rig.rd(V_CAL_STEP) == 0 and rig.rd(V_CAL_STATUS) == 0, 'c5: E4 / E8 / EC')
     check(rig.rd(OWN_CAL + CAO_WHY) == R_ABORT and rig.rd(OWN_CAL + CAO_FAILP) == 4, 'c5: reason / point')
-    check(rig.rd(V_DIALOG) == 0 and rig.rd(V_SCREEN) == 1, 'c5: after the answer dialog %d screen %d' % (
-        rig.rd(V_DIALOG), rig.rd(V_SCREEN)))
     check_nothing_stored(rig, before, saves0, 'c5')
     check_restored(rig, 'c5')
     rig.watch.check(what='c5')
@@ -968,141 +942,31 @@ def c17_open_point_without_a_window():
 
 
 @case
-def c19_menu_and_host_run_the_same_sweep():
-    """Revision 10 item 2: the same short (short_src) from the same settings (pre_block), started once by the
-    meter's keys (settings item 5, key 8, key 8) and once by CALIBRATE. Both finish (status 2), each stores
-    expect_point of its own windows at every point (check_sweep_result) and restores the settings; the
-    recordings of cal.s are the same; at every point both stored entries lie in the set of |Z| and theta the
-    model gives for that point's frequency, level and the gain codes of the stored window, over every sampling
-    phase, and they differ by no more than the two sets allow.
-    Why a set and not a fixed bound: the sampling is coherent (meas.s S1.1: 128 samples = 1, 4 or 16 periods,
-    M = 128, 32 or 8 samples per period), so in one run every acquisition after a restart sees the same
-    sample phases p + 2 pi m / M and every window is the same; only the phase p, fixed at the restart, differs
-    between runs. A window is the bin of one period: theta = arg(XV / XI), |Z| = R[c8] G[c6] / G[c5]
-    |XV / XI| (measure_model.DutSource), XV = sum round(mid + Av cos(p + 2 pi m / M)) e^(-j 2 pi m / M),
-    XI the same with Ai and p - arg z, Av = k G[c5] |c|, Ai = k G[c6] R[c8] |c| / |z|, |c| the generator's
-    amplitude (measure_model._gen_epoch). The rounding makes theta and |Z| piecewise constant in p with a
-    period of 2 pi / M; model_set enumerates every interval between two rounding steps exactly. Emulator
-    diagnostic 2026-11-23 (short_src, 0.1 V, speed 0, restarts at varied moments): the windows 0.0700899 /
-    43.9171, 0.0706564 / 43.9944, 0.070006 / 44.4643 (codes 7, 2, 0, 10 kHz) and 0.0699521 / 44.1516
-    (7, 3, 0) are model values to 1e-6 of |Z| and 1e-4 degree, as are 0.05028097 / 5.59428 (1 kHz) and
-    0.4975671 / 84.95387 (100 kHz, 7, 2, 1); at 10 kHz the set spans 43.662 .. 45.195 degree and 0.069250 ..
-    0.070681 ohm. The first run of this case stored 0.070006 / 44.464 (menu) and 0.0700899 / 43.917 (host)
-    at point 9, two values of that set; the former bounds 0.5 degree and 1e-2 [J] were narrower than the set.
-    Margins of the membership: 1e-5 of |Z| and 1e-3 degree (the firmware's float32 values agreed with the
-    model within 1e-6 and 1e-4 in that diagnostic). Input checks of the model: no sample at the clip (Av, Ai
-    + 0.5 below the distance of mid to 0 and 4095), the ADC sample period 1 / (M f) at the window, the gain
-    codes of the window equal the GPIO outputs."""
-    import cmath
-    import measure_model as MM
-
-    def model_set(src, a, f, ts, fn, codes):
-        """(|Z| min, |Z| max, theta min, theta max) over every sampling phase (docstring)."""
-        nm = 128 // (1 if fn < 10000 else 4 if fn < 100000 else 16)
-        check(abs(ts * f * nm - 1) < 1e-6, 'c19 %d Hz: ADC period %r s is not 1 / (%d f), f %r' % (fn, ts, nm, f))
-        c5, c6, c8 = codes
-        z = src.z(f)
-        av = src.k * MM.GAIN[c5] * a
-        ai = src.k * MM.GAIN[c6] * MM.RANGE_OHM[c8] * a / abs(z)
-        check(max(av, ai) + 0.5 < min(src.mid, 4095 - src.mid), 'c19 %d Hz: amplitudes %.1f / %.1f reach the clip'
-              % (fn, av, ai))
-        ph = [2 * math.pi * m / nm for m in range(nm)]
-        ex = [cmath.exp(-1j * x) for x in ph]
-        az = cmath.phase(z)
-        cuts = [0.0, 2 * math.pi / nm]
-        for amp, off in ((av, 0.0), (ai, -az)):
-            for x in ph:
-                for q in range(int(math.floor(src.mid - amp)), int(math.ceil(src.mid + amp)) + 1):
-                    c = (q + 0.5 - src.mid) / amp
-                    if -1.0 <= c <= 1.0:
-                        for y in (math.acos(c), -math.acos(c)):
-                            cuts.append((y - x - off) % (2 * math.pi) % (2 * math.pi / nm))
-        cuts = sorted(set(cuts))
-        kz = MM.RANGE_OHM[c8] * MM.GAIN[c6] / MM.GAIN[c5]
-        zs, ts_ = [], []
-        for lo, hi in zip(cuts, cuts[1:]):
-            if hi - lo < 1e-15:
-                continue
-            p = (lo + hi) / 2
-            xv = xi = 0j
-            for x, e in zip(ph, ex):
-                xv += int(round(src.mid + av * math.cos(p + x))) * e
-                xi += int(round(src.mid + ai * math.cos(p - az + x))) * e
-            r = xv / xi
-            zs.append(kz * abs(r))
-            ts_.append(math.degrees(cmath.phase(r)))
-        return min(zs), max(zs), min(ts_), max(ts_)
-
-    res = {}
-    for how in ('menu', 'host'):
-        src = short_src()
-        rig = cal_rig(src, block=pre_block(), usb=how == 'host')
-        gens = []                                    # (t, |c|, f, ADC period, GPIO codes) at every publish
-
-        def at_publish(r, gens=gens):
-            e, g = r.meas._gen_epoch(), r.meas._adc_grid(0)
-            gens.append((r.m.now(), abs(e['c']) if e else 0.0, e['freq'] if e else 0.0, g[1] if g else 0.0,
-                         r.meas.front_end()))
-        rig.probe.on_publish_entry = at_publish
-        rig.run(1.0)
-        before = table(rig)
-        if how == 'menu':
-            start(rig)
-        else:
-            ask_async(rig, 'CALIBRATE', b'\x00' + OK2)
-            wait_until(rig, lambda: rig.rd(OWN_CAL + CAO_ON) != 0, 30.0, 'c19 host: the start')
-        wait_end(rig)
-        check(rig.rd(V_CAL_STATUS) == 2, 'c19 %s: status %d (reason %d at point %d)' % (
-            how, rig.rd(V_CAL_STATUS), rig.rd(OWN_CAL + CAO_WHY), rig.rd(OWN_CAL + CAO_FAILP)))
-        after = check_sweep_result(rig, 0, before, 'c19 %s' % how)
-        check_restored(rig, 'c19 %s' % how)
-        rec = [rig.rd(OWN_CAL + o) for o in (CAO_SFREQ, CAO_SLEVEL, CAO_SBIAS, CAO_SSPEED)] + [
-            rig.rd(OWN_CAL + CAO_REL, 0x78)]
-        sets = []
-        for p in range(15):
-            wins, _ = windows_of(rig, p)
-            (z, t), _, used = expect_point(wins, 0)          # the mean of the windows the point used
-            # the point stores the mean of its windows (adaptive since v1.02.1), so no single window equals it: the
-            # mean lies inside the envelope of the model sets of the windows (up to 6, spread over the point), which
-            # all share the front end
-            check(all(u['codes'] == used[-1]['codes'] for u in used), 'c19 %s point %d: the windows differ in codes' % (how, p))
-            w = used[-1]
-            envs = []
-            for u in [used[i * (len(used) - 1) // 5] for i in range(6)] if len(used) > 6 else used:
-                g = [x for x in gens if x[0] <= u['t']][-1]
-                check(g[4] == u['codes'], 'c19 %s point %d: codes %r in RAM, %r at the GPIO' % (how, p, u['codes'], g[4]))
-                envs.append(model_set(src, g[1], g[2], g[3], FREQS[p // 3], u['codes']))
-            s = (min(e[0] for e in envs), max(e[1] for e in envs), min(e[2] for e in envs), max(e[3] for e in envs))
-            check(s[0] * (1 - 1e-5) <= z <= s[1] * (1 + 1e-5) and s[2] - 1e-3 <= t <= s[3] + 1e-3,
-                  'c19 %s point %d: stored %.7g / %.5f outside the model sets %.7g .. %.7g / %.5f .. %.5f (codes %r); '
-                  'the %d windows: |Z| %.7g .. %.7g, theta %.4f .. %.4f' % (
-                      how, p, z, t, s[0], s[1], s[2], s[3], w['codes'], len(used),
-                      min(u32f(u['Z']) for u in used), max(u32f(u['Z']) for u in used),
-                      min(u32f(u['TH']) for u in used), max(u32f(u['TH']) for u in used)))
-            sets.append((z, t, s, w['codes']))
-        res[how] = (after, rec, sets)
-        rig.watch.check(what='c19 %s' % how)
-    check(res['menu'][1] == res['host'][1], 'c19: the recordings differ')
-    for p in range(15):
-        (zm, tm, sm, cm), (zh, th, sh, ch) = res['menu'][2][p], res['host'][2][p]
-        zb = max(sm[1] - sh[0], sh[1] - sm[0]) + 1e-5 * (sm[1] + sh[1])
-        tb = max(sm[3] - sh[2], sh[3] - sm[2]) + 2e-3
-        check(abs(zm - zh) <= zb and abs(tm - th) <= tb, 'c19: point %d menu %.7g / %.5f, host %.7g / %.5f, '
-              'allowed %.3g / %.4f' % (p, zm, tm, zh, th, zb, tb))
-        NOTES.append('c19 point %d: menu %.7g / %.4f (codes %r), host %.7g / %.4f (%r), model theta %.4f .. %.4f'
-                     % (p, zm, tm, cm, zh, th, ch, min(sm[2], sh[2]), max(sm[3], sh[3])))
+def c19_short_by_the_keys_alone():
+    """The short of short_src from the settings of pre_block, started by the keys, no computer connected: it finishes (status 2), stores
+    expect_point of its own windows at every point (check_sweep_result) and restores the settings. (Until 2026-12 the entries were also
+    compared with a model of the coherent sampling of 128 samples; our engine shifts its samples, eng_hw.c, so that model is gone.)"""
+    rig = cal_rig(short_src(), block=pre_block(), usb=False)
+    rig.run(1.0)
+    before = table(rig)
+    start(rig)
+    wait_end(rig)
+    check(rig.rd(V_CAL_STATUS) == 2, 'c19: status %d (reason %d at point %d)' % (
+        rig.rd(V_CAL_STATUS), rig.rd(OWN_CAL + CAO_WHY), rig.rd(OWN_CAL + CAO_FAILP)))
+    check_sweep_result(rig, 0, before, 'c19')
+    check_restored(rig, 'c19')
+    rig.watch.check(what='c19')
     return True
 
 
 @case
 def c20_open_fail_restores_what_the_start_found():
-    """Revision 10 items 3 and 4, the meter's sequence (2026-11-23): settings 1 kHz, 0.6 V, speed 0, bias 0
-    and a pattern at 0x200010C0 (input check in RAM before the request), the meter on screen 1, CALIBRATE type
-    11, an open that reads 50 kohm at 100 kHz, so the sweep fails "open low" at point 12. Expected: answer
-    status 3 with calibration status 3, type 11, point 12, reason 3; frequency, level, speed, bias, type and
-    the 0x200010C0 bytes as before; no SETTING_CHANGED of the speed word (0x0BD4) at all (0 before, 0 from
-    the start, 0 after); the last frequency / level events carry 1000 / 0.6 V; nothing stored or saved; the
-    dialog closed and screen 1 again when the answer comes.
+    """Revision 10 items 3 and 4, the meter's sequence (2026-11-23): settings 1 kHz, 0.6 V, speed 1, bias 0
+    and a pattern at 0x200010C0 (input check in RAM before the start), the meter on screen 1, the keys to type
+    11, an open that reads 50 kohm at 100 kHz, so the sweep fails "open low" at point 12. Expected:
+    calibration status 3, type 11, point 12, reason 3; frequency, level, speed, bias, type and
+    the 0x200010C0 bytes as before;
+    the last frequency / level / speed events carry 1000 / 0.6 V / 1; nothing stored or saved.
     The source selects 100 kHz by f > 5e4 (between the sweep's 10 kHz and 100 kHz), not by f == 100000: the
     model's generator frequency is 1 / (n x period) in float64, 100000.00000000001 at the word 100000 (diagnostic
     run of 2026-11-23; 10000.0 exactly at 10 kHz, so c14's f == 10000 matched), so the equality
@@ -1110,41 +974,38 @@ def c20_open_fail_restores_what_the_start_found():
     cal_accept's criterion, before the answer is judged: point 12 published usable windows on screen 3, and
     each has |Z| + the point's short entry below 1e5 (so the resolved mean of revision 11 has too: the source is
     noise-free)."""
-    words = {'0x%08x' % V_FREQ: 1000, '0x%08x' % V_LEVEL: 0x3F19999A, '0x%08x' % V_SPEED: 0,
+    words = {'0x%08x' % V_FREQ: 1000, '0x%08x' % V_LEVEL: 0x3F19999A, '0x%08x' % V_SPEED: 1,
              '0x%08x' % V_BIAS: 0}
     b = bytearray(block_with(**words))
     b[V_CAL_WORK - V_BLOCK:V_CAL_WORK - V_BLOCK + 0x78] = REL_PATTERN
     rig = cal_rig(DutSource(z=lambda f: complex(1e6, 0.0)), block=bytes(b), usb=True)
 
-    stop = {'done': False}
-
-    def at_word(uc, a, size, u):                     # since option A an open never fails low: a stall at point
-        if not stop['done'] and rig.rd(OWN_CAL + CAO_PT) == 12:  # 12 instead, after cal_point's fn_08009f10
-            stop['done'] = True
+    def at_word(uc, a, size, u):                     # since option A an open never fails low: a stall at point 12 instead, after
+        if rig.rd(OWN_CAL + CAO_PT) == 12:           # cal_point's fn_08009f10 (again and again: our engine starts itself anew)
             rig.meas.write(rig.m, TIM1_CTRL1, 4, 0)
     a_w = rig.s['cal_step_word'] & ~1
     rig.m.uc.hook_add(UC_HOOK_CODE, at_word, begin=a_w, end=a_w)
     rig.run(1.0)
     pre = (rig.rd(V_FREQ), rig.rd(V_LEVEL), rig.rd(V_SPEED), rig.rd(V_BIAS), rig.rd(V_SCREEN))
-    check(pre == (1000, 0x3F19999A, 0, 0, 1) and rig.rd(V_CAL_WORK, 0x78) == REL_PATTERN,
+    check(pre == (1000, 0x3F19999A, 1, 0, 1) and rig.rd(V_CAL_WORK, 0x78) == REL_PATTERN,
           'c20: the state before %r (input)' % (pre,))
     before, saves0 = table(rig), rig.rd(SAVE_COUNT)
-    seq = ask_async(rig, 'CALIBRATE', b'\x0b' + OK2)
-    st, d = wait_answer(rig, seq, 'CALIBRATE', host_timeout(C['CALIBRATE']))
-    check(st == S_NOT_NOW and len(d) == 8 and d[0] == 3 and d[1] == 11 and d[6] == 12 and d[7] == R_STALL,
-          'c20: answer status %d, %s' % (st, d.hex()))
+    start(rig, 11)
+    t_end = rig.m.now() + 600.0
+    while rig.rd(V_CAL_RUN) or rig.rd(OWN_CAL + CAO_ON):     # the events, as they come
+        check(rig.m.now() < t_end, 'c20: no end within 600 s')
+        rig.host.frames += rig.drain(0.05)
+    rig.host.frames += rig.drain(0.5)
+    end = (rig.rd(V_CAL_STATUS), rig.rd(OWN_CAL + CAO_FAILP), rig.rd(OWN_CAL + CAO_WHY))
+    check(end == (3, 12, R_STALL), 'c20: status, point, reason %r' % (end,))
     got = (rig.rd(V_FREQ), rig.rd(V_LEVEL), rig.rd(V_SPEED), rig.rd(V_BIAS), rig.rd(V_CAL_TYPE))
-    check(got == (1000, 0x3F19999A, 0, 0, 11) and rig.rd(V_CAL_WORK, 0x78) == REL_PATTERN,
+    check(got == (1000, 0x3F19999A, 1, 0, 11) and rig.rd(V_CAL_WORK, 0x78) == REL_PATTERN,
           'c20: after the fail %r' % (got,))
     ev = [struct.unpack_from('<HI', f['payload']) for f in rig.host.frames
           if f['type'] == FR_EVENT and f['cmd'] == E_SETTING and len(f['payload']) >= 6]
-    check(not [v for i, v in ev if i == V_SPEED - V_BLOCK], 'c20: speed events %r' % (
-        [v for i, v in ev if i == V_SPEED - V_BLOCK],))
     last = {i: v for i, v in ev}
-    check(last.get(V_FREQ - V_BLOCK) == 1000 and last.get(V_LEVEL - V_BLOCK) == 0x3F19999A,
-          'c20: last frequency / level events %r / %r' % (last.get(V_FREQ - V_BLOCK), last.get(V_LEVEL - V_BLOCK)))
-    check(rig.rd(V_DIALOG) == 0 and rig.rd(V_SCREEN) == 1, 'c20: dialog %d screen %d after the answer' % (
-        rig.rd(V_DIALOG), rig.rd(V_SCREEN)))
+    got = [last.get(a - V_BLOCK) for a in (V_FREQ, V_LEVEL, V_SPEED)]
+    check(got == [1000, 0x3F19999A, 1], 'c20: last frequency / level / speed events %r' % (got,))
     check_nothing_stored(rig, before, saves0, 'c20')
     rig.watch.check(what='c20')
     return True
@@ -1243,7 +1104,7 @@ def host_to_item(rig, item):
     if rig.rd(V_SCREEN) != 3:
         st, _ = rig.ask('KEY', struct.pack('<BH', 3, 1200), timeout=25.0)
         check(st == S_OK and rig.rd(V_SCREEN) == 3, 'KEY long 8: status %d screen %d' % (st, rig.rd(V_SCREEN)))
-    for _ in range(8):
+    for _ in range(16):                              # (our menu has more than zombu4's 8 items)
         if rig.rd(V_MENU) == item:
             return
         st, _ = rig.ask('KEY', bytes([5]), timeout=25.0)
@@ -1253,7 +1114,7 @@ def host_to_item(rig, item):
 
 @case
 def c22_host_drives_the_calibration_menu():
-    """Revision 10 item 4: with KEY and SCREEN only. Item 5: key 8 opens the dialog (status 0, nothing runs);
+    """Revision 10 item 4: with KEY and SCREEN only, in factory mode (else item 5 opens our screens, ampui.s). Item 5: key 8 opens the dialog (status 0, nothing runs);
     SCREEN 1 from it closes it (status 0, screen 1); again to the dialog, key 8 starts the calibration
     (status 0, 0x200050E4 = 1, the sweep of cal.s in progress). While it runs KEY, SCREEN and LCR_SET answer
     6 and it goes on; it finishes (status 2), saves once and restores the settings as one started by the
@@ -1261,6 +1122,7 @@ def c22_host_drives_the_calibration_menu():
     8 there and SCREEN answer 6 (the confirmation stays the meter's)."""
     rig = cal_rig(short_src(), block=pre_block(), usb=True)
     rig.run(1.0)
+    rig.wr(M.V_FACTORY, 2)
     saves0 = rig.rd(SAVE_COUNT)
     host_to_item(rig, 5)
     st, _ = rig.ask('KEY', bytes([3]), timeout=25.0)

@@ -45,7 +45,8 @@ which turned FNIRSI's firmware into source code. Thank you, zombu4.
 
 ### Calibration
 
-Everything happens on the meter, without a computer.
+Everything happens on the meter, without a computer. The meter first finds out what it does wrong itself, then what the leads
+add: [how the calibration works](CALIBRATION.md).
 
 - **Socket, Kelvin clips and pointy probes each have their own calibration.** Each takes about 5 minutes: once shorted, once
   open. Switch between them whenever you like, without calibrating again.
@@ -148,7 +149,7 @@ simulated parts.
 
 - The version number is in two places: `firmware/src/rodata_03.s` and near the top of this README.
 - The USB commands are in [PROTOCOL.md](PROTOCOL.md). Speed 1 is PREC and 2 is FAST.
-- [FEATURES.md](FEATURES.md) is zombu4's description of their own version; only its calibration section is rewritten for this one.
+- [FEATURES.md](FEATURES.md) says what the firmware does, part by part; [CALIBRATION.md](CALIBRATION.md) explains the calibration.
 
 </details>
 
@@ -195,7 +196,8 @@ of zombu4's is in use, the last column says so.
 | Readings without a whole-meter calibration (`eng_tab.c`) | **Redesigned** | New | Curves worked out from the factory table | |
 | Calibration screens for the whole meter, the socket and the probes (`ampui.s`) | **New** | New | Every step explained on the screen; the whole-meter run can be paused | |
 | Calibration screen for the Kelvin clips (`ampui.s`) | **Redesigned** | New | Every step explained on the screen | |
-| Short and Open started over USB (`cal.s`) | Mostly the same | Modified | Uses the new engine, averages longer, tests at 0.2 V | About 60 % of it |
+| Calibrating the leads from a computer (`eng_usb.c`, `ampui.s`) | **Redesigned** | New | Starts the meter's own calibration of the Kelvin clips, the probes or the socket, with its screen, and reads the result back | |
+| Short and Open in FNIRSI's factory mode (`cal.s`) | Mostly the same | Modified | Uses the new engine, averages longer | About 60 % of it |
 | **Screen and keys** | | | | |
 | The look (`redraw.s`, `colors.s`, `fonts.s`, `pics.s`) | **Redesigned** | New | Layout, colors, pictures and fonts | |
 | Measuring screen and keys (`view.s`, `keys.s`) | **Redesigned** | New | One large reading, and what the keys do | |

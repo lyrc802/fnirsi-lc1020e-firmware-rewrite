@@ -16,7 +16,7 @@
 @ Model per row (part p, R = |Z| of its first 1 kHz point):
 @   y - dq_p = V[c5] - I[cell] + K_p
 @   dq_p = ln q(f, R) - ln q(1 kHz, R), q = Zs / R + 1 / (1 + R Yo): the clips as the readings
-@   take them out (meas.s co_lead at f, 0.2 V entries). K_p (complex, one per node, above 1 kHz) only for the parts of 3 kOhm
+@   take them out (meas.s co_lead at f, the middle entries, 0.3 V). K_p (complex, one per node, above 1 kHz) only for the parts of 3 kOhm
 @   and more: what the part itself does against 1 kHz (its own C and losses; up to 1.02.79 a common leak g and
 @   a C per part: 1..2 % wrong terms on c8 3 at 20..100 kHz, the losses are not common). The parts below 3 kOhm
 @   (K = 0) are the scale. V of the c5 with most rows = 0.
@@ -119,7 +119,7 @@
 	.equ	F_PI2,		0x3FC90FDB
 	.equ	F_SE2,		0x38D1B717	@ (1 %)^2
 	.equ	F_FREE,		0x3C23D70A	@ 0.01
-	.equ	F_LVL02,	0x3E4CCCCD	@ 0.2 V
+	.equ	F_LVL02,	0x3E4CCCCD	@ 0.2 V: a level of the middle entries
 
 	.section .rodata.own.fq,"a",%progbits
 	.p2align 2
@@ -679,7 +679,7 @@ fq_cols:
 
 @ ----------------------------------------------------------------------------
 @ fq_lnq - r0 = frequency (Hz), s0 = R -> s0 / s1 = ln q, q = Zs / R + 1 / (1 + R Yo) from the
-@   lead model at that frequency (own_fcal + co_lead, 0.2 V entries); no usable short, or Re q
+@   lead model at that frequency (own_fcal + co_lead, the middle entries, 0.3 V); no usable short, or Re q
 @   <= 0: 0. Keeps r4..r11, s16..s31; changes r0..r3, r12, s0..s15.
 @ ----------------------------------------------------------------------------
 	.thumb_func

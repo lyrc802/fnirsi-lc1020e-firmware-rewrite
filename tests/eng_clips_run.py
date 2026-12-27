@@ -6,11 +6,13 @@ import test_own_eng as T
 import eng_host
 from measure_model import DutSource
 DutSource.RS = 136.0
+import test_own_control as O; O.OwnMeter.app_top = 0x08056000       # the clips' pages: real flash operations, not program
 op = 'open' in sys.argv
-rig = T.own_rig(DutSource('C', 3.5e-12, noise_lsb=.5) if op else DutSource('R', 0.02, noise_lsb=.5), usb=True, freq=1000, cpi=3)
+rig = T.own_rig(DutSource('C', 3.5e-12, noise_lsb=.5) if op else DutSource('R', 0.02, noise_lsb=.5), usb=True, freq=1000, cpi=2)
+rig.m.app_pages = rig.m.app_pages | frozenset(0x08056000 + 0x800 * k for k in range(6))      # it is kept at the end (the clips' pages)
 rig.ask_ok('ENG', b'\5' + struct.pack('<H', eng_host.O_ALL)); rig.run(1.0)
 before = [rig.rd(a) for a in (T.V_FREQ, T.V_LEVEL, T.V_BIAS, T.V_SPEED)]
-rig.ask_ok('ENG', b'\x08' + struct.pack('<H', op))
+rig.ask_ok('ENG', bytes((14, 0, op)))
 seen = 0
 for _ in range(400):
     rig.run(0.5)

@@ -117,9 +117,12 @@ def now_of(d):
 
 def load():
     out = os.path.join(tempfile.mkdtemp(), 'eng.dylib')
+    stubs = out[:-9] + 'stubs.c'                                # what eng_usb.c calls and the host has not (assembly, flash): never reached here
+    with open(stubs, 'w') as f:
+        f.write(''.join('unsigned %s(void);\nunsigned %s(void) { return 0; }\n' % (n, n) for n in ('au_usb', 'au_look', 'ne_clip_zy')))
     subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-ffp-contract=off', '-shared', '-fPIC',
                     '-DNE_HOST', '-I', os.path.join(ROOT, 'firmware', 'build', 'own', 'c'), '-I', OWN, '-o', out]
-                   + sorted(glob.glob(os.path.join(OWN, 'eng_*.c'))), check=True)
+                   + sorted(glob.glob(os.path.join(OWN, 'eng_*.c'))) + [stubs], check=True)
     lib = C.CDLL(out)
     lib.ne_wave.argtypes, lib.ne_wave.restype = [C.c_uint32], C.POINTER(Wave)
     lib.ne_many.argtypes, lib.ne_many.restype = [C.c_uint32] * 3, C.c_uint32

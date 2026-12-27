@@ -387,16 +387,14 @@ def l04_menu_items():
 def l05_settings_set_ids_and_jobs():
     """SETTINGS_TABLES: 6 ids with English names; SETTINGS_SET for every id; SETUP_LANGUAGE answers
     status 1 and INFO has capability bit 20 clear (bit 21, the direct changes, set); COMPARE_SET sets the
-    nominal (directly, no dialog); CALIBRATE
-    reaches item 5's dialog and starts the calibration."""
+    nominal (directly, no dialog)."""
     rig = Ctl().up()
     info = rig.ask_ok('INFO', size=INFO_SIZE)
     caps = struct.unpack_from('<I', info, 1)[0]
-    check(caps == 0x0BEFFFFF and not caps >> 20 & 1, 'capabilities 0x%X' % caps)   # bits 22..24:
+    check(caps == 0x49EFFF7F and not caps >> 20 & 1, 'capabilities 0x%X' % caps)   # bits 22..24:
                                                      # stage 2 (revision 6),
-                                                     # bit 25 the stage-3 sweep (revision 7), bit 26
-                                                     # not used, bit 27 the
-                                                     # start-up diagnostics (boot.s, revision 17)
+                                                     # bit 27 the
+                                                     # start-up diagnostics (boot.s, revision 17), bit 30 the leads
     for p in (b'', b'\x00', b'\x01'):
         st, d = rig.ask('SETUP_LANGUAGE', p)
         check(st == S_UNKNOWN and not d, 'SETUP_LANGUAGE %r: status %d data %r' % (p, st, d))
@@ -426,11 +424,6 @@ def l05_settings_set_ids_and_jobs():
     st, d = rig.ask('COMPARE_SET', struct.pack('<ffBBB', 2200.0, 1.0, 0, 0, 0))
     check(st == S_OK and abs(T.f32(rig.rd(V_NOMINAL)) - 2200.0) < 0.5, 'COMPARE_SET: status %d nominal %r'
           % (st, T.f32(rig.rd(V_NOMINAL))))
-    rig.host.send(C['CALIBRATE'], b'\x00' + OK2)
-    end = rig.m.run_for(seconds=30.0, until=lambda mm: rig.rd(V_CAL_RUN) != 0)
-    check(end is None and rig.rd(V_CAL_RUN) != 0, 'CALIBRATE: calibration not started')
-    check(rig.rd(V_SCREEN) == 3 and rig.rd(V_MENU) == 5 and rig.rd(V_DIALOG) == 1,
-          'CALIBRATE: screen %d item %d dialog %d' % (rig.rd(V_SCREEN), rig.rd(V_MENU), rig.rd(V_DIALOG)))
     return True
 
 

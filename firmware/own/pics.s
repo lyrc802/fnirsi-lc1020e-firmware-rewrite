@@ -23,7 +23,9 @@
 own_img_row:
 	ldr	r12, [r0, #IO_DSC]
 	ldr	r12, [r12]
-	lsls	r12, r12, #23			@ PK_FLAG -> N
+	lsls	r12, r12, #22			@ bit 9 -> N: made of shapes
+	bmi.w	own_draw_row			@   (eng_draw.c, the same parameters)
+	lsls	r12, r12, #1			@ PK_FLAG -> N
 	bpl.w	fn_080214b4
 	push	{r4, r5, r6, r7, r8, r9, lr}
 	ldr	r7, [sp, #28]			@ the output

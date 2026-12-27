@@ -21,8 +21,8 @@
 @
 @ One pass of ctl_loop (every step bounded, none waits):
 @   on the first pass only usb_start, then ev_prime (sets CF_PRIMED); every pass save_resume (save.s), the pending action (restart / power-off after an answer), the
-@   USB-powered power-off check, one step of the calibration sweep (cal_step, own/cal.s; before
-@   the job, so OP_WAITCAL sees its finish in the same pass), (1) one step of the running job, the automatic power-off step
+@   USB-powered power-off check, one step of the factory mode's sweep (cal_step,
+@   own/cal.s), (1) one step of the running job, the automatic power-off step
 @   (pwr_step, own/power.s: Off Time, low-voltage countdown), (2) a pending key injection is
 @   posted, (3) the guard flag is set when the event in the slot is the injected one, 0x08009400
 @   runs, the flag is cleared; with no event in the slot 0x08009400 is not called (with code 0
@@ -44,7 +44,7 @@
 @ pass while the slot is empty, then 0xFF with the mask; a hold below 1000 ms is a short press
 @ at its end, as the scan makes it. A physical key during a hold ends it with 0xFF. Every
 @ injected key goes through key_refused (in cmd.s callers' jobs) unless the job's own path
-@ runs with the guard off (CALIBRATE, POWER_OFF).
+@ runs with the guard off (POWER_OFF).
 @ Guard: own_injected (own.inc, word 0 of our area) is 1 only while 0x08009400 handles the
 @ injected event; own_save (save.s) and own_restore_guard return without acting then, and the
 @ job's answer gets status 6.
@@ -1139,14 +1139,14 @@ own_off_save:
 @   refused before dispatch, else 0. Read from the words the dispatchers read:
 @   - screen 0 (0x20001168): every key (the first-start chooser stores 0x20001140 and saves;
 @     not reached in our build, save.s set_english keeps 0x20001140 at 1);
-@   - a calibration running (cal.s cal_busy: 0x200050E4 != 0 or a sweep of cal.s in progress) or
-@     the CALIBRATE job active: every key;
+@   - a calibration running (cal.s cal_busy: 0x200050E4 != 0 or a sweep of cal.s in progress):
+@     every key;
 @   - a hold of the power key (mask 1);
 @   - key 8 in screen 3 on menu item 6 while a dialog is open (0x200011AC != 0: restore).
 @   Key 8 on menu item 5 (the calibration dialog and its start, 0x0800F740..) is not refused
 @   (revision 10): the host drives that menu as the meter's keys
-@   do, and the calibration it starts is the sweep of cal.s, as one started by the key or by
-@   CALIBRATE. Uses r0..r3, r12.
+@   do, and in factory mode the sweep it starts is that of cal.s, as one started by the key.
+@   Uses r0..r3, r12.
 @ ----------------------------------------------------------------------------
 	.global	key_refused
 	.thumb_func
@@ -1163,13 +1163,6 @@ key_refused:
 	cmp	r0, #0
 	bne	.Lkr_yes
 	ldr	r3, =OWN_CTL
-	ldr	r12, [r3, #CT_J_ACTIVE]
-	cmp	r12, #0
-	beq	.Lkr_power
-	ldr	r12, [r3, #CT_J_CMD]
-	cmp	r12, #C_CALIBRATE
-	beq	.Lkr_yes
-.Lkr_power:
 	cmp	r5, #0
 	beq	.Lkr_ok_key
 	tst	r4, #KEY_POWER
@@ -1252,13 +1245,11 @@ job_start:
 	str	r0, [r3, #CT_J_STATUS]
 	str	r0, [r3, #CT_J_GUARD]
 	str	r0, [r3, #CT_J_PRESSED]
-	str	r0, [r3, #CT_J_SWAP]
 	mvn	r0, #0
 	str	r0, [r3, #CT_J_COUNT]
 	ldr	r0, =V_TICK
 	ldr	r0, [r0]
 	str	r0, [r3, #CT_J_T0]
-	str	r0, [r3, #CT_J_STEPT]
 	movs	r0, #1
 	str	r0, [r3, #CT_J_ACTIVE]
 	bx	lr
@@ -1314,21 +1305,7 @@ job_press:
 @   limit passed (an injection still waiting is dropped then, a hold that sent 0xFE is
 @   ended with 0xFF first), status 3 in powered-off mode. Each op either waits, presses one key, or
 @   moves to the next step (one step per pass).
-@   OP_SCREEN: target screen reached -> next; screen 1 / 2 -> long key 0x400 (1 <-> 2) or
-@     long key 8 (settings); screen 3 -> long key 8 (closes a dialog, then leaves the menu to
-@     the previous screen), on menu item 5 without a dialog first key 2 (item - 1; written when
-@     key 8 on item 5 was refused, kept: the only programs with OP_SCREEN, CALIBRATE's, press
-@     with the guard off, and the way out of the menu is the same); screen 0 or another: status
-@     3. At most PS_MAX presses.
-@   OP_PRESS: done when the word at PS_ARG equals the target (the menu item word 0x200011A8: its menu
-@     position, lang.s menu_pos, equals the target's); else key a, or with a key b:
-@     key a to raise, key b to lower the value, swapped when a press left the value unchanged
-@     or moved it away. PS_MAX presses, then status 3.
 @   OP_KEY: one press of key a (hold PS_ARG ms, or by the kind), then next.
-@   OP_CHECK: the word at PS_ARG = target, else the status in key a.
-@   OP_NODIALOG: long key 8 until 0x200011AC = 0, PS_MAX presses.
-@   OP_WAITCAL: calibration status 0x200050EC 2 -> next (status 0), 3 -> next (status 3);
-@     0x200050E4 = 0 for 1000 ms without one of them -> next (status 3).
 @   OP_ERASE: one page of the BOOT slot per pass through flash_erase_page with the gate open
 @     for that slot only; a failure: status 5. After the 12th page BS_ERASED, next.
 @   OP_DIRECT (the only step of a direct change, dset.s ds_request): CT_DS_OP = 0 (ds_run made
@@ -1390,18 +1367,8 @@ job_step:
 	add	r5, r4, r5, lsl #4
 	add	r5, r5, #CT_PROG	@ r5 = the step
 	ldrb	r0, [r5, #PS_OP]
-	cmp	r0, #OP_PRESS
-	beq	.Lj_press
 	cmp	r0, #OP_KEY
 	beq	.Lj_key
-	cmp	r0, #OP_CHECK
-	beq	.Lj_check
-	cmp	r0, #OP_SCREEN
-	beq	.Lj_screen
-	cmp	r0, #OP_NODIALOG
-	beq	.Lj_nodialog
-	cmp	r0, #OP_WAITCAL
-	beq	.Lj_waitcal
 	cmp	r0, #OP_ERASE
 	beq	.Lj_erase
 	cmp	r0, #OP_DIRECT		@ a direct change
@@ -1418,67 +1385,6 @@ job_step:
 	bne	.Lj_notnow		@ status 3 (CT_DS_OP cleared at the finish)
 	b	.Lj_out			@ wait for a pass without a key event (key_step)
 
-@ OP_PRESS
-.Lj_press:
-	ldr	r1, [r5, #PS_ARG]	@ address of the word
-	ldr	r6, [r1]		@ r6 = value now
-	ldr	r7, [r5, #PS_TARGET]	@ r7 = target
-	movw	r0, #0x11A8
-	movt	r0, #0x2000
-	cmp	r1, r0
-	bne	.Lj_pval		@ not the settings menu item word 0x200011A8
-	mov	r0, r6
-	bl	menu_pos
-	mov	r6, r0			@ the menu: positions, not item numbers (lang.s menu_pos,
-	mov	r0, r7			@ v1.02.20: page 1 = items 9, 12, 5, ... in screen order)
-	bl	menu_pos
-	mov	r7, r0
-.Lj_pval:
-	ldr	r0, [r4, #CT_J_PRESSED]
-	cmp	r0, #0
-	beq	.Lj_eval
-	movs	r0, #0
-	str	r0, [r4, #CT_J_PRESSED]
-	ldrh	r0, [r5, #PS_KEYS + 2]
-	cmp	r0, #0
-	beq	.Lj_eval		@ one key: no direction
-	ldr	r0, [r4, #CT_J_LAST]
-	subs	r1, r6, r0		@ change made by the last press
-	beq	.Lj_swap
-	subs	r2, r7, r0		@ distance before that press
-	eors	r1, r1, r2
-	bpl	.Lj_eval		@ same sign: towards the target
-.Lj_swap:
-	ldr	r0, [r4, #CT_J_SWAP]
-	eor	r0, r0, #1
-	str	r0, [r4, #CT_J_SWAP]
-.Lj_eval:
-	subs	r8, r7, r6		@ r8 = target - value
-	beq	.Lj_next		@ reached: next step
-	bl	job_count		@ r0 = 0: no press left
-	cmp	r0, #0
-	beq	.Lj_notnow
-	ldrh	r0, [r5, #PS_KEYS]	@ key a
-	ldrh	r1, [r5, #PS_KEYS + 2]	@ key b
-	cmp	r1, #0
-	beq	.Lj_press_go
-	ldr	r2, [r4, #CT_J_SWAP]
-	cmp	r8, #0
-	ite	gt
-	movgt	r3, #0			@ raise
-	movle	r3, #1			@ lower
-	eors	r3, r3, r2
-	it	ne
-	movne	r0, r1			@ key b
-.Lj_press_go:
-	str	r6, [r4, #CT_J_LAST]
-	ldrb	r1, [r5, #PS_KIND]
-	movs	r2, #0
-	bl	job_press
-	cmp	r0, #0
-	bne	.Lj_safety
-	b	.Lj_out
-
 @ OP_KEY
 .Lj_key:
 	ldr	r0, [r4, #CT_J_COUNT]
@@ -1492,103 +1398,6 @@ job_step:
 	cmp	r0, #0
 	bne	.Lj_safety
 	b	.Lj_out
-
-@ OP_CHECK
-.Lj_check:
-	ldr	r1, [r5, #PS_ARG]	@ address of the word
-	ldr	r0, [r1]		@ r0 = its value
-	ldr	r1, [r5, #PS_TARGET]
-	cmp	r0, r1
-	beq	.Lj_next
-	ldrh	r0, [r5, #PS_KEYS]	@ status of the failed check
-	b	.Lj_fail
-
-@ OP_SCREEN
-.Lj_screen:
-	ldr	r0, =V_SCREEN
-	ldr	r6, [r0]		@ r6 = screen now
-	ldr	r7, [r5, #PS_TARGET]
-	cmp	r6, r7
-	beq	.Lj_next
-	bl	job_count
-	cmp	r0, #0
-	beq	.Lj_notnow
-	cmp	r6, #1
-	beq	.Lj_scr_meas
-	cmp	r6, #2
-	beq	.Lj_scr_meas
-	cmp	r6, #3
-	bne	.Lj_notnow		@ screen 0 (the chooser; never reached, save.s) or unknown
-	ldr	r0, =V_DIALOG
-	ldr	r0, [r0]
-	cmp	r0, #0
-	bne	.Lj_scr_long8
-	ldr	r0, =V_DISP_A8
-	ldr	r0, [r0]
-	cmp	r0, #5
-	bne	.Lj_scr_long8
-	movs	r0, #KEY_UP		@ item 5 -> 4 (0x08009A8A: fn_0800f294(0, -1))
-	movs	r1, #0
-	b	.Lj_scr_press
-.Lj_scr_meas:
-	cmp	r7, #3
-	beq	.Lj_scr_long8
-	mov	r0, #KEY_0400		@ long: 1 <-> 2 (0x08009614 code 0xFE)
-	b	.Lj_scr_long
-.Lj_scr_long8:
-	movs	r0, #KEY_OK
-.Lj_scr_long:
-	movs	r1, #KB_LONG
-.Lj_scr_press:
-	ldrb	r2, [r5, #PS_KIND]
-	and	r2, r2, #KB_GOFF
-	orr	r1, r1, r2
-	movs	r2, #0
-	bl	job_press
-	cmp	r0, #0
-	bne	.Lj_safety
-	b	.Lj_out
-
-@ OP_NODIALOG
-.Lj_nodialog:
-	ldr	r0, =V_DIALOG
-	ldr	r0, [r0]
-	cmp	r0, #0
-	beq	.Lj_next
-	bl	job_count
-	cmp	r0, #0
-	beq	.Lj_notnow
-	movs	r0, #KEY_OK
-	ldrb	r1, [r5, #PS_KIND]
-	and	r1, r1, #KB_GOFF
-	orr	r1, r1, #KB_LONG
-	movs	r2, #0
-	bl	job_press
-	cmp	r0, #0
-	bne	.Lj_safety
-	b	.Lj_out
-
-@ OP_WAITCAL
-.Lj_waitcal:
-	ldr	r0, =V_CAL_STATUS
-	ldr	r0, [r0]
-	cmp	r0, #2
-	beq	.Lj_next		@ finished (status stays 0)
-	cmp	r0, #3
-	beq	.Lj_cal_fail
-	ldr	r0, =V_CAL_RUN
-	ldr	r0, [r0]
-	cmp	r0, #0
-	bne	.Lj_out
-	ldr	r0, [r4, #CT_J_STEPT]
-	bl	since
-	movw	r1, #1000
-	cmp	r0, r1
-	blo	.Lj_out
-.Lj_cal_fail:
-	movs	r0, #S_NOT_NOW
-	str	r0, [r4, #CT_J_STATUS]
-	b	.Lj_next
 
 @ OP_ERASE
 .Lj_erase:
@@ -1626,9 +1435,6 @@ job_step:
 	str	r0, [r4, #CT_J_COUNT]
 	movs	r0, #0
 	str	r0, [r4, #CT_J_PRESSED]
-	str	r0, [r4, #CT_J_SWAP]
-	bl	now
-	str	r0, [r4, #CT_J_STEPT]
 	b	.Lj_out
 .Lj_busy:
 	movs	r0, #S_BUSY
@@ -1653,31 +1459,6 @@ job_step:
 	bl	job_answer
 .Lj_out:
 	pop	{r4, r5, r6, r7, r8, pc}
-
-@ ----------------------------------------------------------------------------
-@ job_count - presses left in the step: a new step takes PS_MAX of the step at r5.
-@   Returns r0 = 0 when none is left, else 1 and one press taken. Uses r0, r1; r4 = OWN_CTL,
-@   r5 = step (from job_step).
-@ ----------------------------------------------------------------------------
-	.thumb_func
-	.type	job_count, %function
-job_count:
-	ldr	r0, [r4, #CT_J_COUNT]
-	adds	r1, r0, #1
-	bne	.Ljc_have
-	ldrb	r0, [r5, #PS_MAX]	@ new step
-.Ljc_have:
-	cmp	r0, #0
-	beq	.Ljc_none
-	subs	r0, r0, #1
-	str	r0, [r4, #CT_J_COUNT]
-	movs	r0, #1
-	bx	lr
-.Ljc_none:
-	str	r0, [r4, #CT_J_COUNT]
-	bx	lr
-
-	.ltorg
 
 @ ============================================================================
 @ Number helpers of COMPARE_SET (cmd.s h_compare_set, dset.s cs_diff)

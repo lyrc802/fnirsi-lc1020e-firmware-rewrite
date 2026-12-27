@@ -770,8 +770,8 @@ pc_line:
 
 @ ----------------------------------------------------------------------------
 @ own_cal_show - item 5's own dialog (fn_0800e6c8 mode 5, ui_43.s 0x0800EF68, in place of the
-@   vendor's red box) in the dialog parent [0x20000018]: seen in factory mode and during the
-@   CALIBRATE job of USB, else under the calibration screens (ampui.s). The step (the vendor's type
+@   vendor's red box) in the dialog parent [0x20000018]: seen in factory mode,
+@   else under the calibration screens (ampui.s). The step (the vendor's type
 @   name, label in word 0x20005958), the live value (word 0x2000595C), the status (word
 @   0x20005960: cal.s own_cal_stxt). The vendor and cal.s write those words' texts; the vendor
 @   builds the dialog again after each of its keys. AAPCS.

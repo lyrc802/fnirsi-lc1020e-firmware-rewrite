@@ -103,14 +103,6 @@
 	bl	prog_add					@ appended
 	.endm
 
-@ STEPT - the same with the target in a register r4..r11.
-	.macro	STEPT op, kind, max, keya, keyb, arg, treg
-	mov	r3, \treg					@ target
-	ldr	r0, =(\op) | ((\kind) << 8) | ((\max) << 16)	@ op word
-	ldr	r1, =(\keya) | ((\keyb) << 16)			@ keys
-	ldr	r2, =\arg					@ address / hold
-	bl	prog_add					@ appended
-	.endm
 
 	.section .text.own.cmd,"ax",%progbits
 	.p2align 2
@@ -725,46 +717,6 @@ h_hold:
 
 	.ltorg
 
-@ add_menu - r0 = menu item: step "menu item 0x200011A8 to r0" (screen 3, no dialog: key 0x20
-@   = fn_0800f294(0, +1), key 2 = fn_0800f294(0, -1), 0x080099D2..0x08009A9E; in our build
-@   own_menu, lang.s, which steps through the rows in om_item order; OP_PRESS compares menu
-@   positions there, ctl.s), r1 = kind.
-@   The only caller passes item 5 (h_calibrate); item 1 is never shown, so no command targets it.
-	.thumb_func
-	.type	add_menu, %function
-add_menu:
-	push	{r4, lr}
-	mov	r3, r0
-	lsls	r0, r1, #8
-	ldr	r2, =OP_PRESS | (10 << 16)	@ op, at most 10 presses
-	orr	r0, r0, r2
-	ldr	r1, =KEY_0020 | (KEY_UP << 16)
-	ldr	r2, =V_DISP_A8
-	bl	prog_add
-	pop	{r4, pc}
-
-@ add_settings - r0 = kind: steps "screen 3" and "no dialog open".
-	.thumb_func
-	.type	add_settings, %function
-add_settings:
-	push	{r4, lr}
-	mov	r4, r0
-	ldr	r1, =OP_SCREEN | (8 << 16)
-	orr	r0, r1, r4, lsl #8
-	movs	r1, #0
-	movs	r2, #0
-	movs	r3, #3
-	bl	prog_add
-	ldr	r1, =OP_NODIALOG | (4 << 16)
-	orr	r0, r1, r4, lsl #8
-	movs	r1, #0
-	movs	r2, #0
-	movs	r3, #0
-	bl	prog_add
-	pop	{r4, pc}
-
-	.ltorg
-
 @ COMPARE_SET - nominal f32 (0.001 <= nominal < 1e9, the ranges of fn_0800e4f8), tolerance
 @ f32 (0..99.9), warn type u8, warn sound u8, warn LED u8 (0 / 1 each), set directly (dset.s
 @ ds_compare) as the sorting editor stores them: the scale index of the nominal's range
@@ -849,69 +801,6 @@ h_compare_set:
 	movs	r1, #AN_COMPARE		@ its answer kind
 	bl	ds_request		@ refused or nothing to do: answered now; else a job
 	b	h_ret			@ r0 = ST_DEFER, r1 = 0
-
-	.ltorg
-
-@ CALIBRATE - type u8 (0 short, 11 open; 1..10 only in factory mode 0x200011C0 = 2),
-@ confirmation u16 0x4F4B. Refused while saves are held (3: the result could not be saved)
-@ and while a calibration runs (4). The meter's procedure with the guard off: settings, menu
-@ item 5, key 8 (dialog), keys 4 / 0x10 to the type (0x200050E0), key 8 (start: 0x200050E4
-@ = 1); then the sweep (cal_step, cal.s; stage 3) runs from the main
-@ loop until status 0x200050EC is 2 (finish, saved by cal_finish) or 3. Then (revision 10 item
-@ 4) long key 8 until the dialog is closed and the screen found at the request (0x20001168,
-@ 1..3) again; status 0x200050EC and the failed point stay for the answer (only the type keys
-@ and the start write it). Progress as events 0x97. Answer: status u8, type u8,
-@ own_save_status u32, failed point u8 (0xFF none), reason u8 (CAL_R_*; capability bit 25).
-	.thumb_func
-	.type	h_calibrate, %function
-h_calibrate:
-	push	{r4, r5, r6, r7, r8, lr}
-	cmp	r1, #3
-	blo	h_bad
-	ldrb	r4, [r0, #0]		@ type
-	ldrh	r1, [r0, #1]
-	movw	r2, #CONFIRM_OK
-	cmp	r1, r2
-	bne	h_bad
-	cmp	r4, #0
-	beq	.Lca_type_ok
-	cmp	r4, #11
-	beq	.Lca_type_ok
-	cmp	r4, #10
-	bhi	h_bad
-	ldr	r0, =V_FACTORY
-	ldr	r0, [r0]
-	cmp	r0, #2
-	bne	h_bad
-.Lca_type_ok:
-	ldr	r0, =own_save_flags
-	ldr	r0, [r0]
-	tst	r0, #SF_HELD | SF_RESTART
-	bne	h_notnow
-	bl	cal_busy		@ a calibration runs (cal.s): 4
-	cmp	r0, #0
-	bne	h_busy
-	ldr	r0, =V_SCREEN
-	ldr	r5, [r0]		@ r5 = the screen found, to leave at the end
-	bl	prog_reset
-	movs	r0, #KB_GOFF
-	bl	add_settings
-	movs	r0, #5
-	movs	r1, #KB_GOFF
-	bl	add_menu
-	STEP	OP_KEY, KB_GOFF, 0, KEY_OK, 0, 0, 0			@ key 8: the dialog
-	STEP	OP_CHECK, 0, 0, S_NOT_NOW, 0, V_DIALOG, 1		@ it opened, else 3
-	STEPT	OP_PRESS, KB_GOFF, 16, KEY_0004, KEY_0010, V_CAL_TYPE, r4	@ the type
-	STEP	OP_KEY, KB_GOFF, 0, KEY_OK, 0, 0, 0			@ key 8: the start
-	STEP	OP_CHECK, 0, 0, S_NOT_NOW, 0, V_CAL_RUN, 1		@ it started, else 3
-	STEP	OP_WAITCAL, 0, 0, 0, 0, 0, 0				@ the sweep's end
-	STEP	OP_NODIALOG, KB_GOFF, 4, 0, 0, 0, 0			@ its dialog closed
-	STEPT	OP_SCREEN, KB_GOFF, 8, 0, 0, 0, r5			@ the screen found
-	movs	r0, #C_CALIBRATE
-	movs	r1, #AN_CAL
-	ldr	r2, =CAL_LIMIT_MS
-	bl	job_start
-	b	h_defer
 
 	.ltorg
 
@@ -1613,9 +1502,7 @@ h_boot_status:
 
 @ ----------------------------------------------------------------------------
 @ job_answer - r0 = AN_* kind, r1 = status: the answer data of the kind built at
-@   CT_ANSB + 1 and made pending (ans_set). AN_CAL: status u8 0x200050EC, type u8
-@   0x200050E0, own_save_status u32, failed point u8 and reason u8 (OWN_CAL CAO_FAILP / CAO_WHY,
-@   cal.s). AN_SAVE: own_save_status u32, own_save_flags u32, STATE.
+@   CT_ANSB + 1 and made pending (ans_set). AN_SAVE: own_save_status u32, own_save_flags u32, STATE.
 @ ----------------------------------------------------------------------------
 	.global	job_answer
 	.thumb_func
@@ -1637,28 +1524,9 @@ job_answer:
 	b	.Lja_set
 .Lja_compare:
 	cmp	r0, #AN_COMPARE
-	bne	.Lja_cal
+	bne	.Lja_save
 	mov	r0, r4
 	bl	rec_compare
-	b	.Lja_set
-.Lja_cal:
-	cmp	r0, #AN_CAL
-	bne	.Lja_save
-	ldr	r0, =V_CAL_STATUS
-	ldr	r0, [r0]
-	strb	r0, [r4, #0]
-	ldr	r0, =V_CAL_TYPE
-	ldr	r0, [r0]
-	strb	r0, [r4, #1]
-	ldr	r0, =own_save_status
-	ldr	r0, [r0]
-	str	r0, [r4, #2]
-	ldr	r1, =OWN_CAL
-	ldr	r0, [r1, #CAO_FAILP]
-	strb	r0, [r4, #6]		@ the point that failed, 0xFF none (cal.s)
-	ldr	r0, [r1, #CAO_WHY]
-	strb	r0, [r4, #7]		@ its reason CAL_R_*
-	movs	r0, #8
 	b	.Lja_set
 .Lja_save:
 	cmp	r0, #AN_SAVE
@@ -2636,8 +2504,6 @@ cmd_table:
 	.word	h_compare_set
 	.short	C_HOLD, 0
 	.word	h_hold
-	.short	C_CALIBRATE, 0
-	.word	h_calibrate
 	.short	C_TOL_SET, 0
 	.word	h_tol_set
 	.short	C_FCAL_WRITE, 0

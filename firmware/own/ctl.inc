@@ -63,14 +63,11 @@
         .equ    CT_J_LIMIT,     0x0BC           @ time limit in ms
         .equ    CT_J_PC,        0x0C0           @ index of the current step
         .equ    CT_J_COUNT,     0x0C4           @ presses left in the step, 0xFFFFFFFF: step new
-        .equ    CT_J_LAST,      0x0C8           @ value before the last press of the step
-        .equ    CT_J_SWAP,      0x0CC           @ 1: the two keys of the step are swapped
         .equ    CT_J_PRESSED,   0x0D0           @ 1: a press of this step went out
         .equ    CT_J_STATUS,    0x0D4           @ status of the answer
         .equ    CT_J_ANSWER,    0x0D8           @ AN_* answer kind
         .equ    CT_J_NSTEPS,    0x0DC           @ steps in the program
         .equ    CT_J_GUARD,     0x0E0           @ 1: the guard refused an action of this job
-        .equ    CT_J_STEPT,     0x0E4           @ tick at the start of the current step
 @ direct change (revision 2; own/dset.s)
         .equ    CT_DS_OP,       0x0E8           @ command (C_*) of the pending change, 0 none
         .equ    CT_DS_A,        0x0EC           @ its first argument (dset.s ds_check)
@@ -156,15 +153,10 @@
         .equ    PS_KIND,        1
         .equ    PS_MAX,         2
         .equ    PS_KEYS,        4
-        .equ    PS_ARG,         8               @ OP_PRESS / OP_CHECK: address of the word read
+        .equ    PS_ARG,         8               @ OP_KEY: hold ms
         .equ    PS_TARGET,      12
         .equ    OP_END,         0               @ answer and finish
-        .equ    OP_SCREEN,      1               @ go to screen target
-        .equ    OP_PRESS,       2               @ press until the word at arg is target
         .equ    OP_KEY,         3               @ one press of key a (arg = hold ms or 0)
-        .equ    OP_CHECK,       4               @ word at arg = target, else status key a
-        .equ    OP_NODIALOG,    5               @ long key 8 until word 0x200011AC = 0
-        .equ    OP_WAITCAL,     6               @ wait for the calibration's end
         .equ    OP_ERASE,       7               @ BOOT_BEGIN: one slot page per pass
         .equ    OP_DIRECT,      8               @ wait for the direct change (dset.s ds_run)
         .equ    KB_LONG,        0x01            @ kind: long press (hold LONG_MS)
@@ -174,15 +166,9 @@
         .equ    AN_STATE,       0               @ STATE record
         .equ    AN_MEASURE,     1               @ MEASURE record
         .equ    AN_COMPARE,     2               @ COMPARE record
-        .equ    AN_CAL,         3               @ calibration status, type, save status
         .equ    AN_SAVE,        4               @ save status and flags, then STATE
         .equ    AN_NONE,        5               @ status only
         .equ    JOB_LIMIT_MS,   20000           @ time limit of a key job
-        .equ    CAL_LIMIT_MS,   4060000         @ time limit of CALIBRATE: 16 points of at most
-                                                @ CA_POINT_MS (cal.s, 250 s), 30 s for the S4.4
-                                                @ bias wait after the start (meas.s BIAS_MAX_MS,
-                                                @ not counted as a point's time) and 30 s for the
-                                                @ menu steps before OP_WAITCAL
         .equ    ERASE_LIMIT_MS, 10000           @ time limit of BOOT_BEGIN
         .equ    DS_LIMIT_MS,    2000            @ time limit of a direct change (a key held)
 @ results of ds_check (dset.s); the refusals are the status codes S_* (2..6)
@@ -204,16 +190,16 @@
                                                 @ except POWER_OFF
         .equ    ST_DEFER,       0xFF            @ handler result: the answer comes from the job
                                                 @ (or was made pending by job_answer already)
-        .equ    CAPS_ALL,       0x0BEFFFFF      @ capability bits 0..19 (bit 20, SETUP_LANGUAGE,
-                                                @ clear: English only), bit 21: SCREEN, LCR_SET,
+        .equ    CAPS_ALL,       0x49EFFF7F      @ capability bits 0..19 (7 clear: CALIBRATE is gone; bit
+                                                @ 20, SETUP_LANGUAGE, clear: English only), bit 21: SCREEN, LCR_SET,
                                                 @ HOLD, SETTINGS_SET, COMPARE_SET set directly
                                                 @ (revision 2), bits 22..24:
                                                 @ CAP_F60, CAP_TOL, CAP_DISP2 (own.inc;
                                                 @ stage 2, revision 6),
-                                                @ bit 25: CAP_CAL3 (the sweep of cal.s, stage 3,
-                                                @ revision 7); bit 27:
+                                                @ bit 25 clear (CALIBRATE's sweep); bit 27:
                                                 @ CAP_BOOTDIAG (boot.s, INFO 46..57, revision 17);
-                                                @ bits 26, 28, 29 clear: zombu4's calibration over USB is not there
+                                                @ bits 26, 28, 29 clear: zombu4's calibration over USB is not there;
+                                                @ bit 30: CAP_LEADS (own.inc)
         .equ    ID_CAL_TABLES,  0xFFFE          @ SETTING_CHANGED id: words changed in the
                                                 @ calibration tables (value = their number)
         .equ    V_SCALE,        0x2000119C      @ sorting nominal unit / scale index 0..3

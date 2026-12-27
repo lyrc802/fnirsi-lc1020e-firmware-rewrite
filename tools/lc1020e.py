@@ -15,7 +15,7 @@ Library:
             print(ev)
 
 Command line (python3 -I tools/lc1020e.py --help):
-    info, ping, state, stream, events, key, screen, measure, set, compare, tolerance, hold, calibrate,
+    info, ping, state, stream, events, key, screen, measure, set, compare, tolerance, hold, calibrate, leads,
     settings,
     cal-read, backup, restore-block, screenshot, mem, battery, factory-mode, update,
     boot-status, boot-update, power-off, reset; --selftest checks the CRCs, the frame encoder and
@@ -24,6 +24,7 @@ Command line (python3 -I tools/lc1020e.py --help):
 
 import argparse
 import collections
+import math
 import os
 import struct
 import sys
@@ -53,7 +54,7 @@ C = dict(
     INFO=0x00, PING=0x01, RESET=0x02, BATTERY=0x03, POWER_OFF=0x05, FACTORY_MODE=0x06,
     STATE=0x10, STREAM=0x11, SCREEN=0x12, KEY=0x13,
     LCR_TABLES=0x20, LCR_SET=0x21, MEASURE=0x22, MEASURE_STREAM=0x23, COMPARE=0x24,
-    COMPARE_SET=0x25, HOLD=0x26, CALIBRATE=0x27, TOLERANCE_SET=0x28,
+    COMPARE_SET=0x25, HOLD=0x26, TOLERANCE_SET=0x28,
     SETTINGS_TABLES=0x50, SETTINGS_SET=0x51, SETTINGS_SAVE=0x52, CAL_READ=0x53,
     RESTORE_DEFAULTS=0x54, SETTINGS_RESTORE_B=0x55, SETTINGS_ACCEPT_A=0x56,
     SETTINGS_WRITE_BLOCK=0x57, SETTINGS_ACCEPT_B=0x59,
@@ -78,7 +79,7 @@ T_SAVE = 4.0                    # one save: up to 1.5 s inside one main-loop pas
 T_DIRECT = 4.0                  # a direct change (capability bit 21): at most 2000 ms in the meter
 TIMEOUT = {
     C['SCREEN']: 23.0, C['LCR_SET']: 23.0, C['HOLD']: 23.0, C['SETTINGS_SET']: 23.0,
-    C['COMPARE_SET']: 63.0, C['CALIBRATE']: 4066.0,
+    C['COMPARE_SET']: 63.0,
     C['BOOT_BEGIN']: 13.0, C['BOOT_INSTALL']: 4.0,
     C['SETTINGS_SAVE']: T_SAVE, C['RESTORE_DEFAULTS']: T_SAVE, C['SETTINGS_RESTORE_B']: T_SAVE,
     C['SETTINGS_ACCEPT_A']: T_SAVE, C['SETTINGS_ACCEPT_B']: T_SAVE,
@@ -88,12 +89,14 @@ TIMEOUT = {
 # without the bit runs them as key jobs with the times of TIMEOUT.
 CAP_DIRECT = 21
 DIRECT = (C['SCREEN'], C['LCR_SET'], C['HOLD'], C['SETTINGS_SET'], C['COMPARE_SET'])
-# Capability bit 25: the calibration sweep of firmware/own/cal.s (limit 4060 s, so 4066 s); a firmware
-# without it runs the vendor's 45-s sweep (limit 120 s, so 126 s).
-CAP_CAL3 = 25
-T_CAL_OLD = 126.0
 # What C_ENG is asked to do for one held gain and test level (firmware/own/eng_usb.c)
 ENG_HOLD, ENG_LEVEL, ENG_LOOK = 11, 12, 13
+# and for the calibration of a set of leads (capability bit 30, PROTOCOL.md 5.3.3)
+ENG_LEADS, ENG_LEADS_AT = 14, 15
+LEADS = ('kelvin', 'probes', 'socket')
+LEADS_STEP = {'short': 0, 'open': 1, 'stop': 2, 'look': 3}
+LEADS_WHY = {2: 'stopped', 3: 'the screen was left', 4: 'no readings came in', 33: 'could not be stored', 34: 'no steady reading',
+             35: 'that is not a Short / Open', 0xFF: 'the meter could not start it'}
 
 
 def timeout_for(cmd, payload=b'', capabilities=None):
@@ -104,8 +107,6 @@ def timeout_for(cmd, payload=b'', capabilities=None):
         return 23.0 + hold / 1000.0
     if cmd in DIRECT and capabilities is not None and capabilities >> CAP_DIRECT & 1:
         return T_DIRECT
-    if cmd == C['CALIBRATE'] and capabilities is not None and not capabilities >> CAP_CAL3 & 1:
-        return T_CAL_OLD
     return TIMEOUT.get(cmd, T_FAST)
 
 # Screens, keys, records
@@ -141,12 +142,6 @@ FLASH_RESULT = {0: 'OK', 1: 'outside the gate', 2: 'word not erased', 3: 'contro
                 4: 'flash error flag', 5: 'read-back differs', 6: 'page not blank'}
 UPDATE_RESULT = {0: 'none', 1: 'OK', 2: 'image check failed', 3: 'programming failed'}
 CAL_STATUS = {0: 'start', 1: 'busy', 2: 'finish', 3: 'fail'}
-# CALIBRATE answer byte 7 (capability bit 25, firmware/own/cal.s CAL_R_*)
-# (reasons 2 and 5 end short and reference points only: an open point ends at its limit with the windows it
-# has, revision 10)
-CAL_REASON = {0: 'none', 1: 'no acquisition for 1.5 s', 2: 'point time limit, fewer than 3 windows',
-              3: 'open below 100 kohm', 4: 'the store check of the table', 5: 'point time limit, 3 windows not agreeing',
-              6: 'ended by a key, the dialog closed or the screen left'}
 RECORD_STATE = {0: 'none', 1: 'INSTALL', 2: 'TRIAL', 3: 'OK'}
 
 BLOCK_SIZE = 0xC14
@@ -172,15 +167,17 @@ SCR_W, SCR_H, SCR_BANDS, SCR_ROWS = 320, 240, 24, 10
 SCR_RESULT = {0: 'done', 1: 'no room', 2: 'no refresh'}
 
 CAPS = ['STATE / STREAM', 'SCREEN', 'KEY', 'LCR_TABLES / LCR_SET', 'MEASURE / MEASURE_STREAM',
-        'COMPARE / COMPARE_SET', 'HOLD', 'CALIBRATE', 'SETTINGS_*', 'CAL_READ', 'SCREENSHOT',
+        'COMPARE / COMPARE_SET', 'HOLD', 'CALIBRATE (zombu4\'s, not here)', 'SETTINGS_*', 'CAL_READ', 'SCREENSHOT',
         'MEM_READ', 'events', 'UPDATE_MODE', 'BOOT_*', 'BATTERY', 'POWER_OFF', 'RESTORE_DEFAULTS',
         'settings recovery', 'FACTORY_MODE',
         'SETUP_LANGUAGE (not used, English only)', 'direct set',   # bit 20 clear, bit 21
         '60 Hz (frequency index 5)', 'TOLERANCE_SET / COMPARE tail',
         'MEASURE markers / save result unchanged',                 # bits 22..24
-        'calibration sweep of cal.s',                              # bit 25
+        'calibration sweep of cal.s (zombu4\'s CALIBRATE, not here)',  # bit 25
         '(not used)',                                              # bit 26
-        'start-up diagnostics (INFO 46..57)']                      # bit 27
+        'start-up diagnostics (INFO 46..57)',                      # bit 27
+        '(not used)', '(not used)',                                # bits 28, 29
+        'calibration of the leads']                                # bit 30
 # INFO bytes 46..53 (capability bit 27): progress word = 0x5350 << 16 | clock flags << 8 | stage
 # (firmware/own/own.inc BOOT_PROG, revision 17)
 BOOT_TAG = 0x5350
@@ -525,13 +522,22 @@ class SaveResult:
 
 
 @dataclass
-class CalResult:
-    status: int
-    cal_status: int
-    cal_type: int
-    save_status: int
-    fail_point: int = 0xFF          # capability bit 25: the point 0..14 that failed, 0xFF none
-    fail_reason: int = 0            # CAL_REASON
+class LeadsState:
+    """What the meter says of the calibration of its leads (PROTOCOL.md 5.3.3)."""
+    screen: int                     # 0 no such screen open, 1 it measures or is about to, 2 its screen waits, 3 it failed
+    leads: int                      # LEADS
+    step: int                       # 0 Short, 1 Open
+    why: int                        # LEADS_WHY, with screen 3
+    stored: tuple                   # of each set: bit 0 its Short, bit 1 its Open
+    count: tuple                    # of each set: one more with every Short or Open kept
+    turn: int
+    turns: int
+    frequency: int
+
+    @classmethod
+    def parse(cls, d):
+        v = struct.unpack('<8B3I2HI', d)
+        return cls(v[0], v[1], v[2], v[3], v[4:7], v[8:11], *v[11:])
 
 
 @dataclass
@@ -1061,22 +1067,32 @@ class Meter:
     def hold(self, on):
         return self._ok(C['HOLD'], bytes([1 if on else 0]), parse=State.parse)
 
-    def calibrate(self, cal_type, on_frame=None):
-        def parse(d):
-            st, ty, sv = struct.unpack_from('<BBI', d)
-            if len(d) >= 8:                 # capability bit 25: the failed point and its reason
-                return CalResult(0, st, ty, sv, d[6], d[7])
-            return CalResult(0, st, ty, sv)
-        status, data = self.request(C['CALIBRATE'], struct.pack('<BH', cal_type, CONFIRM_OK),
-                                    on_frame=on_frame)
-        if len(data) >= 6:
-            r = parse(data)
-            r.status = status
-        else:
-            r = None
-        if status:
-            raise StatusError(C['CALIBRATE'], status, data, r)
-        return r
+    def leads_state(self):
+        return self._ok(C['ENG'], bytes((ENG_LEADS, 0, LEADS_STEP['look'])), parse=LeadsState.parse)
+
+    def calibrate(self, leads, step, on_state=None, poll=5.0, limit=900.0):
+        """The meter's own Short or Open of 'kelvin', 'probes' or 'socket', as Start on its screen; waits for the end. step 'stop': ends what
+        runs and closes the screens. Asked seldom: at 100 kHz every request disturbs the measurement for about 10 ms."""
+        n, was = LEADS.index(leads), self.leads_state().count
+        s = self._ok(C['ENG'], bytes((ENG_LEADS, n, LEADS_STEP[step])), parse=LeadsState.parse)
+        if step == 'stop':
+            return s
+        end = time.monotonic() + limit
+        while s.screen == 1:
+            if time.monotonic() > end:
+                raise MeterError('the %s of the %s still runs after %.0f s' % (step, leads, limit))
+            time.sleep(poll)
+            s = self.leads_state()
+            if on_state:
+                on_state(s)
+        if s.count[n] == was[n]:
+            raise MeterError('nothing stored: %s' % (LEADS_WHY.get(s.why, s.why) if s.screen == 3 else 'stopped on the meter'))
+        return s
+
+    def leads_at(self, leads, frequency):
+        """What readings with these leads are freed of: (Short R + jX in ohm, Open G + jB in siemens)."""
+        v = struct.unpack('<4f', self._ok(C['ENG'], struct.pack('<3Bf', ENG_LEADS_AT, LEADS.index(leads), 0, frequency)))
+        return complex(*v[:2]), complex(*v[2:])
 
     # -- 4.4 settings and storage -------------------------------------------------------------
     def settings_tables(self, setting=None):
@@ -1575,13 +1591,19 @@ def cmd_main(a, m):
     elif c == 'hold':
         print(fmt_state(m.hold(a.on == 'on')))
     elif c == 'calibrate':
-        need_yes(a, 'calibrate')
-        r = m.calibrate(a.type, on_frame=lambda f: print('event', Event.parse(f))
-                        if f.type == T_EVENT else None)
-        print('calibration %s, type %d; %s' % (CAL_STATUS.get(r.cal_status, r.cal_status),
-                                               r.cal_type, SaveResult(0, r.save_status, 0, False).describe()))
-        if r.fail_point != 0xFF:
-            print('ended at point %d of 15: %s' % (r.fail_point + 1, CAL_REASON.get(r.fail_reason, r.fail_reason)))
+        if a.step != 'stop':
+            need_yes(a, 'calibrate')
+        s = m.calibrate(a.leads, a.step, on_state=lambda s: s.turns and print('%d of %d, %d Hz' % (s.turn, s.turns, s.frequency), flush=True))
+        print('stopped' if a.step == 'stop' else '%s of the %s stored' % (a.step, a.leads))
+    elif c == 'leads':
+        s = m.leads_state()
+        for i, name in enumerate(LEADS):
+            print('%-7s %s' % (name, {0: 'nothing stored', 1: 'Short stored, Open missing', 2: 'Open stored, Short missing',
+                                      3: 'Short and Open stored'}[s.stored[i] & 3]))
+        for f in a.frequency if a.leads else ():
+            z, y = m.leads_at(a.leads, f)
+            w = 2 * math.pi * f
+            print('%9.1f Hz  Short %.6f ohm, %.2f nH   Open %.4f pF, %.3g S' % (f, z.real, z.imag / w * 1e9, y.imag / w * 1e12, y.real))
     elif c == 'settings':
         settings_cmd(a, m)
     elif c == 'cal-read':
@@ -1763,9 +1785,13 @@ def build_parser():
     x.add_argument('--secondary-value', type=float, default=0.0)
     x = sp.add_parser('hold', help='HOLD on / off')
     x.add_argument('on', choices=('on', 'off'))
-    x = sp.add_parser('calibrate', help='CALIBRATE: 0 short, 11 open (1..10 factory mode only)')
-    x.add_argument('type', type=_num)
+    x = sp.add_parser('calibrate', help="the meter's own Short or Open of a set of leads, started from here (typed yes)")
+    x.add_argument('leads', choices=LEADS)
+    x.add_argument('step', choices=('short', 'open', 'stop'))
     x.add_argument('--yes', action='store_true')
+    x = sp.add_parser('leads', help='what is stored of the leads; with a set and frequencies: its Short and Open there')
+    x.add_argument('leads', choices=LEADS, nargs='?')
+    x.add_argument('frequency', type=float, nargs='*', default=[100.0, 1000.0, 10000.0, 100000.0])
     x = sp.add_parser('settings', help='SETTINGS_* and the storage commands')
     x.add_argument('action', choices=('list', 'set', 'save', 'restore-defaults', 'restore-b',
                                       'accept-a', 'accept-b', 'accept-defaults'))
@@ -1942,7 +1968,7 @@ def selftest():
         ('MEASURE_STREAM every result, seq 0x07', encode_frame(T_REQUEST, 0x07, C['MEASURE_STREAM'], b'\x00\x00')),
         ('SETTINGS_SAVE, seq 0x08', encode_frame(T_REQUEST, 0x08, C['SETTINGS_SAVE'], struct.pack('<H', CONFIRM_OK))),
         ('CAL_READ A 0x000 256, seq 0x09', encode_frame(T_REQUEST, 0x09, C['CAL_READ'], struct.pack('<BHH', 0, 0, 256))),
-        ('CALIBRATE short, seq 0x0A', encode_frame(T_REQUEST, 0x0A, C['CALIBRATE'], struct.pack('<BH', 0, CONFIRM_OK))),
+        ('ENG 14, the Kelvin clips\' Short, seq 0x0A', encode_frame(T_REQUEST, 0x0A, C['ENG'], bytes((ENG_LEADS, 0, 0)))),
         ('POWER_OFF, seq 0x0B', encode_frame(T_REQUEST, 0x0B, C['POWER_OFF'], struct.pack('<H', CONFIRM_POWER_OFF))),
         ('SCREENSHOT all bands, seq 0x0C', encode_frame(T_REQUEST, 0x0C, C['SCREENSHOT'], b'\xff')),
         ('unknown command 0x7F answer, seq 0x0D', encode_frame(T_ANSWER, 0x0D, 0x7F, b'\x01')),

@@ -28,9 +28,6 @@ ne_a_ctl:
 	cmp	r2, #C_KEY
 	it	eq
 	orreq	r0, r0, #NC_KEY
-	cmp	r2, #C_CALIBRATE
-	it	eq
-	orreq	r0, r0, #NC_CAL
 1:	bx	lr
 
 @ gc_on -> r0 = 1: the reading shown is corrected (meas.s). Changes nothing else.

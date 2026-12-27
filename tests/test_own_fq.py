@@ -247,15 +247,15 @@ def lnl(rig, hz, codes, av, ai):
 
 
 def q04_level():
-    """gc_lnl: at 100 Hz, 1, 10, 100 kHz the curves of there (100 Hz: 1 kHz's), between them the smooth curve through the three; signals
-    that were not measured, or a gain without a curve: 0."""
+    """gc_lnl: at 100 Hz, 1, 10, 100 kHz the curves of there (100 Hz: 1 kHz's), between them the smooth curve through the three; a signal
+    smaller than was measured: the curve's end; one larger, or a gain without a curve: 0."""
     cal = O.Cal(random.Random(4))
     cal.s[1][0]['cvok'] = 0x7F
     rig = O.DRig(cal.rec())
     at = lambda q, c, v, i: cal.bend(q, c, v, i) or 0j
     n = 0
     for c in ((0, 0, 0), (3, 5, 1), (6, 7, 3), (7, 0, 0)):
-        for v, i in ((900.0, 1100.0), (300.5, 2000.0), (1500.0, 260.25), (100.0, 900.0)):
+        for v, i in ((900.0, 1100.0), (300.5, 2000.0), (1500.0, 260.25), (100.0, 900.0), (900.0, 30.0), (2050.0, 900.0)):
             y = [at(q, c, v, i) for q in (1, 2, 3)]
             for hz in (20, 100, 1000, 3000, 10000, 31600, 85000, 100000):
                 f = O.made(rig, hz)

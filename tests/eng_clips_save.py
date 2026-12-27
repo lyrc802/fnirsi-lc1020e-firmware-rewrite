@@ -1,5 +1,5 @@
 # Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
-"""eng_clips_save.py [kelvin|probes|socket] - the built app: Short, then Open measured by the meter and kept (C_ENG 8, + 2): every point and gain
+"""eng_clips_save.py [kelvin|probes|socket] - the built app: Short, then Open measured by the meter and kept (C_ENG 14): every point and gain
 step, the record in the flash, the two pages of its set in turn, the other sets' pages untouched. TABLE=file: and
 the table fit that follows. Some minutes."""
 import binascii, math, os, struct, sys
@@ -10,6 +10,7 @@ import test_own_eng as T
 from test_own_store import STORE_PAGES
 from measure_model import DutSource
 DutSource.RS = 136.0
+import test_own_control as O; O.OwnMeter.app_top = 0x08056000       # the clips' pages: real flash operations, not program
 SET = ['kelvin', 'probes', 'socket'].index(sys.argv[1]) if len(sys.argv) > 1 else 0
 PAGES = [0x08056000 + 0x800 * k for k in range(6)]
 NS, NO, LEN = 34, 13, 16 + 47 * 20 + 56 * 12
@@ -24,7 +25,7 @@ rig.run(1.0)
 if os.environ.get('TABLE'): rig.wr(0x20000580, open(os.environ['TABLE'], 'rb').read())      # a meter's factory table, 0x5A0 bytes
 rig.wr(0x2000117C, SET and SET or 0)
 def run(op):
-    rig.ask_ok('ENG', b'\x08' + struct.pack('<H', op | 2))
+    rig.ask_ok('ENG', bytes((14, SET, op))); rig.run(.5)
     for _ in range(300):
         rig.run(1.0)
         d = rig.ask_ok('ENG', b'\x09\0\0'); h = struct.unpack('<7IfI', d[:36])

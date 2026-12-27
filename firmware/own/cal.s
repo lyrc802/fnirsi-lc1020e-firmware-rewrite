@@ -13,7 +13,7 @@
 @   the 0x78 bytes 0x200010C0.. (it zero-fills them);
 @ - begin: the running word 0x200050E4 != 0 seen while idle: point 0 is set;
 @ - a point p (frequency index p / 3, level index p mod 3, the vendor's order 100, 120, 1000,
-@   10000, 100000 Hz at 0.1 / 0.2 / 0.6 V; 0.3 V in the middle before v1.02.14): the frequency
+@   10000, 100000 Hz at 0.1 / 0.3 / 0.6 V, as the factory did it): the frequency
 @   and level words, fn_08009f10, then every window meas.s publishes (MF_PSEQ + 1) is one window of the point. Each published window holds
 @   only acquisitions after the last change and its settle time (meas.s, S1.4), so none is
 @   discarded for settling;
@@ -81,7 +81,7 @@
 	.equ	CA_PTS,		15		@ points stored by a sweep
 	.equ	CA_PCHK,	15		@ a short / open sweep's 16th point: the 31.6 kHz check (B6b)
 	.equ	CA_FCHK,	31623		@ its frequency word (Hz; the custom-frequency path)
-	.equ	F_LVL02,	0x3E4CCCCD	@ 0.2 V: its level, the entries of fq.s's lead model
+	.equ	F_LVL03,	0x3E99999A	@ 0.3 V: its level (the middle entries, those of fq.s's lead model)
 	.equ	CA_MIN,		5		@ windows a short or open point takes at least (adaptive)
 	.equ	CA_MAX,		180		@ and at most: a full calibration
 	.equ	CA_QMAX,	7		@ a quick one (CAO_QUICK)
@@ -92,7 +92,7 @@
 						@ [J], so that the stall is seen before meas.s publishes the
 						@ no-reading set after 2 s)
 	.equ	CA_POINT_MS,	250000		@ time limit of one point (CA_MAX windows of about 1 s
-						@ and margin); CAL_LIMIT_MS (ctl.inc) = 16 x this + 60 s
+						@ and margin)
 	.equ	CA_BEEP,	0x32		@ argument of the vendor's beeps (fn_0800bb64, fn_0800bcd8)
 	.equ	CA_STEP_ALL,	45		@ step word at the store: 3 x 15
 	.equ	F_M400,		0xC3C80000	@ -400.0: theta of the no-reading / overload set
@@ -355,7 +355,7 @@ cal_restore:
 @ ----------------------------------------------------------------------------
 @ cal_settings - r0 = point 0..15: frequency word 0x20001144 = cal_freqs[point / 3], level word
 @   0x20001138 = cal_levels[point mod 3] (the literals of app_02.s 760-806; the check point 15:
-@   31623 Hz, 0.2 V). Changes r0..r3.
+@   31623 Hz, 0.3 V). Changes r0..r3.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	cal_settings, %function
@@ -365,7 +365,7 @@ cal_settings:
 	mls	r3, r2, r1, r0		@ r3 = level index
 	cmp	r0, #CA_PCHK
 	it	eq
-	moveq	r3, #1			@ the check point: 0.2 V
+	moveq	r3, #1			@ the check point: 0.3 V
 	ldr	r1, =cal_freqs
 	ldr	r1, [r1, r2, lsl #2]
 	ldr	r0, =V_FREQ
@@ -950,7 +950,7 @@ cal_zck:
 
 @ ----------------------------------------------------------------------------
 @ cal_lead - the lead model at the check frequency (B6b): own_fcal(31623) -> the entries A / B,
-@   w, the frequency made; co_lead with the 0.2 V entries -> r0 = 1 with s24 / s25 = Zs and, r8
+@   w, the frequency made; co_lead with the 0.3 V entries -> r0 = 1 with s24 / s25 = Zs and, r8
 @   = 1, s26 / s27 = Yo; r0 = 0: A's short unusable. s22 = t0_A + w (t0_B - t0_A), the type-0
 @   words of the two rows: what meas_publish's screen-3 blend took off an open point's |Z|.
 @   Keeps r4..r7, r9..r11, s16..s21, s29..s31; changes r0..r3, r8, r12, s0..s15, s22..s28.
@@ -965,7 +965,7 @@ cal_lead:
 	mov	r5, r1
 	vmov.f32	s22, s0		@ w and f kept over fn_080090a4 (it keeps s16..s31)
 	vmov.f32	s25, s3
-	ldr	r6, =F_LVL02
+	ldr	r6, =F_LVL03
 	vmov	s0, r6
 	bl	fn_080090a4		@ r0 = A's row
 	vldr	s23, [r0]
@@ -986,7 +986,7 @@ cal_lead:
 
 @ ----------------------------------------------------------------------------
 @ cal_check - B6b: after a short / open sweep's store, its check point (CAO_CHK, measured at
-@   31.6 kHz, 0.2 V) against the lead model of the entries just stored (cal_lead). Short: Zm =
+@   31.6 kHz, 0.3 V) against the lead model of the entries just stored (cal_lead). Short: Zm =
 @   |Z| e^(j theta), miss d = |Zm - Zs|, too big above 5 mohm + |Zs| / 10. Open (its result
 @   resolved, the model with an open): Ym = 1 / (Zo - Zs), Zo = (|Z| + t0) e^(j theta), d = |Ym
 @   - Yo|, too big above 2 pi f 0.2 pF + |Yo| / 10. Too big: CAO_MISS = 100 d / |model|
@@ -1564,8 +1564,7 @@ cal_abort:
 	.ltorg
 
 @ ----------------------------------------------------------------------------
-@ The texts of item 5's own dialog (own_cal_show, keys.s): seen in factory mode and during the
-@ CALIBRATE job of USB; else under the calibration screens (ampui.s).
+@ The texts of item 5's own dialog (own_cal_show, keys.s): seen in factory mode; else under the calibration screens (ampui.s).
 @ cal_text_point - the status text "n/16". Nothing when the object word 0x20005960 is 0. Changes
 @   r0..r3, r12.
 @ ----------------------------------------------------------------------------
@@ -1704,10 +1703,10 @@ cal_font_f1:
 @ the frequency words of the points by frequency index (app_02.s 760-806)
 cal_freqs:
 	.word	100, 120, 1000, 10000, 100000, CA_FCHK	@ (the last: the check point only)
-@ the level words by level index: 0.1, 0.2, 0.6 V (0x3DCCCCCD, 0x3E4CCCCD, 0x3F19999A; the
-@ literals of fn_0800bd5c had 0.3 V in the middle, 0.2 V since v1.02.14: fn_080090a4 slot 1)
+@ the level words by level index: 0.1, 0.3, 0.6 V, the literals of fn_0800bd5c (owner 2026-12-26: a calibration as the
+@ factory did it; 0.2 V in the middle from v1.02.14 until then). A reading from 0.2 to below 0.5 V takes the middle one.
 cal_levels:
-	.word	0x3DCCCCCD, 0x3E4CCCCD, 0x3F19999A
+	.word	0x3DCCCCCD, F_LVL03, 0x3F19999A
 @ cal_rk - the limits of cal_ores for n = 2..9 windows (cal_rkn computes the rest): x / (n (n - 1)),
 @   x the 0.999 quantile of F(2, m), m = 2n - 2, x = (m / 2) (1e-3^(-2 / m) - 1) (P(F(2, m) > x) =
 @   (1 + 2x / m)^(-m / 2)), so x / (n (n - 1)) = (1000^(1 / (n - 1)) - 1) / n
@@ -1740,7 +1739,7 @@ cal_chk:
 @   the same level at 1 kHz, the same level at 10 kHz, the other 1 kHz levels ascending
 cal_fsrc:
 	.byte	6, 9, 7, 8		@ 0.1 V
-	.byte	7, 10, 6, 8		@ 0.2 V
+	.byte	7, 10, 6, 8		@ 0.3 V
 	.byte	8, 11, 6, 7		@ 0.6 V
 @ the reasons CAL_R_NONE .. CAL_R_ABORT
 	.global	cal_why			@ also ampui.s

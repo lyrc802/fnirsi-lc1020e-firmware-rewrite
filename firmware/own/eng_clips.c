@@ -486,6 +486,13 @@ uint32_t ne_clip_has(uint32_t set)
     return r ? (r->ns ? 1U : 0U) | (r->no ? 2U : 0U) : 0U;
 }
 
+uint32_t ne_clip_seq(uint32_t set)
+{
+    const struct ne_cliprec *r = nk_rec(set);
+
+    return r ? r->seq : 0U;
+}
+
 uint32_t ne_clip_now(uint32_t *o)
 {
     const struct ne_clips *k = NE_CLIPS;
@@ -501,6 +508,7 @@ uint32_t ne_clip_now(uint32_t *o)
 }
 #else
 uint32_t ne_clip_has(uint32_t set) { (void)set; return 0; }
+uint32_t ne_clip_seq(uint32_t set) { (void)set; return 0; }
 uint32_t ne_clip_now(uint32_t *o) { (void)o; return 0; }
 int ne_clip_begin(uint32_t what) { (void)what; return 0; }
 #endif
