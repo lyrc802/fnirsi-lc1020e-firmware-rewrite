@@ -656,6 +656,15 @@ static void ne_wide(const uint16_t *x, struct ne_sum *r)
     r->max = hi > r->max ? hi : r->max;
 }
 
+/* ne_cap - 1 = this batch is a capacitor's: the current ahead of the voltage by more than 45 degrees. Its spikes come from the
+ * generator's steps and belong to the reading (220 pF at 3500 Hz: 0.12 % too low without the ones over the limit). */
+static int ne_cap(const struct ne_sum *v, const struct ne_sum *i)
+{
+    const float vc = ne_f(v->c), vs = ne_f(v->s), ic = ne_f(i->c), is = ne_f(i->s), r = vc * ic + vs * is;
+
+    return vs * ic - vc * is > (r < 0.0f ? -r : r);
+}
+
 /* ne_batch - the samples of V, I and ADC3 of one batch, shift: of it (ne_shift.now); lost: some before them went by unseen. */
 static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, const ne_word *xa, uint32_t shift, uint32_t lost, uint32_t b, const uint16_t (*ext)[2])
 {
@@ -691,7 +700,7 @@ static void ne_batch(struct ne_eng *e, const ne_word *xv, const ne_word *xi, con
         m = e->rm;
         pv = ne_rest(&v, len, m);
         pi = ne_rest(&i, len, m);
-        if (!(e->opt & NE_O_RAW)) {     /* one sample at 6 sigma adds 29 % to the noise: at high frequencies only such batches */
+        if (!(e->opt & NE_O_RAW) && (e->opt & NE_O_CLOSE || e->hz > NE_SPIKE_HZ || !ne_cap(&v, &i))) {     /* one sample at 6 sigma adds 29 % to the noise: at high frequencies only such batches */
             const uint32_t slow = e->hz <= NE_SPIKE_HZ;
             uint32_t nv = 0, ni = 0;
 

@@ -6,25 +6,28 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eng_host, eng_plan as P
 
 LIB = eng_host.load()
-bad, off, plans, free = 0, [], {}, 0
+bad, off, plans, free, slow, few = 0, [], {}, 0, 0, 999
+LIB.eng.opt = 4 if P.CLOSE else 0                           # NE_CLOSE=1: the rule up to 1.02.89
 for f in range(20, 100001, int(sys.argv[1]) if len(sys.argv) > 1 else 1):
     w, r = LIB.ne_wave(f).contents, P.wave(f)
-    got = dict(n=w.n, k=w.k, a=w.a, d=w.d, m=w.m, per=w.per, many=LIB.ne_many(w.n, w.k, w.a))
+    got = dict(n=w.n, k=w.k, a=w.a, d=w.d, m=w.m, per=w.per, many=LIB.ne_apart(w.a) if w.wait else LIB.ne_many(w.n, w.k, w.a))
     t = (w.n * w.a + w.d) * w.per
     ok = got == r and w.f == f and t % (w.k * w.m) == 0 and t // (w.k * w.m) >= 40 and w.m <= 625
     bad += not ok
     if not ok and bad < 9:
         print('FAIL %d Hz: %r, rule %r' % (f, got, r))
+    slow += w.wait; few = min(few, w.m // w.k if w.wait else 999)
     if not w.d:
         plans[w.n, w.k] = f
     if f not in P.FIXED:
         off.append((abs(P.TICK * w.k / (w.n * w.a + w.d) - f), f))
         free += w.d != 0
+print('%d with the conversions far apart, %d steps a period at least' % (slow, few))
 off.sort()
 print('%d frequencies: off by %.2f Hz (middle), 99 %% within %.1f, worst %.1f Hz at %d; %.2f %% within 0.5 Hz, %d with d; %d wrong' % (len(off), off[len(off) // 2][0], off[int(.99 * len(off))][0], *off[-1],
       1e2 * sum(e <= .5 for e, _ in off) / len(off), free, bad))
 for (n, k), f in plans.items():
-    LIB.reg['ar'].value = LIB.ne_wave(f).contents.a // LIB.ne_many(n, k, LIB.ne_wave(f).contents.a) - 1
+    LIB.reg['ar'].value = (lambda w: w.a // (LIB.ne_apart(w.a) if w.wait else LIB.ne_many(n, k, w.a)))(LIB.ne_wave(f).contents) - 1
     LIB.ne_arm(LIB.ne_wave(f))
     e = LIB.eng
     s, c = list(e.tab[0])[:n], list(e.tab[1])[:n]

@@ -1,7 +1,9 @@
 # Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
 """eng_plan.py - the rule of firmware/own/eng_freq.c in Python: which samples, periods and generator table make a frequency (wave, made).
 plan, order: the rule before it (2026-12-23), which chose the plans of the FREQ key and of the calibration; test_own_freq.py checks that they are still the same."""
-import math, struct
+import math, os, struct
+
+CLOSE = os.environ.get('NE_CLOSE') == '1'                    # True: the rule up to 1.02.89 (eng.h NE_O_CLOSE), for what was recorded with it; also P.CLOSE = True
 
 
 def order(n, s):
@@ -134,8 +136,41 @@ def table(f, n, k, t, many):
     return 0
 
 
+def apart(t):
+    """eng_freq.c ne_apart: so many conversions averaged into one of t ticks that they are 8 .. 11.8 us apart, 0 = not possible."""
+    return next((q for q in range(max(-(-t // 1700), 1), t // 1152 + 1) if t % q == 0), 0)
+
+
+def wait(f):
+    """eng_freq.c nf_wait: up to 9 kHz the conversions far apart, the most entries a period."""
+    c, w = [], None
+    for k in range(1, 16):
+        for n in range(128, 63, -4):
+            g = math.gcd(n, k)
+            a0 = int(f32(f32(f32(TICK) * k) / f32(float(n) * f))) - 1
+            if n // g < 32 or n // g % 4:
+                continue
+            for a in range(max(a0, 1152), a0 + 4):
+                t, q, e = n * a, apart(a), abs(f32(f32(f32(f32(TICK) * k) / f32(n * a)) - f))
+                if not q or k > 1 and (q > 1 or t > 288000) or e > NEAR:
+                    continue
+                lim = min(20000000 // f * k, 100000)
+                m = next((m for m in range(min(625, t // 40), 64 * k - 1, -1) if t % m == 0 and first(16 * n * q, k, m, lim) >= lim), 0)
+                if m:
+                    c.append((m // k, e, dict(n=n, k=k, a=a, d=0, many=q, m=m, per=k)))
+    most = max((x[0] for x in c), default=0)
+    best = 1e9
+    for s, e, x in c:
+        if s >= most - most // 10 and e < best:
+            best, w = e, x
+    return w
+
+
 def wave(f):
     f = min(max(f, 20), 100000)
+    w = None if CLOSE or f > 9000 else wait(f)
+    if w:
+        return w
     return fixed(f) if f in FIXED else search(f)
 
 

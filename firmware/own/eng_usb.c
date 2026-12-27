@@ -161,8 +161,10 @@ void ne_step(void)
     ne_log();
     if (e->magic != NE_MAGIC || NE_WORD(V_CAL_RUN))
         return;
-    if (e->want != e->opt)
+    if (e->want != e->opt) {
         e->opt = e->want;
+        NE_WAVE->f = 0;                 /* NE_O_CLOSE: another plan */
+    }
     else if (!e->again || (int32_t)(NE_TICK - e->again) < 0)
         return;
     e->again = 0;

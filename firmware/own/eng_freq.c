@@ -26,12 +26,17 @@
 #define NF_GAP          64U             /* ticks between two conversions at least (one takes 52) */
 #define NF_THIN         900000U         /* samples averaged into one (ne_many): Hz, periods for the echoes the average only */
 #define NF_THIN_K       5000U           /*   weakens */
+#define NF_WAIT         1152U           /* ticks between two conversions at least where nf_wait finds a plan: 8 us, */
+#define NF_WAIT_MAX     1700U           /*   and at most */
+#define NF_WAIT_K       15U             /* periods in a batch at most, */
+#define NF_WAIT_T       288000U         /*   2 ms where they are more than one */
+#define NF_WAIT_FEW     64U             /* entries a period at least, else as without nf_wait */
 
 /* The frequencies of the FREQ key and of the calibration: what was calibrated stays as it is. */
 static const struct ne_wave nf_fixed[] = {
-    { 20, 56250, 1, 0, 128, 1, 625 }, { 50, 22500, 1, 0, 128, 1, 625 }, { 60, 18750, 1, 0, 128, 1, 625 }, { 100, 11250, 1, 0, 128, 1, 625 },
-    { 120, 9375, 1, 0, 128, 1, 625 }, { 1000, 1125, 1, 0, 128, 1, 180 }, { 10000, 450, 1, 0, 128, 4, 180 }, { 20000, 450, 2, 0, 128, 8, 150 },
-    { 30000, 300, 2, 0, 128, 8, 150 }, { 50000, 450, 2, 0, 128, 20, 120 }, { 69231, 325, 2, 0, 128, 20, 104 }, { 100000, 225, 4, 0, 128, 20, 144 },
+    { 20, 56250, 1, 0, 128, 1, 625, 0 }, { 50, 22500, 1, 0, 128, 1, 625, 0 }, { 60, 18750, 1, 0, 128, 1, 625, 0 }, { 100, 11250, 1, 0, 128, 1, 625, 0 },
+    { 120, 9375, 1, 0, 128, 1, 625, 0 }, { 1000, 1125, 1, 0, 128, 1, 180, 0 }, { 10000, 450, 1, 0, 128, 4, 180, 0 }, { 20000, 450, 2, 0, 128, 8, 150, 0 },
+    { 30000, 300, 2, 0, 128, 8, 150, 0 }, { 50000, 450, 2, 0, 128, 20, 120, 0 }, { 69231, 325, 2, 0, 128, 20, 104, 0 }, { 100000, 225, 4, 0, 128, 20, 144, 0 },
 };
 
 /* ne_many - how many samples are averaged into one of the n of a batch, t = ticks of 144 MHz for that one. Only at k 1:
@@ -46,6 +51,15 @@ uint32_t ne_many(uint32_t n, uint32_t k, uint32_t t)
         if (t % a == 0U)
             return t / a;
     return 1;
+}
+
+/* ne_apart - how many conversions are averaged into one of t ticks so that they are NF_WAIT .. NF_WAIT_MAX apart; 0 = not possible. */
+uint32_t ne_apart(uint32_t t)
+{
+    for (uint32_t q = (t + NF_WAIT_MAX - 1U) / NF_WAIT_MAX; q && t / q >= NF_WAIT; q++)
+        if (t % q == 0U)
+            return q;
+    return 0;
 }
 
 /* nf_first - the first echo, in periods a batch, that lands on the reading of k periods in mod samples; lim = none below it.
@@ -127,7 +141,7 @@ static void nf_free(uint32_t f, struct ne_wave *w, float best)
                     best = e;
                     if (e <= NF_NEAR)
                         least = miss;
-                    *w = (struct ne_wave){ f, a, k, over, (uint8_t)n, (uint8_t)k, (uint16_t)m };
+                    *w = (struct ne_wave){ f, a, k, over, (uint8_t)n, (uint8_t)k, (uint16_t)m & 0x7FFFU, 0 };
                     if (e > NF_NEAR)
                         break;
                 }
@@ -159,12 +173,59 @@ static void nf_search(uint32_t f, struct ne_wave *w)
                 m = nf_table(f, n, k, n * a, many);
                 if (m) {
                     best = e;
-                    *w = (struct ne_wave){ f, a, k, 0, (uint8_t)n, (uint8_t)k, (uint16_t)m };
+                    *w = (struct ne_wave){ f, a, k, 0, (uint8_t)n, (uint8_t)k, (uint16_t)m & 0x7FFFU, 0 };
                 }
             }
         }
     if (best > NF_NEAR)
         nf_free(f, w, best);
+}
+
+/* nf_wait - up to NE_SPIKE_HZ. A small capacitor's reading depends on the time between two conversions, whatever the frequency
+ * (220 pF: -0.12 % at 2.0 and 4.2 us, +0.1 % at 3.0, nothing from 8 us on), and on the stairs when they are few (1000 Hz with 180:
+ * +0.09 %): seen 2026-12-27, a resistor shows neither. So the conversions far apart, and of the plans within NF_NEAR the one with
+ * the most entries a period, or up to a tenth fewer when that is nearer. Echoes: those that all NE_SHIFTS moments of sampling
+ * together leave. 0 = there is none. */
+static uint32_t nf_wait(uint32_t f, struct ne_wave *w)
+{
+    const uint32_t far = NF_FAR / f;
+    uint32_t most = 0;
+
+    for (uint32_t pass = 0; pass < 2U; pass++) {
+        float best = 1e9f;
+
+        for (uint32_t k = 1; k <= NF_WAIT_K; k++)
+            for (uint32_t n = NE_BATCH; n >= NF_N_MIN; n -= 4U) {
+                const float c = NE_CLOCK * (float)k;
+                const uint32_t lim = far * k < NF_FAR_K ? far * k : NF_FAR_K;
+                uint32_t a = (uint32_t)(c / ((float)n * (float)f)) - 1U;
+
+                if (a + 3U < NF_WAIT || !nf_fits(n, k))
+                    continue;
+                for (uint32_t end = a + 4U; a < end; a++) {
+                    const uint32_t t = n * a, many = a < NF_WAIT ? 0U : ne_apart(a);
+                    const float d = c / (float)t - (float)f, e = d < 0.0f ? -d : d;
+                    uint32_t m = t / NF_STEP < FP_NMAX ? t / NF_STEP : FP_NMAX;
+                    const uint32_t least = pass ? most - most / 10U : most + 1U, lo = least > NF_WAIT_FEW ? least : NF_WAIT_FEW;
+
+                    if (!many || (k > 1U && (many > 1U || t > NF_WAIT_T)) || e > NF_NEAR || (pass && e >= best))
+                        continue;
+                    while (m >= lo * k && (t % m || nf_first(NE_SHIFTS * n * many, k, m, lim) != lim))
+                        m--;
+                    if (m < lo * k)
+                        continue;
+                    if (!pass)
+                        most = m / k;
+                    else {
+                        best = e;
+                        *w = (struct ne_wave){ f, a, k, 0, (uint8_t)n, (uint8_t)k, (uint16_t)m & 0x7FFFU, 1 };
+                    }
+                }
+            }
+        if (!most)
+            return 0;
+    }
+    return 1;
 }
 
 /* ne_wave - the plan of a frequency word, worked out once per frequency. */
@@ -175,6 +236,10 @@ const struct ne_wave *ne_wave(uint32_t word)
 
     if (word && w->f == word)
         return w;
+    if (f <= (uint32_t)NE_SPIKE_HZ && !(NE->opt & NE_O_CLOSE) && nf_wait(f, w)) {
+        w->f = word;
+        return w;
+    }
     *w = nf_fixed[5];                   /* (never left so: every whole Hz has a plan, tests/eng_wave.py) */
     for (uint32_t j = 0;; j++) {
         if (j == sizeof nf_fixed / sizeof nf_fixed[0]) {
