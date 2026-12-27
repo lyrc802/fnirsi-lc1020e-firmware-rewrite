@@ -23,6 +23,8 @@
 #define GC_TURN         1.0471976f      /*   nor its angle by more than 60 degrees: then it counts as not known */
 #define GC_HOLD_MS      30000U          /* held over USB: let go when nothing is heard for so long */
 
+#define GC_SIDED        0x100U          /* in the kind */
+
 typedef struct ne_cf cf;
 
 struct gc_range {                       /* the signals the curves were measured with, counts x 16 */
@@ -93,6 +95,7 @@ static void gc_load(void)
 void gc_start(void)
 {
     gc_load();
+    ne_side_new(0);
 }
 
 /* gc_none - 1: no calibration was ever kept here (one that is there but damaged is not "none"). */
@@ -104,7 +107,13 @@ uint32_t gc_none(void)
 /* gc_kind - where the one in use comes from (FT_GK), 0 = there is none. */
 uint32_t gc_kind(void)
 {
-    return GC ? GC->kind : 0U;
+    return GC ? GC->kind & 0xFFU : 0U;
+}
+
+/* gc_sided - 1: it was made with the leak and the path of eng_path.c taken out, so a reading must be without them too. */
+int gc_sided(void)
+{
+    return GC && GC->kind & GC_SIDED;
 }
 
 /* gc_whole - only what is known in size and angle counts from here on, and nothing that cannot be. 0 = a curve makes no sense. */
@@ -155,7 +164,7 @@ uint32_t gc_save(uint32_t kind)
         return AW_FITBAD;
     n->magic = GC_MAGIC;
     n->seq = GC ? GC->seq + 1U : 1U;
-    n->kind = kind;
+    n->kind = kind | (NE_SIDE->on ? GC_SIDED : 0U);
     n->crc = clip_crc(&n->seq, sizeof *n - 8U);
     for (uint32_t j = 0; j < 2U; j++) {                 /* the second page first: the mark is the last word of all */
         if (clip_write(at + 1U, (const uint8_t *)n + FLASH_PAGE, sizeof *n - FLASH_PAGE) || clip_write(at, n, FLASH_PAGE))

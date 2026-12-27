@@ -28,7 +28,10 @@ clip_act:
 	ldr	r1, [r1, #GC_RAW + RW_C5]	@ c5, c6, c8 as gc_gain takes them
 	ubfx	r0, r1, #8, #8
 	ubfx	r1, r1, #16, #8
-	add	r4, r0, r1, lsl #3	@ 8 c8 + c6
+	add	r4, r0, r1, lsl #3	@ 8 c8 + c6 | c5 << 8
+	ldr	r1, =OWN_GC
+	ldrb	r1, [r1, #GC_RAW + RW_C5]
+	add	r4, r4, r1, lsl #8
 	bl	clip_set
 	mov	r1, r0
 	mov	r0, r4
@@ -82,14 +85,16 @@ clip_fq:
 clip_fix:
 	ldr	r2, =clip_fihz
 	ldr	r0, [r2, r0, lsl #2]
+	and	r3, r1, #7
 	lsrs	r1, r1, #3
+	add	r1, r1, r3, lsl #8	@ 8 c8 + c6 | c5 << 8
 1:	vmov	s0, r0
 	vcvt.f32.u32	s0, s0
 	mov	r0, r1
 	movs	r1, #2			@ the socket (falls into clip_get)
 	.thumb_func
 	.type	clip_get, %function
-clip_get:				@ s0 = Hz, r0 = 8 c8 + c6, r1 = set; also s5 = the factor's Im (s29: fq.s needs it)
+clip_get:				@ s0 = Hz, r0 = 8 c8 + c6 | c5 << 8, r1 = set; also s5 = the factor's Im (s29: fq.s needs it)
 	push	{r4, lr}
 	sub	sp, #24
 	mov	r2, sp
@@ -104,54 +109,6 @@ clip_get:				@ s0 = Hz, r0 = 8 c8 + c6, r1 = set; also s5 = the factor's Im (s29
 	vmov.f32	s28, s4
 	mov	r8, #1
 1:	pop	{r4, pc}
-
-@ clip_dz - r0 = Hz, r1 = cell c5 | c6 << 3 | c8 << 6, s0 = R -> s0 / s1 = (Zs of the cell - Zs of gain 0) / R; 0 / 0 when
-@   not measured or R is not > 0. Changes r0..r3, r12, s0..s15.
-	.global	clip_dz
-	.thumb_func
-	.type	clip_dz, %function
-clip_dz:
-	push	{r4, r5, lr}
-	vpush	{s16-s18}
-	vmov.f32	s16, s0
-	mov	r4, r0
-	sub	sp, #24			@ (ne_clip_zy: six words)
-	lsrs	r5, r1, #3		@ 8 c8 + c6
-	beq	9f			@ gain 0 of 100 ohm
-	cmp	r5, #8
-	bhs	9f			@ another range takes gain 0's
-	vcmp.f32	s16, #0
-	vmrs	APSR_nzcv, fpscr
-	ble	9f
-	vmov	s0, r4
-	vcvt.f32.u32	s0, s0
-	movs	r0, #0
-	movs	r1, #2
-	mov	r2, sp
-	bl	ne_clip_zy
-	cbz	r0, 9f
-	vldr	s17, [sp]
-	vldr	s18, [sp, #4]
-	vmov	s0, r4
-	vcvt.f32.u32	s0, s0
-	mov	r0, r5
-	movs	r1, #2
-	mov	r2, sp
-	bl	ne_clip_zy
-	cbz	r0, 9f
-	vldr	s0, [sp]
-	vldr	s1, [sp, #4]
-	vsub.f32	s0, s0, s17
-	vsub.f32	s1, s1, s18
-	vdiv.f32	s0, s0, s16
-	vdiv.f32	s1, s1, s16
-	b	8f
-9:	movs	r0, #0
-	vmov	s0, r0
-	vmov	s1, r0
-8:	add	sp, #24
-	vpop	{s16-s18}
-	pop	{r4, r5, pc}
 
 @ clip_page - r0 = page 0..5 of the leads or 24..27 of the calibration (eng_cal.c; any other: 0) -> r0 = where it is. clip_write - r0 = page, r1 = source (words), r2 = bytes (a multiple of
 @   4, at most a page) -> r0 = 0, else FL_*: the page erased, its words from the second on written, then the first (the

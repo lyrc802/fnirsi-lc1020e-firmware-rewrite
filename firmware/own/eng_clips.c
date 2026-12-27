@@ -11,6 +11,8 @@
  *          start in the same phase every time); low - high - low takes a drift out
  *   Short of the socket, then: V gain 5 at three levels, 20 Hz .. 11 kHz, and the V gains 4, 6, 7 at 9 kHz: what the meter
  *          adds to V by itself (eng_path.c)
+ *   Open of the socket, then: the V gains 0 .. 4 at 30, 50, 70, 100 kHz, all at one drive and one current gain: what goes with
+ *          the V gain beside the part (eng_path.c struct ne_side)
  * What is kept is V / I as measured, with its cell and amplitudes: nothing corrected, so new gains do not make it stale. */
 #include "eng.h"
 
@@ -38,6 +40,8 @@ struct ne_cf clip_gain(uint32_t c5, uint32_t c, uint32_t f);    /* clips.s: the 
 const void *clip_page(uint32_t page);
 uint32_t clip_write(uint32_t page, const void *x, uint32_t bytes);
 uint32_t clip_crc(const void *x, uint32_t bytes);
+struct ne_cf ne_exp(struct ne_cf x);    /* eng_cal.c */
+struct ne_cf gc_lnl(uint32_t hz, uint32_t codes, float v, float i);
 uint32_t clip_set(void);                /* the leads in use: 0 = Kelvin clips, 1 = probes, 2 = socket */
 
 static const uint32_t nk_open[13] = { 20, 50, 100, 1000, 10000, 20000, 30000, 50000, 69231, 100000, 50000, 69231, 100000 };
@@ -51,7 +55,15 @@ static const uint8_t nk_xg[3] = { 4, 6, 7 };
 #define NK_X5           18U
 #define NK_X_SE         0.01f           /* counts */
 #define NK_X_LEFT       4.0f            /* more is left of the fit: something else than this form, nothing is corrected */
+static const uint32_t nk_yf[NE_SIDE_NF] = { 30000, 50000, 69231, 100000 };      /* the points for ne_side_fit */
+#define NK_YO           6U              /* where the Open itself has the first of them */
+#define NK_Y_LEVEL      0.06f           /* V: gain 4 has 1700 counts */
+#define NK_Y_C6         7U
+#define NK_Y_MID        500.0f          /* counts that every current gain's curve knows */
+#define NK_LEAK         5e-3f           /* the leak at 100 kHz: more cannot be */
+#define NK_NONE         0xFFU           /* ne_clips.xn */
 
+_Static_assert(__builtin_offsetof(struct ne_side, hold) == SD_HOLD && sizeof(struct ne_side) <= SIDE_SIZE, "ne_side");
 _Static_assert(NE_CLIP_NX == NK_X5 + 2U * sizeof nk_xg, "ne_path's points");
 _Static_assert(sizeof(struct ne_clip) == 40 && sizeof(struct ne_clips) <= 0x800 && sizeof(struct ne_cliprec) <= 0x800, "ne_clips");
 _Static_assert(sizeof nk_open / 4U == NE_CLIP_NO && NK_LOW + (sizeof nk_short / 4U - NK_LOW) * NK_GAINS == NE_CLIP_NSX, "points");
@@ -197,16 +209,25 @@ static __attribute__((noinline)) int nk_step(struct ne_clips *k)
     return 1;
 }
 
-/* ---- what the meter adds to V ---- */
+/* ---- the points beyond ---- */
 
-/* nk_extra_put - the next point for ne_path goes to p[n]; 0 = there is none. */
+static uint32_t nk_extras(const struct ne_clips *k)
+{
+    return k->xn == NK_NONE ? 0U : k->open ? NE_CLIP_NY : NE_CLIP_NX;
+}
+
+/* nk_extra_put - the next point for ne_path or ne_side goes to p[n]; 0 = there is none. */
 static int nk_extra_put(struct ne_clips *k)
 {
     const uint32_t j = k->xn, five = j < NK_X5;
     const float l = nk_xl[five ? j % 3U : j & 1U];
 
-    if (j >= NE_CLIP_NX)
+    if (j >= nk_extras(k))
         return 0;
+    if (k->open) {
+        nk_put(&k->p[k->n], nk_yf[j / 5U], j % 5U, NK_Y_C6, 3, NK_Y_LEVEL);
+        return 1;
+    }
     nk_put(&k->p[k->n], five ? nk_xf[j / 3U] : 9000, five ? 5U : nk_xg[(j - NK_X5) / 2U], 0, 0, l < k->full ? l : k->full);
     return 1;
 }
@@ -255,17 +276,18 @@ static int nk_good(uint32_t page)
 static const struct ne_cliprec *nk_rec(uint32_t set)
 {
     struct ne_eng *e = NE;
-    const uint32_t a = 2U * set;
-    const struct ne_cliprec *r = clip_page(a), *q = clip_page(a + 1U);
+    const uint32_t a = 2U * set, live = e->magic == NE_MAGIC;           /* (at power-on the calibration asks before the engine runs) */
+    uint32_t n = live ? e->clip[set] : 0U;
 
-    if (e->magic != NE_MAGIC)
-        return 0;
-    if (!e->clip[set]) {
+    if (!n) {
+        const struct ne_cliprec *r = clip_page(a), *q = clip_page(a + 1U);
         const int i = nk_good(a), j = nk_good(a + 1U);
 
-        e->clip[set] = (uint8_t)(!i && !j ? 0xFFU : j && (!i || (int32_t)(q->seq - r->seq) > 0) ? a + 2U : a + 1U);
+        n = !i && !j ? 0xFFU : j && (!i || (int32_t)(q->seq - r->seq) > 0) ? a + 2U : a + 1U;
+        if (live)
+            e->clip[set] = (uint8_t)n;
     }
-    return e->clip[set] == 0xFFU ? 0 : clip_page(e->clip[set] - 1U);
+    return n == 0xFFU ? 0 : clip_page(n - 1U);
 }
 
 /* nk_keep - the run just done into the flash, with the other half of the record in use. Returns ne_clips.save. */
@@ -282,9 +304,11 @@ static uint32_t nk_keep(const struct ne_clips *k)
         ((uint32_t *)r)[j] = old ? w[j] : 0U;
     r->magic = NE_CLIPREC_MAGIC;
     r->seq++;
-    if (k->open)
+    if (k->open) {
         r->no = NE_CLIP_NO;
-    else {
+        for (uint32_t j = 0; j < NE_CLIP_NY; j++)
+            r->y[j] = k->xn == NE_CLIP_NY ? k->y[j] : (struct ne_openpt){ { 0.0f, 0.0f }, 0, 0 };
+    } else {
         r->ns = NE_CLIP_NS;
         r->path = k->path;
     }
@@ -312,7 +336,7 @@ const struct ne_path *ne_clip_path(void)
 
 struct ne_cf ne_clip_pt(const struct ne_clippt *p, float f)
 {
-    return ne_path_z(ne_clip_path(), p->z, f, p->cell & 7U, fit_ln((float)p->level * (1e-4f / 0.35f)), p->av);
+    return ne_path_z(ne_clip_path(), p->z, f, p->cell & 7U, fit_ln((float)p->level * (1e-4f / 0.35f)), p->av, p->ai);
 }
 
 /* nk_true - a point with the correction its cell has now (none yet: as measured). */
@@ -377,12 +401,137 @@ static struct ne_cf nk_factor(struct ne_cf k, uint32_t c8, float f)
     return ne_div((struct ne_cf){ 1.0f, 0.0f }, (struct ne_cf){ 1.0f - k.r * x, -k.i * x });
 }
 
-/* ne_clip_zy - the clips at f for the current gain c = 8 c8 + c6: o = Zs, Yo, the cable's factor. Between the frequencies measured
+/* ---- what goes with the gains (eng_path.c struct ne_side) ---- */
+
+/* nk_leak - from the Short of the socket: at one frequency its ohms grow with the current gain, as the leak's part of V does. */
+static int nk_leak(struct ne_side *s, const struct ne_cliprec *r)
+{
+    struct ne_cf x[sizeof nk_short / 4U - NK_LOW];
+    float khz[sizeof nk_short / 4U - NK_LOW];
+
+    for (uint32_t j = 0; j < sizeof khz / 4U; j++) {
+        const uint32_t f = nk_short[NK_LOW + j];
+        const struct ne_clippt *p = &r->s[NK_LOW + j * NK_GAINS];
+        struct ne_cf z[NK_GAINS], mz = { 0.0f, 0.0f };
+        float o[NK_GAINS], w = 0.0f, mo, b = 0.0f;
+
+        for (uint32_t g = 0; g < NK_GAINS; g++) {
+            if (clip_gain(p[g].cell & 7U, p[g].cell >> 3, f).r == 0.0f)
+                return 0;
+            z[g] = nk_true(&p[g], f);
+            o[g] = nk_abs(z[g]) * p[g].ai / p[g].av;    /* ohm for as many counts of V as of I */
+            w += 1.0f / o[g];
+            mz.r += z[g].r / o[g];
+            mz.i += z[g].i / o[g];
+        }
+        mo = (float)NK_GAINS / w;
+        x[j] = (struct ne_cf){ 0.0f, 0.0f };
+        for (uint32_t g = 0; g < NK_GAINS; g++) {
+            const float d = o[g] - mo;
+
+            x[j].r += d / o[g] * (z[g].r - mz.r / w);
+            x[j].i += d / o[g] * (z[g].i - mz.i / w);
+            b += d * d / o[g];
+        }
+        x[j].r /= b;
+        x[j].i /= b;
+        khz[j] = ne_node(f) * 1e-3f;
+    }
+    ne_side_leak(s, x, khz, sizeof khz / 4U);
+    return __builtin_fabsf(s->leak[0]) + __builtin_fabsf(s->leak[1]) < NK_LEAK;
+}
+
+/* nk_side - from the Open of the socket: what 1 / Z of the V gains 1 .. 4 is more than that of gain 0. The current gain is the same one in all
+ * five and falls out of the ratio, so any the resistors know with all five will do (gain 7 itself has no curve over the signal's size). */
+static int nk_side(struct ne_side *s, const struct ne_cliprec *r)
+{
+    struct ne_cf y[4][NE_SIDE_NF];
+    float khz[NE_SIDE_NF];
+
+    for (uint32_t j = 0; j < NE_SIDE_NF; j++) {
+        const uint32_t f = nk_yf[j];
+        uint32_t cell = 23, ok;
+        struct ne_cf y0 = { 0.0f, 0.0f }, all;          /* all: of the sockets, nS, from the Open itself: size and angle as they are */
+
+        do {
+            cell++;
+            ok = 0;
+            for (uint32_t k = 0; k < 5U; k++)
+                ok += clip_gain(k, cell, f).r != 0.0f;
+        } while (ok < 5U && cell < 31U);
+        if (ok < 5U)
+            return 0;
+        khz[j] = ne_node(f) * 1e-3f;
+        all = ne_div((struct ne_cf){ 1e9f, 0.0f }, nk_true(&r->o[NK_YO + j], f));
+        for (uint32_t k = 0; k < 5U; k++) {
+            const struct ne_openpt *p = &r->y[5U * j + k];
+            const float av = 0.0625f * (float)p->av, ai = 0.0625f * (float)p->ai;
+            struct ne_cf z;
+
+            if (!p->ai || p->ai > 0x8000U)
+                return 0;
+            z = ne_mul(ne_path_z(0, p->z, ne_node(f), k, 0.0f, av, ai), clip_gain(k, cell, f));
+            z = ne_mul(z, ne_exp(gc_lnl(f, k | (cell & 7U) << 8 | 3U << 16, av, NK_Y_MID)));
+            if (!k) {
+                y0 = z;
+                continue;
+            }
+            z = ne_div(y0, z);
+            z.r -= 1.0f;
+            y[k - 1U][j] = ne_mul(z, all);
+        }
+    }
+    ne_side_fit(s, y, khz);
+    return s->left < NK_X_LEFT;
+}
+
+/* ne_side_new - all of it from the points kept, with the gains in use. They need each other, so the fit of the resistors runs three
+ * times at Save: now = 1 begins the second round, the first with these out; now = 2 the third, which holds the parts' own C the second
+ * found. Else (now = 0: every start, a new Short or Open, the end of a fit) only if the calibration in use was made with it. */
+void ne_side_new(uint32_t now)
+{
+    struct ne_side *s = NE_SIDE;
+    const struct ne_cliprec *r = ne_clip_rec(2);
+
+    s->on = 0;
+    s->hold = now == 2U;
+    if (s->hold)
+        for (uint32_t p = 0; p < 16U; p++)
+            s->c[p] = s->n[p][1] > 0.0f ? s->n[p][0] / s->n[p][1] : 0.0f;
+    if (!r || !(now || gc_sided()) || !nk_leak(s, r))
+        return;
+    s->on = NE_SIDE_LEAK;
+    if (nk_side(s, r))
+        s->on = NE_SIDE_LEAK | NE_SIDE_PATH;
+}
+
+/* ne_clip_dq - what the Short of a gain pair's own and the path of its V gain make of r ohm, against the pair of all gains 0: ln. */
+struct ne_cf ne_clip_dq(uint32_t hz, uint32_t cell, float r)
+{
+    const struct ne_cf none = { 0.0f, 0.0f };
+    struct ne_cf q[2], e;
+    float o[6];
+
+    if (!cell || !(r > 0.0f))
+        return none;
+    for (uint32_t j = 0; j < 2U; j++) {
+        if (!ne_clip_zy((float)hz, j ? cell >> 3 | (cell & 7U) << 8 : 0U, 2, o))
+            return none;
+        q[j] = ne_div((struct ne_cf){ 1.0f, 0.0f }, (struct ne_cf){ 1.0f + r * o[2], r * o[3] });
+        q[j].r += o[0] / r;
+        q[j].i += o[1] / r;
+    }
+    e = ne_div(q[1], q[0]);
+    e.r -= 1.0f;
+    return (struct ne_cf){ e.r - 0.5f * (e.r * e.r - e.i * e.i), e.i - e.r * e.i };
+}
+
+/* ne_clip_zy - the clips at f for the gains c = 8 c8 + c6 | c5 << 8: o = Zs, Yo, the cable's factor. Between the frequencies measured
  * the Short's R and L and the Open's C and loss go on smooth curves, beyond the last ones they stay. */
 int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o)
 {
     const struct ne_cliprec *r = ne_clip_rec(set);
-    const uint32_t g = c >= 8U ? 0U : c < NK_GAINS ? c : NK_GAINS - 1U, ns = sizeof nk_short / 4U;
+    const uint32_t ci = c & 0xFFU, g = ci >= 8U ? 0U : ci < NK_GAINS ? ci : NK_GAINS - 1U, ns = sizeof nk_short / 4U;
     float x[NE_CLIP_NOX], y[2][NE_CLIP_NOX];
     struct ne_cf k, a;
 
@@ -391,7 +540,7 @@ int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o)
     if (f == 69231.0f)                                  /* (the points of the resistors: as it was set) */
         f = NE_F69;
     k = nk_cable(r, set);
-    a = nk_factor(k, c >> 3, f);
+    a = nk_factor(k, ci >> 3, f);
     o[4] = a.r;
     o[5] = a.i;
     for (uint32_t j = 0; j < NE_CLIP_NOX; j++) {
@@ -406,6 +555,9 @@ int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o)
     }
     o[2] = f * ne_curve(x, y[0], NE_CLIP_NOX, f);
     o[3] = f * ne_curve(x, y[1], NE_CLIP_NOX, f);
+    a = ne_side_y(NE_SIDE, f, c >> 8);
+    o[2] += a.r;
+    o[3] += a.i;
     for (uint32_t j = 0; j < ns; j++) {
         const struct ne_cf z = nk_true(&r->s[j < NK_LOW ? j : NK_LOW + (j - NK_LOW) * NK_GAINS + g], nk_short[j]);
 
@@ -435,7 +587,7 @@ int ne_clip_begin(uint32_t what)
     k->why = 0;
     k->full = 0.0f;
     k->sn = k->sub = 0;
-    k->xn = !k->open && clip_set() == 2U ? 0U : NE_CLIP_NX + 1U;             /* (+ 1: none) */
+    k->xn = clip_set() == 2U ? 0U : NK_NONE;
     k->path.left = 0.0f;
     for (uint32_t j = 0; j < NE_CLIP_STEPS; j++)
         k->st[j] = (struct ne_gstep){ 0.0f, 0.0f, 0.0f };
@@ -451,6 +603,7 @@ static void nk_done(struct ne_clips *k)
     k->took = NE_TICK - k->t0;
     if (k->save)
         k->save = nk_keep(k);
+    ne_side_new(0);
     amp_clip_end(k->why = 1);
     if (k->save == 2U)
         ne_tab_begin(clip_set());
@@ -477,7 +630,7 @@ static __attribute__((noinline)) void nk_lower(struct ne_clips *k, int free)
     nk_go(k);
 }
 
-/* nk_lost - a point gives no reading: the end; one of the last ones for ne_path: the Short is kept without. */
+/* nk_lost - a point gives no reading: the end; one of the last ones for ne_path, ne_side: the rest is kept without them. */
 static void nk_lost(struct ne_clips *k, int more)
 {
     if (NE_TICK - k->t <= NK_MS)
@@ -504,7 +657,7 @@ void ne_clip_step(void)
 
     const int more = k->n >= (k->open ? NE_CLIP_NO : NE_CLIP_NS);      /* the points themselves are done */
 
-    if (more && (k->sn < NE_CLIP_STEPS || k->xn >= NE_CLIP_NX)) {
+    if (more && (k->sn < NE_CLIP_STEPS || !nk_extras(k))) {
         if (nk_step(k))
             return;
         k->sn = NE_CLIP_STEPS;
@@ -535,7 +688,7 @@ void ne_clip_step(void)
         return;
     }
     size = k->open ? 1.0f : nk_abs(z);
-    lim = more ? NK_X_SE * 100.0f / (nk_abs(c->last[c->nl - 1U].i) * (float)(1U << p->c5)) : !k->open ? p->c8 ? NK_SX_SE : nk_se[p->c6] : p->f < 1000U ? NK_SE_OLOW : NK_SE_OPEN;
+    lim = more && !k->open ? NK_X_SE * 100.0f / (nk_abs(c->last[c->nl - 1U].i) * (float)(1U << p->c5)) : !k->open ? p->c8 ? NK_SX_SE : nk_se[p->c6] : p->f < 1000U ? NK_SE_OLOW : NK_SE_OPEN;
     if (ms < NK_LONG && (se.r * size > lim || se.i * size > lim))
         return;
     l = &c->last[c->nl - 1U];
@@ -546,12 +699,16 @@ void ne_clip_step(void)
     p->n = (uint16_t)n;
     p->ms10 = (uint16_t)(ms / 10U);
     if (more) {
-        k->x[k->xn++] = z;
+        if (k->open)
+            k->y[k->xn++] = (struct ne_openpt){ z, (uint16_t)(p->av * 16.0f + 0.5f), (uint16_t)(p->ai * 16.0f + 0.5f) };
+        else
+            k->x[k->xn++] = z;
         k->took = NE_TICK - k->t0;
         if (nk_extra_put(k))
             nk_go(k);
         else {
-            nk_path(k);
+            if (!k->open)
+                nk_path(k);
             nk_done(k);
         }
         return;
@@ -590,7 +747,7 @@ uint32_t ne_clip_seq(uint32_t set)
 uint32_t ne_clip_now(uint32_t *o)
 {
     const struct ne_clips *k = NE_CLIPS;
-    const uint32_t x = k->xn > NE_CLIP_NX ? 0U : NE_CLIP_NX, n = (k->open ? NE_CLIP_NO : NE_CLIP_NS) + x;
+    const uint32_t x = nk_extras(k), n = (k->open ? NE_CLIP_NO : NE_CLIP_NS) + x;
     const uint32_t all = n + NE_CLIP_STEPS, done = k->n + (x ? k->xn : 0U), at = done + k->sn + 1U;
 
     o[0] = done + 3U * k->sn + k->sub;

@@ -272,6 +272,25 @@ struct ne_pathpt {                      /* a reading of the Short for it: */
     struct ne_cf v;                     /*   the voltage against it, counts */
 };
 
+/* What goes with the gains beside that (measuring/12e, 12f, 12u), worked out from the socket's Short and Open with the gains in use:
+ * a leak between the two channels, both ways, X = (j a f + b f^2) of the other one's counts, f in 100 kHz; and a path beside the part
+ * by V gain, a resonance: (A x^2 + B x) / (1 - x^2 + j x / Q) nS, x = f / f0, against V gain 0. */
+#define NE_SIDE_LEAK    1U
+#define NE_SIDE_PATH    2U
+struct ne_side {
+    uint32_t on;                        /* which of the two are known and in use */
+    float    leak[2], f0, q, left;      /* kHz; left: of the path's fit, against the readings' error */
+    struct ne_cf ab[4][2];              /* V gains 1 .. 4: A, B */
+    uint32_t hold;                      /* 1 = the fit's last round: the parts' own C is that of the one before, */
+    float    c[16], n[16][2];           /*   rad per 100 kHz; and its sums */
+};
+struct ne_openpt {                      /* the Open at one drive and current gain, V gains 0 .. 4 */
+    struct ne_cf z;                     /* as measured, ohm */
+    uint16_t av, ai;                    /* counts x 16; ai 0 or 0xFFFF = none */
+};
+#define NE_SIDE_NF      4U              /* its frequencies: 30, 50, 70, 100 kHz */
+#define NE_CLIP_NY      (5U * NE_SIDE_NF)
+
 /* The clips' Short or Open being measured, or measured last (eng_clips.c); same place, so gone with the next fit or log. */
 struct ne_clip {
     uint32_t f;                         /* Hz */
@@ -302,9 +321,14 @@ struct ne_clips {
     uint32_t sn, sub;                   /* the gain steps: how many are done; of the next one: 0 low, 1 high, 2 low again */
     struct ne_cf sa, sh;                /* of the next one: the signal at the low gain, at the high one, counts */
     struct ne_gstep st[28];
-    uint32_t xn;                        /* socket, Short: the points for ne_path done; */
-    struct ne_cf x[NE_CLIP_NX];         /*   as measured, ohm */
-    struct ne_path path;
+    uint32_t xn;                        /* socket: the points beyond that done, 0xFF = there are none; */
+    union {
+        struct {
+            struct ne_cf x[NE_CLIP_NX]; /*   Short, for ne_path: as measured, ohm */
+            struct ne_path path;
+        };
+        struct ne_openpt y[NE_CLIP_NY]; /*   Open, for ne_side */
+    };
 };
 /* and what the flash keeps of a set of leads (clips.s: 2 pages a set, written in turn), all points as measured */
 #define NE_CLIP_NS      34U             /* Short: 100 Hz, 1 kHz at gain 0; 10, 20, 30, 50, 70, 100 kHz at gains 0..4 each; */
@@ -323,7 +347,8 @@ struct ne_cliprec {
     uint16_t ns, no;                    /* points there: all or 0 */
     struct ne_clippt s[NE_CLIP_NS], o[NE_CLIP_NO];
     struct ne_gstep st[2][NE_CLIP_STEPS];       /* measured with the Short: I; with the Open: V */
-    struct ne_path path;                /* socket (a record without it: from before 2026-12-27) */
+    struct ne_path path;                /* socket (a record without these: from before 2026-12-27) */
+    struct ne_openpt y[NE_CLIP_NY];
 };
 #define NE_CLIPREC_MAGIC 0x34504C43U    /* "CLP4" */
 #define NE_SETS         3U              /* Kelvin clips, probes, socket */
@@ -376,6 +401,7 @@ static inline float ne_node(uint32_t hz) { return hz == 69231U ? NE_F69 : (float
 float ne_curve(const float *x, const float *y, uint32_t n, float at);   /* eng_cal.c: a smooth curve through n points */
 void meas_restart_dac(void);            /* meas.s: generator and capture start again */
 #define NE_W(a)         REG(a)
+#define NE_SIDE         ((struct ne_side *)(OWN_RAM + O_SIDE))
 #define NE_F(a)         (*(volatile float *)(a))
 #define NE_H(a)         (*(volatile uint16_t *)(a))
 #define NE_B(a)         (*(volatile uint8_t *)(a))
@@ -416,7 +442,12 @@ const struct ne_cliprec *ne_clip_rec(uint32_t set);     /* the points of a set o
 struct ne_cf ne_mul(struct ne_cf a, struct ne_cf b);     /* eng_path.c */
 struct ne_cf ne_div(struct ne_cf a, struct ne_cf b);
 void ne_path_fit(struct ne_path *o, const struct ne_pathpt *p, uint32_t n);
-struct ne_cf ne_path_z(const struct ne_path *p, struct ne_cf z, float f, uint32_t c5, float l, float av);      /* a reading without it, l = ln(level / 0.35 V) */
+struct ne_cf ne_path_z(const struct ne_path *p, struct ne_cf z, float f, uint32_t c5, float l, float av, float ai);    /* a reading without it, l = ln(level / 0.35 V), and without the leak */
+void ne_side_leak(struct ne_side *s, const struct ne_cf *x, const float *khz, uint32_t n);
+void ne_side_fit(struct ne_side *s, struct ne_cf (*y)[NE_SIDE_NF], const float *khz);  /* the path from what the V gains 1 .. 4 add, nS */
+struct ne_cf ne_side_y(const struct ne_side *s, float f, uint32_t c5);  /* 1 / ohm */
+void ne_side_new(uint32_t now);         /* eng_clips.c: worked out again; now = 0: only if the calibration kept was made with it */
+int gc_sided(void);                     /* eng_cal.c: it was */
 float fit_ln(float x);                  /* fit.s */
 struct ne_cf ne_clip_k(const struct ne_cf *hi, const struct ne_cf *lo); /* the cable, from the Open in two ranges */
 uint32_t ne_tab_own(void);              /* eng_tab.c: the correction in use: 0 none, 1 that of ne_tab_begin, 2 the fit of the resistors */

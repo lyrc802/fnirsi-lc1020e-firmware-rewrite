@@ -44,7 +44,7 @@
 @ = AM_KEY (any key, gc_key) or the power-off path, at every pass. B6 (lyrc802 2026-12-21):
 @ the passes and a coverage scan (FG_COVER) end idle with AW_FITRDY / AW_FITCOV and nothing
 @ written; Save (amp_save_start) then runs FG_SAVE (build + commit in one pass) and FG_FQ (fq.s),
-@ both not stoppable, shown as "Saving..."; then all of it once more, FT_AGAIN (owner 2026-12-25): the
+@ both not stoppable, shown as "Saving..."; then all of it twice more, FT_AGAIN (owner 2026-12-25): the
 @ socket's Short / Open, taken out of the points, are corrected with the record in use (eng_clips.c
 @ nk_true), in the first round the one from before; a third would change under 15 ppm. RAM: FIT_RAM (own.inc, no-init, set up by
 @ amp_fit_start), R + z in the parity SRAM PSRAM_BASE (16 KB: up to NMAX = 88 unknowns; it
@@ -73,7 +73,7 @@
 	.equ	FT_PM,		0x20		@ pass: parts with rows
 	.equ	FT_ZM,		0x24		@ pass: cells with rows, bit 8 c8 + c6
 	.equ	FT_C6M,		0x28		@ pass: c6 codes with rows
-	.equ	FT_AGAIN,	0x2C		@ 1: Save's second round (fit_step .Lfp_fq)
+	.equ	FT_AGAIN,	0x2C		@ Save's second and third round: 1, 2 (fit_step .Lfp_fq)
 	.equ	FT_REF,		0x30		@ pass: nu gauge code
 	.equ	FT_G,		0x34		@ gauge shift (f32)
 	.equ	FT_GK,		0x38		@ gauge kind: 1 nominal, 2 factory readings, 3 known values, 4 FNIRSI's 10 kOhm, 5 eng_tab.c
@@ -416,14 +416,15 @@ fit_step:
 	ldr	r0, [r5, #AM_ST]
 	cmp	r0, #0
 	bne	.Lfp_out
-	ldr	r0, [r4, #FT_AGAIN]	@ written: the second round, once (refused: the first one stays)
-	cmp	r0, #0
-	bne	.Lfp_out
+	ldr	r6, [r4, #FT_AGAIN]	@ written: the next round, up to the third (refused: the last one stays)
+	cmp	r6, #2
+	bhs	.Lfp_out
 	bl	amp_fit_start
 	cmp	r0, #AR_OK
 	bne	.Lfp_out
-	movs	r0, #1
+	adds	r0, r6, #1
 	str	r0, [r4, #FT_AGAIN]
+	bl	ne_side_new		@ 1: with the leak and the path the first one tells; 2: and the parts' C of the second
 	b	.Lfp_out
 .Lfp_tab:
 	ldr	r0, =OWN_CTL
@@ -553,7 +554,7 @@ fit_cover_done:
 	str	r0, [r1, #FT_STG]
 	ldr	r0, [r1, #FT_AGAIN]
 	cbz	r0, 4f
-	bx	lr			@ the second round: saved at once
+	bx	lr			@ the rounds after the first: saved at once
 4:	ldr	r0, [r1, #FT_RES]
 	cmp	r0, #0xFF
 	bne	3f
@@ -580,7 +581,8 @@ fit_cover_done:
 	movne	r0, #AW_FITCOV
 	b	fit_end
 
-@ fit_end - r0 = why: idle, AM_WHY; in the second round always AW_FITOK, the first one's record is in use. Changes r1.
+@ fit_end - r0 = why: idle, AM_WHY; after the first round always AW_FITOK, a record is in use. Then the
+@   leak and the path as the calibration kept wants them (eng_clips.c). Changes r0..r3, r12, s0..s15.
 	.global	fit_end
 	.thumb_func
 	.type	fit_end, %function
@@ -594,7 +596,7 @@ fit_end:
 	str	r0, [r1, #AM_WHY]
 	movs	r0, #0
 	str	r0, [r1, #AM_ST]
-	bx	lr
+	b	ne_side_new
 
 @ ----------------------------------------------------------------------------
 @ fit_chunk - r0 = per-record function (r0 = the record in the 16-byte form, recs.s RC_BUF; keeps

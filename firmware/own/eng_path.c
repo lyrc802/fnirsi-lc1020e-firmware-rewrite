@@ -3,7 +3,8 @@
  * below 100 Hz, the same whatever is connected, so it counts only beside a tiny voltage: small resistances, V gains 4 .. 7.
  *   h(f, V) = [ a / (1 + j f / fa)  +  (b + c (f / 9 kHz)^2) / (1 - y^2 + j y / Q) / (1 + j f / 14.1 kHz) ] (1 + s ln(V / 0.35 V)),
  *   y = f / f0, times a factor for each V gain; V the generator's level. The form is general, all numbers but the 14.1 kHz are found by
- * each meter itself in the Short of its sockets (eng_clips.c): the short's own R and L grow with the drive, h hardly does. */
+ * each meter itself in the Short of its sockets (eng_clips.c): the short's own R and L grow with the drive, h hardly does.
+ * Then what goes with the gains (eng.h struct ne_side): the leak from the Short's current gains, the path from the Open's V gains. */
 #include "eng.h"
 
 typedef struct ne_cf cf;
@@ -148,18 +149,152 @@ void ne_path_fit(struct ne_path *o, const struct ne_pathpt *p, uint32_t n)
     o->left = __builtin_sqrtf(best / (float)(2U * n - PN));
 }
 
-/* ne_path_z - z = K V / I as measured at f Hz with V gain c5, l = ln(level / 0.35 V), V of av counts: without what the meter added. */
-cf ne_path_z(const struct ne_path *p, cf z, float f, uint32_t c5, float l, float av)
-{
-    const float a = z.r * z.r + z.i * z.i;
-    float q;
-    cf h;
+/* ---- what goes with the gains ---- */
 
-    if (!p || c5 < 4U || !(a > 0.0f && av > 0.0f))
+/* ne_side_leak - from X at n frequencies, each as good as the other. */
+void ne_side_leak(struct ne_side *s, const cf *x, const float *khz, uint32_t n)
+{
+    float a = 0.0f, b = 0.0f, aa = 0.0f, bb = 0.0f;
+
+    while (n--) {
+        const float u = 0.01f * khz[n], v = u * u;
+
+        a += u * x[n].i;
+        aa += v;
+        b += v * x[n].r;
+        bb += v * v;
+    }
+    s->leak[0] = a / aa;
+    s->leak[1] = b / bb;
+}
+
+/* np_ring - x / (1 - x^2 + j x / Q). */
+static cf np_ring(float x, float q)
+{
+    return ne_div((cf){ x, 0.0f }, (cf){ 1.0f - x * x, x / q });
+}
+
+/* np_side - f0 and Q as they stand: A and B of every V gain by least squares. Returns what is left (over the error, squared). */
+static float np_side(struct ne_side *s, cf (*y)[NE_SIDE_NF], const float *khz)
+{
+    float sum = 0.0f;
+
+    for (uint32_t k = 0; k < 4U; k++) {
+        cf t[NE_SIDE_NF], m = { 0.0f, 0.0f }, g = { 0.0f, 0.0f }, h = { 0.0f, 0.0f };
+        float w[NE_SIDE_NF], x[NE_SIDE_NF], aa = 0.0f, bb = 0.0f, d;
+
+        for (uint32_t j = 0; j < NE_SIDE_NF; j++) {     /* B's column is t, A's x t */
+            const float e = 0.1f + 2.5e-3f * khz[j];
+            const cf c = { y[k][j].r, y[k][j].i };
+            float p;
+
+            x[j] = khz[j] / s->f0;
+            t[j] = np_ring(x[j], s->q);
+            w[j] = 1.0f / (e * e);
+            p = w[j] * (t[j].r * t[j].r + t[j].i * t[j].i);
+            aa += p * x[j] * x[j];
+            m.r += p * x[j];
+            bb += p;
+            h.r += w[j] * (t[j].r * c.r + t[j].i * c.i);
+            h.i += w[j] * (t[j].r * c.i - t[j].i * c.r);
+            g.r += w[j] * x[j] * (t[j].r * c.r + t[j].i * c.i);
+            g.i += w[j] * x[j] * (t[j].r * c.i - t[j].i * c.r);
+        }
+        d = 1.0f / (aa * bb - m.r * m.r);
+        s->ab[k][0] = (cf){ (g.r * bb - h.r * m.r) * d, (g.i * bb - h.i * m.r) * d };
+        s->ab[k][1] = (cf){ (h.r * aa - g.r * m.r) * d, (h.i * aa - g.i * m.r) * d };
+        for (uint32_t j = 0; j < NE_SIDE_NF; j++) {
+            const cf e = ne_mul(t[j], (cf){ s->ab[k][0].r * x[j] + s->ab[k][1].r, s->ab[k][0].i * x[j] + s->ab[k][1].i });
+            const float er = y[k][j].r - e.r, ei = y[k][j].i - e.i;
+
+            sum += w[j] * (er * er + ei * ei);
+        }
+    }
+    return sum;
+}
+
+/* ne_side_fit - f0 (40 .. 150 kHz) and Q (0.6 .. 8): every pair of a coarse net, then around the best in halved steps. */
+void ne_side_fit(struct ne_side *s, cf (*y)[NE_SIDE_NF], const float *khz)
+{
+    float best = 1e30f, f0 = 75.0f, q = 2.0f, step = 1.03f;
+
+    for (float a = 40.0f; a < 150.0f; a *= 1.06f)
+        for (float b = 0.6f; b < 8.0f; b *= 1.35f) {
+            float e;
+
+            s->f0 = a;
+            s->q = b;
+            e = np_side(s, y, khz);
+            if (e < best) {
+                best = e;
+                f0 = a;
+                q = b;
+            }
+        }
+    while (step > 1.0001f) {
+        int hit = 0;
+
+        for (uint32_t j = 0; j < 4U; j++) {
+            const float m = j & 1U ? step : 1.0f / step, m4 = m * m * m * m;
+            float e;
+
+            s->f0 = j < 2U ? f0 * m : f0;
+            s->q = j < 2U ? q : q * m4;
+            if (!(s->f0 > 35.0f && s->f0 < 170.0f && s->q > 0.4f && s->q < 12.0f))
+                continue;
+            e = np_side(s, y, khz);
+            if (e < best) {
+                best = e;
+                f0 = s->f0;
+                q = s->q;
+                hit = 1;
+            }
+        }
+        if (!hit)
+            step = 0.5f * (1.0f + step);
+    }
+    s->f0 = f0;
+    s->q = q;
+    s->left = __builtin_sqrtf(np_side(s, y, khz) / (float)(8U * NE_SIDE_NF - 18U));
+}
+
+/* ne_side_y - what V gain c5 adds beside the part at f Hz, 1 / ohm. */
+cf ne_side_y(const struct ne_side *s, float f, uint32_t c5)
+{
+    const float x = 1e-3f * f / s->f0;
+    const cf *a;
+    cf t;
+
+    if (!(s->on & NE_SIDE_PATH) || c5 - 1U > 3U)
+        return (cf){ 0.0f, 0.0f };
+    a = s->ab[c5 - 1U];
+    t = np_ring(x, s->q);
+    return ne_mul((cf){ 1e-9f * t.r, 1e-9f * t.i }, (cf){ a[0].r * x + a[1].r, a[0].i * x + a[1].i });
+}
+
+/* ne_path_z - z = K V / I as measured at f Hz with V gain c5, l = ln(level / 0.35 V), V and I of av and ai counts: without what the
+ * meter added to V, and without the leak: V = V' + X I', I = I' + X V'. */
+cf ne_path_z(const struct ne_path *p, cf z, float f, uint32_t c5, float l, float av, float ai)
+{
+    const float a = __builtin_sqrtf(z.r * z.r + z.i * z.i);
+
+    if (!(a > 0.0f && av > 0.0f && ai > 0.0f))
         return z;
-    q = __builtin_sqrtf(a) / av;                        /* ohm a count */
-    h = np_hum(p->x, f * 1e-3f, c5, l);
-    return (cf){ z.r - q * h.r, z.i - q * h.i };
+    if (p && c5 >= 4U) {
+        const float q = a / av;                         /* ohm a count */
+        const cf h = np_hum(p->x, f * 1e-3f, c5, l);
+
+        z = (cf){ z.r - q * h.r, z.i - q * h.i };
+    }
+#ifndef NE_HOST
+    if (NE_SIDE->on & NE_SIDE_LEAK) {
+        const float u = f * 1e-5f, s = a * ai / av, q = 1.0f / s;       /* ohm for as many counts of V as of I */
+        const cf x = { NE_SIDE->leak[1] * u * u, NE_SIDE->leak[0] * u }, y = ne_mul(x, z);
+
+        z = ne_div((cf){ z.r - s * x.r, z.i - s * x.i }, (cf){ 1.0f - q * y.r, -q * y.i });
+    }
+#endif
+    return z;
 }
 
 #ifndef NE_HOST
@@ -172,6 +307,37 @@ cf ne_path_pt(const uint32_t *p)
     const float *z = (const float *)(p + 2);
 
     return ne_path_z(ne_clip_path(), (cf){ z[0], z[1] }, ne_node(clip_fihz[w >> 16 & 0xFU]), w & 7U,
-                     (float)(w >> 24 & 0xFU) * 0.2310491f - 1.9459101f, (float)(p[1] & 0xFFFFU) * 0.0625f);
+                     (float)(w >> 24 & 0xFU) * 0.2310491f - 1.9459101f, (float)(p[1] & 0xFFFFU) * 0.0625f, (float)(p[1] >> 16) * 0.0625f);
+}
+
+/* ---- the parts' own C, for the frequency fit (fq.s) ----
+ * From 3 to 200 kohm a part keeps its ohms of 1 kHz at every frequency and turns by its own C (measuring/12d). The second
+ * round of the fit, with the leak and the path out, finds its angle at each frequency alone, their slope is C; the third holds it. */
+
+void ne_own_new(void)
+{
+    for (uint32_t p = 0; p < 16U; p++)
+        NE_SIDE->n[p][0] = NE_SIDE->n[p][1] = 0.0f;
+}
+
+/* ne_own_c - a frequency is done: the angles k found for the parts `has`. */
+void ne_own_c(const float *k, uint32_t has, uint32_t hz)
+{
+    struct ne_side *s = NE_SIDE;
+    const float u = 1e-5f * (ne_node(hz) - 1e3f);
+
+    if (s->hold || !(u > 0.0f))
+        return;
+    for (uint32_t p = 0; p < 16U; p++)
+        if (has >> p & 1U) {
+            s->n[p][0] += u * k[p];
+            s->n[p][1] += u * u;
+        }
+}
+
+/* ne_own_turn - by how much part p turns against 1 kHz; 0 = not in the last round. */
+float ne_own_turn(uint32_t p, uint32_t hz)
+{
+    return NE_SIDE->hold ? 1e-5f * (ne_node(hz) - 1e3f) * NE_SIDE->c[p] : 0.0f;
 }
 #endif

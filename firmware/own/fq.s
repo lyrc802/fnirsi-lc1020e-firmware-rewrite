@@ -115,6 +115,7 @@
 	.equ	F_SLOPE,	0x324E288F	@ 1.2e-8
 	.equ	F_FLOOR2,	0x307763DF	@ (30e-6)^2
 	.equ	F_3K,		0x453B8000	@ 3000
+	.equ	F_200K,		0x48435000	@ 200000
 	.equ	F_1K,		0x447A0000	@ 1000
 	.equ	F_PI2,		0x3FC90FDB
 	.equ	F_SE2,		0x38D1B717	@ (1 %)^2
@@ -144,6 +145,8 @@ fq_start:
 	movs	r0, #0
 	str	r0, [r4, #QS_NODE]
 	str	r0, [r4, #QS_ST]
+	bl	ne_own_new
+	movs	r0, #0
 	ldr	r1, =Q_BODY
 	movw	r2, #Q_RECLEN
 1:	subs	r2, r2, #4
@@ -538,11 +541,16 @@ fq_cols:
 	lsrs	r1, r0, #8		@ part
 	add	r3, r4, r1, lsl #2
 	vldr	s0, [r3, #QS_R]
-	ldr	r2, =F_3K
+	ldr	r2, =OWN_GC + O_SIDE - O_GC
+	ldr	r2, [r2, #SD_HOLD]
+	cmp	r2, #0
+	ite	eq
+	ldreq	r2, =F_3K
+	ldrne	r2, =F_200K
 	vmov	s1, r2
 	vcmp.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
-	blt	2f			@ below 3 kOhm: K = 0
+	blt	2f			@ below 3 kOhm (last round: 200, their own C is known then): K = 0
 	movs	r2, #1
 	lsls	r2, r2, r1
 	ldr	r3, [r4, #QS_CM]
@@ -638,7 +646,7 @@ fq_cols:
 	vsub.f32	s18, s18, s1
 	ldr	r0, [r4, #QS_NODE]
 	cmp	r0, #3
-	bhs	14f
+	bhs	15f
 	ldr	r1, =F_3K		@ below 1 kHz a part has no K; from 3 kOhm up its own phase at 1 kHz, the clips'
 	vmov	s0, r1			@   taken out, is its C: it goes as f, so dq has it x (f / 1 kHz - 1)
 	vcmp.f32	s16, s0
@@ -655,6 +663,22 @@ fq_cols:
 	vsub.f32	s1, s1, s2
 	vdiv.f32	s1, s1, s2
 	vmla.f32	s18, s0, s1
+	b	14f
+15:	ldr	r1, =F_3K		@ above: from 3 to 200 kOhm the turn by its C of the round before
+	vmov	s0, r1
+	vcmp.f32	s16, s0
+	vmrs	APSR_nzcv, fpscr
+	blt	14f
+	ldr	r1, =F_200K
+	vmov	s0, r1
+	vcmp.f32	s16, s0
+	vmrs	APSR_nzcv, fpscr
+	bge	14f
+	ldr	r1, =fq_hz
+	ldr	r1, [r1, r0, lsl #2]
+	mov	r0, r6
+	bl	ne_own_turn
+	vadd.f32	s18, s18, s0
 14:	add	r7, r4, r6, lsl #3
 	vstr	s17, [r7, #QS_DQ]
 	vstr	s18, [r7, #QS_DQ + 4]
@@ -820,7 +844,7 @@ fq_solve:
 	ldr	r1, =fq_hz
 	ldr	r0, [r1, r0, lsl #2]
 	uxtb	r1, r9
-	bl	clip_dz			@ what the row's own Short differs from gain 0's, over R (0 without)
+	bl	ne_clip_dq		@ what the row's own Short and V gain differ from gain 0's (0 without)
 	vsub.f32	s17, s17, s0
 	vsub.f32	s18, s18, s1
 	and	r0, r9, #7
@@ -884,9 +908,19 @@ fq_solve:
 	add	r0, r4, r10
 	ldrb	r0, [r0, #QS_COLC]
 	cmp	r0, #0xFF
-	itt	ne
-	addne	r0, r1, r0, lsl #2
-	vstrne	s26, [r0]		@ K: +1
+	beq	6f
+	add	r0, r1, r0, lsl #2
+	cmp	r11, #0
+	bne	7f
+	add	r1, r4, r10, lsl #2	@ (the size only from 200 kOhm on: below, a part keeps that of 1 kHz)
+	vldr	s0, [r1, #QS_R]
+	ldr	r1, =F_200K
+	vmov	s1, r1
+	vcmp.f32	s0, s1
+	vmrs	APSR_nzcv, fpscr
+	blt	6f
+7:	vstr	s26, [r0]		@ K: +1
+6:
 	cmp	r11, #0
 	ite	eq
 	vmuleq.f32	s0, s17, s26
@@ -924,6 +958,12 @@ fq_solve:
 	bl	fq_mask
 	cmp	r11, #0
 	beq	13f
+	ldr	r0, [r4, #QS_NODE]
+	ldr	r1, =fq_hz
+	ldr	r2, [r1, r0, lsl #2]
+	ldr	r1, [r4, #QS_CM]
+	add	r0, r4, #QS_KI
+	bl	ne_own_c		@ the angles found (eng_path.c)
 	bl	fq_store		@ the node is done
 	b	14f
 13:	ldr	r0, [r4, #QS_IT]

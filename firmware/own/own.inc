@@ -839,6 +839,13 @@
         .if     REC_NPG > RC_SEQ
         .error  "own.inc: RC_OWN holds one byte per pool page"
         .endif
+@ eng_path.c: struct ne_side, behind it
+        .equ    O_SIDE,         O_REC + REC_SIZE
+        .equ    SIDE_SIZE,      0x160
+        .equ    SD_HOLD,        0x58            @ word: the fit's last round
+        .if     O_SIDE + SIDE_SIZE > O_GC + GC_SIZE
+        .error  "own.inc: O_SIDE does not fit the unused end of O_GC"
+        .endif
         .if     RC_END > REC_SIZE
         .error  "own.inc: the record pool state does not fit REC_SIZE"
         .endif
