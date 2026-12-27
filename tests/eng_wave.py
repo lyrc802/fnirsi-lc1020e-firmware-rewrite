@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eng_host, eng_plan as P
 
 LIB = eng_host.load()
-many = lambda w: (lambda: LIB.ne_many(w.n, w.k, w.a), lambda: LIB.ne_apart(w.a), lambda: LIB.ne_dense(w.f, w.a))[w.wait]()
+many = lambda w: (lambda: LIB.ne_many(w.n, w.k, w.a), lambda: LIB.ne_apart(w.a), lambda: LIB.ne_dense(w.a))[w.wait]()
 bad, off, plans, free, slow, few = 0, [], {}, 0, 0, 999
 LIB.eng.opt = 4 if P.CLOSE else 0                           # NE_CLOSE=1: the rule up to 1.02.89
 for f in range(20, 100001, int(sys.argv[1]) if len(sys.argv) > 1 else 1):

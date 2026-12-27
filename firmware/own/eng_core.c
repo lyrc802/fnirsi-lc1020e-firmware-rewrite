@@ -33,6 +33,7 @@
 #define NC_OPEN         11e6f           /* ohm up to 1 kHz, above that by 1 / f (meas.s own_open_lim / 10) */
 #define NC_GONE         0.05f           /* less than this of the current the part drew, and within the noise: it is gone */
 #define NC_SURE         3U              /* slices in a row: an open flickers below that for one */
+#define NC_ROUND_FM     40U             /* from so many batches a frame the moments of sampling even out in it (nc_round) */
 #define NC_FRAME_MS     100U            /* ms in a frame */
 #define NC_MIN_S        5e-6f           /* the least scatter of a frame ever believed */
 
@@ -433,19 +434,54 @@ int ne_core_last(struct ne_core *c, uint32_t n, struct ne_cf *z)
     return 1;
 }
 
+/* nc_round - frames until the moment of sampling (NE_SHIFTS of them, one a batch) stands where it stood: at low frequencies the batches
+ * differ by it, by some % with a small capacitor, and only whole rounds are free of that. 1 = a frame holds enough of them. */
+static uint32_t nc_round(void)
+{
+    const struct ne_eng *e = NE;
+    uint32_t p = 1;
+
+    if (e->k != 1U || e->half || !e->fm || e->fm >= NC_ROUND_FM)
+        return 1;
+    while (p * e->fm % NE_SHIFTS)
+        p++;
+    return p;
+}
+
 /* ne_core_est - Z of the window and its relative standard error (size, angle): the largest that single frames, blocks of 5
- * and blocks of 10 give (a wander is not noise). Returns the frames in it, 0 = none yet (not ready). */
+ * and blocks of 10 give (a wander is not noise). Where a round of the moments of sampling takes several frames: Z of whole rounds,
+ * the scatter between frames a round apart, blocks of whole rounds. Returns the frames in it, 0 = none yet (not ready). */
 uint32_t ne_core_est(struct ne_core *c, struct ne_cf *z, struct ne_cf *se)
 {
     const uint32_t n = c->wn;
+    uint32_t p = nc_round(), from = 0, b0 = 5;
     cf m, s;
 
     if (!n)
         return 0;
-    m = nc_x(nc_sum(c, 0, n), 1.0f / (float)n);
+    if (n < 3U * p)
+        p = 1;
+    if (p > 1U) {
+        from = n % p;
+        b0 = (4U + p) / p * p;
+    }
+    m = nc_x(nc_sum(c, from, n), 1.0f / (float)(n - from));
     *z = nc_mul(c->z0, (cf){ 1.0f + m.r, m.i });
-    s = nc_x(nc_sigma(c), 1.0f / __builtin_sqrtf((float)n));
-    for (uint32_t b = 5; b <= 10U; b += 5U) {
+    s = nc_sigma(c);
+    if (p > 1U) {
+        float r = 0.0f, i = 0.0f;
+
+        for (uint32_t j = p; j < n; j++) {
+            const cf x = nc_sub(*nc_w(c, j), *nc_w(c, j - p));
+
+            r += x.r * x.r;
+            i += x.i * x.i;
+        }
+        s.r = nc_max(NC_MIN_S, __builtin_sqrtf(r / (float)(2U * (n - p))));
+        s.i = nc_max(NC_MIN_S, __builtin_sqrtf(i / (float)(2U * (n - p))));
+    }
+    s = nc_x(s, 1.0f / __builtin_sqrtf((float)(n - from)));
+    for (uint32_t b = b0; b <= 2U * b0; b += b0) {
         const uint32_t nb = n / b, a = n - nb * b;
         const cf mb = nc_x(nc_sum(c, a, n), 1.0f / (float)(nb * b));
         float r = 0.0f, i = 0.0f, d = (float)nb * ((float)nb - 1.0f);

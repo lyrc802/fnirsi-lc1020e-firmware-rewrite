@@ -415,8 +415,8 @@ void ne_init(void);
 const struct ne_wave *ne_wave(uint32_t word);           /* eng_freq.c: the plan of a frequency */
 uint32_t ne_many(uint32_t n, uint32_t k, uint32_t t);
 uint32_t ne_apart(uint32_t t);
-uint32_t ne_dense(uint32_t f, uint32_t t);
-static inline uint32_t ne_avg(const struct ne_wave *w) { return NE->opt & NE_O_PLAIN ? 1U : w->wait == 1U ? ne_apart(w->a) : w->wait ? ne_dense(w->f, w->a) : ne_many(w->n, w->k, w->a); }
+uint32_t ne_dense(uint32_t t);
+static inline uint32_t ne_avg(const struct ne_wave *w) { return NE->opt & NE_O_PLAIN ? 1U : w->wait == 1U ? ne_apart(w->a) : w->wait ? ne_dense(w->a) : ne_many(w->n, w->k, w->a); }
 void ne_arm(const struct ne_wave *w);   /* the capture starts again */
 void ne_change(uint32_t ms);            /* a setting or a gain is about to change */
 void ne_irq(void);                      /* DMA2 channel 5, half and full (src/vectors.s) */

@@ -1063,7 +1063,7 @@ def h23():
         for o in (0x40, 0):
             E.opt = o
             w = LIB.ne_wave(f).contents
-            n, k, many = w.n, w.k, (lambda: LIB.ne_many(w.n, w.k, w.a), lambda: LIB.ne_apart(w.a), lambda: LIB.ne_dense(w.f, w.a))[w.wait]()
+            n, k, many = w.n, w.k, (lambda: LIB.ne_many(w.n, w.k, w.a), lambda: LIB.ne_apart(w.a), lambda: LIB.ne_dense(w.a))[w.wait]()
             t, turn = w.a // many, n * w.a + w.d
             REG['ar'].value, REG['cc3'].value = t - 1, 1
             ne_arm(f, False)

@@ -32,10 +32,8 @@
 #define NF_WAIT_T       288000U         /*   2 ms where they are more than one */
 #define NF_WAIT_NEAR    4.0f            /* Hz: so far from the frequency asked for at most, by steps of NF_NEAR (over 2 only 8656 and 8819) */
 #define NF_DENSE_HZ     360U            /* up to here nf_dense */
-#define NF_DENSE        360U            /* ticks between two conversions there: 2.5 us, */
-#define NF_DENSE_SHORT  236U            /*   1.6 us below NF_DENSE_LOW Hz, */
-#define NF_DENSE_LOW    23U
-#define NF_DENSE_OFF    22U             /*   more or less by so much at most */
+#define NF_DENSE        240U            /* ticks between two conversions there: 1.67 us, */
+#define NF_DENSE_OFF    15U             /*   more or less by so much at most (225 = the fastest used) */
 #define NF_DENSE_FEW    550U            /* entries a period at least */
 #define NF_WAIT_FEW     64U             /* entries a period at least, else as without nf_wait */
 
@@ -69,17 +67,15 @@ uint32_t ne_apart(uint32_t t)
     return 0;
 }
 
-/* ne_dense - how many conversions are averaged into one of t ticks at f Hz so that they are as near NF_DENSE apart as they can be; 0 =
+/* ne_dense - how many conversions are averaged into one of t ticks so that they are as near NF_DENSE apart as they can be; 0 =
  * not within NF_DENSE_OFF. */
-uint32_t ne_dense(uint32_t f, uint32_t t)
+uint32_t ne_dense(uint32_t t)
 {
-    const uint32_t aim = f < NF_DENSE_LOW ? NF_DENSE_SHORT : NF_DENSE;
-
     for (uint32_t d = 0; d <= NF_DENSE_OFF; d++) {
-        if (t % (aim - d) == 0U)
-            return t / (aim - d);
-        if (t % (aim + d) == 0U)
-            return t / (aim + d);
+        if (t % (NF_DENSE - d) == 0U)
+            return t / (NF_DENSE - d);
+        if (t % (NF_DENSE + d) == 0U)
+            return t / (NF_DENSE + d);
     }
     return 0;
 }
@@ -251,13 +247,13 @@ static uint32_t nf_wait(uint32_t f, float near, struct ne_wave *w)
 }
 
 /* nf_dense - up to NF_DENSE_HZ. There the signal of a small capacitor is weak and its spikes, one a stair, have to be caught by many
- * conversions: the noise of one is 17 counts when they are 1.6 us apart, 39 at 2.5, 80 from 8 us on (220 pF, whatever the frequency). The
- * error that depends on that time is 0 near 2.55 us: 2.5 us is the best of both, at 20 Hz 1.6; from about 360 Hz on nf_wait is as good.
+ * conversions: the noise of one is 17 counts when they are 1.6 us apart, 39 at 2.5, 80 from 8 us on (220 pF, whatever the frequency), so
+ * at 1.6 us a reading is steady in a fraction of the time.
  * Few stairs make spikes the converter cannot hold (220 pF: 520 and fewer clip, 543 do not). So of the plans near enough the one with
  * the time nearest to that and the most entries; exact ones first. 0 = there is none. */
 static uint32_t nf_dense(uint32_t f, struct ne_wave *w)
 {
-    const uint32_t far = NF_FAR / f, lim = far < NF_FAR_K ? far : NF_FAR_K, aim = f < NF_DENSE_LOW ? NF_DENSE_SHORT : NF_DENSE;
+    const uint32_t far = NF_FAR / f, lim = far < NF_FAR_K ? far : NF_FAR_K;
 
     for (float near = 0.001f; near < NF_WAIT_NEAR; near = near < 0.1f ? 0.1f : 2.0f * near) {
         uint32_t best = 0xFFFFU;
@@ -265,11 +261,11 @@ static uint32_t nf_dense(uint32_t f, struct ne_wave *w)
         for (uint32_t n = NE_BATCH; n >= NF_N_MIN; n -= 4U) {
             const uint32_t a0 = (uint32_t)(NE_CLOCK / ((float)n * (float)f));
 
-            for (uint32_t q = a0 / (aim + NF_DENSE_OFF); q <= a0 / (aim - NF_DENSE_OFF) + 1U; q++)
+            for (uint32_t q = a0 / (NF_DENSE + NF_DENSE_OFF); q <= a0 / (NF_DENSE - NF_DENSE_OFF) + 1U; q++)
                 for (uint32_t a = q ? a0 / q * q : 1U, end = a + q; q && a <= end; a += q) {
-                    const uint32_t t = n * a, many = ne_dense(f, a), s = many ? a / many : 0U;
+                    const uint32_t t = n * a, many = ne_dense(a), s = many ? a / many : 0U;
                     const float d = NE_CLOCK / (float)t - (float)f;
-                    const uint32_t off = s < aim ? aim - s : s - aim;
+                    const uint32_t off = s < NF_DENSE ? NF_DENSE - s : s - NF_DENSE;
 
                     if (!many || (d < 0.0f ? -d : d) > near)
                         continue;
