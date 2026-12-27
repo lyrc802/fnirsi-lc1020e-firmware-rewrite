@@ -1067,7 +1067,7 @@ def find_text(rig, fb, text):
 
 @case
 def c21_progress_and_fail_text_on_the_panel():
-    """Revision 10 item 6 (the dialog counted to 12, then showed 3, 4, 5): a short sweep
+    """Revision 10 item 6 (the owner, 2026-11-23: the dialog counted to 12, then showed 3, 4, 5): a short sweep
     with the panel model; the panel log is cleared at every cal_point, so the replay holds what was drawn
     since. 0.5 s after cal_point(12): the status object's string is "13/16" (the number and the
     formatter) and it is on the panel whole, every glyph from the leading "1" on (the text object and

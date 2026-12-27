@@ -43,7 +43,7 @@
 @       0x0800C724 sets the icon's picture only when a screen is built, so while the icon exists
 @       (PF_ICON, set by own_batt_icon at fn_0800c848, cleared by pwr_obj_del when it or an
 @       ancestor is deleted) every 30 s its level is worked out again and the picture changed
-@       only when the level differs (30 s, not every second).
+@       only when the level differs (owner, 2026-11-21: 30 s, not every second).
 @   A requested power-off is final: it is started with ctl.s power_path (event 0xFE with mask 1
 @   and the guard off, the path of POWER_OFF: 0x08009452 save through own_save, beep, 0x0800B274
 @   PA8 low; on USB power off_step's powered-off mode), again once a second while it has not
@@ -110,7 +110,7 @@
 	.equ	RS_LOWV,	2		@ low-voltage countdown at 0
 
 	.equ	SEC_MS,		1000		@ the once-a-second period, GUI tick ms
-	.equ	ICON_MS,	30000		@ the battery icon period
+	.equ	ICON_MS,	30000		@ the battery icon period (owner, 2026-11-21)
 	.equ	LOWV_FLOOR,	0x404CCCCD	@ 3.2f (0x0800C7FC, literal of 0x0800C724)
 	.equ	LOWV_COUNT,	10		@ start of the countdown (0x0800C7B8)
 	.equ	LR_VENDOR_DEL,	0x0800C7E3	@ return address of the bl fn_08023690 at 0x0800C7DE

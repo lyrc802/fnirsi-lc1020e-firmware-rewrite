@@ -795,7 +795,7 @@ fn_0800ca2c:
 	.type fn_0800ce54, %function
 fn_0800ce54:
 .ifdef OWN
-	b.w	own_logo		@ our build: own/logo.s
+	b.w	own_logo		@ our build: the logo "FU**NIRSI" (own/logo.s, F9)
 @ our build: the rest of the body is left out; its bytes are a code hole for our sections
 @ (link_units.ld, tests/check_pack.py CODE_HOLES)
 .else

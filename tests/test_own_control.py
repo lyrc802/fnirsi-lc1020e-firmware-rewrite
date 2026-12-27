@@ -1733,7 +1733,7 @@ def cal_staged(rig, blk):
 
 def _k30_guard(state):
     """Every key bit x (short, hold 1100 ms) in one state of STATES (the cases k30a..k30l, one per
-    state, so a full pass spreads them over the cores; as one case it took
+    state, so a full pass spreads them over the cores; owner 2026-11-22, after the single case took
     more than 7200 s in a full pass), each from a fresh start: the
     state reached by physical keys (KeyPad), the KEY command, then at least 50 main-loop passes (and,
     once the calibration sweep fn_0800bd5c runs, at least 50 of its calls; it finishes at step 45),

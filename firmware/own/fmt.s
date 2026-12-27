@@ -19,7 +19,7 @@
 @ - R, |Z|, X (ohm), C (nF) and L (uH):
 @   - OL when the value is not finite or its magnitude lies above the manual's measurement range
 @     (UM 1543: R 0..10 Mohm, C 0..100 mF, L 0..100 H; |Z| and X by the R row);
-@   - a finite negative value by its quantity (revision 14 rule 1; it corrects
+@   - a finite negative value by its quantity (revision 14 rule 1, owner 2026-11-24; it corrects
 @     revision 13, which showed every negative as 0): the true value lies at one end of its range.
 @     Quantities proportional to a near-zero component, series R (Rs = Re Z), parallel C (Cp = Im
 @     Y / w), series L (Ls = Xs / w): 0, the vendor formatter's own text of 0 ("0.0000" ohm, index
@@ -177,7 +177,7 @@ own_fmt_q:
 					@ fall through to fmt_dq
 
 @ ----------------------------------------------------------------------------
-@ fmt_dq - D and Q beside a C or L shown as 0 (revision 15): own_fmt_d /
+@ fmt_dq - D and Q beside a C or L shown as 0 (revision 15, owner 2026-11-24): own_fmt_d /
 @   own_fmt_q's registers (s0 = D or Q, r0..r2 the vendor interface, r3 = K_DQ and its rule).
 @   When the main row (byte 0x200011E4, fn_0800d3d8's case: 2 C, 3 L) is C or L, that value
 @   (0x200050BC / 0x200050C0) is formatted by own_fmt_c / own_fmt_l into buffers on the stack;
