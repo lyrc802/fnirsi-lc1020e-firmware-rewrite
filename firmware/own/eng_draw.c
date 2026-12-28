@@ -6,8 +6,10 @@
  * A shape is an outer box in the edge's color and an inner one (smaller by the border) in the fill's.
  */
 #include <stdint.h>
+#include "eng.h"
 
 #define DR_END 0xFF             /* end of a list; as a color: nothing painted there */
+#define DR_BAR 0xFE             /* the list's first: the settling bar */
 #define DR_DASH 1               /* the border in dashes of 5, gaps of 3 */
 #define DR_OPEN 2               /* no border at the bottom */
 struct dr_shape { uint16_t x, w; uint8_t y, h, r, flags, fill, edge, border; int8_t slant; };    /* slant: narrower by it on both sides at the top (below 0: at the bottom) */
@@ -48,18 +50,40 @@ static void dr_mix(uint8_t *p, uint32_t c, float k)
     p[1] = (uint8_t)(c >> 8);
 }
 
+/* The settling bar (view.s vw_bar): BAR_N segments of 5 rows, 1 row between; from the bottom one a segment for every
+ * 1.31 times the error is above 20 ppm (NM_WANDER, always in it), so the top is 1 %. Red above 0.1 %, yellow, green below 0.01 %. */
+#define BAR_N 23
+uint32_t own_bar_lit(float e)
+{
+    uint32_t n = 0;
+
+    for (float t = 2e-5f; n < BAR_N && e > t; t *= 1.3102f) n++;
+    return n;
+}
+
+static uint32_t dr_bar(int32_t y)               /* the color's number: 0 between, 1 .. 3 lit, 4 .. 6 not */
+{
+    const int32_t k = BAR_N - 1 - y / 6;
+
+    if (y % 6 == 5) return 0;
+    return (k > 13 ? 1U : k > 5 ? 2U : 3U) + (k < (int32_t)NE_W(OWN_ENG + EN_BARN) ? 0U : 3U);
+}
+
 /* Row y from x on, n pixels of 3 bytes (color, color, alpha) -> 1. */
 int own_draw_row(const uint8_t *img, int32_t x, int32_t y, int32_t n, uint8_t *out)
 {
     const uint32_t *dsc = *(const uint32_t *const *)(img + 4);
     const uint16_t *color = (*(const struct dr_tables *const *)(img + 0x24))->color;
 
+    const uint8_t *const list = (const uint8_t *)dsc[1];
+    const uint32_t bg = *list == DR_BAR ? color[dr_bar(y)] : color[0];
+
     for (int32_t i = 0; i < n; i++) {
-        out[3 * i] = (uint8_t)color[0];
-        out[3 * i + 1] = (uint8_t)(color[0] >> 8);
+        out[3 * i] = (uint8_t)bg;
+        out[3 * i + 1] = (uint8_t)(bg >> 8);
         out[3 * i + 2] = 255;
     }
-    for (const uint8_t *l = (const uint8_t *)dsc[1]; *l != DR_END; l++) {
+    for (const uint8_t *l = list; *l < DR_BAR; l++) {
         const struct dr_shape *s = &own_shapes[*l];
         float a, b, c, d;
 

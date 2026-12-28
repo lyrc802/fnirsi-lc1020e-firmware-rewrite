@@ -756,6 +756,11 @@
         .equ    EN_LREL,        0x7C            @ view.s lvl_*: 1 = LEVEL pressed with this capacitor on (CERAMIC / FILM): no limit
         .equ    EN_LSH,         0x80            @   the held level shown (0: not held),
         .equ    EN_LT,          0x84            @   and since when (V_TICK): amber blinks for 2 s
+        .equ    EN_BERR,        0x88            @ fmt.s fmt_limits: error of the display text made last (0 none: FAST, no part)
+        .equ    EN_BE0,         0x8C            @ fmt.s dfmt_hys: the same of the value in display row 0,
+        .equ    EN_BE1,         0x90            @   and row 1 (relative; D and theta in radians)
+        .equ    EN_BAR,         0x94            @ view.s vw_bar: the settling bar (picture object),
+        .equ    EN_BARN,        0x98            @   and how many of its segments are lit
         .equ    ENG_NMAX,       240             @ meas.s: the slow memory, 240 windows of 250 ms = 60 s
         .equ    PR_Z,           0x00            @ ring of the last 9 accepted Zm (re, im) of meas.s
         .equ    PR_C,           0x50            @ ring of the last 9 accepted window samples of cal.s

@@ -2572,6 +2572,8 @@ own_vw_paint:
 	bl	fn_08023170
 .Lq_info:
 	bl	vw_paint_info
+	mov	r0, r5
+	bl	vw_bar
 .Lq_out:
 	pop	{r4, r5, r6, r7, r8, r9, r10, pc}
 @ screen 2: the compare builder fn_0800d50c builds the measure screen first (fn_0800ca2c, whose
@@ -2580,7 +2582,7 @@ own_vw_paint:
 @   holds the checker's CNT; its letter hidden), the row-2 letter shown, the Func label the vendor's text (fn_0800f294's table 0x20000258 by language
 @   and Func) in white.
 .Lq_two:
-	movs	r0, #9			@ none of our screen-1 labels over the checker
+	movs	r0, #10			@ none of our screen-1 labels over the checker
 	bl	vw_labels_hide
 	ldr	r6, =V_GLY
 	movs	r9, #0
@@ -2638,6 +2640,83 @@ own_vw_paint:
 	movs	r3, #2
 	bl	fn_08023170
 	b	.Lq_out
+
+@ vw_bar - the settling bar at the left edge: how far the noise may still move the value shown (r0 = its row:
+@   EN_BE0 / EN_BE1, the error that also limits its digits). Hidden at FAST (no error), without a part, under a
+@   window and on the health items. One picture whose rows are painted from EN_BARN (eng_draw.c). Changes r0..r3, r12, s0..s15.
+	.equ	BAR_X,		8
+	.equ	BAR_Y,		45
+	.thumb_func
+	.type	vw_bar, %function
+vw_bar:
+	push	{r4, r5, r6, lr}
+	ldr	r6, =OWN_ENG
+	movs	r5, #0			@ r5 = segments lit
+	cmp	r0, #2
+	bhs	.Lvb_n			@ the result pages: no reading
+	add	r1, r6, r0, lsl #2
+	vldr	s0, [r1, #EN_BE0]
+	ldr	r4, =OWN_PICK
+	ldr	r0, [r4, #VW_BST]
+	cbz	r0, .Lvb_n		@ no part
+	ldr	r0, [r4, #VW_WIN]
+	cbnz	r0, .Lvb_n		@ a window over it
+	ldr	r0, [r4, #VW_HON]
+	cbz	r0, .Lvb_e
+	bl	vw_item			@ a health item: its two lines are there
+	cbz	r0, .Lvb_e
+	ldr	r0, [r0, #IT_FLAGS]
+	tst	r0, #F_HEALTH
+	bne	.Lvb_n
+.Lvb_e:
+	bl	own_bar_lit
+	mov	r5, r0
+.Lvb_n:
+	movw	r0, #O_ENG + EN_BAR - O_PICK
+	bl	vw_obj
+	movs	r4, r0
+	bne	.Lvb_have
+	cbz	r5, .Lvb_out		@ made when first needed
+	ldr	r0, =V_ROOT
+	ldr	r0, [r0]
+	cbz	r0, .Lvb_out
+	bl	fn_0802122c		@ a picture object on the root
+	movs	r4, r0
+	beq	.Lvb_out
+	str	r4, [r6, #EN_BAR]
+	movs	r0, #0
+	str	r0, [r6, #EN_BARN]
+	mov	r0, r4
+	movs	r1, #1			@ top left
+	movs	r2, #BAR_X
+	movs	r3, #BAR_Y
+	bl	fn_08023170
+.Lvb_have:
+	mov	r0, r4
+	cbnz	r5, .Lvb_show
+	bl	vw_hide
+	b	.Lvb_out
+.Lvb_show:
+	ldr	r1, [r6, #EN_BARN]
+	cmp	r1, r5
+	beq	.Lvb_same
+	str	r5, [r6, #EN_BARN]
+	ldr	r1, =vw_barpic
+	bl	fn_08021c14		@ drawn again
+	mov	r0, r4
+.Lvb_same:
+	bl	vw_show
+.Lvb_out:
+	pop	{r4, r5, r6, pc}
+	.ltorg
+	.p2align 2
+vw_barpic:	.word	9 | 0x300 | 10 << 10 | 137 << 21, vw_barl, vw_barc
+vw_barc:	.byte	0x21, 0x14, 0x08, 0xFF		@ b g r a: the screen's color,
+	.byte	0x36, 0x3E, 0xE0, 0xFF, 0x28, 0xB4, 0xF0, 0xFF, 0x55, 0xDD, 0x33, 0xFF	@ lit: red, yellow, green
+	.byte	0x24, 0x1B, 0x2A, 0xFF, 0x22, 0x2E, 0x2D, 0xFF, 0x29, 0x34, 0x0F, 0xFF	@ not lit
+	.fill	9 * 4, 1, 0
+vw_barl:	.byte	0xFE, 0xFF			@ eng_draw.c DR_BAR
+	.p2align 2
 
 @ vw_mode_text - r0 = VW_MTXT with the mode name written. Changes r0..r3, r12.
 	.thumb_func
@@ -3279,8 +3358,8 @@ vw_wcat:
 	strb	r1, [r0]
 	pop	{r4, r6, r7, pc}
 
-@ vw_labels_hide - r0 = how many of vw_lbls to hide (3: the result pages; 6: all the health ones; 9: also MEASURING
-@   and the tags, our screen-1 labels, on the compare screen, where the health lines
+@ vw_labels_hide - r0 = how many of vw_lbls to hide (3: the result pages; 6: all the health ones; 10: also MEASURING,
+@   the tags and the settling bar, our screen-1 labels, on the compare screen, where the health lines
 @   stayed over the checker). AAPCS.
 	.thumb_func
 	.type	vw_labels_hide, %function
@@ -3299,7 +3378,8 @@ vw_labels_hide:
 	pop	{r4, pc}
 	.p2align 2
 vw_lbls:	.hword	VW_PG1, VW_PG2, VW_PGL, VW_INFO1, VW_INFO2, VW_HSET, VW_BUSY, VW_MPIC, VW_CPIC
-	.hword	VW_RPIC, O_FUNC + MF_LPIC - O_PICK	@ (from the 10th: vw_labels_hide's counts stop before)
+	.hword	O_ENG + EN_BAR - O_PICK
+	.hword	VW_RPIC, O_FUNC + MF_LPIC - O_PICK	@ (from the 11th: vw_labels_hide's counts stop before)
 vw_lbls_end:
 
 @ own_vw_root - in place of fn_0800ca2c's fn_08023678 (ui_41.s 0x0800CA66, the measure screen's new

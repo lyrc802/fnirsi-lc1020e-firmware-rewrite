@@ -373,6 +373,13 @@ dfmt_hys:
 	vmov	s16, r0			@ D below 0 or -0: +0, the text own_fmt_d shows (v1.02.42)
 .Ldh_fmt:
 	bl	dh_fmt			@ the new value's text
+	ldr	r0, =OWN_ENG
+	ldr	r1, [r0, #EN_BERR]
+	ldr	r2, =OWN_FUNC + MF_HYS0
+	cmp	r8, r2
+	ite	eq
+	streq	r1, [r0, #EN_BE0]
+	strne	r1, [r0, #EN_BE1]
 	bl	dh_nl
 	mov	r10, r0			@ r10 = N | length << 16 of it
 	ldr	r0, =V_SPEED
@@ -445,6 +452,9 @@ dh_fmt:
 	ldr	r0, =OWN_FUNC
 	movs	r1, #1
 	str	r1, [r0, #MF_DISP]	@ the display digit rules for this call
+	ldr	r0, =OWN_ENG
+	movs	r1, #0
+	str	r1, [r0, #EN_BERR]
 	vmov.f32	s0, s16
 	mov	r0, r4
 	mov	r1, r5
@@ -934,6 +944,8 @@ fmt_limits:
 	movs	r1, #1			@ theta: 0.1 degree, none when 2 x 57.3 PR_SER > 0.1
 	vldr	s1, [r12, #4]
 .Lfl_dec:
+	ldr	r12, =OWN_ENG
+	vstr	s0, [r12, #EN_BERR]	@ for the settling bar
 	vcmpe.f32	s0, s1
 	vmrs	APSR_nzcv, fpscr
 	it	gt
@@ -969,6 +981,8 @@ fmt_limits:
 	vsqrt.f32	s0, s2		@ e = sqrt(r^2 + (t p)^2)
 .Lfl_cnt:				@ PREC (v1.02.13): no digit finer than 2 standard errors,
 					@ counts <= 1 / (2 e), at least 99
+	ldr	r12, =OWN_ENG
+	vstr	s0, [r12, #EN_BERR]	@ for the settling bar
 	vcmp.f32	s0, #0
 	vmrs	APSR_nzcv, fpscr
 	ble	.Lfl_set		@ 0 (not PREC, no spread yet) or NaN: 4 digits
