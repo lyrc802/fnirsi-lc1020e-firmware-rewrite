@@ -2621,8 +2621,8 @@ lcr_lists:
 set_tab:
 	.byte	1, 0, 0, 0		@ 0 brightness: item 2, 10..100 step 10 (fn_0800f5e8)
 	.word	V_BRIGHT, 10, 100, 10, T_MENU + 36 + 8, 0
-	.byte	1, 0, 0, 0		@ 1 volume: item 3
-	.word	V_VOLUME, 10, 100, 10, T_MENU + 36 + 12, 0
+	.byte	1, 0, 0, 0		@ 1 volume: item 3, 0 = silent
+	.word	V_VOLUME, 0, 100, 10, T_MENU + 36 + 12, 0
 	.byte	0, 4, 0, 0		@ 2 off time: item 4, 0..3
 	.word	V_OFFTIME, 0, 3, 1, T_MENU + 36 + 16, T_OFFTIME + 16
 	.byte	0, 3, 0, 0		@ 3 warn type: sorting row 2, NG / OK / BOTH

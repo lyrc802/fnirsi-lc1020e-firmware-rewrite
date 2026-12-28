@@ -21,6 +21,13 @@
  *                          (ampui.s au_usb), with either: struct ne_leads
  *   15, leads u8, 0, f32   what readings with these leads are freed of at so many Hz (20 .. 100000): 4 floats, the Short's R and X
  *                          (ohm), the Open's G and B (siemens); status 3 = their Short or Open is not stored
+ *   16, from u16, codes u16 ..       many sines at once (eng.h struct ne_tones): a part of the generator's table, from entry from on; not
+ *                          while they run
+ *   17, m u16, step u32, a u32, n u16, avg u16, skip u16, rounds u32   start: the m entries sent, one every step ticks; a conversion
+ *                          every a ticks, avg of them a place, n places a round; skip halves of 128 conversions, then add up rounds
+ *   18, skip u16, rounds u32         the same signal goes on: the sums from 0 again
+ *   19, from u16           struct ne_tones, then the sums (V, then I) from word from on, as many as fit; without the sums while they
+ *                          are being made, before the start the table sent. Request 4 ends it, as every start of the generator does
  * tools: tests/eng_host.py has the records, lc1020e/tools/ppm/e3_rec.py reads them.
  */
 #include "eng.h"
@@ -152,6 +159,69 @@ static uint32_t ne_send_leads(uint8_t *out)
     return sizeof o;
 }
 
+/* ne_tones_cmd - requests 16 .. 19: many sines at once. */
+static uint64_t ne_tones_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
+{
+    struct ne_tones *t = NE_TONES;
+    const uint32_t a = req[1] | (uint32_t)req[2] << 8;
+    const ne_any *w = (const ne_any *)(req + 3);
+
+    if (NE_WORD(V_CAL_RUN) || !ne_mine() || (req[0] == 18U && t->on != 2U) || (req[0] < 18U && t->on))
+        return ne_ans(S_NOT_NOW, 0);
+    t->seen = NE_TICK;
+    if (req[0] == 16U) {
+        const uint32_t n = (len - 3U) / 2U;
+        volatile uint16_t *tab = (volatile uint16_t *)(void *)NE_TONES_SUM;
+
+        if (!(len & 1U) || a + n > FP_NMAX)
+            return ne_ans(S_BAD_ARG, 0);
+        NE->log = 0;                    /* (the same memory) */
+        for (uint32_t j = 0; j < n; j++) {
+            const int32_t y = req[3U + 2U * j] | (int32_t)req[4U + 2U * j] << 8;
+
+            if (y < 2048 - NE_TONES_TOP || y > 2048 + NE_TONES_TOP)
+                return ne_ans(S_BAD_ARG, 0);
+            tab[a + j] = (uint16_t)y;
+        }
+        return ne_ans(S_OK, 0);
+    }
+    if (req[0] == 17U) {
+        const uint32_t step = len == 21U ? w[0] : 0U, conv = len == 21U ? w[1] : 0U;
+        const uint32_t n = len == 21U ? w[2] & 0xFFFFU : 0U, avg = len == 21U ? w[2] >> 16 : 0U;
+        const uint32_t skip = len == 21U ? *(const ne_any *)(req + 15) & 0xFFFFU : 0U, rounds = len == 21U ? *(const ne_any *)(req + 17) : 0U;
+
+        /* a round must hold the table a whole number of times; 40 ticks: the generator's DMA; 64 bits: no sum of ticks runs over */
+        if (a < 2U || a > FP_NMAX || step < 40U || step > 131072U || (step > 65536U && step & 1U) || conv < NE_SAMPLE_MIN || conv > 65536U || n < 2U || n > NE_TONES_N || !avg || !rounds || avg * rounds > 0xFFFFFFFFU / 4095U || rounds > 0xFFFFFFFFU / 4095U)
+            return ne_ans(S_BAD_ARG, 0);
+        t->m = (uint16_t)a;
+        t->step = step;
+        t->a = conv;
+        t->n = (uint16_t)n;
+        t->avg = (uint16_t)avg;
+        t->skip = (uint16_t)skip;
+        t->rounds = rounds;
+        t->on = 1;
+        NE->again = (NE_TICK + 20U) | 1U;
+        return ne_ans(S_OK, 0);
+    }
+    if (req[0] == 18U) {
+        if (len != 7U || !w[0] || w[0] > 0xFFFFFFFFU / 4095U / t->avg)
+            return ne_ans(S_BAD_ARG, 0);
+        ne_tones_go(a, w[0]);
+        return ne_ans(S_OK, 0);
+    }
+    {
+        const struct ne_tones now = *t;
+        uint8_t *o = ne_put(out, &now, sizeof now);
+        uint32_t j = a;
+
+        if (now.on != 1U && !now.rounds)
+            for (; j < 2U * NE_TONES_N && (uint32_t)(o - out) + 4U <= NE_OUT; j++)
+                o = ne_put(o, &NE_TONES_SUM[j], 4);
+        return ne_ans(S_OK, (uint32_t)(o - out));
+    }
+}
+
 /* ne_step - once per main-loop pass: the estimate, and the restart asked for by request 4 or 5. */
 void ne_step(void)
 {
@@ -161,6 +231,8 @@ void ne_step(void)
     ne_log();
     if (e->magic != NE_MAGIC || NE_WORD(V_CAL_RUN))
         return;
+    if (NE_TONES->on == 2U && !e->again && NE_TICK - NE_TONES->seen > NE_TONES_MS)
+        e->again = NE_TICK | 1U;        /* the host has gone */
     if (e->want != e->opt) {
         e->opt = e->want;
         NE_WAVE->f = 0;                 /* NE_O_CLOSE: another plan */
@@ -168,7 +240,10 @@ void ne_step(void)
     else if (!e->again || (int32_t)(NE_TICK - e->again) < 0)
         return;
     e->again = 0;
-    meas_restart_dac();
+    if (NE_TONES->on == 1U)
+        ne_start_tones();
+    else
+        meas_restart_dac();
 }
 
 /* ne_cmd - a handler of cmd.s cmd_table: r0 = request, r1 = its length, r2 = room for the answer;
@@ -275,6 +350,11 @@ uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
         ne_put(out, o, 16);
         return ne_ans(S_OK, 16);
     }
+    case 16:
+    case 17:
+    case 18:
+    case 19:
+        return ne_tones_cmd(req, len, out);
     default:
         break;
     }

@@ -14,6 +14,10 @@ NH struct ne_wave nh_wave;
 #define NE_WAVE         (&nh_wave)
 NH struct ne_shift nh_shift;
 #define NE_SHIFT        (&nh_shift)
+NH struct ne_tones nh_tones;
+#define NE_TONES        (&nh_tones)
+NH uint32_t nh_sums[2 * NE_TONES_N];
+#define NE_TONES_SUM    nh_sums
 NH uint32_t nh_cc3;                         /* TIM1 CCDAT3 */
 #define NE_CC3          nh_cc3
 NH uint32_t nh_taken;                       /* TIM1 STS: here an update is always over before the interrupt */

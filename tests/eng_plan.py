@@ -141,25 +141,24 @@ def apart(t):
     return next((q for q in range(max(-(-t // 1700), 1), t // 1152 + 1) if t % q == 0), 0)
 
 
-def spread(f, t):
-    """eng_freq.c ne_dense: so many conversions averaged into one of t ticks that they are as near 2.5 us (up to 50 Hz 1.67) apart as they can be, 0 = not possible."""
-    aim = 240 if f < 51 else 360
-    return next((t // s for d in range(16) for s in (aim - d, aim + d) if t % s == 0), 0)
+def spread(t):
+    """eng_freq.c ne_dense: so many conversions averaged into one of t ticks that they are as near 1.67 us apart as they can be, 0 = not possible."""
+    return next((t // s for d in range(16) for s in (240 - d, 240 + d) if t % s == 0), 0)
 
 
 def dense(f):
-    """eng_freq.c nf_dense: up to 360 Hz about 2.5 us from conversion to conversion and 550 entries a period at least; exact frequencies first."""
-    lim, aim, near = min(20000000 // f, 100000), 240 if f < 51 else 360, f32(.001)
+    """eng_freq.c nf_dense: up to 360 Hz about 1.67 us from conversion to conversion and 550 entries a period at least; exact frequencies first."""
+    lim, near = min(20000000 // f, 100000), f32(.001)
     while near < 4:
         best, w = 0xFFFF, None
         for n in range(128, 63, -4):
             a0 = int(f32(f32(TICK) / f32(float(n) * f)))
-            for q in range(max(a0 // (aim + 15), 1), a0 // (aim - 15) + 2):
+            for q in range(max(a0 // 255, 1), a0 // 225 + 2):
                 for a in (a0 // q * q, a0 // q * q + q):
-                    t, many = n * a, spread(f, a)
+                    t, many = n * a, spread(a)
                     if not a or not many or abs(f32(f32(f32(TICK) / f32(t)) - f)) > near:
                         continue
-                    off = abs(a // many - aim)
+                    off = abs(a // many - 240)
                     for m in range(625, 549, -1):
                         if off + (625 - m) // 8 >= best:
                             break

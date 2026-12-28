@@ -390,6 +390,7 @@ PATCHES = [
     (0x0800F684, 4, 'bl own_warn_up for str.w r3, [r4, #0xbf0] (WarnType up to BOTH)'),
     (0x08009A22, 8, 'dialog title suffix: bl own_dlg_sfx + 2 nop (FACT / probes of Calibration, cal.s)'),
     (0x0800EF68, 8, 'calibration dialog: bl own_cal_show + b.w 0x0800EF64 (v1.02.1 screen, keys.s)'),
+    (0x0800F7D8, 1, 'volume down to 0, silent: cmp r1, #0 for cmp r1, #0xa'),
     (0x0800F6B6, 4, 'bl own_warn_down for str.w r5, [r4, #0xbf0] (WarnType down)'),
     (0x080510D0, 16, 'System page text Version:1.02.1 for Version:V1.1 and its padding (lyrc802 version)'),
     (0x080281E2, 4, 'nop.w for bl fn_0800a7ec'),

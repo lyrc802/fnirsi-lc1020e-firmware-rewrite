@@ -30,6 +30,7 @@ Run: python3 -I tests/test_eng_host.py   (after `make -C firmware own`; a few se
   h21 the calibration screen (cal.s, speed 0): a reading a second, each of its own frames
   h23 the moment of sampling moves from batch to batch: echoes cancel, at every frequency, averaged or not
   h24 typed frequencies whose periods are a little longer or shorter than the samples: V / I, noise and spikes as good as with whole periods
+  h25 many sines at once: the table and the start checked, the sums exact over whole rounds, a lost half told
   h22 FAST: an accurate first reading, steadier with time (2 s), four a second; a change of the part and a drift are followed
 """
 import cmath
@@ -577,8 +578,7 @@ def h11():
 
 
 def h12():
-    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
-         if w[:1] == ['#define'] and len(w) == 3}
+    H = inc()
     F, OVL, BIASP, PCHG = H['OWN_FUNC'], H['OWN_MEAS'] + 0x34, H['OWN_FUNC'] + H['MF_BIASP'], H['OWN_FUNC'] + H['MF_PCHG']
     theta = lambda b: b.word(0x200050CC, '<f')
 
@@ -726,11 +726,16 @@ def h13():
         print('  steady: at most %.0f ppm off after 10 s, mean %.0f; a change of %g %% shown after %d ms' % (max(off), statistics.mean(off), abs(step) * 100, seen))
 
 
+def inc():
+    """own.inc's constants."""
+    return {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
+            if w[:1] == ['#define'] and len(w) == 3}
+
+
 def h14():
     """The log of the readings: what is published, once each, by either engine; off on another screen."""
     LOG, PSEQ = 0x20022000, None
-    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
-         if w[:1] == ['#define'] and len(w) == 3}
+    H = inc()
     b, out = Bench(1000 + 0j), (C.c_uint8 * 600)()
     b.run(1)
     check(LIB.ne_cmd(bytes((6, 1, 0)), 3, C.cast(out, C.c_char_p)) & 0xFFFFFFFF == 0, 'h14: refused')
@@ -760,8 +765,7 @@ def h14():
 
 def h15():
     """100 kHz, USB busy: every 7th slice is too small by up to a tenth, V and I alike; the size the corrections see stays."""
-    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
-         if w[:1] == ['#define'] and len(w) == 3}
+    H = inc()
     raw, sizes = H['OWN_GC'] + H['GC_RAW'], []
     b = Bench(1000 + 0j)
     keep, E.hz = E.hz, 100000.0                         # (the bench has no timers)
@@ -852,8 +856,7 @@ def h17():
 
 
 def h18():
-    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
-         if w[:1] == ['#define'] and len(w) == 3}
+    H = inc()
     raw, st, lock = H['OWN_GC'] + H['GC_RAW'], H['OWN_AMP'] + H['AM_ST'], H['OWN_GC'] + H['GC_LOCK']
     put = lambda a, v: struct.pack_into('<I', LIB.ram, a - 0x20000000, v)
 
@@ -918,8 +921,7 @@ def h18():
 
 def h21():
     """cal.s on screen 3, speed 0: a reading a second, none shares a frame with the one before (their scatter is that of 1 s)."""
-    H = {w[1]: int(w[2].rstrip('U'), 0) for w in map(str.split, open(os.path.join(eng_host.ROOT, 'firmware', 'build', 'own', 'c', 'own_inc.h')))
-         if w[:1] == ['#define'] and len(w) == 3}
+    H = inc()
     for z, hz in ((0.02 + 0.001j, 1000), (-159e3j, 1000), (1000 + 0j, 100000), (1e6 + 0j, 10000)):
         b = Bench(z, 0.2, hz=hz, noise=2.0)
         struct.pack_into('<I', LIB.ram, H['V_CAL_RUN'] - 0x20000000, 1)
@@ -1063,7 +1065,7 @@ def h23():
         for o in (0x40, 0):
             E.opt = o
             w = LIB.ne_wave(f).contents
-            n, k, many = w.n, w.k, (lambda: LIB.ne_many(w.n, w.k, w.a), lambda: LIB.ne_apart(w.a), lambda: LIB.ne_dense(w.f, w.a))[w.wait]()
+            n, k, many = w.n, w.k, (lambda: LIB.ne_many(w.n, w.k, w.a), lambda: LIB.ne_apart(w.a), lambda: LIB.ne_dense(w.a))[w.wait]()
             t, turn = w.a // many, n * w.a + w.d
             REG['ar'].value, REG['cc3'].value = t - 1, 1
             ne_arm(f, False)
@@ -1150,8 +1152,86 @@ def h24():
     print('  %d frequencies: V / I at most %.1f ppm off (with spikes up to 9 kHz %.1f), noise measured within %.0f %%' % (len(fs), 1e6 * worst[0], 1e6 * worst[2], 1e2 * worst[1]))
 
 
+def h25():
+    """Many sines at once (requests 16 .. 19): the table and the start checked, the sums exact over whole rounds whatever the length of a
+    place and a round, halves dropped first, a lost half told, again from 0, nothing of it in the measuring before and after."""
+    rnd, H = random.Random(25), inc()
+    ram = lambda a, x: struct.pack_into('<I', LIB.ram, a - 0x20000000, x)
+    T, was = LIB.tones, REG['tick'].value
+    ram(H['V_SCREEN'], 1)
+    REG['cal'].value = 0
+    arm(1000)
+    table = [rnd.randrange(1048, 3049) for _ in range(625)]
+    for j in range(0, 625, 200):
+        usb(struct.pack('<BH', 16, j) + struct.pack('<%dH' % len(table[j:j + 200]), *table[j:j + 200]))
+    usb(struct.pack('<BHH', 16, 625, 2048), 2)
+    usb(struct.pack('<BHH', 16, 0, 1047), 2)
+    usb(struct.pack('<BHH', 16, 0, 3049), 2)
+    back = usb(struct.pack('<BH', 19, 0))
+    check(struct.unpack_from('<200H', back, C.sizeof(T)) == tuple(table[:200]), 'h25: the table')
+    usb(struct.pack('<BHI', 18, 0, 1), 3)
+    good = (625, 360, 250, 900, 1, 3, 4)
+    for at, bad in ((0, 1), (0, 626), (1, 39), (1, 131073), (1, 65537), (2, 224), (3, 1), (3, 1025), (4, 0), (6, 0), (6, 1048833)):
+        x = list(good)
+        x[at] = bad
+        usb(struct.pack('<BHIIHHHI', 17, *x), 2)
+        check(T.on == 0, 'h25: started with %r' % (x,))
+    for n, avg, skip, rounds in ((900, 1, 3, 4), (900, 32, 0, 2), (1000, 3, 7, 1), (1024, 1, 1, 3), (7, 1, 0, 50), (2, 5, 2, 9)):
+        usb(struct.pack('<BHIIHHHI', 17, 625, 360, 250, n, avg, skip, rounds))
+        check(T.on == 1, 'h25: not asked for')
+        usb(struct.pack('<BHH', 16, 0, 2048), 3)
+        LIB.ne_tones_go(T.skip, T.rounds)               # as ne_start_tones, which is the hardware's
+        LIB.ne_arm_tones()
+        for turn in (0, 1):
+            want, lo, hi, at, head = [0] * 2 * n, [65535] * 3, [0] * 3, 0, E.head
+            if turn:
+                usb(struct.pack('<BHI', 18, skip, rounds))
+            for h in range(skip + (n * avg * rounds + 127) // 128 + 2):
+                x = [[rnd.randrange(100, 4000) for _ in range(128)] for _ in range(3)]
+                if h >= skip and at < n * avg * rounds:
+                    for c in range(3):
+                        lo[c], hi[c] = min(lo[c], *x[c]), max(hi[c], *x[c])
+                    for j in range(128):
+                        if at < n * avg * rounds:
+                            want[at // avg % n] += x[0][j]
+                            want[n + at // avg % n] += x[1][j]
+                            at += 1
+                    if T.rounds:
+                        check(len(usb(struct.pack('<BH', 19, 0))) == C.sizeof(T), 'h25: sums told while they are made')
+                half(x)
+            check(T.rounds == 0 and T.lost == 0 and list(LIB.sums[:2 * n]) == want, 'h25: the sums, %r' % ((n, avg, skip, rounds, turn),))
+            check([tuple(e) for e in T.ext] == list(zip(lo, hi)), 'h25: the extremes')
+            got = b''.join(usb(struct.pack('<BH', 19, j))[C.sizeof(T):] for j in range(0, 2 * n, 114))
+            check(list(struct.unpack_from('<%dI' % (2 * n), got)) == want and E.head == head, 'h25: the answer')
+        usb(struct.pack('<BHI', 18, 0, 1000))
+        half(x, both=True)
+        check(T.lost == 1, 'h25: a lost half')
+        T.on = 0                                        # ne_start_table
+    ram(H['V_SCREEN'], 5)
+    usb(struct.pack('<BHH', 16, 0, 2048), 3)
+    ram(H['V_SCREEN'], 1)
+    f, k = arm(1000)
+    settle()
+    seq, x = E.head, [round(2048 + 1000 * math.cos(2 * math.pi * k * j / E.nb)) for j in range(E.nb)]
+    for _ in range(3 * E.fm):
+        feed(x, x)
+    check(E.head > seq and abs(get(seq).v / get(seq).i - 1) < 1e-6, 'h25: measuring again')
+    REG['tick'].value = was
+
+
+def half(x, both=False):
+    """A half of 128 samples of V, I, ADC3, as while many sines run."""
+    half.on = 1 - getattr(half, 'on', 1)
+    for ch in range(3):
+        LIB.buf[ch][128 * half.on:128 * half.on + 128] = x[ch]
+    REG['sts'].value = TXC | HTX if both else (TXC if half.on else HTX)
+    REG['sts_late'].value = 0
+    REG['txnum'].value = 256 if half.on else 128
+    LIB.ne_irq()
+
+
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22, h23, h24):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22, h23, h24, h25):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

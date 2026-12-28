@@ -703,7 +703,11 @@ fn_0800f5e8:
 	beq.n	.L0800f7e0
 	b.n	.L0800f82a
 .L0800f7d8:
+.ifdef OWN
+	cmp	r1, #0			@ lyrc802: down to 0, silent
+.else
 	cmp	r1, #0xa
+.endif
 	ble.n	.L0800f82a
 	subs	r1, #0xa
 	b.n	.L0800f7e6

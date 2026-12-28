@@ -355,6 +355,7 @@ void ne_arm(const struct ne_wave *w)
 
     if (e->magic != NE_MAGIC)
         ne_init();
+    NE_TONES->on = 0;                   /* (not before the capture stood still: ne_irq would work its samples off as those of a plan) */
     ne_plan(w);
     e->many = (uint16_t)ne_avg(w);
     if (NE_AR + 1U == w->a)
@@ -885,6 +886,85 @@ void ne_irq2(void)
     ne_batch(e, (const ne_word *)(const void *)x[0], (const ne_word *)(const void *)x[1], (const ne_word *)(const void *)x[2], NE_SHIFT->of[b & 1U], lost, b, (const uint16_t (*)[2])e->ext[b & 1U]);
 }
 
+/* ne_tones_go - see eng.h. */
+void ne_tones_go(uint32_t skip, uint32_t rounds)
+{
+    struct ne_tones *t = NE_TONES;
+    const uint32_t m = ne_mask();
+
+    t->rounds = 0;
+    ne_unmask(m);                       /* (from here on the interrupt leaves the sums alone) */
+    for (uint32_t j = 0; j < 2U * t->n; j++)
+        NE_TONES_SUM[j] = 0;
+    t->skip = (uint16_t)skip;
+    t->at = t->lost = 0;
+    t->left = t->avg;
+    for (uint32_t c = 0; c < 3U; c++) {
+        t->ext[c][0] = 0xFFFFU;
+        t->ext[c][1] = 0;
+    }
+    __asm__ volatile ("" : : : "memory");
+    t->rounds = rounds;
+}
+
+/* ne_arm_tones - as ne_arm, with nothing of a plan. */
+void ne_arm_tones(void)
+{
+    NE_TONES->on = 2;
+    NE_CLEAR(NE_TXC | NE_HTX);
+    NE_CH |= NE_CH_IE;
+}
+
+/* ne_tones_add - a half of V and I into the sums. It may end one round and begin the next. */
+static NE_LOOP void ne_tones_add(struct ne_tones *t, const uint16_t *v, const uint16_t *i)
+{
+    uint32_t *sv = NE_TONES_SUM + t->at, *si = sv + t->n, at = t->at, left = t->left;
+
+    for (uint32_t j = 0; j < NE_BATCH; j++) {
+        *sv += v[j];
+        *si += i[j];
+        if (--left)
+            continue;
+        left = t->avg;
+        sv++;
+        si++;
+        if (++at < t->n)
+            continue;
+        at = 0;
+        sv = NE_TONES_SUM;
+        si = sv + t->n;
+        if (!--t->rounds)
+            break;
+    }
+    t->at = at;
+    t->left = left;
+}
+
+/* ne_tones_half - a half of the three buffers, while many sines run. */
+static void ne_tones_half(struct ne_tones *t, uint32_t f)
+{
+    static const uint32_t from[3] = { CAP_V, CAP_I, CAP_3 };
+    const uint32_t half = NE_BATCH - NE_TXNUM < NE_BATCH ? 0U : NE_BATCH;
+
+    if (!t->rounds)
+        return;
+    if (t->skip) {
+        t->skip--;
+        return;
+    }
+    for (uint32_t c = 0; c < 3U; c++) {
+        const ne_word *const x = NE_HALF(from[c], half);
+        struct ne_sum s;
+
+        ne_stat(x, x + NE_BATCH / 2U, &s);
+        t->ext[c][0] = s.min < t->ext[c][0] ? (uint16_t)s.min : t->ext[c][0];
+        t->ext[c][1] = s.max > t->ext[c][1] ? (uint16_t)s.max : t->ext[c][1];
+    }
+    ne_tones_add(t, (const uint16_t *)(const void *)NE_HALF(CAP_V, half), (const uint16_t *)(const void *)NE_HALF(CAP_I, half));
+    if (f == (NE_TXC | NE_HTX) || (NE_STS & (NE_TXC | NE_HTX)))
+        t->lost++;
+}
+
 /* ne_irq - a half of the three buffers is full. */
 void ne_irq(void)
 {
@@ -894,7 +974,13 @@ void ne_irq(void)
     if (!f)
         return;
     NE_CLEAR(f);                        /* not the global flag: it would clear a half completing now */
-    if (e->magic != NE_MAGIC || !e->k)
+    if (e->magic != NE_MAGIC)
+        return;
+    if (NE_TONES->on == 2U) {
+        ne_tones_half(NE_TONES, f);
+        return;
+    }
+    if (!e->k)
         return;
     half = len - NE_TXNUM < len ? 0U : len;     /* the one not being written (2 len still to come: just begun again) */
     if (e->many < 2U) {

@@ -210,6 +210,10 @@ The zombu4 command CALIBRATE (0x27, capability bits 7 and 25) is gone: status 1.
 |---|---|---|---|
 | 0x3A | ENG 14 | u8 = 14, leads u8 (0 Kelvin clips, 1 probes, 2 socket), step u8; 3 bytes | the record below, 28 bytes, with every status but 2 |
 | 0x3A | ENG 15 | u8 = 15, leads u8, u8 = 0, frequency f32 (20 .. 100000 Hz); 7 bytes | 4 x f32: the Short's R and X in ohm, the Open's G and B in siemens: what readings with these leads are freed of at that frequency (at voltage gain 0; the small part that goes with the gain is not in it). Status 3: their Short or their Open is not stored |
+| 0x3A | ENG 16 | u8 = 16, first entry u16, then codes u16 (1048 .. 3048); at most 625 entries in all | nothing. Many sines at once: a part of the generator's table; status 3 while they run, during a calibration and off the measuring screens |
+| 0x3A | ENG 17 | u8 = 17, entries u16, ticks (1/144 us) an entry u32 (40 ..), ticks a conversion u32 (225 ..), places a round u16 (2 .. 1024), conversions a place u16, halves of 128 conversions to drop first u16, rounds u32; 21 bytes | nothing. The table is played, V and I are added up place by place; the gains stay as they are, nothing is measured meanwhile. ENG 4 (generator starts again), any new setting or 120 s without a request end it |
+| 0x3A | ENG 18 | u8 = 18, halves to drop u16, rounds u32; 7 bytes | nothing. The same signal goes on, the sums from 0 again |
+| 0x3A | ENG 19 | u8 = 19, first word u16; 3 bytes | 52 bytes: on u32 (2 = runs), ticks an entry, ticks a conversion, rounds still to do u32, entries, places, conversions a place, halves to drop u16, place, conversions wanted, halves lost, tick u32, min and max of V, I and the third converter u16; then, once no round is left, the sums u32 from that word on (V, then I) |
 
 Step 0 starts the Short, 1 the Open, 2 stops what runs and closes the calibration's screens as the power key does (what was
 stored before stays), 3 only looks. A start is Start on the meter: the measuring screen behind the run, and these leads are the ones in use from then on. Status 3: saves
@@ -647,7 +651,7 @@ choices u8, then per choice its text (choice i has the value min + i x step).
 | Id | Setting | Kind | Values | Where (SETTINGS_SET) | Name |
 |---|---|---|---|---|---|
 | 0 | brightness (0x20001158) | range | 10..100 step 10 (backlight percent) | menu item 2 | menu label ("Brightness") |
-| 1 | volume (0x20001160) | range | 10..100 step 10 | menu item 3 | menu label ("Volume") |
+| 1 | volume (0x20001160) | range | 0..100 step 10 (0 = silent) | menu item 3 | menu label ("Volume") |
 | 2 | off time (0x20001164) | choices | 0..3: "NO", "5min", "15min", "30min" | menu item 4 | menu label ("Off Time") |
 | 3 | warn type (0x2000116C) | choices | 0 "NG", 1 "OK", 2 "BOTH" | sorting dialog row 2 | sorting row label ("Warn") |
 | 4 | warn sound (0x20001170) | range | 0..1 | sorting dialog row 3 | sorting row label ("Volume") |
