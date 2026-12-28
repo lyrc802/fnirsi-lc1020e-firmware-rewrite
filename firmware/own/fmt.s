@@ -663,7 +663,8 @@ fmt_core:
 @   (fmt_spec's R upper limit of the 100 Hz column, the highest impedance the manual specifies at
 @   100 Hz; 120 Hz takes that column and 60 Hz has none); at any other frequency f (v1.02.44) the
 @   impedance of 1 pF, 1 / (2 pi f 1 pF), the smallest C the manual specifies there: empty clips
-@   read OL in every C part type, not 0.0 pF. A leaf; changes r0, r1, s1, s2.
+@   read OL in every C part type, not 0.0 pF; in Func R: above R_FAR, or above that limit and
+@   45 degrees or more off. A leaf; changes r0, r1, s1, s2.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	fmt_lowz, %function
@@ -694,6 +695,27 @@ fmt_lowz:
 	vmrs	APSR_nzcv, fpscr
 	it	gt
 	movgt	r0, #1
+	ldr	r1, =V_FUNC
+	ldr	r1, [r1]
+	cmp	r1, #1
+	bne	.Llz_ret
+	ldr	r1, =R_FAR		@ Func R: OL above R_FAR; below it only what is no resistor (45 degrees and more: empty sockets)
+	vmov	s2, r1
+	vcmpe.f32	s1, s2
+	vmrs	APSR_nzcv, fpscr
+	bgt	.Llz_far
+	ldr	r1, =V_THETA
+	vldr	s1, [r1]
+	vabs.f32	s1, s1
+	ldr	r1, =0x42340000		@ 45.0
+	vmov	s2, r1
+	vcmpe.f32	s1, s2
+	vmrs	APSR_nzcv, fpscr
+	it	le
+	movle	r0, #0
+	bx	lr
+.Llz_far:
+	movs	r0, #1
 .Llz_ret:
 	bx	lr
 
@@ -1448,11 +1470,11 @@ row_cover_hide:
 fmt_vendor:
 	.word	fn_0800e028, fn_0800db24, fn_0800de2c, fn_0800dd44, fn_0800dfc4
 
-@ upper end of the measurement range by kind R, C, L (UM 1543): 1e7 ohm, 1e8 nF, 1e8 uH; also
+@ upper end of the measurement range by kind R, C, L: R_FAR (UM 1543: 1e7 ohm), 1e8 nF, 1e8 uH; also
 @ read by cmp.s own_cmp_judge (compare quantity 1 R, 2 C, 3 L)
 	.global	fmt_hard
 fmt_hard:
-	.word	0x4B189680, 0x4CBEBC20, 0x4CBEBC20
+	.word	R_FAR, 0x4CBEBC20, 0x4CBEBC20
 
 @ the accuracy table (S2.1, from UM 1596-1646): {lower, upper} per kind and column
 @ (columns 100 / 1k / 10k / 100k Hz; units ohm, nF, uH); the R upper limit of the 100 Hz column

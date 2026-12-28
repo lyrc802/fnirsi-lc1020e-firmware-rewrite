@@ -288,8 +288,8 @@ def c08_offset_kept_while_dc_unsettled():
     """v1.02.49 (0.1 V lost the offset in P0): a publish that looks open does not end a
     hand offset (a) while the bias wait runs (MF_BIASP != 0: DC midpoints decaying 300 e^(-t / 1 s) counts after the
     OFFSET press) with an ADC at a rail (from 1 to 2 s after it, then the part again), (a2) but does when no ADC is: a part taken off
-    before the DC has settled (1.02.80; it was ignored for up to 11 s); or (b) with the codes locked (held over USB)
-    while a DC midpoint is more than 600 counts off 2048 (+1700 counts, open, 2 s, long after the wait); (c) a
+    before the DC has settled (1.02.80; it was ignored for up to 11 s); or (b) with the codes locked (held over USB), whatever the
+    reading looks like (open, 2 s with a DC midpoint +1700 counts off, then 2 s centered); (c) a
     real lift (open, midpoints centered) still ends it; (d) unlocked the off-center open is a lift and ends it
     within 3 s (1.02.52)."""
     src = Phases(DutSource('R', 1000.0))
@@ -310,9 +310,9 @@ def c08_offset_kept_while_dc_unsettled():
     t1 = rig.m.now()
     src.dadc = (2,)                                  # I only: V would clip (an overload is open, 1.02.50)
     src.dmid = lambda t: 1700.0 if t1 <= t < t1 + 2.0 else 0.0
-    src.opn[:] = [t1, t1 + 2.0]
-    rig.run(1.9)
-    check(rd(rig, V_BIAS) == B5, '(b) locked, open with the DC off center: bias %#x, want 0.5 V' % rd(rig, V_BIAS))
+    src.opn[:] = [t1, t1 + 4.0]
+    rig.run(3.9)
+    check(rd(rig, V_BIAS) == B5, '(b) locked, open: bias %#x, want 0.5 V' % rd(rig, V_BIAS))
     wr(rig, GC_LOCK, 0)
     src.opn[1] = 1e9
     rig.run(5.0)

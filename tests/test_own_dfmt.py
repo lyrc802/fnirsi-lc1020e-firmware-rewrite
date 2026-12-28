@@ -13,7 +13,7 @@ Usage (from the repository root, after `make -C firmware own`):
 """
 import os
 import sys
-from unicorn.arm_const import UC_ARM_REG_R1
+from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_own_func import (base_rig, fcall, cstr, check, TXT, UNIT, IDX, OWN_FUNC, V_FREQ, V_SERPAR,  # noqa: E402
                            V_Z, V_R, V_D, V_Q, V_MAIN_ROW, wf)
@@ -165,6 +165,40 @@ def d03_ol_short_dashes():
         check(t.strip() == w, 'Func %d |Z| %g theta %g, change %d ms ago: %r, expected %r' % (args + (t, w)))
     t = ol_word(rig, 2, 0.2, 0.0, soon, text=b'12.34')
     check(t == '12.34', 'a number changed: %r' % t)
+    return True
+
+
+@case
+def d03b_large_resistor_is_no_open():
+    """Func R: up to R_FAR (30 Mohm) and 45 degrees vw_is_open says a part and fmt_lowz no OL, at every frequency; above it OL; empty
+    sockets (-90 degrees) stay open and OL; Func C and L keep 5 pF and 1 pF."""
+    rig = base_rig()
+    uc = rig.m.uc
+    ctx = uc.context_save()
+    for func, hz, z, th, opn, ol in ((1, 100000, 470e3, 7.0, 0, 0), (1, 100000, 2.2e6, 0.0, 0, 0), (1, 100000, 10e6, 20.0, 0, 0),
+                                     (1, 100000, 31e6, 0.0, 1, 1), (1, 100000, 20e6, -90.0, 1, 1), (1, 100000, 470e3, -80.0, 1, 0),
+                                     (1, 1000, 22e6, 0.0, 0, 0), (1, 1000, 160e6, -90.0, 1, 1), (1, 1000, 160e6, 3.0, 1, 1),
+                                     (1, 100, 22e6, 0.0, 0, 0), (1, 100, 12e6, 0.0, 0, 0), (1, 100, 1.6e9, 10.0, 1, 1), (1, 20, 22e6, 0.0, 0, 0),
+                                     (2, 100000, 470e3, -90.0, 1, 0), (2, 100000, 2.2e6, -90.0, 1, 1), (2, 100, 12e6, -90.0, 0, 1),
+                                     (3, 100000, 470e3, 80.0, 1, 0)):
+        rig.wr(V_FUNC, func)
+        rig.wr(V_FREQ, hz)
+        wf(rig, V_ZABS, z)
+        wf(rig, V_THETA, th)
+        for name, want in (('vw_is_open', opn), ('fmt_lowz', ol)):
+            rig.m.call(rig.s[name])
+            got = uc.reg_read(UC_ARM_REG_R0)
+            uc.context_restore(ctx)
+            rig.m.st['end'] = None
+            check(got == want, '%s, Func %d, %d Hz, %g ohm at %g deg: %d' % (name, func, hz, z, th, got))
+    rig.wr(V_FUNC, 1)
+    rig.wr(V_FREQ, 100)
+    wf(rig, V_THETA, 0.0)
+    for v, want in ((9.99e6, '9.99'), (15e6, '15.0'), (22e6, '22.0'), (31e6, '0L')):
+        wf(rig, V_ZABS, v)
+        t = show(rig, 'own_fmt_r', v)
+        print('  %g ohm: %r %r' % (v, t, cstr(rig, UNIT)))
+        check(t.startswith(want), '%g ohm at 100 Hz: %r' % (v, t))
     return True
 
 

@@ -170,14 +170,14 @@ def f20_ol_and_marker():
     rig.wr(V_MAIN_ROW, bytes([1]))                            # main row R: fmt_dq's C / L rule (f31 c) off
     # (formatter, value, frequency, OL expected, marker expected)
     rows = [
-        ('own_fmt_r', 1.0e7, 1000, False, False), ('own_fmt_r', 1.0001e7, 1000, True, False),
+        ('own_fmt_r', 1.0e7, 1000, False, False), ('own_fmt_r', 1.0001e7, 1000, False, True), ('own_fmt_r', 3.0e7, 1000, False, True), ('own_fmt_r', 3.0001e7, 1000, True, False),
         ('own_fmt_r', 0.01, 100, False, False), ('own_fmt_r', 0.0099, 100, False, True),
         ('own_fmt_r', 0.01, 120, False, False), ('own_fmt_r', 1.0e7, 120, False, False),
         ('own_fmt_r', 1.0e6, 10000, False, False), ('own_fmt_r', 1.0001e6, 10000, False, True),
         ('own_fmt_r', 1.0e6, 100000, False, False), ('own_fmt_r', 1.0001e6, 100000, False, True),
-        ('own_fmt_r', 1000.0, 60, False, True), ('own_fmt_x', -1.0001e7, 1000, True, False),
+        ('own_fmt_r', 1000.0, 60, False, True), ('own_fmt_x', -3.0001e7, 1000, True, False),
         ('own_fmt_x', -1.0e7, 1000, False, False), ('own_fmt_r', -1.0001e7, 1000, False, True),
-        ('own_fmt_z', 1.0e7, 1000, False, False), ('own_fmt_z', 1.0001e7, 1000, True, False),
+        ('own_fmt_z', 1.0e7, 1000, False, False), ('own_fmt_z', 3.0001e7, 1000, True, False),
         ('own_fmt_c', 1.0e8, 1000, False, False), ('own_fmt_c', 1.0001e8, 1000, True, False),
         ('own_fmt_c', 1000.0, 100, False, False), ('own_fmt_c', 999.0, 100, False, True),
         ('own_fmt_c', 0.001, 1000, False, False), ('own_fmt_c', 0.00099, 1000, False, True),
@@ -1037,7 +1037,7 @@ def f31_low_frequency_ol_and_call_sites():
         which only the rule could change), and the record's texts equal the display's. The other words hold
         values inside the measurement range (input check: no reference text of them is "0L  "), so only rule
         2 can make them OL: R 5000, C 0.1 nF, L 1000 uH, X -5000, theta -89, D 0.01, Q 100. Row 4 shows
-        |Z| itself: 1e7 is inside the R row's range; 2e7 at 1 kHz is OL by S2.1 (fmt_hard), as its
+        |Z| itself: 1e7 is inside the R row's range; 2e7 at 1 kHz is shown too (fmt_hard 3e7), as its
         reference.
     (b) rule 1 at the call sites, at 1 kHz with |Z| 1000 (except row 4), 0x200011EC = 0 and = 1: main row 1
         R -5 (series "0.0000", parallel OL), 2 C -0.5 nF (series OL, parallel "0.0"), 3 L -100 uH (series

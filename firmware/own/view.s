@@ -800,7 +800,6 @@ vw_slow:
 	.equ	MN_BSEQ,	0x34		@ the publish vw_bauto saw last (MF_PSEQ)
 	.equ	V_MAXV,		0x200011CA	@ ADC1 maximum, minimum; ADC2's at +8
 	.equ	BA_N,		3		@ vw_bauto: open readings in a row, the last one ends the offset
-	.equ	BA_MIDOFF,	600		@ vw_bauto: a DC midpoint this far off 2048 = a clipped channel (v1.02.49; p0_runs.py "DC OFF CENTER")
 	.equ	MN_HB,		0x38		@ health window: DC offset 0 OFF, 1 ON (ELCO / TANTAL; until power-off)
 	.equ	MN_WL3,		0x3C		@ health window: its DC offset line (label)
 	.equ	VW_CPIC,	OWN_MAN + MN_CPIC - OWN_PICK
@@ -1077,9 +1076,8 @@ vw_lbg:
 @ vw_bauto - the offset (V_BIAS) by itself (v1.02.17; one measuring mode): an offset is
 @   only ever set by hand (OFFSET key) or by the health check (vw_hbias). An offset set by hand goes back
 @   to 0 when the part comes off: a publish of a part (MN_BPART), then a publish of open probes (vw_is_open; the overload /
-@   no-reading set counts as open, 1.02.50); during the bias wait (MF_BIASP != 0) only clean ones count, an open BA_N in a row; publishes with a DC
-@   midpoint more than BA_MIDOFF counts off 2048 while the codes are locked (held, 1.02.51) count as neither (v1.02.49),
-@   also in MANUAL (the one automatic change MANUAL allows); never while the amplitude sweep runs (AM_ST, B4). The health check with its Bias ON sets its own
+@   no-reading set counts as open, 1.02.50); during the bias wait (MF_BIASP != 0) only clean ones count, an open BA_N in a row;
+@   also in MANUAL (the one automatic change MANUAL allows); never while gains are held over USB (GC_LOCK) or the amplitude sweep runs (AM_ST, B4). The health check with its Bias ON sets its own
 @   (B5 while the check runs). Each change: measurement restart, the values redrawn. Changes r0..r3, r12, s0..s2.
 	.thumb_func
 	.type	vw_bauto, %function
@@ -1106,6 +1104,10 @@ vw_bauto:
 	str	r0, [r4, #MN_BPART]	@ no offset: no part seen with it
 	b	.Lba_out
 .Lba_on:
+	ldr	r0, =OWN_GC		@ gains held over USB: the host sets the offset, a reading that looks open does not
+	ldr	r0, [r0, #GC_LOCK]
+	cmp	r0, #0
+	bne	.Lba_out
 	ldr	r0, =OWN_FUNC
 	ldr	r0, [r0, #MF_PSEQ]
 	ldr	r1, [r4, #MN_BSEQ]
@@ -1137,31 +1139,13 @@ vw_bauto:
 	ldrh	r0, [r2, #V_PP3 - V_MAXV]
 	cmp	r0, #A3_OV
 	bhi	.Lba_out
-	b	.Lba_lock
+	b	.Lba_judge
 .Lba_set:
 	ldr	r0, =V_THETA
 	ldr	r0, [r0]
 	ldr	r1, =0xC3C80000		@ theta -400, the overload / no-reading set: open (1.02.50:
 	cmp	r0, r1			@   a lift with the offset took 3-4 s; 1.02.19 made it neutral for a large
 	beq	.Lba_open		@   ELCO charging after the offset went on: that is inside the bias wait)
-.Lba_lock:
-	ldr	r0, =OWN_GC		@ only with the codes locked (held, 1.02.51: a lift moves the DC
-	ldr	r0, [r0, #GC_LOCK]	@   off center too, and autorange steps down when the offset lacks room;
-	tst	r0, #LOCK_ON		@   on 1.02.50 a lift still took 3-4 s):
-	beq	.Lba_judge
-	ldr	r2, =0x200011D0		@ neither with a channel's DC midpoint off center (a locked high gain
-	ldrh	r0, [r2]		@   without headroom for the offset: garbage): ADC1, ADC2 at +8
-	ldrh	r1, [r2, #8]
-	subs	r0, r0, #2048
-	it	mi
-	rsbmi	r0, r0, #0
-	cmp	r0, #BA_MIDOFF
-	bhi	.Lba_out
-	subs	r1, r1, #2048
-	it	mi
-	rsbmi	r1, r1, #0
-	cmp	r1, #BA_MIDOFF
-	bhi	.Lba_out
 .Lba_judge:
 	bl	vw_is_open
 @ a capacitor is "open" to vw_is_open in R (theta) and L, so its lift
@@ -5484,7 +5468,7 @@ vw_chg_ms:
 @ vw_is_open - r0 = 1 when the probes hold no part: |Z| not finite, or (Func L) a capacitive
 @   reading (theta below 0: no inductor), (Func R) theta below -45 degrees, or above the impedance of
 @   5 pF at the test frequency (1 / (2 pi f 5 pF) = 3.183e10 / f: 31.8 Mohm at 1 kHz, 318 kohm at
-@   100 kHz). (The vendor byte 0x2000000B does not tell this: it stayed 1 with parts of 0.16 ohm
+@   100 kHz; Func R: at least R_FAR). (The vendor byte 0x2000000B does not tell this: it stayed 1 with parts of 0.16 ohm
 @   .. 16 ohm in the emulator.) Changes r0, r1, s0..s2.
 	.global	vw_is_open
 	.thumb_func
@@ -5510,6 +5494,17 @@ vw_is_open_f:
 	ldr	r0, =vw_zopen
 	vldr	s2, [r0]
 	vdiv.f32	s2, s2, s1	@ the limit
+	ldr	r0, =V_FUNC
+	ldr	r0, [r0]
+	cmp	r0, #1
+	bne	1f
+	ldr	r0, =R_FAR		@ Func R: not below this
+	vmov	s1, r0
+	vcmpe.f32	s2, s1
+	vmrs	APSR_nzcv, fpscr
+	it	lt
+	vmovlt.f32	s2, s1
+1:
 	vabs.f32	s0, s0
 	vcmpe.f32	s0, s2
 	vmrs	APSR_nzcv, fpscr
