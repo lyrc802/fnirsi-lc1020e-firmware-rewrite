@@ -83,11 +83,6 @@ class Shift(C.Structure):
                 ('begin', C.c_uint32), ('slip', C.c_uint32), ('d', C.c_int32), ('even', C.c_float), ('rc', C.c_uint32), ('gc', C.c_int32), ('gs', C.c_int32), ('noise', C.c_float * 16)]
 
 
-class Tones(C.Structure):
-    _fields_ = [(n, C.c_uint32) for n in 'on step a rounds'.split()] + [(n, C.c_uint16) for n in 'm n avg skip'.split()] + \
-               [(n, C.c_uint32) for n in 'at left lost seen'.split()] + [('ext', (C.c_uint16 * 2) * 3)]
-
-
 class Wave(C.Structure):
     _fields_ = [('f', C.c_uint32), ('a', C.c_uint32, 17), ('per', C.c_uint32, 6), ('d', C.c_int32, 9), ('n', C.c_uint8), ('k', C.c_uint8), ('m', C.c_uint16, 14), ('wait', C.c_uint16, 2)]
 
@@ -124,7 +119,7 @@ def load():
     out = os.path.join(tempfile.mkdtemp(), 'eng.dylib')
     stubs = out[:-9] + 'stubs.c'                                # what eng_usb.c calls and the host has not (assembly, flash): never reached here
     with open(stubs, 'w') as f:
-        f.write(''.join('unsigned %s(void);\nunsigned %s(void) { return 0; }\n' % (n, n) for n in ('au_usb', 'au_look', 'ne_clip_zy', 'ne_start_tones')))
+        f.write(''.join('unsigned %s(void);\nunsigned %s(void) { return 0; }\n' % (n, n) for n in ('au_usb', 'au_look', 'ne_clip_zy')))
     subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-ffp-contract=off', '-shared', '-fPIC',
                     '-DNE_HOST', '-I', os.path.join(ROOT, 'firmware', 'build', 'own', 'c'), '-I', OWN, '-o', out]
                    + sorted(p for p in glob.glob(os.path.join(OWN, 'eng_*.c')) if not p.endswith('eng_draw.c')) + [stubs], check=True)
@@ -142,8 +137,6 @@ def load():
     lib.ne_measure.argtypes, lib.ne_measure.restype = [], C.c_uint32
     lib.ram = (C.c_uint8 * 0x24000).in_dll(lib, 'nh_ram')
     lib.eng, lib.shift = Eng.in_dll(lib, 'ne_host'), Shift.in_dll(lib, 'nh_shift')
-    lib.tones, lib.sums = Tones.in_dll(lib, 'nh_tones'), (C.c_uint32 * 2048).in_dll(lib, 'nh_sums')
-    lib.ne_tones_go.argtypes = [C.c_uint32] * 2
     lib.buf = ((C.c_uint16 * 256) * 3).in_dll(lib, 'nh_buf')
     lib.reg = {n: C.c_uint32.in_dll(lib, 'nh_' + n) for n in 'shows sts sts_late ch txnum dacnum ar tick codes level bias dc cal irq again freq speed screen lock parts cc3'.split()}
     return lib

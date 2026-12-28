@@ -973,12 +973,11 @@
         .equ    V_HEAP_END,     0x2001424C
         .equ    NE_HEAP,        0x8300          @ the heap's size
         .equ    NE_SHF,         0x2001054C      @ eng.h struct ne_shift
-        .equ    NE_TON,         0x2001060C      @ eng.h struct ne_tones: many sines at once
         .equ    NE_DAC,         0x20010648      @ the generator's table: FP_NMAX halfwords
         .equ    FP_NMAX,        625             @ eng_freq.c: its most entries
         .equ    NE_RAM,         0x20010B48      @ 8-aligned
         .equ    NE_RAM_SIZE,    0x3700
-        .if     V_HEAP + NE_HEAP > NE_SHF || NE_SHF > NE_TON || NE_TON > NE_DAC || NE_DAC + 2 * FP_NMAX > NE_RAM || NE_RAM + NE_RAM_SIZE > V_HEAP_END
+        .if     V_HEAP + NE_HEAP > NE_SHF || NE_SHF > NE_DAC || NE_DAC + 2 * FP_NMAX > NE_RAM || NE_RAM + NE_RAM_SIZE > V_HEAP_END
         .error  "own.inc: NE_RAM is not inside the freed end of the GUI heap"
         .endif
 

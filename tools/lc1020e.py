@@ -1043,6 +1043,10 @@ class Meter:
     def lcr_set(self, setting, index):
         return self._ok(C['LCR_SET'], bytes([setting, index]), parse=Measure.parse)
 
+    def frequency(self, hz):
+        """Any whole frequency, 20 .. 100000 Hz, without the editor; held gains stay held."""
+        return self._ok(C['LCR_SET'], struct.pack('<BBI', 2, 0xFF, hz), parse=Measure.parse)
+
     def measure(self):
         return self._ok(C['MEASURE'], parse=Measure.parse)
 

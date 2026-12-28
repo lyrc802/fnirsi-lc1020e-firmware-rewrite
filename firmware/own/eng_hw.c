@@ -75,25 +75,12 @@ static void hw_adc(uint32_t adc, uint32_t bit, uint32_t input)
     REG(adc + 0x08U) = HW_CTRL2 | 0x00500001U;  /* the trigger on */
 }
 
-/* hw_play - TIM8 ready to play the m entries of the table, one every step ticks; the DAC at rest on entry 0. */
-static void hw_play(uint32_t m, uint32_t step)
-{
-    const uint32_t two = !(step & 1U);
-
-    REG(HW_DAC1) = *(const uint16_t *)HW_TABLE;
-    REG(0x40020404U) = 0xF00;                   /* the channel's flags */
-    hw_channel(DMA2_CH3, HW_16BIT | 0x10U, HW_DAC1, HW_TABLE, m);    /* to the DAC, without an interrupt */
-    REG(DMA2_CH3) |= DMA_CHEN;
-    hw_timer(HW_TIM8, 1U << 13, two, (step >> two) - 1U);       /* (at 20 Hz a step is more than 65536 ticks / 2) */
-    REG(HW_TIM8 + 0x04U) = 0x20;                /* an update steps the DAC */
-}
-
 /* ne_start_table - the DAC at rest on entry 0, the table of the plan (eng_freq.c), TIM8 ready. */
 void ne_start_table(uint32_t freq)
 {
     uint16_t *const tab = (uint16_t *)HW_TABLE;
     const struct ne_wave *const w = ne_wave(freq);
-    const uint32_t m = w->m, step = NE_TURN(w) * w->per / (w->k * m);
+    const uint32_t m = w->m, step = NE_TURN(w) * w->per / (w->k * m), two = !(step & 1U);
     uint32_t clamped = 0;
     union { uint32_t u; float f; } test;
     float a, mid;
@@ -119,19 +106,25 @@ void ne_start_table(uint32_t freq)
     for (uint32_t j = 0; j < m; j++)
         if (tab[j] > NE->td || (uint32_t)NE->td - tab[j] > 4095U)
             NE->tn = 0;                         /* no room the other way round */
-    hw_play(m, step);
+    REG(HW_DAC1) = tab[0];
+    REG(0x40020404U) = 0xF00;                   /* the channel's flags */
+    hw_channel(DMA2_CH3, HW_16BIT | 0x10U, HW_DAC1, HW_TABLE, m);    /* to the DAC, without an interrupt */
+    REG(DMA2_CH3) |= DMA_CHEN;
+    hw_timer(HW_TIM8, 1U << 13, two, (step >> two) - 1U);       /* (at 20 Hz a step is more than 65536 ticks / 2) */
+    REG(HW_TIM8 + 0x04U) = 0x20;                /* an update steps the DAC */
 }
 
-/* hw_run - everything else, then both timers at the next microsecond: a conversion every a ticks, n in a half of the buffers;
- * w: the plan, 0 = many sines (eng.h struct ne_tones). */
-static void hw_run(uint32_t a, uint32_t n, const struct ne_wave *w)
+/* ne_start_run - everything else, then both timers at the next microsecond. */
+void ne_start_run(void)
 {
-    const uint32_t all = 2U * n;                /* a batch and the next */
+    struct ne_meas *const m = &NE->m;
+    const struct ne_wave *const w = NE_WAVE;
+    const uint32_t all = 2U * w->n;             /* a batch and the next */
 
-    hw_timer(HW_TIM1, 1U << 11, 0, a - 1U);
+    hw_timer(HW_TIM1, 1U << 11, 0, w->a / ne_avg(w) - 1U);
     REG(HW_TIM1 + 0x1CU) = 0x78;                /* channel 3 marks the sample; where, it takes over with an update: */
     REG(HW_TIM1 + 0x3CU) = 1;
-    REG(HW_TIM1 + 0x30U) = n - 1U;           /*   every n conversions, so between two halves (struct ne_shift) */
+    REG(HW_TIM1 + 0x30U) = w->n - 1U;           /*   every n conversions, so between two halves (struct ne_shift) */
     REG(HW_TIM1 + 0x14U) = 1;
     REG(HW_TIM1 + 0x20U) = 0x100;
     /* the ADCs from the 144 MHz bus / 2, as the vendor's start (fn_08007bdc) had it: after a reset it is / 1, twice what they
@@ -147,14 +140,11 @@ static void hw_run(uint32_t a, uint32_t n, const struct ne_wave *w)
         hw_channel(DMA1_CH8, HW_16BIT, HW_ADC2 + 0x4CU, CAP_I, all);
         hw_channel(DMA2_CH5, 0x580, HW_ADC3 + 0x4CU, CAP_3, all);
         REG(0x40020004U) = 0xF000000FU;         /* their flags */
-        if (w)
-            ne_arm(w);
-        else
-            ne_arm_tones();
+        ne_arm(w);
         REG(DMA1_CH1) |= DMA_CHEN;
         REG(DMA1_CH8) |= DMA_CHEN;
         REG(DMA2_CH5) |= DMA_CHEN;
-        for (volatile uint32_t x = 0; x < 50U; x++)
+        for (volatile uint32_t w = 0; w < 50U; w++)
             ;
         if (REG(DMA1_CH1 + 4U) == all && REG(DMA1_CH8 + 4U) == all && REG(DMA2_CH5 + 4U) == all)
             break;
@@ -163,34 +153,9 @@ static void hw_run(uint32_t a, uint32_t n, const struct ne_wave *w)
     REG(HW_TIM8 + 0x08U) = TIM8_SM_TIM1;        /* ... that TIM8 waits for */
     REG(HW_TIM1 + 0x44U) = 0x8000;
     REG(HW_TIM1 + 0x08U) = TIM1_SM_GEN;         /* and TIM1 starts at the next update of TIM5 */
-}
-
-/* ne_start_run - the capture of the plan. */
-void ne_start_run(void)
-{
-    struct ne_meas *const m = &NE->m;
-    const struct ne_wave *const w = NE_WAVE;
-
-    hw_run(w->a / ne_avg(w), w->n, w);
     NE_B(HW_REQ) = 0;
     m->freq = NE_W(V_FREQ);
     m->level = NE_W(V_LEVEL);
     m->bias = NE_W(V_BIAS);
-}
-
-/* ne_start_tones - the table the host has sent goes to the generator, the capture beside it. */
-void ne_start_tones(void)
-{
-    const struct ne_tones *const t = NE_TONES;
-    const uint16_t *const from = (const uint16_t *)(const void *)NE_TONES_SUM;
-
-    NE->tn = NE->neg = 0;
-    hw_reset(HW_APB2PRST, 1U << 13);
-    REG(DMA2_CH3) &= ~DMA_CHEN;
-    for (uint32_t j = 0; j < t->m; j++)
-        ((uint16_t *)HW_TABLE)[j] = from[j];
-    ne_tones_go(t->skip, t->rounds);
-    hw_play(t->m, t->step);
-    hw_run(t->a, NE_BATCH, 0);
 }
 #endif

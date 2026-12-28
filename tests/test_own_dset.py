@@ -625,6 +625,31 @@ def d01d_lcr_frequency():
 
 
 @case
+def d01k_lcr_any_frequency():
+    """LCR_SET 2, 0xFF, hertz u32: the word is that number, held gains stay held, no editor window opens, the custom frequency of
+    the FREQ key stays; the same again: status 0; a wrong length or a value outside 20 .. 100000 Hz: status 2, nothing changed."""
+    lock, cust, fed = 0x20018000 + 0x4F00 + 0x48, T.OWN_FUNC + 0xD8, T.OWN_PICK + 0x168       # own.inc GC_LOCK, MF_CUST; view.s VW_FED
+    held = 2 | 4 << 8 | 3 << 16 | 0x01000000
+    rig = base()
+    cust0 = rig.rd(cust)
+    for hz in (20, 21, 7301, 7301, 73999, 99999, 100000, 1000):
+        rig.wr(lock, held)
+        rig.wr(lock - 0x44, rig.rd(0x20000480))
+        st, d = rig.ask('LCR_SET', struct.pack('<BBI', 2, 0xFF, hz))
+        check(st == S_OK and len(d) == MEASURE_SIZE, '%d Hz: status %d, %d bytes' % (hz, st, len(d)))
+        check(rig.rd(V_FREQ) == hz, '%d Hz: the word is %d' % (hz, rig.rd(V_FREQ)))
+        check(rig.rd(lock) == held, '%d Hz: the gains are let go (0x%08X)' % (hz, rig.rd(lock)))
+        check(rig.rd(cust) == cust0 and rig.rd(fed) == 0, '%d Hz: the editor or its frequency was touched' % hz)
+    for p in (struct.pack('<BBI', 2, 0xFF, 19), struct.pack('<BBI', 2, 0xFF, 0), struct.pack('<BBI', 2, 0xFF, 100001),
+              struct.pack('<BBI', 2, 0xFF, 0xFFFFFFFF), struct.pack('<BBH', 2, 0xFF, 5000), b'\x02\xFF',
+              struct.pack('<BBIB', 2, 0xFF, 5000, 0), struct.pack('<BBI', 3, 0xFF, 5000)):
+        st, d = rig.ask('LCR_SET', p)
+        check(st == S_BAD_ARG and not d, '%s: status %d, %d bytes' % (p.hex(), st, len(d)))
+        check(rig.rd(V_FREQ) == 1000, '%s: the frequency changed' % p.hex())
+    return True
+
+
+@case
 def d01e_lcr_level():
     """LCR_SET level: each value becomes the level set (LV_SET; what goes out waits at 0.2 V with open probes). The LEVEL key and
     the limits by the part: test_own_level.py c10..c16."""

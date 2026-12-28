@@ -814,11 +814,6 @@ void ne_measure(void)
     uint32_t lock;
     int r;
 
-    if (NE_TONES->on == 2U) {                            /* many sines: nothing is measured here */
-        if (!ne_mine() && !e->again)
-            e->again = NE_TICK | 1U;
-        return;
-    }
     if (!ne_mine()) {
         e->core.still = m->sweep = 0;
         if (screen >= 1U && screen <= 3U)               /* the fit: a new start after it */

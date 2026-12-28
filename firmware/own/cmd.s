@@ -609,6 +609,19 @@ h_lcr_set:
 	ldrb	r5, [r0, #1]		@ r5 = value index
 	cmp	r4, #LCR_LISTS		@ id 0..7
 	bhs	h_bad
+	cmp	r4, #2			@ lyrc802: frequency with index 0xFF: the hertz follow (u32, 20 .. F_MAX_HZ);
+	it	eq			@   as a value of the list, so held gains stay held and no window opens
+	cmpeq	r5, #0xFF
+	bne	.Llr_list
+	cmp	r1, #6
+	bne	h_bad
+	ldr	r0, [r0, #2]
+	subs	r1, r0, #20
+	ldr	r2, =F_MAX_HZ - 20
+	cmp	r1, r2
+	bhi	h_bad
+	b	.Llr_val
+.Llr_list:
 	ldr	r6, =lcr_lists		@ the lists
 	add	r6, r6, r4, lsl #2	@ + 4 id
 	add	r6, r6, r4, lsl #4	@ + 16 id: r6 = descriptor (20 bytes)
@@ -627,6 +640,7 @@ h_lcr_set:
 	cmp	r1, #0			@ a value table?
 	it	ne			@ (then)
 	ldrne	r0, [r1, r5, lsl #2]	@ r0 = the value word of the index
+.Llr_val:
 	ldr	r1, =OWN_CTL		@ control core RAM
 	str	r4, [r1, #CT_DS_A]	@ arguments of the change: id
 	str	r0, [r1, #CT_DS_B]	@ and the value word

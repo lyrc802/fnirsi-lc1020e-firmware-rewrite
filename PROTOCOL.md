@@ -160,6 +160,7 @@ is their data length. RESET, UPDATE_MODE and the BOOT_* commands take no confirm
 |---|---|---|---|
 | 0x20 | LCR_TABLES | list id u8 (0..7), or nothing | with an id: the list (section 8.1); without: the number of lists u8 (8) |
 | 0x21 | LCR_SET | setting u8 (0 Func, 1 secondary, 2 frequency, 3 level, 4 bias, 5 range, 6 speed, 7 circuit mode), value index u8 (below the list's count) | MEASURE (section 6.2). Screens 1 and 2 only (else status 3). Direct (table below, section 5.3.4); a value the meter's keys do not reach is refused with status 3 and nothing changed: level 0.6 V while the bias is 0.1 V or more (the bias float's bits 0x3DCCCCCD or above), Func AUTO or Z in the compare screen |
+| 0x21 | LCR_SET, any frequency | u8 = 2, u8 = 0xFF, hertz u32 (20 .. 100000); 6 bytes | MEASURE, as above. No window opens, gains and level held over USB (0x3A with 11, 12) stay held, the FREQ key's own custom frequency is not touched; any other length or value: status 2 |
 | 0x22 | MEASURE | - | MEASURE record, 66 bytes (64 before capability bit 24) |
 | 0x23 | MEASURE_STREAM | u16: 0 = a frame for every new result, 0xFFFF = stop, else period in ms | none; MEASURE records follow as stream frames cmd 0x22 |
 | 0x24 | COMPARE | - | COMPARE record (section 6.3), 50 bytes (29 before capability bit 23) |
@@ -210,10 +211,6 @@ The zombu4 command CALIBRATE (0x27, capability bits 7 and 25) is gone: status 1.
 |---|---|---|---|
 | 0x3A | ENG 14 | u8 = 14, leads u8 (0 Kelvin clips, 1 probes, 2 socket), step u8; 3 bytes | the record below, 28 bytes, with every status but 2 |
 | 0x3A | ENG 15 | u8 = 15, leads u8, u8 = 0, frequency f32 (20 .. 100000 Hz); 7 bytes | 4 x f32: the Short's R and X in ohm, the Open's G and B in siemens: what readings with these leads are freed of at that frequency (at voltage gain 0; the small part that goes with the gain is not in it). Status 3: their Short or their Open is not stored |
-| 0x3A | ENG 16 | u8 = 16, first entry u16, then codes u16 (1048 .. 3048); at most 625 entries in all | nothing. Many sines at once: a part of the generator's table; status 3 while they run, during a calibration and off the measuring screens |
-| 0x3A | ENG 17 | u8 = 17, entries u16, ticks (1/144 us) an entry u32 (40 ..), ticks a conversion u32 (225 ..), places a round u16 (2 .. 1024), conversions a place u16, halves of 128 conversions to drop first u16, rounds u32; 21 bytes | nothing. The table is played, V and I are added up place by place; the gains stay as they are, nothing is measured meanwhile. ENG 4 (generator starts again), any new setting or 120 s without a request end it |
-| 0x3A | ENG 18 | u8 = 18, halves to drop u16, rounds u32; 7 bytes | nothing. The same signal goes on, the sums from 0 again |
-| 0x3A | ENG 19 | u8 = 19, first word u16; 3 bytes | 52 bytes: on u32 (2 = runs), ticks an entry, ticks a conversion, rounds still to do u32, entries, places, conversions a place, halves to drop u16, place, conversions wanted, halves lost, tick u32, min and max of V, I and the third converter u16; then, once no round is left, the sums u32 from that word on (V, then I) |
 
 Step 0 starts the Short, 1 the Open, 2 stops what runs and closes the calibration's screens as the power key does (what was
 stored before stays), 3 only looks. A start is Start on the meter: the measuring screen behind the run, and these leads are the ones in use from then on. Status 3: saves

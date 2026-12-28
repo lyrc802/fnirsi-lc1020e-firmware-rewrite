@@ -199,25 +199,6 @@ struct ne_calm {
     uint16_t n, have;                   /* frames in sum; seconds in a row */
 };
 
-/* Many sines at once: the host works the generator's table out (any periodic signal) and sends it (eng_usb.c 16 .. 19); here it is
- * only played, and V and I are added up over whole rounds of it, place by place. Everything common to V and I (the steps of the
- * generator, the mean over avg conversions) cancels in their ratio, which the host makes per frequency. While it runs the engine
- * stands still; any start of the generator ends it. */
-#define NE_TONES_N      1024U           /* places of a round at most */
-#define NE_TONES_TOP    1000            /* codes of the table from the middle at most: 0.6 V with the offset takes 835 */
-#define NE_TONES_MS     120000U         /* without a word from the host for so long: back to measuring */
-struct ne_tones {
-    uint32_t on;                        /* 0 no; 1 = asked for (ne_step starts it); 2 = it runs */
-    uint32_t step, a;                   /* ticks from entry to entry, from conversion to conversion */
-    uint32_t rounds;                    /* still to add up */
-    uint16_t m, n, avg;                 /* entries of the table; places; conversions in a place */
-    uint16_t skip;                      /* halves still to drop */
-    uint32_t at, left;                  /* the place being filled, conversions it still wants */
-    uint32_t lost;                      /* halves that went by unseen: the sums are no good */
-    uint32_t seen;                      /* tick of the host's last word */
-    uint16_t ext[3][2];                 /* V, I, ADC3: min, max */
-};
-
 struct ne_eng {
     uint32_t magic;                     /* NE_MAGIC once ne_init has run */
     uint32_t opt;                       /* NE_O_..; 0 after a start */
@@ -386,8 +367,7 @@ struct ne_cliprec {
 
 _Static_assert(sizeof(struct ne_slice) == 60, "ne_slice: a hole in the layout");
 _Static_assert(sizeof(struct ne_wave) == MF_FPE - MF_FPF && __builtin_offsetof(struct ne_wave, n) == MF_FPN - MF_FPF, "meas.s looks for the plan elsewhere");
-_Static_assert(sizeof(struct ne_shift) <= NE_TON - NE_SHF, "ne_shift does not fit below ne_tones");
-_Static_assert(sizeof(struct ne_tones) <= NE_DAC - NE_TON, "ne_tones does not fit below the generator's table");
+_Static_assert(sizeof(struct ne_shift) <= NE_DAC - NE_SHF, "ne_shift does not fit below the generator's table");
 _Static_assert(sizeof(struct ne_eng) <= NE_RAM_SIZE, "the engine's state does not fit NE_RAM");
 
 /* settle times after a change, ms (engine-spec.md 4) */
@@ -419,8 +399,6 @@ struct ne_sol {                         /* CS_*: ln Z is too large by nu + z + c
 #define NE_CODES        (*(volatile uint16_t *)0x200011C5U | (uint32_t)*(volatile uint8_t *)0x200011C8U << 16)
 #define NE_WAVE         ((struct ne_wave *)(OWN_FUNC + MF_FPF))
 #define NE_SHIFT        ((struct ne_shift *)NE_SHF)
-#define NE_TONES        ((struct ne_tones *)NE_TON)
-#define NE_TONES_SUM    ((uint32_t *)PSRAM_FIT) /* V, then I, n words each; before the start: the table */
 float own_fact(uint32_t word);          /* meas.s: the frequency the generator makes of it */
 #define NE_F69          (72e6f / 1040.0f)       /* 69231 Hz: the one point of the calibration that is no whole number of Hz */
 static inline float ne_node(uint32_t hz) { return hz == 69231U ? NE_F69 : (float)hz; }
@@ -484,9 +462,6 @@ int ne_tab_begin(uint32_t set);         /* eng_tab.c: the meter's own correction
 uint32_t ne_tab_step(void);
 void ne_start_table(uint32_t freq);      /* measure_32.s fn_08009f10: the generator, */
 void ne_start_run(void);                /* then the capture and the timers (eng_hw.c) */
-void ne_start_tones(void);              /* both, for many sines at once */
-void ne_arm_tones(void);
-void ne_tones_go(uint32_t skip, uint32_t rounds);       /* add up so many rounds, from 0 */
 uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out);    /* the USB command C_ENG: status | bytes << 32 */
 
 #endif
