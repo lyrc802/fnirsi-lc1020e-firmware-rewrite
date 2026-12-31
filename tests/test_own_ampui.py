@@ -399,7 +399,7 @@ def u05_whole_meter_start_pause():
     want(tx.take(), 'Resistor 1 of 5', '10 Ω', 'Pause')
     check(rig.rd(V_FREQ) == 1000 and rig.rd(OWN_AMP + AM_REC) == 1, 'CLIP: the sweep settings not set')
     rig.run(1.5)
-    want(tx.take(), 'Resistor 1 of 5', '10 Ω', 'Not 10 Ω: it reads 1.20 kΩ', 'Push in the 10 Ω one')
+    want(tx.take(), 'Not 10 Ω: it reads 1.20 kΩ', 'Push in the 10 Ω one')      # (the title stays, only the lines are set anew)
     shot(rig)
     check(rig.rd(OWN_AMP + AM_ST) == 0, 'started with the wrong part')
     rig.meas.source.value = 5e8
@@ -421,7 +421,9 @@ def u05_whole_meter_start_pause():
     check(rig.rd(OWN_AMP + AM_ST) != 0 and rig.rd(OWN_AMP + AM_KNOWN) == 0 and rig.rd(OWN_AMP + AM_KOPT) == 0
           and rig.rd(OWN_AUI + AU_NEW) == 0, 'RUN: AM_ST %d' % rig.rd(OWN_AMP + AM_ST))
     rig.run(1.0)
-    want(tx.take(), 'Starting in 5 s, reads 10.0 Ω', 'Please let go and keep it still', 'Warming up', 'Please keep your hands away', 'Pause')
+    got = tx.take()
+    check(any(t in got for t in ('Starting in 5 s, reads 10.0 Ω', 'Starting in 5 s, reads 10.00 Ω')), 'no countdown')     # (as many digits as are certain)
+    want(got, 'Please let go and keep it still', 'Warming up', 'Please keep your hands away', 'Pause')
     go(rig, M_RUN, KEY_LEFT, KEY_DOWN)            # other keys: nothing
     go(rig, M_ASKP, KEY_OK)
     want(tx.take(), 'Pause now?', 'will have to start over.')

@@ -15,7 +15,7 @@ a health check for capacitors, and a clear new look.
 
 It shows every key, every screen and every calibration, step by step, and it's made to be printed. This page is only the overview.
 
-**Current version: 1.02.90.** Built on [zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite),
+**Current version: 1.02.91.** Built on [zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite),
 which turned FNIRSI's firmware into source code. Thank you, zombu4.
 [How this version differs from theirs](#how-this-version-differs-from-zombu4s) is at the end of this page.
 
