@@ -31,7 +31,6 @@ which turned FNIRSI's firmware into source code. Thank you, zombu4.
 - **PREC mode.** It averages as long as the part stays connected, so the reading gets steadier and steadier. Digits appear
   as they become certain, and a colored bar at the left edge gets shorter as the reading settles. **FAST** gives four readings
   a second for a quick look.
-- **From 0.5 pF, and up to 30 MΩ.** Small capacitors are shown with two decimals, at every frequency.
 - **AUTO finds the part.** Connect anything, and the meter switches to resistance, capacitance or inductance.
 - **You name the kind of capacitor,** electrolytic, tantalum, ceramic or film, and it uses the right test for it.
 - **Gentle by default.** Every part is tested with 0.2 V. A larger capacitor stays at 0.2 V even if you set more, so an
@@ -68,7 +67,7 @@ add: [how the calibration works](CALIBRATION.md).
 <p align="center">
   <img src=".github/assets/fork/socket-short.png" alt="Short calibration of the socket: push the U plate in" width="260">
   <img src=".github/assets/fork/whole-3-list.png" alt="The five resistors" width="260">
-  <img src=".github/assets/fork/whole-count.png" alt="The first resistor is in, it starts by itself" width="260">
+  <img src=".github/assets/fork/whole-run.png" alt="Measuring the first resistor" width="260">
 </p>
 
 Leads that move are the main reason for unsteady readings at high frequencies. Twist them, and keep them in one shape:

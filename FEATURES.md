@@ -37,7 +37,6 @@ What the firmware does and how, part by part. The [README](README.md) has the sh
 - **Compare screen**: TYPE sets everything for a kind of part, nominal and tolerance are edited in place; judged once per part put in, with HI / IN / LO,
   a deviation, counters, LED and beeper. Lower and upper limits, IEC letters and a limit for D, Q or ESR over USB.
   A first digit 0, the decimal point and the unit can be changed; OK judges the part in the socket anew and counts it once.
-- **Limits of the display**: resistors up to 30 Mohm at every frequency; capacitors from 0.5 pF, with two decimals below 100 pF.
 - **Continuity tester** (`firmware/own/eng_cont.c`): hold Func (or LEFT) and press RIGHT. R at 1 kHz, 0.1 V, held gains; a tone and the green light below
   10 ohm, open again above 15 ohm, judged from slices of 10 ms. The settings from before come back at its end.
 - **HOLD**, a **settle beep** when the reading is final, a **screen saver**.
