@@ -5,7 +5,7 @@
 <p align="center">
   <img src=".github/assets/fork/measure-r.png" alt="Measuring a resistor: 4.683 kilohm" width="260">
   <img src=".github/assets/fork/health-good.png" alt="Capacitor health check: GOOD" width="260">
-  <img src=".github/assets/fork/cal-socket.png" alt="Calibration screen, socket" width="260">
+  <img src=".github/assets/fork/cal-whole.png" alt="Calibration screen, whole meter" width="260">
 </p>
 
 New firmware for the **FNIRSI LC1020E** LCR meter: a new measuring engine, a precision mode, calibration on the meter itself,
@@ -67,7 +67,8 @@ add: [how the calibration works](CALIBRATION.md).
 
 <p align="center">
   <img src=".github/assets/fork/socket-short.png" alt="Short calibration of the socket: push the U plate in" width="260">
-  <img src=".github/assets/fork/socket-short-run.png" alt="The Short of the socket, running" width="260">
+  <img src=".github/assets/fork/whole-3-list.png" alt="The five resistors" width="260">
+  <img src=".github/assets/fork/whole-count.png" alt="The first resistor is in, it starts by itself" width="260">
 </p>
 
 Leads that move are the main reason for unsteady readings at high frequencies. Twist them, and keep them in one shape:
