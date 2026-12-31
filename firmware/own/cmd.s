@@ -599,6 +599,7 @@ lcr_text:
 @ (dset.s lcr_ds). Screens 1 and 2 only; a value the meter's keys do not reach (0.6 V with the
 @ bias at 0.1 V or more, Func 0 / 4 in the compare screen): status 3, nothing changed (dset.s
 @ ds_check). Answer MEASURE with every status but 2.
+@ Index 0xFF with frequency or level: 6 bytes, any value follows (u32 hertz / float volts).
 	.thumb_func
 	.type	h_lcr_set, %function
 h_lcr_set:
@@ -612,14 +613,32 @@ h_lcr_set:
 	cmp	r4, #2			@ lyrc802: frequency with index 0xFF: the hertz follow (u32, 20 .. F_MAX_HZ);
 	it	eq			@   as a value of the list, so held gains stay held and no window opens
 	cmpeq	r5, #0xFF
-	bne	.Llr_list
+	bne	.Llr_volt
 	cmp	r1, #6
 	bne	h_bad
 	ldr	r0, [r0, #2]
-	subs	r1, r0, #20
+	subs	r1, r0, #20		@ below 20: large
 	ldr	r2, =F_MAX_HZ - 20
 	cmp	r1, r2
 	bhi	h_bad
+	b	.Llr_val
+.Llr_volt:
+	cmp	r4, #3			@ lyrc802: level with index 0xFF: the volts follow (float, 0.1 .. 1.1), the gains stay
+	it	eq			@   free or held as they are, the LEVEL key's own custom level is not touched
+	cmpeq	r5, #0xFF
+	bne	.Llr_list
+	cmp	r1, #6
+	bne	h_bad
+	ldr	r5, [r0, #2]		@ r5 = the float's bits: positive floats order as their bits, a sign or NaN is above all
+	ldr	r1, =0x3DCCCCCD		@ 0.1
+	subs	r0, r5, r1		@ below 0.1: large
+	ldr	r1, =0x3F8CCCCD - 0x3DCCCCCD	@ 1.1
+	cmp	r0, r1
+	bhi	h_bad
+	bl	lvl_ulim		@ the limit of the LEVEL window: 0.35 V with the offset on, 0.2 V for a capacitor
+	cmp	r5, r0			@   outside CERAMIC / FILM
+	bhi	h_notnow		@ above it: status 3, nothing changed
+	mov	r0, r5
 	b	.Llr_val
 .Llr_list:
 	ldr	r6, =lcr_lists		@ the lists

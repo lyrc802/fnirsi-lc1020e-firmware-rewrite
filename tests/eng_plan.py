@@ -5,6 +5,9 @@ import math, os, struct
 
 CLOSE = os.environ.get('NE_CLOSE') == '1'                    # True: the rule up to 1.02.89 (eng.h NE_O_CLOSE), for what was recorded with it; also P.CLOSE = True
 
+FINE = int(os.environ.get('NE_FINE', 0))                     # Hz, 0 = off: eng.h NE_O_FINE, dense() up to there with 4 conversions a stair; also P.FINE = 1000
+EVEN = os.environ.get('NE_EVEN') == '1'                      # eng.h NE_O_EVEN: even(), what the firmware does by itself since 29 Dec 2026; also P.EVEN = True
+
 
 def order(n, s):
     return next(j for j in range(1, s + 1) if (j * n) % s in (0, 2, s - 2))
@@ -141,9 +144,25 @@ def apart(t):
     return next((q for q in range(max(-(-t // 1700), 1), t // 1152 + 1) if t % q == 0), 0)
 
 
-def spread(t):
-    """eng_freq.c ne_dense: so many conversions averaged into one of t ticks that they are as near 1.67 us apart as they can be, 0 = not possible."""
-    return next((t // s for d in range(16) for s in (240 - d, 240 + d) if t % s == 0), 0)
+def aim(f):
+    """eng_freq.c nf_apart: ticks between two conversions that dense() aims at."""
+    return min(max(57600 // f, 150), 240) if FINE else 240
+
+
+def off(f):
+    """NF_DENSE_OFF."""
+    return 15
+
+
+def as_started():
+    """The rule the firmware has after a start (eng.h NE_O_START). Not the default here: older data was taken without it."""
+    global EVEN
+    EVEN = True
+
+
+def spread(t, f):
+    """eng_freq.c ne_dense: so many conversions averaged into one of t ticks that they are as near aim(f) apart as they can be, 0 = not possible."""
+    return next((t // s for d in range(off(f) + 1) for s in (aim(f) - d, aim(f) + d) if s >= 147 and t % s == 0), 0)
 
 
 def dense(f):
@@ -153,20 +172,68 @@ def dense(f):
         best, w = 0xFFFF, None
         for n in range(128, 63, -4):
             a0 = int(f32(f32(TICK) / f32(float(n) * f)))
-            for q in range(max(a0 // 255, 1), a0 // 225 + 2):
+            for q in range(max(a0 // (aim(f) + off(f)), 1), a0 // (aim(f) - off(f)) + 2):
                 for a in (a0 // q * q, a0 // q * q + q):
-                    t, many = n * a, spread(a)
+                    t, many = n * a, spread(a, f)
                     if not a or not many or abs(f32(f32(f32(TICK) / f32(t)) - f)) > near:
                         continue
-                    off = abs(a // many - 240)
+                    away = abs(a // many - aim(f))
                     for m in range(625, 549, -1):
-                        if off + (625 - m) // 8 >= best:
+                        if away + (625 - m) // 8 >= best:
                             break
-                        if t % m == 0 and first(16 * n * many, 1, m, lim) >= lim:
-                            best, w = off + (625 - m) // 8, dict(n=n, k=1, a=a, d=0, many=many, m=m, per=1)
+                        if t % m == 0 and not (many > 1 and n // math.gcd(n, m) < 8) and first(16 * n * many, 1, m, lim) >= lim:     # nf_lands
+                            best, w = away + (625 - m) // 8, dict(n=n, k=1, a=a, d=0, many=many, m=m, per=1)
         if w:
             return w
         near = f32(.1) if near < f32(.1) else f32(2 * near)
+
+
+def evenly(t):
+    """eng_freq.c ne_even: so many conversions averaged into one of t ticks that they are as near 300 apart as they can be."""
+    return next((t // s for d in range(36) for s in (300 - d, 300 + d) if t % s == 0), 0)
+
+
+def even_pass(f, near, low):
+    """eng_freq.c nf_even_pass, whole numbers only: the same plan at every whole Hz (eng_wave.py)."""
+    best, w, clock = 1 << 32, None, 144000000
+    most, far = min(clock // (48 * f), 625), 20000000 // f
+    for per in range(1, 30):
+        if low * per > 625:
+            break
+        full = most * per
+        for m in range(min(clock * per // (48 * f), 625), low * per - 1, -1):
+            few = 10000 * (full - m) // full if m < full else 0
+            if few >= best:
+                break
+            q = (clock * per + f * m // 2) // (f * m)
+            length = q * m
+            off = abs(clock * per - f * length)
+            if q < 48 or off > near * length:
+                continue
+            c, k, t = few + 125 * off // (length // 4), per, length
+            while c < best and k <= 29 and (k == 1 or t <= 128 * 335):
+                lim = min(far * k, 100000)
+                for n in range(128, 63, -4) if t >= clock // 7000 else ():
+                    a, g = (t + n // 2) // n, math.gcd(n, k)
+                    d = t - n * a
+                    if abs(d) > 63 or a < 265 or n // g < 32 or n // g % 4:
+                        continue
+                    many = 1 if a <= 335 else evenly(a) if k == 1 else 0
+                    if not many:
+                        continue
+                    x = a // many
+                    cost = c + 100 * abs(x - 300) + (100 + 20 * abs(d) if d else 0)
+                    if cost >= best or 7 * x // 16 + d < GAP or many > 1 and n // math.gcd(n, m) < 8 or 10 * first(16 * n * many, k, k // per * m, lim) < 3 * lim:
+                        continue
+                    best, w = cost, dict(n=n, k=k, a=a, d=d, many=many, m=m, per=per)
+                k, t = k + per, t + length
+    return w
+
+
+def even(f):
+    """eng_freq.c nf_even: 2.083 us between the conversions of a period and 48 ticks an entry at every frequency, within 2 Hz of it (4 where there is nothing), entries enough for the choice of the gains (nm_peak)."""
+    low = min(1350000 // f, 590)
+    return even_pass(f, 2, low) or even_pass(f, 4, low)
 
 
 def wait(f, near=NEAR):
@@ -196,7 +263,10 @@ def wait(f, near=NEAR):
 
 def wave(f):
     f = min(max(f, 20), 100000)
-    w = None if CLOSE or f > 360 else dense(f)
+    w = even(f) if EVEN and not CLOSE else None
+    if w:
+        return w
+    w = None if CLOSE or f > max(360, FINE) else dense(f)
     if w:
         return w
     for near in () if CLOSE or f > 9000 else [NEAR * j for j in range(1, 9)]:

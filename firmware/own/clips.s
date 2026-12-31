@@ -110,7 +110,7 @@ clip_get:				@ s0 = Hz, r0 = 8 c8 + c6 | c5 << 8, r1 = set; also s5 = the factor
 	mov	r8, #1
 1:	pop	{r4, pc}
 
-@ clip_page - r0 = page 0..5 of the leads or 24..27 of the calibration (eng_cal.c; any other: 0) -> r0 = where it is. clip_write - r0 = page, r1 = source (words), r2 = bytes (a multiple of
+@ clip_page - r0 = page 0..5 of the leads or 24..31 of the calibration (eng_cal.c, eng_self.c; any other: 0) -> r0 = where it is. clip_write - r0 = page, r1 = source (words), r2 = bytes (a multiple of
 @   4, at most a page) -> r0 = 0, else FL_*: the page erased, its words from the second on written, then the first (the
 @   record's mark): a power loss before leaves no record in it.
 	.global	clip_page
@@ -120,7 +120,7 @@ clip_page:
 	cmp	r0, #5
 	bls	1f
 	sub	r1, r0, #24
-	cmp	r1, #3
+	cmp	r1, #7
 	it	hi
 	movhi	r0, #0
 1:	ldr	r1, =CLIP_BASE

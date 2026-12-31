@@ -28,6 +28,11 @@ def _back(p):
 
 
 m._irq, m._exc_return = _irq, _back
+OPT = int(os.environ.get('NE_OPT', 0))                    # eng.h NE_O_..
+if OPT:
+    rig.wr(T.NE_RAM + T.eng_host.Eng.want.offset, OPT)
+    rig.run(.3)
+    assert T.eng(rig).opt == OPT
 for f in [int(x) for x in sys.argv[1].split(',')]:
     try:
         rig.wr(T.V_FREQ, f)

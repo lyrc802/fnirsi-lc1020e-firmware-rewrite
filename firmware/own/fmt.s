@@ -673,27 +673,38 @@ fmt_core:
 @   (fmt_spec's R upper limit of the 100 Hz column, the highest impedance the manual specifies at
 @   100 Hz; 120 Hz takes that column and 60 Hz has none); at any other frequency f (v1.02.44) the
 @   impedance of 1 pF, 1 / (2 pi f 1 pF), the smallest C the manual specifies there: empty clips
-@   read OL in every C part type, not 0.0 pF; in Func R: above R_FAR, or above that limit and
+@   read OL in every C part type, not 0.0 pF. In Func C: that of 0.5 pF at every frequency, the three
+@   low ones too (a 220 pF at 60 Hz and a 1 pF read OL before). In Func R: above R_FAR, or above that limit and
 @   45 degrees or more off. A leaf; changes r0, r1, s1, s2.
 @ ----------------------------------------------------------------------------
 	.thumb_func
 	.type	fmt_lowz, %function
 fmt_lowz:
+	ldr	r1, =V_FUNC
+	ldr	r0, [r1]
 	ldr	r1, =V_FREQ
 	ldr	r1, [r1]
-	movs	r0, #0
+	cmp	r0, #2			@ Func C: one limit in pF at every frequency
+	mov	r0, #0
+	beq	.Llz_c
 	cmp	r1, #60
 	beq	.Llz_z
 	cmp	r1, #100
 	beq	.Llz_z
 	cmp	r1, #120
 	beq	.Llz_z
+.Llz_c:
 	cbz	r1, .Llz_ret		@ no frequency: no limit
 	vmov	s2, r1
 	vcvt.f32.u32	s2, s2		@ f
 	ldr	r1, =fmt_c1p
 	vldr	s1, [r1]
 	vdiv.f32	s2, s1, s2	@ the impedance of 1 pF at f
+	ldr	r1, =V_FUNC
+	ldr	r1, [r1]
+	cmp	r1, #2
+	it	eq
+	vaddeq.f32	s2, s2, s2	@ Func C: of 0.5 pF
 	b	.Llz_cmp
 .Llz_z:
 	ldr	r1, =fmt_spec
@@ -1035,7 +1046,7 @@ fmt_pad:
 
 @ own_c_disp - the display's C formatter (fmt_core with MF_DISP, in place of 0x0800DB24): s0 = C
 @   in nF (fmt_core gives the magnitude), r0 = text, r1 = unit text, r2 = index word, as the
-@   vendor's. Units so the value reads 1 .. 999: pF below 1 nF ("%0.1f"), nF
+@   vendor's. Units so the value reads 1 .. 999: pF below 1 nF ("%0.2f" below 100 pF, then "%0.1f"), nF
 @   below 1000 nF, uF below 10,000 uF (1000 uF, not 1 mF), mF up to the vendor's
 @   end (120 mF); the vendor's decimals per decade (fmt_reduce then keeps 4 digits) and its unit
 @   texts / indexes (1 pF, 2 nF, 3 uF, 4 mF: fmt_scale). The vendor's OL rule for a value whose
@@ -1556,9 +1567,12 @@ fmt_formats:
 @ own_c_disp: upper limit (nF), factor, format, unit text, index
 	.p2align 2
 cdisp_tab:				@ the format gives 4 digits at the decade's start
+	.float	0.1
+	.float	1000.0
+	.word	fmt_formats + 16, cd_pf, 1		@ 0.50 .. 99.99 pF
 	.float	1.0
 	.float	1000.0
-	.word	fmt_formats + 8, cd_pf, 1		@ 100.0 .. 999.9 pF (below 100 pF fewer)
+	.word	fmt_formats + 8, cd_pf, 1		@ 100.0 .. 999.9 pF
 	.float	10.0
 	.float	1.0
 	.word	fmt_formats + 24, cd_nf, 2		@ 1.000 nF

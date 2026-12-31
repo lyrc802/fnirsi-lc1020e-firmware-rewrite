@@ -40,6 +40,7 @@ struct ne_cf clip_gain(uint32_t c5, uint32_t c, uint32_t f);    /* clips.s: the 
 const void *clip_page(uint32_t page);
 uint32_t clip_write(uint32_t page, const void *x, uint32_t bytes);
 uint32_t clip_crc(const void *x, uint32_t bytes);
+struct ne_cf clip_gain_at(uint32_t c5, uint32_t c, uint32_t f, float v, float i);       /* eng_cal.c: the same with the curves */
 struct ne_cf ne_exp(struct ne_cf x);    /* eng_cal.c */
 struct ne_cf gc_lnl(uint32_t hz, uint32_t codes, float v, float i);
 uint32_t clip_set(void);                /* the leads in use: 0 = Kelvin clips, 1 = probes, 2 = socket */
@@ -61,6 +62,7 @@ static const uint32_t nk_yf[NE_SIDE_NF] = { 30000, 50000, 69231, 100000 };      
 #define NK_Y_C6         7U
 #define NK_Y_MID        500.0f          /* counts that every current gain's curve knows */
 #define NK_LEAK         5e-3f           /* the leak at 100 kHz: more cannot be */
+#define NK_K_MIN        1e-3f           /* x at 100 kHz, range 100 kohm: a cable that does less is none */
 #define NK_NONE         0xFFU           /* ne_clips.xn */
 
 _Static_assert(__builtin_offsetof(struct ne_side, hold) == SD_HOLD && sizeof(struct ne_side) <= SIDE_SIZE, "ne_side");
@@ -349,9 +351,8 @@ static struct ne_cf nk_true(const struct ne_clippt *p, uint32_t f)
     return ne_mul(z, g);
 }
 
-/* nk_cable - the cable on the input of the current amplifier makes every reading 1 - K R f^2 of what it is, R the range
- * resistor, K complex (smaller and turned; measuring/08-clips-probes.md): K, from the Open in the ranges 100 and 10 kohm:
- * the same leads, so what is left between the two is the cable. In the socket there is none: what it has is the meter's own. */
+/* ne_clip_k - K of 1 - K R f^2, what the capacitance at the input of the current amplifier makes of a reading in range R (from the
+ * same Open in the ranges 100 and 10 kohm): of the socket, for the calibration from the table (eng_tab.c). */
 struct ne_cf ne_clip_k(const struct ne_cf *hi, const struct ne_cf *lo)
 {
     struct ne_cf s = { 0.0f, 0.0f };
@@ -370,17 +371,44 @@ struct ne_cf ne_clip_k(const struct ne_cf *hi, const struct ne_cf *lo)
     return (struct ne_cf){ s.r * w, s.i * w };
 }
 
+/* nk_seen - a point of the Open as a reading of the same signals is corrected: with the curves; the socket's without, as the resistors
+ * of the calibration were read. */
+static struct ne_cf nk_seen(const struct ne_clippt *p, uint32_t f, uint32_t set)
+{
+    const struct ne_cf g = clip_gain_at(p->cell & 7U, p->cell >> 3, f, p->av, p->ai);
+
+    if (set == 2U || (g.r == 0.0f && g.i == 0.0f))
+        return nk_true(p, f);
+    return ne_mul(ne_clip_pt(p, ne_node(f)), g);
+}
+
+/* nk_cable - the cable on the input of the current amplifier makes every reading 1 - x of what it is: x = a R f^2 / (1 + j b f), R the
+ * range resistor, a and b real (an amplifier with one more pole). From the Open in the ranges 100 and 10 kohm: the same leads, so
+ * what is left between the two is the cable: x = (1 - q) / (1 - q / 10), and f^2 / x = 1 / a + j f b / a, a straight line, weights f^4.
+ * -> 1 / a, b / a (R in 100 kohm, f in 100 kHz); 0 0 = no cable (the socket: what it has is the meter's own). */
 static struct ne_cf nk_cable(const struct ne_cliprec *r, uint32_t set)
 {
-    struct ne_cf z[2][3];
+    struct ne_cf s = { 0.0f, 0.0f };
+    float w = 0.0f, wi = 0.0f;
 
     if (set == 2U)
-        return (struct ne_cf){ 0.0f, 0.0f };
-    for (uint32_t j = 0; j < 3U; j++) {
-        z[0][j] = nk_true(&r->o[NE_CLIP_NOX - 3U + j], nk_open[NE_CLIP_NOX + j]);
-        z[1][j] = nk_true(&r->o[NE_CLIP_NOX + j], nk_open[NE_CLIP_NOX + j]);
+        return s;
+    for (uint32_t j = 0; j < NE_CLIP_NO - NE_CLIP_NOX; j++) {
+        const uint32_t hz = nk_open[NE_CLIP_NOX + j];
+        const float f = ne_node(hz) * 1e-5f, u = f * f;
+        const struct ne_cf q = ne_div(nk_seen(&r->o[NE_CLIP_NOX - 3U + j], hz, set), nk_seen(&r->o[NE_CLIP_NOX + j], hz, set));
+        const struct ne_cf d = { 1.0f - q.r, -q.i };
+        struct ne_cf y;
+
+        if (!(nk_abs(d) > NK_K_MIN * u))
+            return (struct ne_cf){ 0.0f, 0.0f };
+        y = ne_div((struct ne_cf){ u * (1.0f - 0.1f * q.r), -0.1f * u * q.i }, d);
+        s.r += u * u * y.r;
+        s.i += u * u * f * y.i;
+        w += u * u;
+        wi += u * u * u;
     }
-    return ne_clip_k(z[0], z[1]);
+    return (struct ne_cf){ s.r / w, s.i / wi };
 }
 
 /* ne_clip_rec - the points of a set of leads, when its Short and its Open are both there. */
@@ -391,14 +419,16 @@ const struct ne_cliprec *ne_clip_rec(uint32_t set)
     return r && r->ns == NE_CLIP_NS && r->no == NE_CLIP_NO ? r : 0;
 }
 
-/* nk_factor - what a reading at f in range c8 is to be multiplied by, k of nk_cable. */
+/* nk_factor - what a reading at f in range c8 is to be multiplied by, 1 / (1 - x), k of nk_cable. */
 static struct ne_cf nk_factor(struct ne_cf k, uint32_t c8, float f)
 {
-    static const float r[4] = { 100.0f, 1e3f, 1e4f, 1e5f };
+    static const float r[4] = { 1e-3f, 1e-2f, 1e-1f, 1.0f };
+    const float g = 1e-5f * f;
+    const struct ne_cf n = { k.r, k.i * g };
 
-    const float x = r[c8] * f * f;
-
-    return ne_div((struct ne_cf){ 1.0f, 0.0f }, (struct ne_cf){ 1.0f - k.r * x, -k.i * x });
+    if (k.r == 0.0f && k.i == 0.0f)
+        return (struct ne_cf){ 1.0f, 0.0f };
+    return ne_div(n, (struct ne_cf){ n.r - r[c8] * g * g, n.i });
 }
 
 /* ---- what goes with the gains (eng_path.c struct ne_side) ---- */
@@ -544,7 +574,7 @@ int ne_clip_zy(float f, uint32_t c, uint32_t set, float *o)
     o[4] = a.r;
     o[5] = a.i;
     for (uint32_t j = 0; j < NE_CLIP_NOX; j++) {
-        const struct ne_cf z = nk_true(&r->o[j], nk_open[j]);
+        const struct ne_cf z = nk_seen(&r->o[j], nk_open[j], set);
         float w;
 
         x[j] = ne_node(nk_open[j]);
@@ -696,6 +726,7 @@ void ne_clip_step(void)
     p->se = se;
     p->av = nk_abs(l->v);
     p->ai = nk_abs(l->i);
+    ne_amps(z, c->k, &p->av, &p->ai);
     p->n = (uint16_t)n;
     p->ms10 = (uint16_t)(ms / 10U);
     if (more) {

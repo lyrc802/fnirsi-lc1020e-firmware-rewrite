@@ -14,6 +14,7 @@
       slips of the generator at 100 kHz; the error it claims
   h11 measuring by itself: the cell for 24 parts at every level, with and without the offset, coming from any other part;
       how many changes, how soon a reading, none of them wrong
+  h11b a capacitor with its bumps: the same gains every time, no going back and forth, far from the converter's end
   h12 around it: the offset by hand, screen 2, a range by hand, overload, hold, part changes, the fit of the resistors
   h16 hum that comes and goes on a large part: the cell does not hop
   h15 100 kHz: slices made too small by USB do not move the signal size the corrections are taken with
@@ -450,7 +451,7 @@ class Bench:
 
     def __init__(self, z, level=0.2, hz=1000, bias=0.0, noise=0.4, seed=1):
         self.rnd = random.Random(seed)
-        self.z, self.noise, self.dc, self.hum = z, noise, [0.0, 0.0], 0.0
+        self.z, self.noise, self.dc, self.hum, self.bumps = z, noise, [0.0, 0.0], 0.0, 0.0        # bumps: a capacitor's current as on the meter, 1 = up to the ceiling
         C.memset(C.byref(E), 0, C.sizeof(E))
         C.memset(LIB.ram, 0, len(LIB.ram))
         REG['ar'].value = 72000 // 64 - 1
@@ -459,7 +460,7 @@ class Bench:
         self.set(freq=hz, level=level, bias=bias, range=0, speed=1, screen=1)
         ne_arm(1000)
         E.hz = E.core.hz = hz
-        E.opt = eng_host.O_ALL
+        E.opt = eng_host.O_ALL | 0x8000                     # NE_O_START: the plans the meter has once it runs
         self.pubs, self.shows, self.seen, self.wait, self.log = [], REG['shows'].value, None, 0, []
 
     def set(self, **w):
@@ -508,9 +509,12 @@ class Bench:
                 sg = math.hypot(0.3, self.noise * gain / 30)
                 mid = 2048 + dc * gain
                 pk = abs(a) + 2.4 * sg + self.hum * gain        # hum: slow, moves the extremes of a slice only
+                if self.bumps and len(x) == 4:                  # the highest sample changes from wave to wave
+                    pk = max(pk, abs(a) * self.peak() * self.bumps * self.rnd.uniform(0.80, 1.0))
+                    sg = math.hypot(sg, pk * 0.25)
                 lo, hi = max(0, min(4095, mid - pk)), max(0, min(4095, mid + pk))
                 am = min(abs(a), 2607) if lo < 4095 and hi > 0 else 0
-                q = complex(self.rnd.gauss(0, sg), self.rnd.gauss(0, sg)) / 25
+                q = complex(self.rnd.gauss(0, min(sg, 9 + abs(a) / 50)), self.rnd.gauss(0, min(sg, 9 + abs(a) / 50))) / 25
                 f.append((a * am / abs(a) if a else 0) + q)
                 x += [int(round(lo)), int(round(hi)), min(4095, max(0, mid)), sg * sg]
             E.ring[E.head % SLICES] = Slice(level=1024,
@@ -529,6 +533,19 @@ class Bench:
         for _ in range(int(s * 100)):
             self.step()
 
+    def peak(self):
+        """Highest sample of a capacitor's current over its sine, the ceiling (eng_meas.c nm_peak); 0 = not a capacitor."""
+        if not self.z.imag < -abs(self.z.real):
+            return 0.0
+        w = LIB.ne_wave(int(self.word(self.W['freq']))).contents
+        per, m = w.per, w.m
+        units, om = 875 * self.level, 2e-6 * math.pi * E.hz
+        own = om * 1.87 / (om * 1.87 + 130 / -self.z.imag)
+        m = min(m / per, 590, 1.35e6 / E.hz)                # NM_STAIRS
+        b = 1.13 * math.ceil(units * 2 * math.pi / m) / units / (om * 1.87) * own
+        self.bump = b
+        return 0.02 + math.sqrt(1 + b * b) + 0.1 * min(b, 1) + 0.025 / self.level * own * min(1, 3000 / E.hz)
+
     def cells(self):
         """The cells allowed: the calibration's rule, half a percent of play at the edges."""
         out, tops = set(), {3}
@@ -536,13 +553,18 @@ class Bench:
             tops = {max(r for r in range(4) if r == 0 or self.volts(r) <= lim) for lim in (1.38, 1.51)}
         t = self.z + 130
         v, i = self.level * 1753 * abs(self.z / t), self.level * 1.753e5 / abs(t)
-        for lim in (3480, 3500, 3510):
+        most = self.peak() * 3500 / 3700                # a capacitor's current: by its bumps, 1850 counts, noise left out,
+        if most:                                        # 1300 where the bump makes the peak; and at most 490 counts of bump at I gain 0
+            most *= 1850 / (1300 + 550 * min(1, 1 / self.bump ** 2))
+            tops = {max(r for r in range(top + 1) if r == 0 or i * self.bump * 10 ** r <= lim) for top in tops for lim in (475, 490, 505)}
+        for lim in (3400, 3480, 3500, 3510, 3600) if most else (3480, 3500, 3510):
             for top in tops:
-                def fit(a, g, r=1):
-                    return 2 * a * g * r + 4.8 * math.hypot(0.3, self.noise * g / 30) <= lim
-                c5 = max([c for c in range(8) if fit(v, 2 ** c)] or [0])
-                c8 = max([r for r in range(top + 1) if fit(i, 1, 10 ** r)] or [0])
-                out.add((c5, max([c for c in range(8) if fit(i, 2 ** c, 10 ** c8)] or [0]), c8))
+                def fit(a, g, r=1, more=0):
+                    return 2 * a * g * r + 4.8 * math.hypot(0.3, self.noise * g / 30) <= lim + more
+                c5 = max([c for c in range(8) if fit(v, 2 ** c, more=70)] or [0])       # NM_V_MORE
+                fi = (lambda a, g, r=1: 2 * a * g * r * max(1, most) <= lim) if most else fit
+                c8 = max([r for r in range(top + 1) if fi(i, 1, 10 ** r)] or [0])
+                out.add((c5, max([c for c in range(8) if fi(i, 2 ** c, 10 ** c8)] or [0]), c8))
         return out
 
 
@@ -574,6 +596,41 @@ def h11():
     for k, x in worst.items():
         print('  offset %g V: slowest first reading %.2f s after the start (%s, %d changes)' % ((k,) + x))
     REG['bias'].value = 0
+
+
+def h11b():
+    """A capacitor's bumps, their highest sample another one in every slice: the gains are the same every time, whatever was there before, and no sample
+    comes near the converter's end; over the frequency the whole gain of the current only goes down."""
+    top, n, edges = 0, 0, 0
+    for nf in (0.22, 1, 10, 100, 1000):
+        for level in (0.05, 0.1, 0.2, 0.3, 0.6, 1.1):
+            last = None
+            for hz in (20, 21, 33, 55, 60, 90, 98, 105, 120, 200, 300, 500, 1000, 3000, 10000, 30000, 100000):
+                z = complex(0.3, -1e9 / (2 * math.pi * hz * nf))
+                got = set()
+                for seed, before in ((1, z), (2, 50 + 0j), (3, 2e6 + 0j), (4, z * 3)):
+                    b = Bench(before, level, hz=hz, seed=seed)
+                    b.bumps = 1.0
+                    b.run(0.6)
+                    b.z = z
+                    b.restart()
+                    b.run(1.5)
+                    got.add(b.codes())
+                    i = b.level * 1.753e5 / abs(z + 130) * 2 ** b.codes()[1] * 10 ** b.codes()[2]
+                    top = max(top, i * b.peak())
+                    m0 = E.m.moves
+                    b.run(1.5)
+                    check(E.m.moves == m0, 'h11b %g nF %g V %d Hz: the gains change on their own' % (nf, level, hz))
+                    n += 1
+                edge = any(abs(b.level * 1.753e5 / abs(z + 130) * 2 ** c * 10 ** a * max(b.peak() / (1300 + 550 * min(1, 1 / b.bump ** 2)), 1.0573 / 1850) - 1) < 0.03 for c in range(8) for a in range(4))
+                edge = edge or any(abs(b.level * 1.753e5 / abs(z + 130) * b.bump * 10 ** a / 490 - 1) < 0.03 for a in range(4))
+                edges += edge
+                check(len(got) == 1 or edge, 'h11b %g nF %g V %d Hz: %r' % (nf, level, hz, got))
+                check(got <= b.cells(), 'h11b %g nF %g V %d Hz: %r, allowed %r' % (nf, level, hz, got, b.cells()))
+                whole = min(2 ** c6 * 10 ** c8 for _, c6, c8 in got)
+                check(last is None or whole <= last * 1.001 or hz == 100000, 'h11b %g nF %g V: more gain at %d Hz than below' % (nf, level, hz))
+                last = max(2 ** c6 * 10 ** c8 for _, c6, c8 in got)
+    print('  %d starts of %d settings, %d of these within 3 %% of the edge between two gains; highest sample reckoned %.0f counts from the middle' % (n, n // 4, edges, top))
 
 
 def h12():
@@ -1105,6 +1162,7 @@ def h24():
     """The k periods d ticks longer than the samples: V / I and the noise as good as with whole periods, with a DC, in every batch; spikes found.
     (the noise alone: 15 ppm in 200 batches; the leak left in would be up to 5000)"""
     rnd = random.Random(24)
+    E.opt = eng_host.O_ALL                              # the plans of before NE_O_EVEN: those of today have no d
     worst = [0, 0, 0]
     fs = [f for f in list(range(1200, 100000, 1777)) + [4500, 5089, 33290, 75948, 97893] if LIB.ne_wave(f).contents.d]
     check(len(fs) > 25 and any(LIB.ne_wave(f).contents.d < 0 for f in fs) and any(LIB.ne_wave(f).contents.d > 9 for f in fs), 'h24: too few with d')
@@ -1151,7 +1209,7 @@ def h24():
 
 
 def main():
-    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22, h23, h24):
+    for fn in (h01, h02, h03, h04, h05, h06, h07, h08, h09, h11, h11b, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22, h23, h24):
         if len(sys.argv) > 1 and fn.__name__ not in sys.argv[1:]:
             continue
         fn()

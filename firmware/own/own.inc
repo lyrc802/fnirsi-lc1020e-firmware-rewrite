@@ -439,10 +439,10 @@
         .equ    HDR_MAGIC,      0x544F4C53      @ slot header +0 "SLOT"; +4 length, +8 image
                                                 @ CRC-32, +12 version, +16 link address
                                                 @ (slot + 0x200), +28 CRC-32 of bytes 0..27
-@ The calibration of the whole meter (eng_cal.c, written through clips.s): two copies of 2 pages. The 4 pages after them
-@ (0x08064000..0x08065FFF) are free.
-        .equ    STORE_BASE,     0x08062000      @ clips.s clip_page 24..27
-        .equ    STORE_END,      0x08064000
+@ The calibration of the whole meter (eng_cal.c, written through clips.s): two copies of 2 pages; then those of the
+@ self-calibration (eng_self.c), the same (0x08064000..0x08065FFF; up to 2026-12-25 zombu4's second OCAL slot).
+        .equ    STORE_BASE,     0x08062000      @ clips.s clip_page 24..31
+        .equ    STORE_END,      0x08066000
 @ Amplitude sweep points (lyrc802 idea 2, amp.s): written by nothing but amp.s through the save.s
 @ gate (SVO_AMP); 8 pages after slot B, before settings copy A. Free flash (read all 0xFF from the
 @ meter 2026-12-15, no code names it).
@@ -773,6 +773,13 @@
         .equ    PR_PI,          0xAC            @ float: |I'|^2 of it
         .equ    PR_WS,          0xB0            @ float: sum of the window's weights w (meas_weight; halved with
                                                 @   the sums; A_V / A_I = |sum w V'| / (64 sum w), idea 2)
+        .equ    O_CONT,         0x4E40          @ eng_cont.c: the continuity tester (from the unused gap
+        .equ    CONT_SIZE,      0x40            @ below O_GC)
+        .equ    OWN_CONT,       OWN_RAM + O_CONT
+        .equ    CT_VWIN,        OWN_PICK + 0x3C @ view.s VW_WIN, VW_SEC, VW_FIND, MN_ON (checked there)
+        .equ    CT_VSEC,        OWN_PICK
+        .equ    CT_VFIND,       OWN_PICK + 0x1A8
+        .equ    CT_MNON,        OWN_MAN
         .equ    O_GC,           0x4F00          @ eng_cal.c: GC_..; behind it amp.s, ampui.s, recs.s (0x380 on)
         .equ    GC_SIZE,        0xCE0
 @ amp.s (lyrc802 idea 2, the amplitude sweep engine): its state in the unused end of OWN_GC;
@@ -782,6 +789,8 @@
         .equ    AM_KEY,         0x00            @ 1: a key / USB release since amp_start (gc_key): Stop
         .equ    AM_ST,          0x04            @ state: 0 idle, else running (amp.s AS_*)
         .equ    AM_WHY,         0x08            @ why the last sweep / fit ended (amp.s AW_*, fit.s AW_FIT*)
+        .equ    AM_SELF,        0x1FC           @ eng_self.c: 0 = the old run, else 1 << 31 | setting << 8 | step (set before amp_start)
+        .equ    AM_SELFR,       0x2F8           @   its record in use, 0 = none (behind amp.s AM_END)
         .equ    AM_REC,         0x98            @ 1: the user's settings recorded, the calibration's own in force
         .equ    AS_SETTLE,      1               @ AM_ST while the sweep waits for the resistor to settle
         .equ    AS_CLIP,        5               @ AM_ST while the engine measures the clips (eng_clips.c)
@@ -937,7 +946,7 @@
         .if     O_PREC + PREC_SIZE > O_LVL || O_LVL + 12 > O_ENG
         .error  "own.inc: O_PREC overlaps O_LVL / O_ENG"
         .endif
-        .if     O_ENG + ENG_SIZE > O_GC
+        .if     O_ENG + ENG_SIZE > O_CONT || O_CONT + CONT_SIZE > O_GC
         .error  "own.inc: O_ENG overlaps O_GC"
         .endif
         .if     O_GC + GC_SIZE > O_CAL

@@ -139,7 +139,7 @@
 	.equ	VW_FED,		0x168		@ VW_WIN is an editor (vw_fed_open): FED_F, FED_L; 0 the health window
 	.equ	FED_F,		1		@   the custom frequency
 	.equ	FED_L,		2		@   the custom level
-	.equ	LVL_MIN,	5		@ the custom level, hundredths of a volt: what the amplitude
+	.equ	LVL_MIN,	10		@ the custom level, hundredths of a volt: what the amplitude
 	.equ	LVL_MAX,	110		@   calibration sweeps (amp.s amp_ladder, 0.05 .. 1.1 V)
 	.equ	LVL_MAXC,	20		@   and with a capacitor on the probes, no offset
 	.equ	F_LVL02,	0x3E4CCCCD
@@ -148,6 +148,7 @@
 	.equ	VW_FVAL,	0x16C		@ the editor's value: Hz (6 digits) / hundredths of a volt
 	.equ	VW_FCUR,	0x170		@ its cursor: digit 0..5 from the left / 0 tenths, 1 hundredths
 	.equ	VW_FKEY,	0x174		@ the mask of a long key still held (FREQ / LEVEL: the editor it opened), 0 none
+	.equ	VW_FDIG,	0x1A4		@ the custom frequency's digit changed last (0..5); valid with MF_CUST not 0
 	.equ	VW_BUSY,	0x178		@ label: MEASURING... (vw_busy)
 	.equ	VW_BPSEQ,	0x17C		@ vw_busy: the publish seen last
 	.equ	VW_BN,		0x180		@ vw_busy catch: N, |Z|, first tick (vw_stable)
@@ -169,6 +170,9 @@
 	.equ	VW_FCLS,	0x1C8		@ vw_finder: the class being caught
 	.equ	VW_MTXT,	0x1CC		@ 32 bytes: mode name with its colour commands (vw_mode_text)
 	.equ	VW_HGR,		0x100		@ health: ELCO grade 0 Standard, 1 Low ESR (window field 6; own word: 0x1EC is VW_CKB)
+	.if	VW_WIN != CT_VWIN - OWN_PICK || VW_SEC != CT_VSEC - OWN_PICK || VW_FIND != CT_VFIND - OWN_PICK
+	.error	"own.inc CT_*"
+	.endif
 	.equ	VW_END,		0x1EC		@ the checker's block (VW_CKB) from here
 	.equ	IDX_CERAMIC,	2		@ vl_c: ELCO, TANTAL, CERAMIC, FILM, AUTO
 	.if	VW_END > PICK_SIZE
@@ -668,6 +672,51 @@ vw_hx:
 	bx	lr
 
 @ ----------------------------------------------------------------------------
+@ vw_circ - screens 1 and 2: the series / parallel icon has a coil in place of the capacitor while the main
+@   row is L (V_MAIN_ROW 3), whoever set its picture (long SPEED, dset.s ds_circuit, the screen's build).
+@   The icon's object: word +0x24 = its picture. AAPCS.
+@ ----------------------------------------------------------------------------
+	.thumb_func
+	.type	vw_circ, %function
+vw_circ:
+	ldr	r0, =V_SCREEN
+	ldr	r0, [r0]
+	subs	r0, r0, #1
+	cmp	r0, #1
+	bhi	.Lvc_out
+	ldr	r0, =0x200001E4
+	ldr	r0, [r0]
+	cbz	r0, .Lvc_out
+	ldr	r2, [r0, #0x24]
+	ldr	r3, =V_MAIN_ROW
+	ldrb	r3, [r3]
+	cmp	r3, #3
+	ite	eq
+	ldreq	r3, =vc_tab			@ L: the capacitor's picture -> the coil's
+	ldrne	r3, =vc_tab + 8			@ else back
+	ldr	r1, [r3]
+	cmp	r1, r2
+	beq	1f
+	ldr	r1, [r3, #4]
+	cmp	r1, r2
+	bne	.Lvc_out			@ AUTO, or right already
+	adds	r3, r3, #4
+1:	ldr	r1, [r3, #8]
+	b.w	fn_08021c14
+.Lvc_out:
+	bx	lr
+	.ltorg
+
+	.section .rodata.own.circ,"a",%progbits
+	.p2align 2
+vc_tab:	.word	d_0803cff4, d_0803d224		@ series, parallel
+	.word	vc_ser, vc_par			@   with a coil
+	.word	d_0803cff4, d_0803d224
+vc_ser:	.word	0x02c0ad09, pk_coils_n, pk_coils	@ cf 9, 43 x 22, packed (pics.s)
+vc_par:	.word	0x02c0ad09, pk_coilp_n, pk_coilp
+	.previous
+
+@ ----------------------------------------------------------------------------
 @ own_vw_step - every main-loop pass (ctl_loop, after key_step): the compare screen after a long
 @   OK in the Sorting dialog; our objects forgotten off screen 1; the frequency from the value.
 @ ----------------------------------------------------------------------------
@@ -676,7 +725,12 @@ vw_hx:
 	.type	own_vw_step, %function
 own_vw_step:
 	push	{r4, lr}
+	ldr	r0, =OWN_CONT		@ (the continuity tester holds its own)
+	ldr	r0, [r0]
+	cbnz	r0, 1f
 	bl	lvl_step		@ the level by the part (every screen)
+	bl	vw_circ
+1:
 	ldr	r4, =OWN_PICK
 	ldr	r0, =V_SCREEN
 	ldr	r0, [r0]
@@ -2725,6 +2779,14 @@ vw_mode_text:
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_PICK
 	add	r5, r4, #VW_MTXT	@ r5 = write pointer
+	ldr	r0, =OWN_CONT		@ the continuity tester (eng_cont.c)
+	ldr	r0, [r0]
+	cbz	r0, .Lmt_func
+	mov	r0, r5
+	ldr	r1, =vt_cont
+	bl	vw_cat
+	b	.Lmt_out
+.Lmt_func:
 	ldr	r0, =V_FUNC
 	ldr	r0, [r0]
 	cmp	r0, #4
@@ -4944,7 +5006,8 @@ vw_win_close:
 @ The custom frequency (replaces the sweep): long FREQ on screen 1 opens a window
 @   with the frequency as 6 digits ("00[1]325 Hz") and the frequency the meter makes from it
 @   (own_fact, "= 1325.10 Hz"). LEFT / RIGHT move between the digits, UP / DOWN
-@   change the one under the cursor (held: repeated), OK sets it (clamped to 20 Hz .. 100 kHz)
+@   change the one under the cursor (held: repeated; it opens on the digit changed last once a custom
+@   frequency is set, before that on the first digit that is not 0), OK sets it (clamped to 20 Hz .. 100 kHz)
 @   by hand (auto frequency off, RANGE shows MANUAL), POWER closes it and acts, any other key
 @   closes it. It joins the FREQ cycle (MF_CUST, one, replaced by the next; until power-off;
 @   meas.s own_freq_step), and save.s
@@ -4974,8 +5037,20 @@ vw_fed_open:
 	ldr	r0, =V_FREQ
 	ldr	r0, [r0]
 	bl	vw_fclamp
-	movs	r1, #2			@ the cursor on the thousands
-	ldr	r7, =vt_ftitle
+	ldr	r7, =OWN_FUNC		@ the cursor: a custom frequency set: the digit changed last;
+	ldr	r7, [r7, #MF_CUST]
+	ldr	r1, [r4, #VW_FDIG]
+	cbnz	r7, 2f
+	ldr	r2, =vw_pow10 + 20	@   none: the first digit that is not 0
+	movs	r1, #0
+1:	ldr	r3, [r2], #-4
+	cmp	r0, r3
+	bhs	3f
+	adds	r1, r1, #1
+	cmp	r1, #5
+	blo	1b
+3:	str	r1, [r4, #VW_FDIG]
+2:	ldr	r7, =vt_ftitle
 .Lfo_val:
 	str	r0, [r4, #VW_FVAL]
 	str	r1, [r4, #VW_FCUR]
@@ -5163,6 +5238,7 @@ vw_fed_key:
 	str	r0, [r4, #VW_FVAL]
 	b	.Lfk_draw
 .Lfk_fdig:
+	str	r0, [r4, #VW_FDIG]
 	ldr	r2, =vw_pow10
 	rsb	r0, r0, #5
 	ldr	r2, [r2, r0, lsl #2]	@ r2 = the digit's weight
@@ -6407,6 +6483,7 @@ esr_tab:
 	.float	0.0465565, 0.10067, 0.207155, 0.416098, 0.843583, 1.63147, 3.08091, 5.85633, 10.6447, 18.8987, 33.6816, 57.538, 96.0406	@ 450 V
 
 vt_func:	.ascii	"ARCLZ"
+vt_cont:	.asciz	"CONT"
 	.global	vt_auto
 vt_auto:	.asciz	"AUTO"
 vt_tw:		.asciz	"#EEF6FF "	@ LVGL colour command: text white ...
@@ -6552,19 +6629,20 @@ vv_13:	.asciz	"450"
 @   CERAMIC, FILM, RES, IND (ck_types); a type sets the Func (through the vendor's Func key path),
 @   frequency, level, bias, circuit (vw_apply) and the tolerance. The row NOM / TOL / CNT is a second
 @   cursor row: UP from the bottom bar (its highlight off, V_DISP_A8 4), DOWN back; LEFT / RIGHT the
-@   field; OK on NOM / TOL edits (UP / DOWN the value, LEFT / RIGHT the NOM digit or the unit place,
-@   OK done), OK on CNT clears the counters. NOM shows 4 digits; the field in focus is blue (NOM in
+@   field; OK on NOM / TOL edits (UP / DOWN the value, LEFT / RIGHT the NOM digit, the point or the unit;
+@   OK done: the part is judged anew, own_cmp_again), OK on CNT clears the counters. NOM shows 4 digits; the field in focus is blue (NOM in
 @   edit: only its digit / unit). The part-letter box shows CNT, the pass count (green) and the fail
 @   count (red): own labels whose objects replace the vendor's counter words 0x2000020C / 0x20000210,
 @   so every counter update lands in them. Hooks: ui_42.s fn_0800d50c (own_ck_pre for its
 @   fn_0800ca2c, own_ck_build for its tail), own_vw_key (ck_key on screen 2), own_vw_range (the TYPE
 @   name), cmp.s own_cmp_show (own_ck_paint for the nominal).
 @ RAM (OWN_PICK): VW_CKB bytes +0 row (0 bar, 1 NOM row), +1 field (0 NOM, 1 TOL, 2 CNT), +2 edit,
-@   +3 cursor (0..3 digit, 4 unit place); VW_CKT byte +0 type (0 none, 1..6), +1 the bar cursor kept;
+@   +3 cursor (slot 0..4 digits and point, 5 the unit); VW_CKT byte +0 type (0 none, 1..6), +1 the bar cursor kept;
 @   VW_CKTOL / VW_CKCNT our label objects (0: none; cleared at each build).
 @ ============================================================================
 	.equ	VW_CKB,		0x1EC
 	.equ	VW_CKT,		0x1F0
+	.equ	VW_CKN,		0x1AC		@ NOM in edit: halfword the 4 digits (0..9999), byte +2 the decade j (ck_nomj)
 	.equ	VW_CKTOL,	0x1F4
 	.equ	VW_CKCNT,	0x1F8
 	.equ	CK_END,		0x1FC
@@ -6769,6 +6847,7 @@ ck_key:
 	bne	.Lkk_eud
 	movs	r0, #0
 	strb	r0, [r4, #VW_CKB + 2]
+	bl	own_cmp_again			@ the part in the socket is judged by the new value
 	b	.Lkk_paint
 .Lkk_eud:
 	cmp	r5, #KEY_UP
@@ -6793,9 +6872,9 @@ ck_key:
 	bne	.Lkk_yes
 	ldrb	r0, [r4, #VW_CKB + 3]
 	bl	ck_lr
-	cmp	r0, #4
+	cmp	r0, #5
 	it	hi
-	movhi	r0, #4
+	movhi	r0, #5
 	strb	r0, [r4, #VW_CKB + 3]
 	b	.Lkk_paint
 .Lkk_noedit:
@@ -6846,10 +6925,12 @@ ck_key:
 	ldrb	r0, [r4, #VW_CKB + 1]
 	cmp	r0, #2
 	beq	.Lkk_clr
-	movs	r0, #1				@ NOM / TOL: edit, the cursor on NOM's point
-	strb	r0, [r4, #VW_CKB + 2]
-	bl	ck_nomj
+	bl	ck_nomj				@ NOM / TOL: edit, the cursor on NOM's point
 	strb	r1, [r4, #VW_CKB + 3]
+	strh	r2, [r4, #VW_CKN]
+	strb	r0, [r4, #VW_CKN + 2]
+	movs	r0, #1
+	strb	r0, [r4, #VW_CKB + 2]
 	b	.Lkk_paint
 .Lkk_clr:
 	movs	r0, #0				@ CNT: the counters cleared
@@ -6874,6 +6955,32 @@ ck_key:
 .Lkk_no:
 	movs	r0, #0
 	pop	{r4, r5, r6, pc}
+
+@ own_cmp_again (cmp.s own_cmp_judge has the latch, 0x200001D5) - nominal or tolerance edited (ck_key): the part in the socket is judged, signaled
+@   and counted anew at the next stable reading; its old count is taken back, the LED goes idle. AAPCS.
+	.thumb_func
+	.type	own_cmp_again, %function
+own_cmp_again:
+	push	{r4, lr}
+	ldr	r0, =0x200001D4
+	ldrb	r1, [r0, #1]
+	cbz	r1, .Lca_ret		@ no part judged
+	movs	r2, #0
+	strb	r2, [r0, #1]
+	ldr	r0, =V_PASS_COUNT
+	cmp	r1, #1
+	it	ne
+	ldrne	r0, =V_FAIL_COUNT
+	ldr	r1, [r0]
+	cbz	r1, 1f			@ (cleared meanwhile)
+	subs	r1, r1, #1
+	str	r1, [r0]
+1:	movs	r0, #0
+	bl	cmp_led
+	pop	{r4, lr}
+	b	cmp_counters
+.Lca_ret:
+	pop	{r4, pc}
 
 @ ck_lr - r0 = value, r5 = mask: LEFT one less (not below 0), RIGHT one more; other masks as is.
 	.thumb_func
@@ -7011,6 +7118,19 @@ ck_tname:
 	.type	ck_nomj, %function
 ck_nomj:
 	push	{r4, lr}
+	ldr	r12, =OWN_PICK
+	ldrb	r0, [r12, #VW_CKB + 2]
+	cbz	r0, .Lnj_val
+	ldrb	r0, [r12, #VW_CKB + 1]
+	cbnz	r0, .Lnj_val
+	ldr	r3, =ck_p10			@ NOM in edit: its digits and decade as they stand (N 0..9999)
+	ldrh	r2, [r12, #VW_CKN]
+	ldrb	r0, [r12, #VW_CKN + 2]
+	sub	r1, r0, #3
+	add	r1, r3, r1, lsl #2
+	vldr	s1, [r1]
+	b	.Lnj_ok
+.Lnj_val:
 	ldr	r0, =V_NOMINAL
 	vldr	s0, [r0]
 	bl	ck_clamp
@@ -7055,68 +7175,70 @@ ck_nomj:
 	adds	r1, r1, #1
 	pop	{r4, pc}
 
-@ ck_nom_step - r0 = +1 / -1 at the cursor (slot 0..4 of d.ddd / dd.dd / ddd.d): on the point
-@   (slot = integer digits) the point one place right / left (x10 / /10; the cursor stays on it), on
-@   a digit that digit one up / down (no carry, the first not below 1). Kept in 1e-3 .. 1e8.
+@ ck_nom_step - r0 = +1 / -1 at the cursor (slot 0..4 of d.ddd / dd.dd / ddd.d, 5 the unit), NOM in edit:
+@   on the point (slot = integer digits) it one place right / left (x10 / /10; the cursor stays on it), on
+@   the unit the next / previous one (x1000 / /1000), on a digit that digit up / down (0..9, no carry; the
+@   first may be 0: the digits stay in place until OK). Nothing above 1e8; all digits 0: V_NOMINAL is kept.
 	.thumb_func
 	.type	ck_nom_step, %function
 ck_nom_step:
 	push	{r4, r5, r6, r7, lr}
-	vpush	{s16}
 	mov	r5, r0
-	bl	ck_nomj
+	bl	ck_nomj				@ r0 = j, r1 = integer digits, r2 = N
 	ldr	r7, =OWN_PICK
 	ldrb	r6, [r7, #VW_CKB + 3]		@ r6 = slot
+	cmp	r6, #5
+	beq	.Lns_unit
 	cmp	r6, r1
 	bne	.Lns_dig
-	vmov.f32	s2, #10.0		@ the point
-	cmp	r5, #0
-	ite	ge
-	vmulge.f32	s0, s0, s2
-	vdivlt.f32	s0, s0, s2
-	bl	ck_clamp
-	ldr	r0, =V_NOMINAL
-	vstr	s0, [r0]
-	bl	ck_nomj
-	strb	r1, [r7, #VW_CKB + 3]		@ the cursor on the point again
-	b	.Lns_out
+	add	r0, r0, r5
+	mvn	r4, #0				@ r4 = -1: the cursor goes with the point
+	b	.Lns_dec
+.Lns_unit:
+	movs	r4, #0
+	add	r0, r0, r5
+	add	r0, r0, r5, lsl #1
+.Lns_dec:
+	cmp	r0, #3
+	blt	.Lns_out
+	cmp	r0, #14
+	bgt	.Lns_out
+	b	.Lns_store
 .Lns_dig:
 	it	hi
 	subhi	r6, r6, #1			@ r6 = digit 0..3
-	sub	r4, r0, r6			@ its place 10^(j - 6 - i)
-	add	r4, r3, r4, lsl #2
-	vldr	s1, [r4]
-	movs	r4, #3				@ its value: N / 10^(3 - i) mod 10
-	subs	r4, r4, r6
-	movs	r12, #10
+	movw	r12, #1000			@ r12 = its weight
+	movs	r3, #10
 .Lns_p:
-	cbz	r4, .Lns_d
-	udiv	r2, r2, r12
-	subs	r4, r4, #1
+	cbz	r6, .Lns_d
+	udiv	r12, r12, r3
+	subs	r6, r6, #1
 	b	.Lns_p
 .Lns_d:
 	udiv	r4, r2, r12
-	mls	r2, r4, r12, r2			@ r2 = the digit
-	cmp	r5, #0
-	blt	.Lns_dn
-	cmp	r2, #9
-	bhs	.Lns_out
-	vadd.f32	s0, s0, s1
-	b	.Lns_store
-.Lns_dn:
-	cmp	r6, #0
-	ite	eq
-	moveq	r4, #1
-	movne	r4, #0
-	cmp	r2, r4
-	bls	.Lns_out
-	vsub.f32	s0, s0, s1
+	udiv	r6, r4, r3
+	mls	r4, r6, r3, r4			@ r4 = the digit
+	add	r4, r4, r5
+	cmp	r4, #9
+	bhi	.Lns_out			@ below 0 or above 9
+	mla	r2, r12, r5, r2
+	movs	r4, #0
 .Lns_store:
+	cmp	r0, #14
+	bne	1f
+	cmp	r2, #1000
+	bhi	.Lns_out			@ above 1e8
+1:	strh	r2, [r7, #VW_CKN]
+	strb	r0, [r7, #VW_CKN + 2]
+	bl	ck_nomj				@ s0 = the value
+	cmp	r4, #0
+	it	ne
+	strbne	r1, [r7, #VW_CKB + 3]
+	cbz	r2, .Lns_out
 	bl	ck_clamp
 	ldr	r0, =V_NOMINAL
 	vstr	s0, [r0]
 .Lns_out:
-	vpop	{s16}
 	pop	{r4, r5, r6, r7, pc}
 
 @ ck_clamp - s0 into 1e-3 .. 1e8 (not finite or not above 0: 1e-3). Changes r12, s1.
@@ -7223,8 +7345,22 @@ own_ck_paint:
 	add	r0, r0, r6, lsl #2
 	ldr	r4, [r1, r0, lsl #2]
 	pop	{r0, r1}
-	bl	ck_copy
+	movs	r6, #0				@ r6 = 1: the cursor on the unit, in brackets
 	cmp	r7, #1
+	bne	1f
+	ldrb	r0, [r8, #VW_CKB + 2]
+	cbz	r0, 1f
+	ldrb	r0, [r8, #VW_CKB + 3]
+	cmp	r0, #5
+	bne	1f
+	movs	r6, #1
+	movs	r0, #'['
+	strb	r0, [r5], #1
+1:	bl	ck_copy
+	cbz	r6, 2f
+	movs	r0, #']'
+	strb	r0, [r5], #1
+2:	cmp	r7, #1
 	bne	.Lcp_nend
 	ldrb	r0, [r8, #VW_CKB + 2]
 	cbz	r0, .Lcp_nend
@@ -7430,10 +7566,10 @@ s_dash:		.asciz	"-"
 
 @ strings in the gaps of the vendor's code (link_units.ld)
 	.section .rodata.own.viewE,"a",%progbits
-vt_llim:	.asciz	"0.05 to 1.10 V"
-vt_llimo:	.asciz	"0.05 to 0.35 V (offset on)"
+vt_llim:	.asciz	"0.10 to 1.10 V"
+vt_llimo:	.asciz	"0.10 to 0.35 V (offset on)"
 	.section .rodata.own.viewF,"a",%progbits
-vt_llimc:	.asciz	"0.05 to 0.20 V (capacitor)"
+vt_llimc:	.asciz	"0.10 to 0.20 V (capacitor)"
 	.section .rodata.own.viewG,"a",%progbits
 	.section .rodata.own.viewH,"a",%progbits
 vt_wt1:		.asciz	"Health check for tantalums"

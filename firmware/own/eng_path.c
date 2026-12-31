@@ -37,7 +37,7 @@ cf ne_div(cf a, cf b)
     return (cf){ (a.r * b.r + a.i * b.i) * q, (a.i * b.r - a.r * b.i) * q };
 }
 
-/* np_hum - counts at k kHz, V gain c5 (4 .. 7), l = ln(V / 0.35 V). */
+/* np_hum - counts at k kHz, V gain c5 (below 4: as 4, only the bump at 9 kHz), l = ln(V / 0.35 V). */
 static cf np_hum(const float *x, float k, uint32_t c5, float l)
 {
     const float y = k / x[PF0], u = k / 9.0f, d = 1.0f + x[PS] * l;
@@ -45,8 +45,10 @@ static cf np_hum(const float *x, float k, uint32_t c5, float l)
     const cf p = ne_div((cf){ x[PB] + x[PC] * u * u, 0.0f }, ne_mul((cf){ 1.0f - y * y, y / x[PQ] }, (cf){ 1.0f, k / 14.1f }));
 
     h = (cf){ h.r + p.r, h.i + p.i };
+    if (c5 < 4U)
+        h = p;                                          /* (what rises below 100 Hz was only seen at the high gains) */
     if (c5 != 5U)
-        h = ne_mul(h, *(const cf *)(x + PG + (c5 == 4U ? 0U : 2U * c5 - 10U)));
+        h = ne_mul(h, *(const cf *)(x + PG + (c5 <= 4U ? 0U : 2U * c5 - 10U)));
     return (cf){ h.r * (d > 0.3f ? d : 0.3f), h.i * (d > 0.3f ? d : 0.3f) };
 }
 
@@ -280,7 +282,11 @@ cf ne_path_z(const struct ne_path *p, cf z, float f, uint32_t c5, float l, float
 
     if (!(a > 0.0f && av > 0.0f && ai > 0.0f))
         return z;
+#ifdef NE_HOST
     if (p && c5 >= 4U) {
+#else
+    if (p && (c5 >= 4U || ne_self_on())) {              /* the older calibrations were made without it at the low gains */
+#endif
         const float q = a / av;                         /* ohm a count */
         const cf h = np_hum(p->x, f * 1e-3f, c5, l);
 

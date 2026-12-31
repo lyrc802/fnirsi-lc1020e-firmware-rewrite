@@ -650,6 +650,37 @@ def d01k_lcr_any_frequency():
 
 
 @case
+def d01l_lcr_any_level():
+    """LCR_SET 3, 0xFF, volts f32: the level set is that number, gains free or held stay as they are, no editor window opens, the custom
+    level of the LEVEL key stays; a wrong length or a value outside 0.1 .. 1.1 V: status 2; more than 0.35 V with the offset on: status 3."""
+    lock, custl, fed = 0x20018000 + 0x4F00 + 0x48, T.OWN_FUNC + 0xEC, T.OWN_PICK + 0x168       # own.inc GC_LOCK, MF_CUSTL; view.s VW_FED
+    bits = lambda v: struct.unpack('<I', struct.pack('<f', v))[0]
+    rig = base()
+    cust0 = rig.rd(custl)
+    for held in (0, 2 | 4 << 8 | 3 << 16 | 0x01000000):
+        for v in (0.1, 0.1222, 0.3, 0.3, 0.35, 0.6, 0.7342, 1.1, 0.2):
+            rig.wr(lock, held)
+            rig.wr(lock - 0x44, rig.rd(0x20000480))
+            st, d = rig.ask('LCR_SET', struct.pack('<BBf', 3, 0xFF, v))
+            check(st == S_OK and len(d) == MEASURE_SIZE, '%g V: status %d, %d bytes' % (v, st, len(d)))
+            check(rig.rd(LV_SET) == bits(v) or rig.rd(V_LEVEL) == bits(v), '%g V: set 0x%08X, out 0x%08X' % (v, rig.rd(LV_SET), rig.rd(V_LEVEL)))
+            check(rig.rd(lock) == held, '%g V: the hold of the gains changed (0x%08X)' % (v, rig.rd(lock)))
+            check(rig.rd(custl) == cust0 and rig.rd(fed) == 0, '%g V: the editor or its level was touched' % v)
+    before = rig.rd(LV_SET), rig.rd(V_LEVEL)
+    for p in (struct.pack('<BBf', 3, 0xFF, 0.0999), struct.pack('<BBf', 3, 0xFF, 0.05), struct.pack('<BBf', 3, 0xFF, 0.0), struct.pack('<BBf', 3, 0xFF, 1.1001), struct.pack('<BBf', 3, 0xFF, -0.3),
+              struct.pack('<BBf', 3, 0xFF, float('nan')), struct.pack('<BBf', 3, 0xFF, float('inf')), b'\x03\xFF', struct.pack('<BBfB', 3, 0xFF, 0.3, 0)):
+        st, d = rig.ask('LCR_SET', p)
+        check(st == S_BAD_ARG and not d, '%s: status %d, %d bytes' % (p.hex(), st, len(d)))
+        check((rig.rd(LV_SET), rig.rd(V_LEVEL)) == before, '%s: the level changed' % p.hex())
+    check(rig.ask('LCR_SET', bytes([4, 1]))[0] == S_OK, 'offset on')
+    before = rig.rd(LV_SET), rig.rd(V_LEVEL)
+    st, d = rig.ask('LCR_SET', struct.pack('<BBf', 3, 0xFF, 0.36))
+    check(st == 3 and (rig.rd(LV_SET), rig.rd(V_LEVEL)) == before, '0.36 V with the offset: status %d' % st)
+    check(rig.ask('LCR_SET', struct.pack('<BBf', 3, 0xFF, 0.3))[0] == S_OK, '0.3 V with the offset')
+    return True
+
+
+@case
 def d01e_lcr_level():
     """LCR_SET level: each value becomes the level set (LV_SET; what goes out waits at 0.2 V with open probes). The LEVEL key and
     the limits by the part: test_own_level.py c10..c16."""

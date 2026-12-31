@@ -14,8 +14,15 @@
 
 #define NM_FIT          3500.0f         /* p-p a cell is chosen for */
 #define NM_HI           3600.0f         /* and up to which it is kept */
+#define NM_V_MORE       70.0f           /* both so much higher for the voltage: at 3500 its gain changed at 0.25 and 0.5 V exactly, now at 0.255 and 0.51 */
 #define NM_ROOM         1.3f            /* back up after a step down only with so much room; after the second not at all */
 #define NM_RAIL         64.0f           /* a higher gain must leave so many counts to the rails */
+#define NM_PEAK         1850.0f         /* a capacitor's current: its highest sample, reckoned (nm_peak), at most so far from the middle */
+#define NM_PEAK_LOW     1150.0f         /*   where it is a bump, not the sine: tall narrow bumps read low from about 1550 seen on; 1150 (1300 up to 1.02.89): 0-3-3 at 0.6 V below 140 Hz was 0.07 .. 0.17 % off */
+#define NM_PEAK_MORE    1.1f            /* seen so much higher than reckoned: something else, hum: what is seen counts */
+#define NM_PEAK_V       490.0f          /* a bump at the range amplifier, counts at I gain 0 (0.4 V): the 100 kohm range distorts between 0.34 and 0.53 V */
+#define NM_UNITS        875.0f          /* units of the DAC a volt of test level (eng_hw.c) */
+#define NM_BUMP         1.87f           /* us: width of the current's bump at a step of the generator, without a capacitor's own time */
 #define NM_BUCKET_MS    100U
 #define NM_CALM_MS      1000U           /* after a step down no small step up for so long */
 #define NM_PUB_MS       250U
@@ -97,7 +104,7 @@ static uint32_t nm_pick(uint32_t now, const struct nm_see *s, float lim, int bot
     const int c5 = (int)(now & 0xFFU), c6 = (int)(now >> 8 & 0xFFU), c8 = (int)(now >> 16);
     int v, r, i;
 
-    for (v = 7; v && !nm_fits(s->pv, nm_gain(v, c5), lim, s->vlo, s->vhi); v--)
+    for (v = 7; v && !nm_fits(s->pv, nm_gain(v, c5), lim + NM_V_MORE, s->vlo, s->vhi); v--)
         ;
     for (r = top; r > bot && !nm_fits(s->pi, ten[r - c8 + 3] * nm_gain(0, c6), lim, s->ilo, s->ihi); r--)
         ;
@@ -113,6 +120,39 @@ static float nm_size(float a, float noise, uint32_t n)
     float x = 2.0f * a + 6.0f * __builtin_sqrtf(nm_max(0.0f, noise - 0.1f)) + 6.0f * __builtin_sqrtf(noise / (NE_HALF_N() * (float)n));
 
     return a < 2.0f ? nm_max(x, 2.0f * a + 1.2f) : x;
+}
+
+/* nm_peak - a capacitor's current is a row of bumps, one at every step of the generator's table: the highest sample against the
+ * sine, reckoned as a ceiling from the level, the frequency and the entries of the table, so that the same part gets the same
+ * gains every time (what a slice shows changes by some % from wave to wave). 0 = not a capacitor.
+ * The entries: NF_STAIRS, so that they change with the frequency only one way; fewer in the plan = taller bumps: those count.
+ * tall = the tallest step against the sine: whole units of the DAC; b = the bump of one step alone, against the sine: -> *bump.
+ * The limit falls from NM_PEAK (b small: the sine makes the peak) to NM_PEAK_LOW: that is in the answer already. */
+static float nm_peak(const struct ne_eng *e, const struct ne_slice *s, float *bump)
+{
+    const union { uint32_t u; float f; } l = { e->m.drive ? e->m.drive : e->m.level };
+    const struct ne_wave *const w = ne_wave(e->m.freq);
+    const cf q = nm_mul((cf){ s->vr, s->vi }, (cf){ s->ir, -s->ii });
+    const float ii = s->ir * s->ir + s->ii * s->ii, om = 6.2831855e-6f * s->hz;         /* rad per us */
+    const float units = NM_UNITS * l.f;
+    float t, x, own, b, m;
+    uint32_t n;
+
+    if (q.i >= 0.0f || -q.i < q.r || -q.i < -q.r || ii < 4.0f || !w->m || !(units > 1.0f))
+        return 0.0f;
+    m = (float)NF_STAIRS_HZ / s->hz < (float)NF_STAIRS ? (float)NF_STAIRS_HZ / s->hz : (float)NF_STAIRS;
+    if ((float)w->m < m * (float)w->per)
+        m = (float)w->m / (float)w->per;
+    t = units * 6.2831855f / m;
+    n = (uint32_t)t;
+    t = (float)(n + ((float)n < t)) / units;
+    x = -q.i * ne_factor(s->codes) / ii;                /* ohm */
+    own = om * NM_BUMP;
+    own = own / (own + NM_RS / x);                      /* the bump's share of the width: a large capacitor charges slowly, flat bumps */
+    b = 1.13f * t / (om * NM_BUMP) * own;
+    *bump = b;
+    t = 1.02f + (__builtin_sqrtf(1.0f + b * b) - 1.0f) + 0.1f * (b < 1.0f ? b : 1.0f) + 0.025f / l.f * own * (s->hz > 3000.0f ? 3000.0f / s->hz : 1.0f);
+    return t * NM_PEAK / (NM_PEAK_LOW + (NM_PEAK - NM_PEAK_LOW) * (b > 1.0f ? 1.0f / (b * b) : 1.0f));
 }
 
 /* nm_volts - the highest range the DC offset and the level do not overdrive (master file ch. 6). z = V / I with K;
@@ -197,7 +237,7 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
     const float pk = s->k == 8U ? 16705.0f / 16384.0f : 1.0f;
     const float av = __builtin_sqrtf(s->vr * s->vr + s->vi * s->vi), ai = __builtin_sqrtf(s->ir * s->ir + s->ii * s->ii);
     const int vclip = s->vmin == 0U || s->vmax >= 4095U, iclip = s->imin == 0U || s->imax >= 4095U;
-    int top = 3, bot = 0, big, a3;
+    int top = 3, bot = 0, big, a3, i;
     struct nm_see w;
     uint32_t to;
 
@@ -259,16 +299,42 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
     }
 
     w = (struct nm_see){ nm_size(av * pk, s->vn, s->n), nm_size(ai * pk, s->in, s->n), s->vmin, s->vmax, s->imin, s->imax };
+    if (!iclip) {
+        float b = 0.0f, volts;
+        const float most = ai * pk * nm_peak(e, s, &b), seen = nm_max((float)s->imax - 2048.0f, 2048.0f - (float)s->imin);
+
+        if (most > 0.0f && !forced) {                   /* a range whose amplifier the bumps do not overdrive: none of the others is taken */
+            for (volts = ai * pk * b / (float)(1U << (now >> 8 & 7U)), i = c8; i < 3; i++)
+                volts *= 10.0f;
+            for (i = 3; i > bot && volts > NM_PEAK_V; i--)
+                volts *= 0.1f;
+            top = i < top ? i : top;
+        }
+        if (most > 0.0f && seen <= most * NM_PEAK_MORE + 4.0f) {
+            w.pi = nm_max(2.0f * ai * pk, most * NM_FIT / NM_PEAK);
+            w.ilo = 4095U;                              /* the extremes seen set no limit (nm_fits) */
+            w.ihi = 0U;
+        }
+    }
     if (vclip)
         w.pv = 1e9f;                                    /* its lowest gain */
     if (iclip)
         w.pi = 1e9f;
-    big = 2.0f * nm_max(av, ai) * pk > NM_HI;
+    /* V too large in its lowest gain (from 1.05 V up) is no reason: it cannot go lower, and the current would lose its play */
+    big = 2.0f * nm_max(now & 0xFFU ? av * pk - 0.5f * NM_V_MORE : 0.0f, ai * pk) > NM_HI;
 
     if (m->fresh || big) {
         to = nm_pick(now, &w, NM_FIT, bot, top);
         /* a new part strictly, so that it gets the same cell every time; at the edge noise must not keep it jumping */
-        if (to != now && (vclip || iclip || (m->fresh && m->tries < 3U) || nm_pick(now, &w, NM_HI, bot, top) != now)) {
+        if (!vclip && !iclip && !(m->fresh && m->tries < 3U)) {     /* V and I each for itself: V alone near its edge must not free the current's */
+            const uint32_t keep = nm_pick(now, &w, NM_HI, bot, top) ^ now;
+
+            if (!(keep & 0xFFU))
+                to = (to & ~0xFFU) | (now & 0xFFU);
+            if (!(keep & ~0xFFU))
+                to = (to & 0xFFU) | (now & ~0xFFU);
+        }
+        if (to != now) {
             if (!m->fresh) {
                 nm_anew(m);
                 m->tries = 0;
@@ -283,13 +349,13 @@ static void nm_range(struct ne_eng *e, const struct ne_slice *s)
     } else {
         /* as large as one batch is (1 ms at 1 kHz), as the old engine has it: over the 10 ms of a slice hum swings, and that
          * does no harm. At a rail: too large in any case, yet the signal itself is not big, so one step at a time */
-        const float pv = vclip ? nm_max((float)(s->vmax - s->vmin) * pk, NM_HI + 1.0f) : w.pv;
+        const float pv = vclip ? nm_max((float)(s->vmax - s->vmin) * pk, NM_HI + NM_V_MORE + 1.0f) : w.pv;
         const float pi = iclip ? nm_max((float)(s->imax - s->imin) * pk, NM_HI + 1.0f) : w.pi;
         const uint16_t uv = (uint16_t)(pv + 0.5f), ui = (uint16_t)(pi + 0.5f);
 
         m->pv[0] = uv > m->pv[0] ? uv : m->pv[0];
         m->pi[0] = ui > m->pi[0] ? ui : m->pi[0];
-        if (pv > NM_HI || pi > NM_HI || vclip || iclip) {       /* noise, or DC on its way: three in a row */
+        if ((pv > NM_HI + NM_V_MORE && now & 0xFFU) || pi > NM_HI || vclip || iclip) {       /* noise, or DC on its way: three in a row */
             w.pv = pv;
             w.pi = pi;
             to = nm_pick(now, &w, NM_FIT, bot, top);
@@ -636,6 +702,7 @@ static void nm_window(struct ne_eng *e)
     }
     m->cal = c->frames;
     nm_amp(e, &av, &ai);
+    ne_amps(z, c->k, &av, &ai);
     e->from = NE_BY_EST;
     m->pub = 1;
     nm_put(e, z, av, ai, 0.0f, NM_CAL_N * e->fm);
@@ -724,6 +791,7 @@ static void nm_publish(struct ne_eng *e)
     NE_F(OWN_PREC + PR_SER) = se.r;                     /* 0 at FAST: no limit to the digits */
     NE_F(OWN_ENG + EN_SEP) = se.i;
     nm_amp(e, &av, &ai);
+    ne_amps(z, c->k, &av, &ai);
     if (e->hz > 50e3f && e->fm)                         /* the noise power a slice's current usually carries, all its batches */
         in = (float)(uint32_t)(e->iu >> 10) * 1024.0f / (float)(e->nb * e->nb) * (float)e->fs / (float)e->fm;     /* together: not that of one */
                                                                                                 /* slice, USB scrambles some */

@@ -199,7 +199,7 @@
 	.equ	AM_PB,		0x1F4		@ Im Z / |Z|^2 of the last good reference reading (f32, 0 none)
 	.equ	AM_RES,		0x1F8		@ going on after a pause, until the reference is found the same: the held page
 						@   (recs.s pool_reopen); 0 not (ampui.s too)
-						@ 0x1FC..0x1FF unused
+						@ 0x1FC AM_SELF (own.inc): eng_self.c's run
 	.equ	AM_PZR,		0x200		@ recheck reference: step 0's first probe, Z re, im (f32; re 0 none)
 	.equ	AM_PZI,		0x204
 	.equ	AM_RETRY,	0x208		@ reference readings in a row that were off
@@ -222,6 +222,9 @@
 	.if	(AM_OP != 0x100) || (AM_DCN != 0x104) || (AM_REF != 0x108) || (AM_RES != 0x1F8) || (AM_PZR != 0x200) || (AM_ACL + 4 * NLVL > AM_OP)
 	.error	"amp.s: ampui.s has other offsets of AM_OP / AM_DCN / AM_REF / AM_RES / AM_PZR"
 	.endif
+	.if	(AM_PART != 0x0C) || (AM_FSTEP != 0x1C) || (AM_RFC != 0x14) || (AM_RFK != 0x18) || (AM_REF != 0x108) || (AM_END > AM_SELFR)
+	.error	"amp.s: eng_self.c has other offsets"
+	.endif
 	.if	AM_END > AMP_SIZE
 	.error	"amp.s: the state does not fit AMP_SIZE"
 	.endif
@@ -232,6 +235,7 @@
 	.equ	AS_DC,		4		@ the DC wait after an offset change (amp_dcw)
 	.equ	DCN_FREQ,	0
 	.equ	DCN_CELLS,	1
+	.equ	DCN_SELF,	2		@ eng_self.c goes on (ne_self_again)
 	.equ	MO_BIAS,	0x1C		@ OWN_MEAS: the bias meas.s has seen (meas.s MO_BIAS)
 	.equ	AW_DONE,	1		@ the resistor is finished
 	.equ	AW_STOP,	2		@ a key or a USB lock release
@@ -257,6 +261,7 @@
 
 @ numbers
 	.equ	REC_END_TAG,	0xF0		@ byte 3 of an end record
+	.equ	SELF_MARK,	0x51		@ byte 0 of an end record (eng_self.c SF_MARK, ampui.s)
 	.equ	REC_FAC_TAG,	0xF1		@ byte 3 of a factory-readings record
 	.equ	KO_LINK,	16		@ AM_KOPT: a link part (end record flags bit 2)
 	.equ	FL_LINK,	4		@ end record flags: a link part
@@ -901,7 +906,11 @@ amp_settle:
 	ldr	r1, [r4, #AM_FL]
 	orr	r1, r1, r0, lsl #1	@ flag bit 1: a GAIN was applied
 	str	r1, [r4, #AM_FL]
-	bl	amp_freq_go		@ AM_FSTEP 0: 1 kHz
+	ldr	r0, [r4, #AM_SELF]
+	cbz	r0, 2f
+	bl	ne_self_first		@ the self-calibration has its own list
+	b	.Lse_out
+2:	bl	amp_freq_go		@ AM_FSTEP 0: 1 kHz
 	b	.Lse_out
 .Lse_nopart:
 	movs	r0, #AW_NOPART
@@ -967,8 +976,10 @@ amp_freq_cont:
 @ amp_cell_due - entry AM_CI: a reference reading first when T_REF is over (steps 0..9, with a
 @   reference), else amp_cell_start. Keep r4..r11.
 @ ----------------------------------------------------------------------------
+	.global	amp_self_ref
 	.thumb_func
 	.type	amp_ref, %function
+amp_self_ref:
 amp_ref:
 	push	{r4, lr}
 	ldr	r4, =OWN_AMP
@@ -1111,6 +1122,10 @@ amp_obias:
 
 	.thumb_func
 	.type	amp_dc, %function
+	.global	amp_self_dc
+	.thumb_func
+amp_self_dc:				@ eng_self.c: r0 = the offset
+	movs	r1, #DCN_SELF
 amp_dc:
 	push	{r4, lr}
 	ldr	r4, =OWN_AMP
@@ -1147,6 +1162,7 @@ amp_dcw:
 1:	ldr	r0, [r4, #AM_DCN]
 	cmp	r0, #DCN_CELLS
 	beq	3f
+	bhi	4f
 	bl	amp_arm
 	bl	amp_freq_cont
 	b	9f
@@ -1154,6 +1170,8 @@ amp_dcw:
 	str	r0, [r4, #AM_CI]
 	bl	amp_cell_start
 9:	pop	{r4, pc}
+4:	pop	{r4, lr}
+	b.w	ne_self_again
 
 @ ----------------------------------------------------------------------------
 @ amp_unlock - GC_LOCK = 0, GC_DAMP = 0, AM_DRV = 0 (gc_step rebuilds a test table; not
@@ -1464,6 +1482,35 @@ amp_cell_start:
 	str	r2, [r1, #AM_K]
 	lsrs	r0, r0, #28
 	str	r0, [r1, #AM_LOW]
+
+	b	amp_go_k
+
+@ amp_self_go - eng_self.c: r0 = Hz, r1 = cell (c5 | c6 << 8 | c8 << 16), r2 = ladder index, r3 = AM_FSTEP: that point. The gains and
+@   the level stay held while the frequency changes.
+	.global	amp_self_go
+	.thumb_func
+	.type	amp_self_go, %function
+amp_self_go:
+	push	{r4, lr}
+	ldr	r4, =OWN_AMP
+	str	r1, [r4, #AM_CELLS]
+	str	r2, [r4, #AM_K]
+	str	r3, [r4, #AM_FSTEP]
+	movs	r1, #0
+	str	r1, [r4, #AM_CI]
+	str	r1, [r4, #AM_TRIM]
+	str	r1, [r4, #AM_TRN]
+	movs	r1, #1
+	str	r1, [r4, #AM_PH]
+	ldr	r1, =V_FREQ
+	ldr	r2, [r1]
+	cmp	r0, r2
+	beq	1f
+	str	r0, [r1]
+	bl	fn_08009f10		@ the measurement restart
+	movs	r0, #1
+	bl	vw_msnap		@ our change is no change by hand
+1:	pop	{r4, lr}
 	@ fall through to amp_go_k
 
 	.thumb_func
@@ -1778,6 +1825,9 @@ amp_done:
 	b	.Ldn_next		@ as an overload (amp_next)
 2:	cmp	r6, #P_OK
 	bne	.Ldn_next
+	bl	ne_self_drop
+	cmp	r0, #0
+	bne	.Ldn_next		@ the first point after a change of gains
 	vldr	s0, [r4, #AM_RAV]
 	vldr	s1, [r4, #AM_RAI]
 	vldr	s2, .Ldn_200
@@ -1895,6 +1945,10 @@ amp_word0:
 	.thumb_func
 	.type	amp_next, %function
 amp_next:
+	ldr	r1, =OWN_AMP
+	ldr	r1, [r1, #AM_SELF]
+	cmp	r1, #0
+	bne.w	ne_self_next
 	push	{r4, r5, r6, lr}
 	ldr	r4, =OWN_AMP
 	mov	r6, r0			@ r6 = result
@@ -2083,6 +2137,10 @@ amp_nstep:
 	bne	.Lns_flash
 	ldr	r0, [r4, #AM_PART]	@ the end record (the copy is complete with it)
 	lsls	r0, r0, #8
+	ldr	r1, [r4, #AM_SELF]
+	cmp	r1, #0
+	it	ne
+	orrne	r0, r0, #SELF_MARK	@ of eng_self.c's list
 	ldr	r1, [r4, #AM_KOPT]	@ flags: bits 0, 1 and the tolerance code in 4..6
 	and	r1, r1, #7
 	ldr	r2, [r4, #AM_FL]
@@ -2283,7 +2341,11 @@ amp_refend:
 3:	ldr	r0, [r4, #AM_FSTEP]
 	cmp	r0, #FSTEP_CHK
 	beq	1f
-	cbnz	r6, 4f
+	ldr	r1, [r4, #AM_SELF]
+	cbz	r1, 7f
+	pop	{r4, r5, r6, lr}
+	b.w	ne_self_again
+7:	cbnz	r6, 4f
 	ldr	r1, =amp_freqs
 	ldr	r0, [r1, r0, lsl #2]
 	bl	amp_setf

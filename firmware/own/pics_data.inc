@@ -126,11 +126,11 @@ pk_0803cdc4:	.incbin	"assets/own/rle/0803cdc4.bin"
 	.global	pk_0803cff4, pk_0803cff4_n
 	.p2align 2
 pk_0803cff4:	.incbin	"assets/own/rle/0803cff4.bin"
-	.set	pk_0803cff4_n, 482
+	.set	pk_0803cff4_n, 296
 	.global	pk_0803d224, pk_0803d224_n
 	.p2align 2
 pk_0803d224:	.incbin	"assets/own/rle/0803d224.bin"
-	.set	pk_0803d224_n, 532
+	.set	pk_0803d224_n, 284
 	.global	pk_0803d2fc, pk_0803d2fc_n
 	.p2align 2
 pk_0803d2fc:	.incbin	"assets/own/rle/0803d2fc.bin"
@@ -279,6 +279,14 @@ pk_0804fce0:	.incbin	"assets/own/rle/0804fce0.bin"
 	.p2align 2
 pk_cal_leads:	.incbin	"assets/own/rle/cal_leads.bin"
 	.set	pk_cal_leads_n, 3554
+	.global	pk_coilp, pk_coilp_n
+	.p2align 2
+pk_coilp:	.incbin	"assets/own/rle/coilp.bin"
+	.set	pk_coilp_n, 288
+	.global	pk_coils, pk_coils_n
+	.p2align 2
+pk_coils:	.incbin	"assets/own/rle/coils.bin"
+	.set	pk_coils_n, 276
 	.global	pk_let_H, pk_let_H_n
 	.p2align 2
 pk_let_H:	.incbin	"assets/own/rle/let_H.bin"

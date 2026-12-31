@@ -16,7 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OWN = os.path.join(ROOT, 'firmware', 'own')
 TXC, HTX = 0x20000, 0x40000
 F_CLIP, F_LOST, F_BIAS = 1, 2, 4
-SLICES, KEEP = 96, 600
+SLICES, KEEP = 90, 600
 O_K16, O_SPIKES, O_READ, O_ALL, O_RAW = 1, 2, 4, 8, 16
 BY_OLD, BY_FAST, BY_EST = 0, 1, 2
 
@@ -59,7 +59,7 @@ class Core(C.Structure):
                 ('k', C.c_float), ('hz', C.c_float), ('nl', C.c_uint16), ('wait', C.c_uint16), ('last', Frame * 9), ('z0', Cf)] + \
                [(n, C.c_uint16) for n in 'w0 wn since h0 hn hs has_odd'.split()] + [('open', C.c_uint8), ('none', C.c_uint8), ('bias', C.c_uint8), ('dc', C.c_uint8), ('still', C.c_uint8), ('pad', C.c_uint8)] + \
                [(n, C.c_uint32) for n in 'parts gate begun'.split()] + [('ion', C.c_float)] + \
-               [('t0', C.c_uint32), ('odd', Cf), ('he', Cf), ('s0', C.c_float), ('h', Cf * 60), ('w', Cf * KEEP), ('sw', C.c_float)]
+               [('t0', C.c_uint32), ('odd', Cf), ('he', Cf), ('s0', C.c_float), ('h', Cf * 60), ('w', Cf * KEEP), ('sw', C.c_float), ('tnone', C.c_uint32)]
 
 
 class Meas(C.Structure):
@@ -75,12 +75,13 @@ class Eng(C.Structure):
                [(n, C.c_uint32) for n in 'flags w_codes w_level w_bias rm'.split()] + \
                [('amin', C.c_uint16), ('amax', C.c_uint16), ('v', Acc), ('i', Acc), ('ring', Slice * SLICES),
                 ('again', C.c_uint32), ('from_', C.c_uint32), ('se', Cf), ('core', Core), ('m', Meas), ('log', C.c_uint32), ('lseq', C.c_uint32), ('outs', C.c_uint32), ('tn', C.c_uint16), ('td', C.c_uint16), ('half', C.c_uint16), ('neg', C.c_uint16), ('ws', C.c_uint32), ('wv', C.c_float), ('wi', C.c_float), ('wq', C.c_float), ('hist', C.c_uint8 * 128),
-                ('many', C.c_uint16), ('need', C.c_uint16), ('fill', C.c_uint32), ('dw', C.c_uint32), ('dr', C.c_uint32), ('da', C.c_uint32 * 3), ('rem', C.c_uint16 * 3), ('dn', C.c_uint16), ('ext', C.c_uint16 * 8), ('hurt', C.c_uint8 * 2), ('torn', C.c_uint8), ('tab0', C.c_uint8), ('dec', C.c_uint16 * 768), ('clip', C.c_uint8 * 4), ('calm', C.c_uint32 * 5), ('tab', (C.c_int16 * 128) * 2)]
+                ('many', C.c_uint16), ('need', C.c_uint16), ('fill', C.c_uint32), ('dw', C.c_uint32), ('dr', C.c_uint32), ('da', C.c_uint32 * 3), ('rem', C.c_uint16 * 3), ('dn', C.c_uint16), ('ext', C.c_uint16 * 8), ('hurt', C.c_uint8 * 2), ('torn', C.c_uint8), ('tab0', C.c_uint8), ('dec', C.c_uint16 * 768), ('clip', C.c_uint8 * 4), ('calm', C.c_uint32 * 5), ('un', C.c_uint16), ('round', C.c_uint16), ('part', C.c_uint8 * 313), ('pad_', C.c_uint8 * 3), ('tab', (C.c_int16 * 128) * 2)]
 
 
 class Shift(C.Structure):
     _fields_ = [('tick', C.c_uint16 * 16), ('now', C.c_uint32), ('next', C.c_uint32), ('of', C.c_uint32 * 2), ('turn', C.c_uint32), ('k', C.c_uint32), ('t', C.c_uint32),
-                ('begin', C.c_uint32), ('slip', C.c_uint32), ('d', C.c_int32), ('even', C.c_float), ('rc', C.c_uint32), ('gc', C.c_int32), ('gs', C.c_int32), ('noise', C.c_float * 16)]
+                ('begin', C.c_uint32), ('slip', C.c_uint32), ('d', C.c_int32), ('even', C.c_float), ('rc', C.c_uint32), ('gc', C.c_int32), ('gs', C.c_int32), ('noise', C.c_float * 16),
+                ('small', C.c_uint32), ('late', C.c_uint32), ('given', C.c_uint32), ('gf', C.c_uint32), ('ga', C.c_uint32), ('gm', C.c_uint16), ('gmany', C.c_uint16), ('gn', C.c_uint8), ('gsmall', C.c_uint8), ('gk', C.c_uint32), ('gfrom', C.c_uint16), ('gby', C.c_uint16), ('own', C.c_uint32)]
 
 
 class Wave(C.Structure):

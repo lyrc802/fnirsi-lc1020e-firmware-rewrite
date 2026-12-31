@@ -18,6 +18,7 @@
 #define NE_IRQ_ON(b)    do { REG(NVIC_ICPR1) = (b); REG(NVIC_ISER1) = (b); } while (0)
 #define NE_RAISE()      (REG(NVIC_ISER1 + 0x100U) = 1U << (NE_IRQ2 - 32U))      /* ISPR1 */
 #define NE_TXNUM        REG(DMA2_CH5 + 4U)
+#define NE_TAB          ((volatile uint16_t *)NE_DAC)   /* the generator's table */
 #define NE_DACNUM       REG(DMA2_CH3 + 4U)              /* entries of the generator's table still to come */
 #define NE_AR           REG(TIM1_BASE + TIM_AR)         /* one sample every AR + 1 ticks of 144 MHz */
 #define NE_CC3          REG(TIM1_BASE + 0x3CU)          /* the tick of them at which it is taken (TIM1 has it from its next update on) */
@@ -194,6 +195,11 @@ void ne_init(void)
     e->hz = 0.0f;
     e->head = 0;
     e->batches = e->lost = e->spikes = e->outs = 0;
+    NE_SHIFT->given = 0;
+    if (e->magic != NE_MAGIC) {
+        e->opt = 0;
+        e->want = NE_O_START;           /* from the first ne_step on: while the meter starts, the main loop needs the time (the watchdog) */
+    }
     e->fm = e->fs = 1;
     e->ph = e->skip = e->late = 0;
     e->again = 0;
@@ -306,20 +312,39 @@ static void ne_taken(void)
     NE_TAKEN = ~1U;
 }
 
+/* ne_after - the shift after i. Conversions under NE_SHIFT_NEAR apart: 0 2 4 .. 14 15 13 .. 1, never more than 2/16 back, so that
+ * two of them stay 14/16 of their time apart (7/16 would be less than one takes). */
+static uint32_t ne_after(uint32_t i, uint32_t small)
+{
+    if (!small)
+        return (i + NE_SHIFT_STEP) % NE_SHIFTS;
+    if (i & 1U)
+        return i > 1U ? i - 2U : 0U;
+    return i < NE_SHIFTS - 2U ? i + 2U : NE_SHIFTS - 1U;
+}
+
 /* ne_later - the batch after the one being filled: its shift. */
 static void ne_later(struct ne_shift *h)
 {
-    const uint32_t i = (h->next + NE_SHIFT_STEP) % NE_SHIFTS;
+    const uint32_t i = ne_after(h->next % NE_SHIFTS, h->small);
     uint32_t tick;
+
+    if (!i)                             /* a new round */
+        h->late = NE->opt & NE_O_TWO && !h->late;
 
     h->slip = (uint32_t)((int32_t)(h->slip + h->t * NE_BATCH) + h->d) % h->t;
     h->begin = (uint32_t)((int32_t)(h->begin + h->turn) - h->d) % h->turn;
-    tick = (h->tick[i] + h->slip) % h->t;
+    tick = (h->tick[i] + h->slip + (h->late ? h->t / (2U * NE_SHIFTS) : 0U)) % h->t;
     if (tick && tick + NE_SHIFT_LAST > h->t)    /* the nearest one that is allowed: as often earlier as later */
         tick = tick + NE_SHIFT_LAST / 2U > h->t ? 0U : h->t - NE_SHIFT_LAST;
     h->next = (h->begin + tick) % h->turn * NE_SHIFTS + i;
     NE_CC3 = 1U + tick;
 }
+
+#ifdef NE_HOST
+void nt_later(void);
+void nt_later(void) { ne_later(NE_SHIFT); }      /* tests/eng_two.py */
+#endif
 
 /* ne_shifts - the shifts of plan w, a conversion every t ticks. */
 static void ne_shifts(const struct ne_eng *e, const struct ne_wave *w, uint32_t t)
@@ -328,13 +353,14 @@ static void ne_shifts(const struct ne_eng *e, const struct ne_wave *w, uint32_t 
 
     if (e->opt & NE_O_STILL)
         t = 1;
+    h->small = t == 1U ? 0U : w->wait == 3U ? h->gsmall : t < NE_SHIFT_NEAR;
     for (uint32_t i = 0; i < NE_SHIFTS; i++)
-        h->tick[i] = (uint16_t)((i * t + NE_SHIFTS / 2U) / NE_SHIFTS % t);
+        h->tick[i] = (uint16_t)(w->wait == 3U && h->gby && t > 1U ? h->gfrom + i * h->gby : (i * t + NE_SHIFTS / 2U) / NE_SHIFTS % t);
     h->t = t;
     h->d = w->d;
     h->k = w->k;
     h->turn = NE_TURN(w);
-    h->now = h->next = h->begin = h->slip = 0;
+    h->now = h->next = h->begin = h->slip = h->late = 0;
     NE_TAKEN = ~1U;
     if (e->many < 2U)
         ne_later(h);                    /* (averages: ne_thin) */
@@ -539,6 +565,35 @@ static uint32_t ne_clean(struct ne_eng *e, const uint16_t *x, const int16_t *sn,
     r->max = max;
     return n;
 }
+
+/* ne_units - i = the shift of the batch just done. The last of a round: the generator's table for the next one, its entries cut off
+ * at another sixteenth of a unit, so that over 16 rounds the units are as good as 16 times finer (any four in a row: 4 times). Within
+ * a round all batches have the same table: only then do the echoes of the steps cancel (struct ne_shift). The table moves up or
+ * down by a quarter of a unit at most: hardly any DC step. */
+static void ne_units(struct ne_eng *e, uint32_t i)
+{
+    static const uint8_t up[16] = { 0, 4, 8, 12, 14, 10, 6, 2, 1, 5, 9, 13, 15, 11, 7, 3 };
+    volatile uint16_t *const tab = NE_TAB;
+    const uint32_t n = e->un;
+    uint32_t a, b;
+
+    if (!n || ne_after(i, NE_SHIFT->small))
+        return;
+    a = up[e->round++ % 16U];
+    b = up[e->round % 16U];
+    for (uint32_t j = 0; j < n; j++) {
+        const uint32_t f = (uint32_t)e->part[j / 2U] >> (4U * (j & 1U)) & 15U;
+        const int32_t d = (int32_t)((f + b) >> 4) - (int32_t)((f + a) >> 4);
+
+        if (d)
+            tab[j] = (uint16_t)(tab[j] + (uint32_t)(e->neg ? -d : d));
+    }
+}
+
+#ifdef NE_HOST
+void nt_units(uint32_t i);
+void nt_units(uint32_t i) { ne_units(NE, i); }      /* tests/eng_units.py */
+#endif
 
 /* ne_turn - the test signal the other way round from here on; the batch being filled and what settles are dropped. */
 static void ne_turn(struct ne_eng *e)
@@ -882,6 +937,7 @@ void ne_irq2(void)
     if (e->magic != NE_MAGIC || !e->k || e->many < 2U || b + 1U == e->dr)
         return;
     e->dr = b + 1U;
+    ne_units(e, NE_SHIFT->of[b & 1U] % NE_SHIFTS);
     ne_batch(e, (const ne_word *)(const void *)x[0], (const ne_word *)(const void *)x[1], (const ne_word *)(const void *)x[2], NE_SHIFT->of[b & 1U], lost, b, (const uint16_t (*)[2])e->ext[b & 1U]);
 }
 
@@ -902,6 +958,7 @@ void ne_irq(void)
         const uint32_t lost = f == (NE_TXC | NE_HTX), shift = lost ? h->next : h->now;      /* both: at least one half went by unseen */
 
         h->now = h->next;
+        ne_units(e, shift % NE_SHIFTS);
         ne_batch(e, NE_HALF(CAP_V, half), NE_HALF(CAP_I, half), NE_HALF(CAP_3, half), shift, lost, 0, 0);
         ne_taken();
         ne_later(h);

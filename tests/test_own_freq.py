@@ -220,7 +220,8 @@ key(0xFF, 0x0008)
 check(rdw(OWN_PICK + 0x5C) == 0 and rdw(V_FREQ) == 1309, 'long OK: release eaten, mark ended')
 key(0xFE, 0x2000)
 key(0xFF, 0x2000)
-for _ in range(3):
+check(rdw(OWN_PICK + VW_FCUR) == 5, 'a custom frequency is set: opens on the digit changed last (%d)' % rdw(OWN_PICK + VW_FCUR))
+for _ in range(5):
     key(1, 0x0010)                         # left to the first digit
 key(1, 0x0002)
 key(1, 0x0002)
@@ -229,6 +230,13 @@ key(1, 0x0008)
 check(rdw(V_FREQ) == 100000, 'clamped to 100 kHz (%d)' % rdw(V_FREQ))
 # the custom frequency joins the FREQ cycle (one, the last set)
 OWN_FUNC, MF_CUST = 0x20018000 + 0x5DE0, 0xD8
+for f0, want in ((20, 4), (100, 3), (1000, 2), (69231, 1), (100000, 0)):    # none set: on the first digit that is not 0
+    wr(OWN_FUNC + MF_CUST, 0)
+    wr(V_FREQ, f0)
+    key(0xFE, 0x2000)
+    key(0xFF, 0x2000)
+    check(rdw(OWN_PICK + VW_FCUR) == want, 'opens at %d Hz on digit %d, expected %d' % (f0, rdw(OWN_PICK + VW_FCUR), want))
+    key(1, 0x0040)
 for cust, f0, step, want in ((70000, 10000, 1, 70000), (70000, 70000, 1, 100000), (70000, 100000, -1, 70000),
                              (1300, 1000, 1, 1300), (1300, 1300, 1, 10000), (1300, 10000, -1, 1300),
                              (1300, 1300, -1, 1000), (13000, 10000, 1, 13000), (13000, 1000, 1, 10000)):

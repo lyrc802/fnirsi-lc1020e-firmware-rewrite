@@ -30,8 +30,8 @@ def planted(f, c5, c6, c8, lv, z):
 
 
 page = clip_page(1, raw=planted)
-K = complex(1.07e-16, -3.6e-17)                 # a cable (eng_clips.c nk_cable) like that of real clips: smaller and turned
-cable = lambda c8, f: 1 - K * (1e2, 1e3, 1e4, 1e5)[c8] * f * f
+CABLE = 8.4, 2.84                               # a cable (eng_clips.c nk_cable) like that of real clips: 1 / a, b / a, R in 100 kohm, f in 100 kHz
+cable = lambda c8, f: 1 - (1e-3, 1e-2, .1, 1)[c8] * (f / 1e5) ** 2 / complex(CABLE[0], CABLE[1] * f / 1e5)
 
 
 def cable_page():

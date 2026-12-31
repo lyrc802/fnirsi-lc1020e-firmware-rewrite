@@ -327,9 +327,11 @@ own_cmp_judge:
 	ldrb	r1, [r0, #1]
 	cmp	r1, #0
 	bne	.Lj_store		@ counted already for this insertion
-	movs	r1, #1
-	strb	r1, [r0, #1]		@ the latch
 	cmp	r6, #CR_IN
+	ite	eq
+	moveq	r1, #1
+	movne	r1, #2
+	strb	r1, [r0, #1]		@ the latch: 1 counted as IN, 2 as other (own_cmp_again)
 	ite	eq
 	moveq	r1, #VR_PASS
 	movne	r1, #VR_FAIL
@@ -608,6 +610,7 @@ own_led:
 @   high, PB12 low), 3 both low (ours: view.s health CHECK), the vendor's levels (fn_0800a7ec, fn_08008350 flag 0 = BRR low, 1 = BSRR
 @   high); MF_LED = the level. Level 0 is written only when MF_LED is not 0. Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
+	.global	cmp_led
 	.thumb_func
 	.type	cmp_led, %function
 cmp_led:
@@ -660,6 +663,7 @@ cmp_beeper_off:
 @ cmp_counters - on screen 2: the two counters printed "%03d" on their objects (+0x38 pass,
 @   +0x3C fail), as fn_0800a7ec ends. Changes r0..r3, r12.
 @ ----------------------------------------------------------------------------
+	.global	cmp_counters
 	.thumb_func
 	.type	cmp_counters, %function
 cmp_counters:
@@ -1042,6 +1046,30 @@ own_tol_set:
 .Lts_bad:
 	movs	r0, #S_BAD_ARG
 	pop	{r4, r5, r6, r7, r8, pc}
+
+	.ltorg
+
+	.section .text.own.cmp2,"ax",%progbits	@ (the place of .text.own.cmp is full)
+	.p2align 2
+@ ----------------------------------------------------------------------------
+@ own_ct_light - the continuity tester's contact (eng_cont.c, every pass while it lasts): the tone and the green light
+@   go on for r0 ms, without a gap. AAPCS.
+@ ----------------------------------------------------------------------------
+	.global	own_ct_light
+	.thumb_func
+	.type	own_ct_light, %function
+own_ct_light:
+	push	{r4, lr}
+	mov	r1, r0
+	movs	r0, #1
+	bl	own_beep_ms
+	movs	r0, #1
+	bl	cmp_led
+	ldr	r4, =OWN_FUNC
+	ldr	r0, [r4, #MF_BEEPT]
+	orr	r0, r0, #1
+	str	r0, [r4, #MF_LEDT]
+	pop	{r4, pc}
 
 	.ltorg
 

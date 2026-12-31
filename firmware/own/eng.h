@@ -14,7 +14,7 @@
 #define NE_BATCH        128U            /* samples of one half buffer = one batch = k whole periods, at most (ne_eng.nb) */
 #define NE_CLOCK        144e6f          /* Hz: what generator and capture count (TIM8, TIM1) */
 #define NE_SAMPLE_MIN   225U            /* ticks of it a sample at least, as at 100 kHz: 640 kS/s */
-#define NE_SLICES       96U             /* slices kept, about 10 ms each */
+#define NE_SLICES       90U             /* slices kept, about 10 ms each */
 #define NE_KEEP         600U            /* frames in the estimate at most: 60 s */
 #define NE_LAST         9U              /* the last frames, whole */
 #define NE_HIST         60U             /* steps from frame to frame that tell the scatter */
@@ -28,10 +28,18 @@
 #define NE_ROOM         100             /* a sine that comes this near to a rail is clipped, that is no spike either */
 
 /* ne_eng.opt: what the USB command 5 switches, to compare on one clip-on */
+#define NE_O_TWO        0x01U           /* every other round of the shifts half a shift later: two rounds together = 32 moments (trial, 29 Dec 2026) */
 #define NE_O_SPIKES     0x02U           /* batches with a spike are used */
+#define NE_O_UNITS      0x08U           /* the generator's table rounded differently from round to round of the shifts (ne_units, up to NE_UNITS_HZ); on once the meter runs */
 #define NE_O_CLOSE      0x04U           /* conversions close together up to 9 kHz, and odd samples left out with a capacitor too: as up to 1.02.89 (nf_wait) */
 #define NE_O_RAW        0x10U           /* no sample is left out */
 #define NE_O_OLDCLIPS   0x80U           /* readings and fits with the old Short / Open (ne_clip_zy) */
+#define NE_O_EVEN       0x8000U         /* conversions 2.083 us apart at every frequency (nf_even; owner, 29 Dec 2026) */
+#define NF_STAIRS       590U            /*   its entries a period at least, up to 2.3 kHz; a capacitor's bumps are reckoned with them (nm_peak); */
+#define NF_STAIRS_HZ    1350000U        /*   from there on so many / the frequency */
+#define NE_O_FINE       0x7F00U         /* not 0: nf_dense up to so many hundred Hz, 4 conversions a stair down to 1.04 us apart (trial, 28 Dec 2026) */
+#define NE_O_FINE_1     0x0100U
+#define NE_O_START      (NE_O_UNITS | NE_O_EVEN)        /* once the meter runs */
 #define NE_O_STILL      0x40U           /* the moment of sampling stays (struct ne_shift) */
 #define NE_O_PLAIN      0x20U           /* 128 samples a period at low frequencies, none averaged (ne_many) */
 #define NE_ONE          1024.0f         /* the weight of the first batch after a change */
@@ -52,7 +60,7 @@ struct ne_wave {
     int32_t  d : 9;                     /* the k periods are so many ticks longer than the n samples */
     uint8_t  n, k;                      /* samples, periods in a batch */
     uint16_t m : 14;                    /* entries of the table */
-    uint16_t wait : 2;                  /* 1 = by nf_wait: the conversions far apart (ne_apart); 2 = by nf_dense (ne_dense) */
+    uint16_t wait : 2;                  /* 1 = by nf_wait: the conversions far apart (ne_apart); 2 = by nf_dense (ne_dense); 3 = given over USB */
 };
 #define NE_TURN(w)      ((uint32_t)((int32_t)((w)->n * (w)->a) + (w)->d))       /* ticks of the k periods */
 
@@ -65,6 +73,7 @@ struct ne_wave {
 #define NE_SHIFTS       16U
 #define NE_SHIFT_LAST   14U             /* ticks before the end of a conversion's time at least: later it might not be taken */
 #define NE_SHIFT_STEP   7U              /* from i to i + 7: a few batches already lie evenly; two conversions never closer than 7/16 of their time */
+#define NE_SHIFT_NEAR   147U            /* ticks between two conversions: closer, the shifts go in small steps (ne_after) */
 struct ne_shift {
     uint16_t tick[NE_SHIFTS];           /* later by so many ticks */
     /* i + NE_SHIFTS x the tick of the k periods at which the first sample is taken: */
@@ -79,7 +88,19 @@ struct ne_shift {
     uint32_t rc;                        /* as ne_eng.rm, for the cosine */
     int32_t  gc, gs;                    /* 2^24 (n / 2 / the sum of the squares - 1) */
     float    noise[NE_SHIFTS];          /* of the last batch of each, relative (ne_weigh) */
+    uint32_t small;                     /* 1 = the shifts go in small steps (ne_after) */
+    uint32_t late;                      /* 1 = this round is the one half a shift later (NE_O_TWO) */
+    /* the plan given over USB (request 16), one period a batch: */
+    uint32_t given;                     /* NE_GIVEN = there is one, */
+    uint32_t gf, ga;                    /*   for this frequency word; ticks from sample to sample, */
+    uint16_t gm, gmany;                 /*   entries of the table; conversions averaged into a sample, */
+    uint8_t  gn, gsmall;                /*   samples; as small; */
+    uint32_t gk;                        /*   periods in the n samples (one in the table); */
+    uint16_t gfrom, gby;                /*   gby not 0: the NE_SHIFTS moments lie gfrom, gfrom + gby .. ticks after the usual first one, not evenly
+                                         *   over the time between two conversions: a group on the current's spike after a stair (owner, 28 Dec 2026) */
+    uint32_t own;                       /*   gm = the generator's table was sent over USB (request 17) and stays; 0 = the sine */
 };
+#define NE_GIVEN        0x47504C4EU
 
 /* ne_slice.flags */
 #define NE_F_CLIP       0x01U           /* a sample of V or I at a rail */
@@ -156,6 +177,7 @@ struct ne_core {
     struct ne_cf h[NE_HIST];
     struct ne_cf w[NE_KEEP];
     float    sw;                        /* of the frame being filled: the sum of the weights */
+    uint32_t tnone;                     /* tick of the first of the slices in none */
 };
 
 /* measuring by itself (eng_meas.c) */
@@ -199,6 +221,8 @@ struct ne_calm {
     uint16_t n, have;                   /* frames in sum; seconds in a row */
 };
 
+#define NE_ENTRIES      625U            /* FP_NMAX (own.inc) */
+#define NE_UNITS_HZ     2000U           /* ne_units up to here: a table takes about 0.05 ms */
 struct ne_eng {
     uint32_t magic;                     /* NE_MAGIC once ne_init has run */
     uint32_t opt;                       /* NE_O_..; 0 after a start */
@@ -250,6 +274,10 @@ struct ne_eng {
     uint16_t dec[2][3][NE_BATCH] __attribute__((aligned(4)));   /* V, I, ADC3 */
     uint8_t  clip[4];                   /* the page in use, + 1, of each set of leads; 0 = look, 0xFF = none */
     struct ne_calm calm;
+    /* ne_units: */
+    uint16_t un;                        /* entries of the table it moves, 0 = it is off */
+    uint16_t round;                     /* rounds of the shifts since the generator's start */
+    uint8_t  part[(NE_ENTRIES + 1U) / 2U];      /* what the rounding cut off each entry, 1/16 unit, two in a byte */
     int16_t  tab[2][NE_BATCH] __attribute__((aligned(4)));      /* sine, cosine of k periods in nb samples */
 };
 
@@ -415,8 +443,9 @@ void ne_init(void);
 const struct ne_wave *ne_wave(uint32_t word);           /* eng_freq.c: the plan of a frequency */
 uint32_t ne_many(uint32_t n, uint32_t k, uint32_t t);
 uint32_t ne_apart(uint32_t t);
-uint32_t ne_dense(uint32_t t);
-static inline uint32_t ne_avg(const struct ne_wave *w) { return NE->opt & NE_O_PLAIN ? 1U : w->wait == 1U ? ne_apart(w->a) : w->wait ? ne_dense(w->a) : ne_many(w->n, w->k, w->a); }
+uint32_t ne_dense(uint32_t t, uint32_t f);
+uint32_t ne_give(uint32_t f, uint32_t a, uint32_t n, uint32_t many, uint32_t m, uint32_t small, uint32_t from, uint32_t by, uint32_t k);
+static inline uint32_t ne_avg(const struct ne_wave *w) { return NE->opt & NE_O_PLAIN ? 1U : w->wait == 3U ? NE_SHIFT->gmany : w->wait == 1U ? ne_apart(w->a) : w->wait ? ne_dense(w->a, w->f) : ne_many(w->n, w->k, w->a); }
 void ne_arm(const struct ne_wave *w);   /* the capture starts again */
 void ne_change(uint32_t ms);            /* a setting or a gain is about to change */
 void ne_irq(void);                      /* DMA2 channel 5, half and full (src/vectors.s) */
@@ -425,6 +454,7 @@ int ne_get(uint32_t seq, struct ne_slice *out);     /* 1 = copied, 0 = not there
 void ne_run(uint32_t on);               /* 0: the interrupt stays off, 1: on again */
 void ne_step(void);                     /* ctl.s, once per main-loop pass */
 float ne_factor(uint32_t codes);        /* K: Z = K V / I */
+void ne_amps(struct ne_cf z, float k, float *v, float *i);
 float ne_median(float *v, uint32_t n);  /* sorts v */
 void ne_core_add(struct ne_core *c, const struct ne_slice *s, uint32_t per);    /* one slice; per = slices in a frame */
 uint32_t ne_core_run(void);             /* all slices made since; returns the frames completed */
@@ -451,6 +481,7 @@ void ne_path_fit(struct ne_path *o, const struct ne_pathpt *p, uint32_t n);
 struct ne_cf ne_path_z(const struct ne_path *p, struct ne_cf z, float f, uint32_t c5, float l, float av, float ai);    /* a reading without it, l = ln(level / 0.35 V), and without the leak */
 void ne_side_leak(struct ne_side *s, const struct ne_cf *x, const float *khz, uint32_t n);
 void ne_side_fit(struct ne_side *s, struct ne_cf (*y)[NE_SIDE_NF], const float *khz);  /* the path from what the V gains 1 .. 4 add, nS */
+int ne_self_on(void);                   /* eng_self.c: its calibration is in use, or being made */
 struct ne_cf ne_side_y(const struct ne_side *s, float f, uint32_t c5);  /* 1 / ohm */
 void ne_side_new(uint32_t now);         /* eng_clips.c: worked out again; now = 0: only if the calibration kept was made with it */
 int gc_sided(void);                     /* eng_cal.c: it was */

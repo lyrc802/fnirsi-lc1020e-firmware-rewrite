@@ -1047,6 +1047,10 @@ class Meter:
         """Any whole frequency, 20 .. 100000 Hz, without the editor; held gains stay held."""
         return self._ok(C['LCR_SET'], struct.pack('<BBI', 2, 0xFF, hz), parse=Measure.parse)
 
+    def level(self, volts):
+        """Any test level, 0.1 .. 1.1 V, without the editor; the gains stay free or held as they are."""
+        return self._ok(C['LCR_SET'], struct.pack('<BBf', 3, 0xFF, volts), parse=Measure.parse)
+
     def measure(self):
         return self._ok(C['MEASURE'], parse=Measure.parse)
 

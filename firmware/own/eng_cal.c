@@ -65,6 +65,10 @@ int gc_ofs(uint32_t c5, uint32_t c8, uint32_t c6, uint32_t hz, cf *o);
 #define GC_STAGE        ((struct gc_rec *)PSRAM_BASE)
 #define GC_RAWF(o)      NE_F(OWN_GC + GC_RAW + (o))
 
+void ne_self_load(void);                                                /* eng_self.c */
+int ne_self_gain(uint32_t c5, uint32_t ci, uint32_t hz, float v, float i, int curves, cf *y);
+float ne_self_strength(float s, float p);
+int ne_self_dc(uint32_t c8, uint32_t c6, uint32_t hz, float i, cf z, cf *y);
 const void *clip_page(uint32_t page);                                   /* clips.s */
 uint32_t clip_write(uint32_t page, const void *x, uint32_t bytes);
 uint32_t clip_crc(const void *x, uint32_t bytes);
@@ -91,6 +95,7 @@ static void gc_load(void)
             use = r;
     }
     NE_W(OWN_GC + GC_REC) = (uint32_t)(uintptr_t)use;
+    ne_self_load();
 }
 
 /* gc_start - at every start, before the first reading (ctl.s). */
@@ -106,16 +111,16 @@ uint32_t gc_none(void)
     return gc_copy(0)->magic != GC_MAGIC && gc_copy(1)->magic != GC_MAGIC;
 }
 
-/* gc_kind - where the one in use comes from (FT_GK), 0 = there is none. */
+/* gc_kind - where the one in use comes from (FT_GK; the self-calibration: 1), 0 = there is none. */
 uint32_t gc_kind(void)
 {
-    return GC ? GC->kind & 0xFFU : 0U;
+    return NE_W(OWN_AMP + AM_SELFR) ? 1U : GC ? GC->kind & 0xFFU : 0U;
 }
 
 /* gc_sided - 1: it was made with the leak and the path of eng_path.c taken out, so a reading must be without them too. */
 int gc_sided(void)
 {
-    return GC && GC->kind & GC_SIDED;
+    return NE_W(OWN_AMP + AM_SELFR) || (GC && GC->kind & GC_SIDED);
 }
 
 /* gc_whole - only what is known in size and angle counts from here on, and nothing that cannot be. 0 = a curve makes no sense. */
@@ -247,7 +252,7 @@ static float gc_dot(const float *a, const float *b, uint32_t from, uint32_t n)
 /* gc_over - y, known at the n frequencies f, at the frequency `at`: the equation of m powers of f, from f^lo on, that fits it
  * best from 1 kHz up (least squares, a power at a time, each freed of the ones before), and what it misses at the known ones on a
  * smooth curve. (y is used up.) */
-static __attribute__((noinline)) float gc_over(const float *f, float *y, uint32_t n, float at, uint32_t lo, uint32_t m)
+float __attribute__((noinline)) gc_over(const float *f, float *y, uint32_t n, float at, uint32_t lo, uint32_t m)
 {
     float q[3][FC_NODES + 1U], c, sum = 0.0f;
     uint32_t low = 0;
@@ -278,7 +283,7 @@ static __attribute__((noinline)) float gc_over(const float *f, float *y, uint32_
 /* gc_word - the frequency of a point; the fits of before 2026-12-26 called 69231 Hz 70000 (FNIRSI's table is worked out at 70000). */
 static uint32_t gc_word(const struct fc_node *p)
 {
-    return p->f == 70000U && gc_kind() != FT_KIND_TAB ? 69231U : p->f;
+    return p->f == 70000U && !(GC && (GC->kind & 0xFFU) == FT_KIND_TAB) ? 69231U : p->f;
 }
 
 /* gc_term - T: what a gain pair's correction at a frequency is other than at 1 kHz (ln; size, angle); 0 = not known: the ones
@@ -511,7 +516,13 @@ uint32_t gc_gain(cf z, cf *f)
     float n;
     cf y, t;
 
-    if (GC && !NE_W(OWN_AMP + AM_ST)) {                 /* (a calibration wants its readings as they are) */
+    if (!NE_W(OWN_AMP + AM_ST) && NE_W(OWN_AMP + AM_SELFR)) {
+        const float s = GC_RAWF(RW_AI), p = 0.5f * ((float)NE_H(OWN_GC + GC_RAW + RW_MAX2) - (float)NE_H(OWN_GC + GC_RAW + RW_MIN2));
+
+        if (ne_self_gain(c5, cell, hz, GC_RAWF(RW_AV), ne_self_strength(s, p), 1, &y))
+            fl = GF_ON | GF_TERM | GF_BEND;             /* (a capacitor's current comes in spikes) */
+    }
+    if (!fl && GC && !NE_W(OWN_AMP + AM_ST)) {          /* (a calibration wants its readings as they are) */
         if (hz != 1000U && gc_term(c5, cell, hz, &t) && gc_cell(1, c5, cell, &y)) {
             fl = GF_ON | GF_TERM;
             y = (cf){ y.r - t.r, y.i - t.i };
@@ -526,7 +537,7 @@ uint32_t gc_gain(cf z, cf *f)
     NE_W(OWN_GC + GC_FL) = fl;
     if (!(fl & GF_ON))
         return 0;
-    if (NE_F(V_BIAS) != 0.0f && func != 2U && (func & 1U || __builtin_fabsf(z.r) + z.i >= 0.0f) && gc_ofs(c5, c8, c6, hz, &t))
+    if (NE_F(V_BIAS) != 0.0f && func != 2U && (func & 1U || __builtin_fabsf(z.r) + z.i >= 0.0f) && (ne_self_dc(c8, c6, hz, GC_RAWF(RW_AI), z, &t) || gc_ofs(c5, c8, c6, hz, &t)))
         y = (cf){ y.r - t.r, y.i - t.i };               /* (R, L; Z only when it is no capacitor) */
     *f = ne_exp(y);
     n = GC_RAWF(RW_SI) / (64.0f * GC_RAWF(RW_AI) * GC_RAWF(RW_AI));
@@ -542,9 +553,23 @@ cf clip_gain(uint32_t c5, uint32_t cell, uint32_t hz)
 {
     cf y, t = { 0.0f, 0.0f };
 
+    if (ne_self_gain(c5, cell, hz, 0.0f, 0.0f, 0, &y))
+        return ne_exp(y);
     if ((hz != 1000U && !gc_term(c5, cell, hz, &t)) || !gc_1k(c5, cell, &y))
         return (cf){ 0.0f, 0.0f };
     return ne_exp((cf){ y.r - t.r, y.i - t.i });
+}
+
+/* clip_gain_at - the same with the curves, for signals of v and i counts. */
+cf clip_gain_at(uint32_t c5, uint32_t cell, uint32_t hz, float v, float i)
+{
+    const uint32_t codes = c5 | (cell & 7U) << 8 | cell >> 3 << 16;
+    const cf g = clip_gain(c5, cell, hz);
+    cf y;
+
+    if (ne_self_gain(c5, cell, hz, v, i, 1, &y))
+        return ne_exp(y);
+    return gc_bend(1, codes, v, i, &y) ? ne_mul(g, ne_exp(gc_lnl(hz, codes, v, i))) : g;
 }
 
 /* ---- one gain, one test level held ---- */

@@ -1,19 +1,20 @@
 # Added by lyrc802 (2026): not in zombu4's original; same license; see README.md.
-"""eng_wave.py [step] - eng_freq.c on this computer (tests/eng_host.py) for every whole frequency 20 .. 100000 Hz: the same plan as the rule in Python (eng_plan.py), its limits, how near it comes, and that the
+"""eng_wave.py [step] [up to Hz] - eng_freq.c on this computer (tests/eng_host.py) for every whole frequency 20 .. 100000 Hz: the same plan as the rule in Python (eng_plan.py), its limits, how near it comes, and that the
 core's tables (ne_plan) are exact with it: each adds up to 0, the squares of both to the same, sine times cosine to 0, half a turn on = the exact negative. Python 3, no packages."""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eng_host, eng_plan as P
 
 LIB = eng_host.load()
-many = lambda w: (lambda: LIB.ne_many(w.n, w.k, w.a), lambda: LIB.ne_apart(w.a), lambda: LIB.ne_dense(w.a))[w.wait]()
+many = lambda w: (lambda: LIB.ne_many(w.n, w.k, w.a), lambda: LIB.ne_apart(w.a), lambda: LIB.ne_dense(w.a, w.f))[w.wait]()
 bad, off, plans, free, slow, few = 0, [], {}, 0, 0, 999
-LIB.eng.opt = 4 if P.CLOSE else 0                           # NE_CLOSE=1: the rule up to 1.02.89
-for f in range(20, 100001, int(sys.argv[1]) if len(sys.argv) > 1 else 1):
+LIB.ne_init()                                              # (a start sets NE_O_START)
+LIB.eng.opt = (4 if P.CLOSE else 0) | P.FINE // 100 << 8 | P.EVEN << 15                           # NE_CLOSE=1: the rule up to 1.02.89
+for f in range(20, int(sys.argv[2]) + 1 if len(sys.argv) > 2 else 100001, int(sys.argv[1]) if len(sys.argv) > 1 else 1):
     w, r = LIB.ne_wave(f).contents, P.wave(f)
     got = dict(n=w.n, k=w.k, a=w.a, d=w.d, m=w.m, per=w.per, many=many(w))
     t = (w.n * w.a + w.d) * w.per
-    ok = got == r and w.f == f and t % (w.k * w.m) == 0 and t // (w.k * w.m) >= 40 and w.m <= 625
+    ok = got == r and w.f == f and t % (w.k * w.m) == 0 and t // (w.k * w.m) >= (48 if P.EVEN else 40) and w.m <= 625
     bad += not ok
     if not ok and bad < 9:
         print('FAIL %d Hz: %r, rule %r' % (f, got, r))

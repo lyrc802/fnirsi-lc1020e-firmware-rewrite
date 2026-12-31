@@ -295,12 +295,14 @@ ctl_loop:
 	bl	pwr_step		@ Off Time and low-voltage power-off (power.s); here, before
 					@ inj_post, the event slot holds only events of the key scan
 	bl	inj_post		@ (2)
+	bl	ct_keys			@ FUNC and RIGHT together: the continuity tester (eng_cont.c)
 	bl	key_step		@ (3)
 	bl	own_vw_step		@ the compare screen from the settings, auto frequency (view.s)
 	bl	au_step			@ the Cal. amplitude screen (ampui.s, idea 2 step 7)
 	bl	ev_detect		@ (4)
 	bl	scr_step
 	bl	stream_step
+	bl	ct_step
 	bl	own_cmp_step		@ the compare beeper / LED steps (cmp.s, S2.8)
 	bl	rx_poll			@ (5)
 	bl	ans_step		@ (6)
@@ -1121,6 +1123,7 @@ key_step:
 	.type	own_off_save, %function
 own_off_save:
 	push	{r4, lr}
+	bl	ct_off			@ (the settings from before the continuity tester are saved)
 	ldr	r4, =OWN_CTL
 	ldr	r0, [r4, #CT_FLAGS]
 	tst	r0, #CF_OFF_WAIT

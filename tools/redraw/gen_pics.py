@@ -4,7 +4,7 @@
 Run in the clone's firmware/ folder:  ../venv/bin/python -I <this> [--sheet out.png]
 Writes assets/own/pic/<label>.bin (palette + pixels, the vendor format and byte count) for every
 picture in DESIGN, and prints the list. Fonts: tools/redraw/fonts (SIL OFL)."""
-import os, sys
+import math, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from PIL import Image, ImageDraw, ImageFont
 import vpics
@@ -129,9 +129,28 @@ def icon(kind, w, h, tile=True):
     return shapes(w, h, f)
 
 
+def coil(x0, y, n, r):
+    """n humps of radius r from (x0, y) to the right: points of a coil."""
+    return [(x0 + r * (2 * i + 1) - r * math.cos(a), y - 1.35 * r * math.sin(a)) for i in range(n) for a in [math.pi * j / 10 for j in range(11)]]
+
+
 def circuit(kind, w, h):
-    """Orange R-C series / parallel model."""
+    """Orange R-C series / parallel model ('S', 'P'); with a coil in place of the C: 'SL', 'PL'."""
     def f(d, s):
+        if kind == 'SL':
+            k = min((w - 2) / 44, (h - 2) / 16); ox, oy = (w - 44 * k) / 2, (h - 16 * k) / 2
+            P = lambda pts: [(ox + x * k, oy + y * k) for x, y in pts]
+            path_lines(d, s, P([(1, 8), (3, 8), (4.5, 3), (7, 13), (9.5, 3), (12, 13), (14.5, 3), (16, 8), (20, 8)]), ORANGE, 1.4)
+            path_lines(d, s, P([(20, 8)] + coil(20, 8, 3, 3.2) + [(43, 8)]), ORANGE, 1.4)
+            return
+        if kind == 'PL':
+            k = min((w - 2) / 40, (h - 2) / 26); ox, oy = (w - 40 * k) / 2, (h - 26 * k) / 2
+            P = lambda pts: [(ox + x * k, oy + y * k) for x, y in pts]
+            for seg in ([(1, 12), (7, 12)], [(33, 12), (39, 12)], [(7, 4), (7, 22)], [(33, 4), (33, 22)],
+                        [(7, 4), (11, 4), (13, 1.5), (16, 6.5), (19, 1.5), (22, 6.5), (25, 1.5), (27, 4), (33, 4)],
+                        [(7, 22), (10.4, 22)] + coil(10.4, 22, 3, 3.2) + [(33, 22)]):
+                path_lines(d, s, P(seg), ORANGE, 1.4)
+            return
         if kind == 'S':          # 44 x 16 units
             k = min((w - 2) / 44, (h - 2) / 16); ox, oy = (w - 44 * k) / 2, (h - 16 * k) / 2
             P = lambda pts: [(ox + x * k, oy + y * k) for x, y in pts]
@@ -400,6 +419,17 @@ def encode(im, cf):
     return bytes(out)
 
 
+def shades(im, color, n=5):
+    """cf 9 of a picture of one color in n steps of alpha: packs to two thirds (the circuit icons)."""
+    r, g, b = rgba(color)[:3]
+    out = bytearray(b''.join(bytes((b, g, r, round(255 * i / (n - 1)) if i < n else 0)) for i in range(16)))
+    px = [round(v * (n - 1) / 255) for v in im.getchannel('A').getdata()]
+    for y in range(im.height):
+        row = px[y * im.width:(y + 1) * im.width] + [0]
+        out += bytes(row[x] << 4 | row[x + 1] for x in range(0, im.width, 2))
+    return bytes(out)
+
+
 # The 8-bit pictures (cf 10: 256-entry palette, 1 B/px) of <= 16 colors, stored as cf 9 (16 entries, 4 bit/px):
 # the same palette colors and pixels (flash audit 2026-12-21). pack_pics.py then packs every picture.
 TO4 = {'d_0802ff28', 'd_08030858', 'd_08031188', 'd_08031ab8', 'd_080323e8', 'd_08032d18', 'd_08033648', 'd_08033f78',
@@ -429,12 +459,14 @@ def main():
         d = desc[lab]
         im = fn(d['w'], d['h']).convert('RGBA')
         assert im.size == (d['w'], d['h']), lab
-        b = encode(im, d['cf'])
+        b = shades(im, ORANGE) if lab in ('d_0803cff4', 'd_0803d224') else encode(im, d['cf'])
         assert len(b) == d['size'], (lab, len(b), d['size'])
         if lab in TO4:
             b = to4(b, d['w'], d['h'])
         open('assets/own/pic/%s.bin' % lab[2:], 'wb').write(b)
         made.append((lab, d, im))
+    for n, kind in (('coils', 'SL'), ('coilp', 'PL')):      # ours only (view.s vw_circ)
+        open('assets/own/pic/%s.bin' % n, 'wb').write(shades(circuit(kind, 43, 22).convert('RGBA'), ORANGE))
     if len(sys.argv) > 2 and sys.argv[1] == '--sheet':
         S = 3; W = 1500; x = y = 8; rowh = 0; cells = []
         for lab, d, im in made:

@@ -208,6 +208,7 @@ def in_hole(a):
 # .ifdef OWN sites outside the data pointers (V1.1 address, length, what): bytes that differ from
 # V1.1 by design. Each is a same-size change at a fixed code address or a patched data field.
 PATCHES = [
+    (0x0800CBAC, 2, 'the series / parallel icon 6 pixels to the left, off the battery icon: movs r2, #0x62 (ui_41.s)'),
     # redraw code colors (notes/redraw.md): the screen backgrounds navy #0A1424
     (0x0800CA6C, 8, 'screen 1/2 background rgb(0x0a,0x14,0x24): movs r2/r1/r0 (redraw)'),
     (0x0800D72A, 8, 'settings background rgb(0x0a,0x14,0x24): movs r2/r1/r0 (redraw)'),

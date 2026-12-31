@@ -103,7 +103,7 @@ def c02_offset_key():
 @case
 def c03_custom_level_editor():
     """Long LEVEL opens the custom level window (nothing set by the hold itself); LEFT / RIGHT pick tenths / hundredths,
-    UP / DOWN carry within 0.05 .. 1.10 V (0.35 V with the offset on); OK sets it (MANUAL), long OK cancels; it joins
+    UP / DOWN carry within 0.10 .. 1.10 V (0.35 V with the offset on); OK sets it (MANUAL), long OK cancels; it joins
     the LEVEL cycle; OFFSET keeps 0.35 V and lowers a level above it to 0.35 V; the field shows 2 decimals only when needed."""
     rig = M.own_rig(DutSource('R', 1000.0), block=M.block_with(**{'0x%08x' % V_FUNC: 1, '0x%08x' % V_LEVEL: LV2}))    # (a capacitor: c14)
     rig.run(3.0)
@@ -129,7 +129,7 @@ def c03_custom_level_editor():
     hold(KEY_LEVEL, 2500)
     check((rd(rig, V_LEVEL), rd(rig, V_BIAS), rd(rig, MN_ON)) == before, 'the hold changed a setting')
     check(rd(rig, OWN_PICK + VW_FED) == 2, 'long LEVEL: the level editor is not open')
-    check((lab(VW_WL1), lab(VW_WL2)) == ('0.[2]0 V', '0.05 to 1.10 V'), 'window %r / %r' % (lab(VW_WL1), lab(VW_WL2)))
+    check((lab(VW_WL1), lab(VW_WL2)) == ('0.[2]0 V', '0.10 to 1.10 V'), 'window %r / %r' % (lab(VW_WL1), lab(VW_WL2)))
     keys(K_UP, K_RIGHT, *[K_UP] * 5)
     check(lab(VW_WL1) == '0.3[5] V', 'edited %r' % lab(VW_WL1))
     keys(K_OK)
@@ -144,7 +144,7 @@ def c03_custom_level_editor():
     keys(*[K_UP] * 8)
     check(lab(VW_WL1) == '1.[1]0 V', 'upper limit %r' % lab(VW_WL1))
     keys(*[K_DOWN] * 12)
-    check(lab(VW_WL1) == '0.[0]5 V', 'lower limit %r' % lab(VW_WL1))
+    check(lab(VW_WL1) == '0.[1]0 V', 'lower limit %r' % lab(VW_WL1))
     hold(K_OK)
     check((lvl(), rd(rig, OWN_PICK + VW_WIN)) == (0.6, 0), 'long OK did not cancel: %r' % lvl())
     keys(KEY_LEVEL, KEY_LEVEL, KEY_LEVEL, KEY_LEVEL)
@@ -162,7 +162,7 @@ def c03_custom_level_editor():
     check(seen == [0.1, 0.2, 0.35, 0.1], 'LEVEL cycle with the offset %r' % seen)
     hold(KEY_LEVEL)
     keys(*[K_UP] * 3)
-    check((lab(VW_WL1), lab(VW_WL2)) == ('0.[3]5 V', '0.05 to 0.35 V (offset on)'), 'offset: %r / %r' % (lab(VW_WL1), lab(VW_WL2)))
+    check((lab(VW_WL1), lab(VW_WL2)) == ('0.[3]5 V', '0.10 to 0.35 V (offset on)'), 'offset: %r / %r' % (lab(VW_WL1), lab(VW_WL2)))
     keys(K_RIGHT, K_DOWN, K_OK)
     check((lvl(), rd(rig, V_BIAS)) == (0.34, B5), 'offset: %r' % lvl())
     keys(KEY_LEVEL)
@@ -172,8 +172,8 @@ def c03_custom_level_editor():
 
 @case
 def c03b_custom_level_measures():
-    """1 kohm at 0.05, 0.35, 1.0 and 1.1 V set in the window: every reading after the first two within 0.5 %."""
-    for want in (5, 35, 100, 110):
+    """1 kohm at 0.1, 0.35, 1.0 and 1.1 V set in the window: every reading after the first two within 0.5 %."""
+    for want in (10, 35, 100, 110):
         rig = rig_for(1, 0, DutSource('R', 1000.0))
         rig.run(1.5)
         rig.press(KEY_LEVEL, 1500)

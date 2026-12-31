@@ -171,7 +171,8 @@ def d03_ol_short_dashes():
 @case
 def d03b_large_resistor_is_no_open():
     """Func R: up to R_FAR (30 Mohm) and 45 degrees vw_is_open says a part and fmt_lowz no OL, at every frequency; above it OL; empty
-    sockets (-90 degrees) stay open and OL; Func C and L keep 5 pF and 1 pF."""
+    sockets (-90 degrees) stay open and OL; Func L keeps 1 pF. Func C: OL under
+    0.5 pF at every frequency."""
     rig = base_rig()
     uc = rig.m.uc
     ctx = uc.context_save()
@@ -179,7 +180,9 @@ def d03b_large_resistor_is_no_open():
                                      (1, 100000, 31e6, 0.0, 1, 1), (1, 100000, 20e6, -90.0, 1, 1), (1, 100000, 470e3, -80.0, 1, 0),
                                      (1, 1000, 22e6, 0.0, 0, 0), (1, 1000, 160e6, -90.0, 1, 1), (1, 1000, 160e6, 3.0, 1, 1),
                                      (1, 100, 22e6, 0.0, 0, 0), (1, 100, 12e6, 0.0, 0, 0), (1, 100, 1.6e9, 10.0, 1, 1), (1, 20, 22e6, 0.0, 0, 0),
-                                     (2, 100000, 470e3, -90.0, 1, 0), (2, 100000, 2.2e6, -90.0, 1, 1), (2, 100, 12e6, -90.0, 0, 1),
+                                     (2, 100000, 470e3, -90.0, 1, 0), (2, 100000, 2.2e6, -90.0, 1, 0), (2, 100, 12e6, -90.0, 0, 0),
+                                     (2, 60, 12e6, -90.0, 0, 0), (2, 120, 133e6, -90.0, 0, 0), (2, 1000, 200e6, -90.0, 1, 0), (2, 1000, 400e6, -90.0, 1, 1),
+                                     (2, 100, 4e9, -90.0, 1, 1), (3, 100000, 2.2e6, 80.0, 1, 1),
                                      (3, 100000, 470e3, 80.0, 1, 0)):
         rig.wr(V_FUNC, func)
         rig.wr(V_FREQ, hz)
@@ -199,6 +202,22 @@ def d03b_large_resistor_is_no_open():
         t = show(rig, 'own_fmt_r', v)
         print('  %g ohm: %r %r' % (v, t, cstr(rig, UNIT)))
         check(t.startswith(want), '%g ohm at 100 Hz: %r' % (v, t))
+    return True
+
+
+@case
+def d03c_small_c_two_decimals():
+    """Func C on the screen: two decimals under 100 pF, one above; under 0.5 pF OL."""
+    rig = base_rig()
+    rig.wr(V_FUNC, 2)
+    wf(rig, V_THETA, -90.0)
+    for hz, nf, want in ((100000, 0.00079, '0.79'), (100000, 0.009647, '9.65'), (100, 0.06946, '69.46'), (60, 0.2222, '222.2'),
+                         (1000, 0.0999, '99.90'), (1000, 0.1, '100.0'), (100000, 0.0004, '0L')):
+        rig.wr(V_FREQ, hz)
+        wf(rig, V_ZABS, 1 / (2 * 3.14159265 * hz * nf * 1e-9))
+        t = show(rig, 'own_dfmt_c', nf)
+        print('  %g pF at %d Hz: %r %r' % (nf * 1000, hz, t, cstr(rig, UNIT)))
+        check(t.startswith(want), '%g pF at %d Hz: %r' % (nf * 1000, hz, t))
     return True
 
 

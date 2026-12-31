@@ -21,10 +21,22 @@
  *                          (ampui.s au_usb), with either: struct ne_leads
  *   15, leads u8, 0, f32   what readings with these leads are freed of at so many Hz (20 .. 100000): 4 floats, the Short's R and X
  *                          (ohm), the Open's G and B (siemens); status 3 = their Short or Open is not stored
+ *   16, f u16, a u32, n u8, many u16, m u16, small u8 (, from u16, by u16 (, k u8, fh u8))
+ *                          the plan to sample f Hz by from now on (eng_freq.c ne_give; f 0: none), the generator starts again;
+ *                          gone after a start; bad argument = it could not be done; by not 0:
+ *                          the 16 moments of sampling from, from + by .. ticks, not spread over the time between two conversions
+ *                          k: so many periods in the n samples (else 1), m entries a period; fh: f + 65536 x this
+ *   17, at u16, entries u16 ..
+ *                          the generator's table from entry at on (0 .. 4095, 2048 = the middle), for the plan of request 16 while it is
+ *                          in use; with its last entry the generator starts again and keeps this table until request 16 comes again
+ *                          or another frequency; status 3 = no such plan in use. The host reads the table back (MEM_READ, NE_DAC)
  * tools: tests/eng_host.py has the records, lc1020e/tools/ppm/e3_rec.py reads them.
  */
 #include "eng.h"
 
+#ifndef NE_HOST
+#define NE_TAB          ((volatile uint16_t *)NE_DAC)   /* the generator's table */
+#endif
 #define NE_OUT          511U            /* answer data after the status byte (cmd.s DATA_MAX) */
 
 typedef uint32_t ne_any __attribute__((aligned(1), may_alias));      /* a word at any address */
@@ -168,6 +180,7 @@ void ne_step(void)
     else if (!e->again || (int32_t)(NE_TICK - e->again) < 0)
         return;
     e->again = 0;
+    NE_WAVE->f = 0;                     /* (request 16: another plan) */
     meas_restart_dac();
 }
 
@@ -274,6 +287,37 @@ uint64_t ne_cmd(const uint8_t *req, uint32_t len, uint8_t *out)
             return ne_ans(S_NOT_NOW, 0);
         ne_put(out, o, 16);
         return ne_ans(S_OK, 16);
+    }
+    case 16:
+        if (NE_WORD(V_CAL_RUN))
+            return ne_ans(S_NOT_NOW, 0);
+        if ((len != 13U && len != 17U && len != 19U) || !ne_give(a | (len > 18U ? (uint32_t)req[18] << 16 : 0U), *(const ne_any *)(req + 3), req[7], req[8] | (uint32_t)req[9] << 8, req[10] | (uint32_t)req[11] << 8, req[12],
+                                                   len > 13U ? req[13] | (uint32_t)req[14] << 8 : 0U, len > 13U ? req[15] | (uint32_t)req[16] << 8 : 0U,
+                                                   len > 17U ? req[17] : 1U))
+            break;
+        NE->again = NE_TICK | 1U;
+        return ne_ans(S_OK, 0);
+    case 17: {
+        struct ne_shift *const h = NE_SHIFT;
+        const struct ne_wave *const w = NE_WAVE;
+        const uint32_t n = (len - 3U) / 2U;
+
+        if (NE_WORD(V_CAL_RUN) || h->given != NE_GIVEN || w->f != h->gf || w->wait != 3U || NE->dn != h->gm)
+            return ne_ans(S_NOT_NOW, 0);
+        if (!(len & 1U) || !n || a + n > h->gm)
+            break;
+        for (uint32_t j = 0; j < n; j++)
+            if (req[4U + 2U * j] > 15U)
+                return ne_ans(S_BAD_ARG, 0);
+        h->own = 0;
+        NE->tn = NE->un = 0;                    /* the interrupt leaves the table alone from here on */
+        for (uint32_t j = 0; j < n; j++)
+            NE_TAB[a + j] = (uint16_t)(req[3U + 2U * j] | (uint32_t)req[4U + 2U * j] << 8);
+        if (a + n == h->gm) {
+            h->own = h->gm;
+            NE->again = NE_TICK | 1U;
+        }
+        return ne_ans(S_OK, 0);
     }
     default:
         break;

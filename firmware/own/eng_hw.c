@@ -81,11 +81,13 @@ void ne_start_table(uint32_t freq)
     uint16_t *const tab = (uint16_t *)HW_TABLE;
     const struct ne_wave *const w = ne_wave(freq);
     const uint32_t m = w->m, step = NE_TURN(w) * w->per / (w->k * m), two = !(step & 1U);
+    const uint32_t own = w->wait == 3U && NE_SHIFT->own == m;   /* the table came over USB (request 17): it stays */
     uint32_t clamped = 0;
     union { uint32_t u; float f; } test;
     float a, mid;
 
     NE->tn = NE->neg = 0;
+    NE->un = NE->round = 0;
     hw_reset(HW_APB2PRST, 1U << 13);
     REG(DMA2_CH3) &= ~DMA_CHEN;
     a = lvl_apply();
@@ -93,11 +95,16 @@ void ne_start_table(uint32_t freq)
     a = 2047.5f * (test.u ? test.f : a) / (freq < 100000U ? 2.34f : 2.1f);
     mid = NE_F(V_BIAS) * 620.0f + 2047.5f;
     for (uint32_t j = 0; j < m; j++) {
-        const int32_t x = (int32_t)(sine_radians(6.2831855f * (float)(j * w->per % m) / (float)m) * a + mid);
+        const float s = sine_radians(6.2831855f * (float)(j * w->per % m) / (float)m) * a + mid;
+        const int32_t x = (int32_t)s;
         const int32_t y = x < 0 ? 0 : x > 4095 ? 4095 : x;
+        const uint32_t f = x > 0 && x < 4095 ? (uint32_t)((s - (float)x) * 16.0f) : 0U;
 
+        if (own)
+            break;
         clamped += x != y;
         tab[j] = (uint16_t)y;
+        NE->part[j / 2U] = (uint8_t)(j & 1U ? NE->part[j / 2U] | f << 4 : f);
     }
     NE->m.drive = test.u;
     NE->m.clamped = clamped != 0U;
@@ -106,6 +113,10 @@ void ne_start_table(uint32_t freq)
     for (uint32_t j = 0; j < m; j++)
         if (tab[j] > NE->td || (uint32_t)NE->td - tab[j] > 4095U)
             NE->tn = 0;                         /* no room the other way round */
+    if (own)
+        NE->tn = 0;                             /* neither turned round nor rounded anew */
+    else if (NE->opt & NE_O_UNITS && freq <= NE_UNITS_HZ)
+        NE->un = (uint16_t)m;
     REG(HW_DAC1) = tab[0];
     REG(0x40020404U) = 0xF00;                   /* the channel's flags */
     hw_channel(DMA2_CH3, HW_16BIT | 0x10U, HW_DAC1, HW_TABLE, m);    /* to the DAC, without an interrupt */

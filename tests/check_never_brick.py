@@ -42,7 +42,7 @@ Application mode (our build, `make own` in firmware/):
   A4  every flash address (0x08000000..0x08080000) constructed in a save.s function, and every word
       of a save.s data label (up to the next symbol), lies in the gate: copy B 0x08066000..
       0x08067000, the leads' pages 0x08056000..0x08059000, the record pages 0x08068000..0x08069000, slots A / B 0x0806F000..0x0807B000,
-      copy A 0x0807F000..0x08080000, the calibration 0x08062000..0x08064000, the frequency terms 0x08067000..0x08068000 (the end values are the exclusive bounds of save.s gate_ok),
+      copy A 0x0807F000..0x08080000, the calibration 0x08062000..0x08066000, the frequency terms 0x08067000..0x08068000 (the end values are the exclusive bounds of save.s gate_ok),
       or is the address of a save.s symbol; so no page 0, application area or slot F target (only
       0x08069000 itself, REC_END, is accepted: it is the record pages' end bound)
   A5  no store to a constant flash address outside save.s; inside save.s only to the gate
@@ -57,7 +57,7 @@ Application mode (our build, `make own` in firmware/):
       them): no reference to a label of save.s, no flash address outside the image in their code or
       constant data; A1..A3 and A5 apply to them unchanged
   A10 the same for own/clips.s and the leads' pages 0x08056000..0x08058FFF, 0x08059000 (CLIP_END) the
-      exclusive end bound, and the calibration's 0x08062000..0x08063FFF, 0x08064000 (STORE_END) the bound; clips.s or save.s symbols allowed
+      exclusive end bound, and the calibration's 0x08062000..0x08065FFF, 0x08066000 (STORE_END) the bound; clips.s or save.s symbols allowed
   W3 / W4 do not apply (the settings pages are this mode's own targets; the application holds
   addresses of its own area).
 """
@@ -288,7 +288,7 @@ ALLOWED_OWN_EXTRA = {
 # range table mem_ranges of own/cmd.s (range limits compared with the requested address).
 A1_DATA_SYMBOLS = {'mem_ranges': 32}
 # the gate of save.s gate_ok, each [lo, hi] with hi the exclusive end value of the range
-APP_GATE = ((0x08056000, 0x08059000), (0x08059000, 0x08062000), (0x08062000, 0x08064000), (0x08066000, 0x08067000), (0x08067000, 0x08068000), (0x08068000, 0x08069000),
+APP_GATE = ((0x08056000, 0x08059000), (0x08059000, 0x08062000), (0x08062000, 0x08066000), (0x08066000, 0x08067000), (0x08067000, 0x08068000), (0x08068000, 0x08069000),
             (0x0806F000, 0x0807B000), (0x0807B000, 0x0807F000), (0x0807F000, 0x08080000))
 AMP_SRC = os.path.join(REPO, 'firmware', 'own', 'amp.s')
 RECS_SRC = os.path.join(REPO, 'firmware', 'own', 'recs.s')
@@ -296,7 +296,7 @@ AMP_AREAS = ((0x0807B000, 0x0807F000), (0x08059000, 0x08062000))   # [lo, hi]: h
 FCAL_SRC = os.path.join(REPO, 'firmware', 'own', 'fcal.s')
 FCAL_AREAS = ((0x08067000, 0x08068000),)    # [lo, hi]: hi = FCAL_END, the exclusive end bound
 CLIPS_SRC = os.path.join(REPO, 'firmware', 'own', 'clips.s')
-CLIPS_AREAS = ((0x08056000, 0x08059000), (0x08062000, 0x08064000))   # [lo, hi]: hi = CLIP_END, STORE_END
+CLIPS_AREAS = ((0x08056000, 0x08059000), (0x08062000, 0x08066000))   # [lo, hi]: hi = CLIP_END, STORE_END
 
 
 def app_classify(v, slot=None):

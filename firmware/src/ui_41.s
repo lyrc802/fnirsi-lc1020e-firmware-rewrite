@@ -465,7 +465,11 @@ fn_0800ca2c:
 	mov	r0, r5
 	bl	fn_0802122c
 	movs	r3, #0
+.ifdef OWN
+	movs	r2, #0x62		@ ours: 6 pixels off the battery icon
+.else
 	movs	r2, #0x68
+.endif
 	movs	r1, #9
 	str	r0, [r4, #0x10]
 	bl	fn_08023170

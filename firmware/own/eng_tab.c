@@ -129,45 +129,6 @@ static void nt_row(float *x, float s, uint32_t c, float av, float ai)
     x[NT_CI + 2U * c6 + 1U] -= s * b * b;
 }
 
-/* ne_fit_steps - fit.s fit_ties, the resistors' own fit, ohms at 1 kHz: the voltage gain steps of the socket's Open, a row
- * each, as sure as the rows of the points are weighed (110 ppm = 1): so the high end of the curve of a gain no resistor fills
- * is not left open. Only gains the resistors were read with. */
-void ne_fit_steps(void)
-{
-    const struct ne_cliprec *r = ne_clip_rec(2);
-    const uint16_t *cnt = (const uint16_t *)(FIT_RAM + 0x50U);  /* FT_CNT5, FT_COLN, FT_COLV: 0xFF = no column */
-    const uint8_t *nu = (const uint8_t *)(FIT_RAM + 0x80U), *cv = (const uint8_t *)(FIT_RAM + 0xA8U);
-    const float s = 1.1f;                                       /* 110 ppm / 1e-4 */
-
-    for (uint32_t j = 0; r && j < NE_CLIP_STEPS1; j++) {
-        const struct ne_gstep *v = &r->st[1][j];
-        const uint32_t g = j / 3U;
-
-        if (!(v->lo > 0.0f) || !(v->hi > 0.0f) || !cnt[g] || !cnt[g + 1U])
-            continue;
-        for (uint32_t i = 0; i < FT_N; i++)
-            FT_X[i] = 0.0f;
-        for (uint32_t i = 0; i < 2U; i++) {
-            const uint32_t c = g + i;
-            const float n = i ? v->hi : v->lo, a = ne_size(n), q = i ? s : -s;
-            uint16_t *lo = &FT_RNGS[1][0][c], *hi = &FT_RNGS[1][1][c];
-
-            if (n * 16.0f < (float)*lo)         /* the curve holds as far as it has rows */
-                *lo = (uint16_t)(n * 16.0f);
-            if (n * 16.0f > (float)*hi)
-                *hi = (uint16_t)(n * 16.0f);
-
-            if (nu[c] != 0xFFU)
-                FT_X[nu[c]] = q;
-            if (cv[c] != 0xFFU) {
-                FT_X[cv[c]] = q * a;
-                FT_X[cv[c] + 1U] = q * a * a;
-            }
-        }
-        fit_givens(s * fit_ln(0.5f * v->hi / v->lo));
-    }
-}
-
 /* ---- the references ---- */
 
 static struct ne_cf nt_sub(struct ne_cf a, struct ne_cf b)
@@ -218,6 +179,17 @@ static int nt_refs(struct ne_tab *t)
             ohm *= 10.0f;
     }
     return !(t->drop >> NT_ANCHOR & 1U);
+}
+
+/* ne_tab_refs3 - ln (read / true) of 1, 10, 100 kohm at 0.3 V, for eng_self.c; 1 = not usable. */
+void ne_tab_refs3(float *y)
+{
+    struct ne_tab *t = NT;
+
+    t->drop = 0;
+    nt_refs(t);
+    for (uint32_t j = 0; j < 3U; j++)
+        y[j] = t->drop >> (7U + 3U * j) & 1U ? 1.0f : t->y[7U + 3U * j];
 }
 
 /* nt_ref - the row of reference j: the amplitudes follow from the level and the 136 ohm the meter has itself. */
@@ -354,63 +326,6 @@ static void nt_sets(struct ne_tab *t)
         }
     }
     FT_GK = FT_KIND_TAB;
-}
-
-/* ---- the seven resistors ---- */
-
-/* ne_val_open - fit.s, the fit of the resistors begins. */
-void ne_val_open(void)
-{
-    struct ne_tab *t = NT;
-
-    t->r = ne_clip_rec(2);
-    t->stage = t->drop = 0;
-    for (uint32_t j = 0; j < NT_PARTS; j++)
-        t->p[j].w0 = 0;
-}
-
-/* ne_val_pt - a point at 1 kHz: of those at 0.3 V the one with the largest signals stays, the cell FNIRSI's autorange takes. */
-void ne_val_pt(const struct nt_pt *q)
-{
-    const uint32_t part = q->w0 >> 8 & 0xFFU;
-    struct nt_pt *p = &NT->p[part];
-
-    if (part >= NT_PARTS || q->w0 >> 28 == 15U || (q->w0 >> 24 & 15U) != NT_LAD || q->av > NT_PMAX || q->ai > NT_PMAX)
-        return;
-    if (!p->w0 || (uint32_t)q->av * q->ai > (uint32_t)p->av * p->ai)
-        *p = *q;
-}
-
-/* ne_val_step - fit.s, once per main-loop pass, after the first scan: FT_FAC, what each resistor is by FNIRSI's curve: its point
- * at 0.3 V, the leads out, corrected as a meter without resistors would. None: 0. Returns 1 = done. */
-uint32_t ne_val_step(void)
-{
-    struct ne_tab *t = NT;
-
-    if (!t->stage) {
-        t->stage = 1;
-        if (nt_refs(t))
-            return 0;
-        for (uint32_t j = 0; j < NT_PARTS; j++)
-            t->p[j].w0 = 0;
-    } else {
-        if (!nt_solve(t))
-            return 0;
-        nt_exact(t);
-    }
-    for (uint32_t j = 0; j < NT_PARTS; j++) {
-        const struct nt_pt *p = &t->p[j];
-        float v = 0.0f;
-
-        if (p->w0) {
-            const float y = fit_ymag(p), d = fit_fix(p, 0, y) - y
-                        - nt_off(t, p->w0 & 0xFFU, (float)p->av * 0.0625f, (float)p->ai * 0.0625f);
-
-            v = __builtin_sqrtf(p->re * p->re + p->im * p->im) * ne_exp((struct ne_cf){ d, 0.0f }).r;    /* (d is small, as ne_exp wants it) */
-        }
-        FT_FAC[j] = v;
-    }
-    return 1;
 }
 
 /* ---- degrees ---- */

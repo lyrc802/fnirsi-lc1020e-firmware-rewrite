@@ -23,6 +23,7 @@
 #define NF_FAR_K        100000U         /*   periods a batch, more is not asked */
 #define NF_NEAR         0.5f            /* Hz: near enough, */
 #define NF_AROUND       32U             /*   looked for among so many lengths on both sides */
+#define NF_M_FEW        20U             /*   as few in a plan given over USB with several periods in a batch */
 #define NF_GAP          64U             /* ticks between two conversions at least (one takes 52) */
 #define NF_THIN         900000U         /* samples averaged into one (ne_many): Hz, periods for the echoes the average only */
 #define NF_THIN_K       5000U           /*   weakens */
@@ -34,6 +35,17 @@
 #define NF_DENSE_HZ     360U            /* up to here nf_dense */
 #define NF_DENSE        240U            /* ticks between two conversions there: 1.67 us, */
 #define NF_DENSE_OFF    15U             /*   more or less by so much at most (225 = the fastest used) */
+#define NF_DENSE_LOW    147U            /*   never closer: where the moment of sampling moves, two are 7/16 of it apart (NF_GAP) */
+#define NF_FINE         150U            /* NE_O_FINE: so near at least, */
+#define NF_FINE_N       4U              /*   to have so many conversions a stair */
+#define NF_EVEN         300U            /* nf_even: ticks between two conversions, 2.083 us, at every frequency (owner, 29 Dec 2026): it moves every reading, so it stays the same, */
+#define NF_EVEN_OFF     35U             /*   more or less by so much at most, */
+#define NF_EVEN_STEP    48U             /*   an entry of the table: 40 come too fast for the DMA while USB is busy, steps are lost (owner, 29 Dec 2026), */
+#define NF_EVEN_HZ      2U              /*   the frequency off by so many Hz at most, where there is nothing by twice as many, */
+#define NF_EVEN_D       63              /*   the periods so many ticks longer or shorter than the samples at most, */
+#define NF_EVEN_K       29U             /*   periods in a batch at most: as many as there are at 100 kHz */
+#define NF_EVEN_S       7000U           /*   batches a second at most */
+#define NF_LANDS        8U              /* nf_lands: from here on an echo is too weak to be seen */
 #define NF_DENSE_FEW    550U            /* entries a period at least */
 #define NF_WAIT_FEW     64U             /* entries a period at least, else as without nf_wait */
 
@@ -67,15 +79,47 @@ uint32_t ne_apart(uint32_t t)
     return 0;
 }
 
-/* ne_dense - how many conversions are averaged into one of t ticks so that they are as near NF_DENSE apart as they can be; 0 =
- * not within NF_DENSE_OFF. */
-uint32_t ne_dense(uint32_t t)
+/* nf_apart - ticks between two conversions that nf_dense aims at: NF_DENSE; with NE_O_FINE a quarter of a stair where that is less. */
+static uint32_t nf_apart(uint32_t f)
 {
+    const uint32_t s = (uint32_t)NE_CLOCK / (FP_NMAX * NF_FINE_N) / f;
+
+    return !(NE->opt & NE_O_FINE) || s > NF_DENSE ? NF_DENSE : s < NF_FINE ? NF_FINE : s;
+}
+
+/* ne_even - how many conversions are averaged into one of t ticks so that they are as near NF_EVEN apart as they can be; 0 = not within NF_EVEN_OFF. */
+static uint32_t ne_even(uint32_t t)
+{
+    for (uint32_t d = 0; d <= NF_EVEN_OFF; d++) {
+        if (t % (NF_EVEN - d) == 0U)
+            return t / (NF_EVEN - d);
+        if (t % (NF_EVEN + d) == 0U)
+            return t / (NF_EVEN + d);
+    }
+    return 0;
+}
+
+/* nf_dense_hz - nf_dense goes up to here. */
+static uint32_t nf_dense_hz(void)
+{
+    const uint32_t hz = (NE->opt & NE_O_FINE) / NE_O_FINE_1 * 100U;
+
+    return hz > NF_DENSE_HZ ? hz : NF_DENSE_HZ;
+}
+
+/* ne_dense - how many conversions are averaged into one of t ticks at f Hz so that they are as near nf_apart as they can be; 0 =
+ * not within NF_DENSE_OFF. With NE_O_EVEN: ne_even. */
+uint32_t ne_dense(uint32_t t, uint32_t f)
+{
+    const uint32_t s = nf_apart(f);
+
+    if (NE->opt & NE_O_EVEN)
+        return ne_even(t);
     for (uint32_t d = 0; d <= NF_DENSE_OFF; d++) {
-        if (t % (NF_DENSE - d) == 0U)
-            return t / (NF_DENSE - d);
-        if (t % (NF_DENSE + d) == 0U)
-            return t / (NF_DENSE + d);
+        if (s - d >= NF_DENSE_LOW && t % (s - d) == 0U)
+            return t / (s - d);
+        if (t % (s + d) == 0U)
+            return t / (s + d);
     }
     return 0;
 }
@@ -246,6 +290,23 @@ static uint32_t nf_wait(uint32_t f, float near, struct ne_wave *w)
     return 1;
 }
 
+/* nf_lands - does an echo of the m stairs a period land in the bin through the averages? The n of a batch, each of many conversions, are a wave
+ * of n stairs themselves: its harmonics n i +- 1 meet those of the generator, m j +- 1, where m j = n i, and the moments of sampling do not
+ * turn them. n / (what n and m have in common) = the lowest such j: at 1 (620 stairs, 124 samples) the angle of a capacitor was 0.2
+ * degrees off, its size not; at 4 still 0.04 at 22 Hz (10 nF). */
+static uint32_t nf_lands(uint32_t n, uint32_t m)
+{
+    uint32_t g = n, r = m;
+
+    while (r) {
+        const uint32_t x = g % r;
+
+        g = r;
+        r = x;
+    }
+    return n / g < NF_LANDS;
+}
+
 /* nf_dense - up to NF_DENSE_HZ. There the signal of a small capacitor is weak and its spikes, one a stair, have to be caught by many
  * conversions: the noise of one is 17 counts when they are 1.6 us apart, 39 at 2.5, 80 from 8 us on (220 pF, whatever the frequency), so
  * at 1.6 us a reading is steady in a fraction of the time.
@@ -253,7 +314,7 @@ static uint32_t nf_wait(uint32_t f, float near, struct ne_wave *w)
  * the time nearest to that and the most entries; exact ones first. 0 = there is none. */
 static uint32_t nf_dense(uint32_t f, struct ne_wave *w)
 {
-    const uint32_t far = NF_FAR / f, lim = far < NF_FAR_K ? far : NF_FAR_K;
+    const uint32_t far = NF_FAR / f, lim = far < NF_FAR_K ? far : NF_FAR_K, aim = nf_apart(f), most = NF_DENSE_OFF;
 
     for (float near = 0.001f; near < NF_WAIT_NEAR; near = near < 0.1f ? 0.1f : 2.0f * near) {
         uint32_t best = 0xFFFFU;
@@ -261,16 +322,16 @@ static uint32_t nf_dense(uint32_t f, struct ne_wave *w)
         for (uint32_t n = NE_BATCH; n >= NF_N_MIN; n -= 4U) {
             const uint32_t a0 = (uint32_t)(NE_CLOCK / ((float)n * (float)f));
 
-            for (uint32_t q = a0 / (NF_DENSE + NF_DENSE_OFF); q <= a0 / (NF_DENSE - NF_DENSE_OFF) + 1U; q++)
+            for (uint32_t q = a0 / (aim + most); q <= a0 / (aim - most) + 1U; q++)
                 for (uint32_t a = q ? a0 / q * q : 1U, end = a + q; q && a <= end; a += q) {
-                    const uint32_t t = n * a, many = ne_dense(a), s = many ? a / many : 0U;
+                    const uint32_t t = n * a, many = ne_dense(a, f), s = many ? a / many : 0U;
                     const float d = NE_CLOCK / (float)t - (float)f;
-                    const uint32_t off = s < NF_DENSE ? NF_DENSE - s : s - NF_DENSE;
+                    const uint32_t off = s < aim ? aim - s : s - aim;
 
                     if (!many || (d < 0.0f ? -d : d) > near)
                         continue;
                     for (uint32_t m = FP_NMAX; m >= NF_DENSE_FEW && off + (FP_NMAX - m) / 8U < best; m--)
-                        if (t % m == 0U && nf_first(NE_SHIFTS * n * many, 1, m, lim) == lim) {
+                        if (t % m == 0U && !(many > 1U && nf_lands(n, m)) && nf_first(NE_SHIFTS * n * many, 1, m, lim) == lim) {
                             best = off + (FP_NMAX - m) / 8U;
                             *w = (struct ne_wave){ f, a, 1, 0, (uint8_t)n, 1, (uint16_t)m & 0x3FFFU, 2 };
                         }
@@ -282,6 +343,101 @@ static uint32_t nf_dense(uint32_t f, struct ne_wave *w)
     return 0;
 }
 
+/* nf_even_pass - the best plan with conversions NF_EVEN apart, the frequency off by near Hz at most, low entries a period at least; 0 = none.
+ * per periods in the table, m entries: the whole number of ticks an entry that comes nearest; a batch is j such tables, and its samples
+ * may end some ticks before or after it (d). What it costs: 500 a Hz, 1000 for a tenth of the entries, 100 a tick beside NF_EVEN, 20 a
+ * tick of d and 100 for having one. */
+static uint32_t nf_even_pass(uint32_t f, uint32_t near, uint32_t low, struct ne_wave *w)
+{
+    const uint32_t clock = (uint32_t)NE_CLOCK, room = clock / (NF_EVEN_STEP * f), most = room < FP_NMAX ? room : FP_NMAX, far = NF_FAR / f;
+    uint32_t best = 0xFFFFFFFFU;
+
+    for (uint32_t per = 1; per <= NF_EVEN_K && low * per <= FP_NMAX; per++) {
+        const uint32_t all = clock * per, top = all / (NF_EVEN_STEP * f), full = most * per;
+
+        for (uint32_t m = top < FP_NMAX ? top : FP_NMAX; m >= low * per; m--) {
+            const uint32_t few = m < full ? 10000U * (full - m) / full : 0U;
+            const uint32_t q = (all + f * m / 2U) / (f * m), len = q * m, off = all > f * len ? all - f * len : f * len - all;
+            uint32_t c;
+
+            if (few >= best)
+                break;
+            if (q < NF_EVEN_STEP || off > near * len)
+                continue;
+            c = few + 125U * off / (len / 4U);
+            for (uint32_t k = per, t = len; c < best && k <= NF_EVEN_K && (k == 1U || t <= NE_BATCH * (NF_EVEN + NF_EVEN_OFF)); k += per, t += len) {
+                const uint32_t lim = far * k < NF_FAR_K ? far * k : NF_FAR_K;
+
+                if (t < clock / NF_EVEN_S)
+                    continue;
+                for (uint32_t n = NE_BATCH; n >= NF_N_MIN; n -= 4U) {
+                    const uint32_t a = (t + n / 2U) / n;
+                    const int32_t d = (int32_t)t - (int32_t)(n * a);
+                    const uint32_t more = (uint32_t)(d < 0 ? -d : d);
+                    uint32_t many = 1, x, cost;
+
+                    if (more > (uint32_t)NF_EVEN_D || a < NF_EVEN - NF_EVEN_OFF || !nf_fits(n, k))
+                        continue;
+                    if (a > NF_EVEN + NF_EVEN_OFF && (k > 1U || !(many = ne_even(a))))
+                        continue;
+                    x = a / many;
+                    cost = c + 100U * (x > NF_EVEN ? x - NF_EVEN : NF_EVEN - x) + (d ? 100U + 20U * more : 0U);
+                    if (cost >= best || (int32_t)(NE_SHIFT_STEP * x / NE_SHIFTS) + d < (int32_t)NF_GAP || (many > 1U && nf_lands(n, m)) ||
+                        10U * nf_first(NE_SHIFTS * n * many, k, k / per * m, lim) < 3U * lim)
+                        continue;
+                    best = cost;
+                    *w = (struct ne_wave){ f, a, per, d, (uint8_t)n, (uint8_t)k, (uint16_t)m & 0x3FFFU, 2 };
+                }
+            }
+        }
+    }
+    return best != 0xFFFFFFFFU;
+}
+
+/* nf_even - every frequency, NE_O_EVEN: the conversions of a period NF_EVEN apart, NF_EVEN_STEP ticks an entry at least, then as near the
+ * frequency as it goes, then the most entries (owner, 29 Dec 2026); never fewer than nm_peak (eng_meas.c) reckons with, so that a
+ * capacitor's gains do not jump from one frequency to the next. The same in tests/eng_plan.py even(), which the scripts use. */
+static uint32_t nf_even(uint32_t f, struct ne_wave *w)
+{
+    const uint32_t s = NF_STAIRS_HZ / f, low = s < NF_STAIRS ? s : NF_STAIRS;
+
+    return nf_even_pass(f, NF_EVEN_HZ, low, w) || nf_even_pass(f, 2U * NF_EVEN_HZ, low, w);
+}
+
+/* ne_give - a plan over USB for the frequency word f: n samples in k periods, a ticks apart, each of many conversions, m entries of the
+ * table; small: ne_after; by not 0: the moments of sampling from, from + by .. (struct ne_shift). f 0: none. Returns 1 = taken, 0 = the timers or the converters cannot do it.
+ * Too much for the processor is taken: a trial may end in a restart, which forgets the plan (owner, 28 Dec 2026). */
+uint32_t ne_give(uint32_t f, uint32_t a, uint32_t n, uint32_t many, uint32_t m, uint32_t small, uint32_t from, uint32_t by, uint32_t k)
+{
+    struct ne_shift *const h = NE_SHIFT;
+    const uint32_t t = n * a, s = many ? a / many : 0U, step = m && k ? t / k / m : 0U;
+    float d;
+
+    h->given = h->own = 0;
+    if (!f)
+        return 1;
+    if (n < NF_N_MIN || n > NE_BATCH || n % 4U || a > 0x1FFFFU || !many || a % many || small > 1U || !k || k > 255U || (k > 1U && many > 1U) ||
+        m < (k > 1U ? NF_M_FEW : NF_M_MIN) || m > FP_NMAX || t % (k * m))
+        return 0;
+    d = NE_CLOCK * (float)k / (float)t - (float)f;
+    if (s > 65536U || (small ? 14U : NE_SHIFT_STEP) * s / NE_SHIFTS < NF_GAP || step < NF_STEP ||
+        (step > 65536U && step & 1U) || d > 5.0f + 0.004f * (float)f || d < -5.0f - 0.004f * (float)f)
+        return 0;
+    if (by && (from + (NE_SHIFTS - 1U) * by + NE_SHIFT_LAST > s || (NE_SHIFTS - 1U) * by + NF_GAP > s))
+        return 0;
+    h->gf = f;
+    h->ga = a;
+    h->gn = (uint8_t)n;
+    h->gm = (uint16_t)m;
+    h->gmany = (uint16_t)many;
+    h->gsmall = (uint8_t)small;
+    h->gk = k;
+    h->gfrom = (uint16_t)from;
+    h->gby = (uint16_t)by;
+    h->given = NE_GIVEN;
+    return 1;
+}
+
 /* ne_wave - the plan of a frequency word, worked out once per frequency. */
 const struct ne_wave *ne_wave(uint32_t word)
 {
@@ -290,7 +446,17 @@ const struct ne_wave *ne_wave(uint32_t word)
 
     if (word && w->f == word)
         return w;
-    if (f <= NF_DENSE_HZ && !(NE->opt & NE_O_CLOSE) && nf_dense(f, w)) {
+    if (NE_SHIFT->given == NE_GIVEN && NE_SHIFT->gf == word) {
+        const struct ne_shift *const h = NE_SHIFT;
+
+        *w = (struct ne_wave){ word, h->ga, 1, 0, h->gn, (uint8_t)h->gk, h->gm & 0x3FFFU, 3 };
+        return w;
+    }
+    if ((NE->opt & (NE_O_EVEN | NE_O_CLOSE)) == NE_O_EVEN && nf_even(f, w)) {
+        w->f = word;
+        return w;
+    }
+    if (f <= nf_dense_hz() && !(NE->opt & NE_O_CLOSE) && nf_dense(f, w)) {
         w->f = word;
         return w;
     }

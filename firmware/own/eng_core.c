@@ -31,8 +31,10 @@
 #define NC_SET_MS       100U            /* after a setting or a range has settled (meas.s meas_change) */
 #define NC_CALM_MS      10000U          /* so long after a change what still settles is dropped again (nc_drift) */
 #define NC_OPEN         11e6f           /* ohm up to 1 kHz, above that by 1 / f (meas.s own_open_lim / 10) */
+#define NC_OPEN_OUT     1.36f           /* once a part is in, open only from so many times that on (15 Mohm): a part near the one limit would cross it all the time and never be read */
 #define NC_GONE         0.05f           /* less than this of the current the part drew, and within the noise: it is gone */
 #define NC_SURE         3U              /* slices in a row: an open flickers below that for one */
+#define NC_OUT_MS       300U            /* and out only after so long without a break: nobody takes a part out and puts it back faster */
 #define NC_ROUND_FM     40U             /* from so many batches a frame the moments of sampling even out in it (nc_round) */
 #define NC_FRAME_MS     100U            /* ms in a frame */
 #define NC_MIN_S        5e-6f           /* the least scatter of a frame ever believed */
@@ -47,6 +49,21 @@ static inline cf nc_x(cf a, float k) { return (cf){ a.r * k, a.i * k }; }
 static inline cf nc_mul(cf a, cf b) { return (cf){ a.r * b.r - a.i * b.i, a.r * b.i + a.i * b.r }; }
 static inline float nc_p(cf a) { return a.r * a.r + a.i * a.i; }
 static inline cf nc_div(cf a, cf b) { return nc_x(nc_mul(a, (cf){ b.r, -b.i }), 1.0f / nc_p(b)); }
+
+/* ne_amps - v and i = |V| and |I| of the last frames, counts; the smaller one worked out again from z, the mean of the whole window, and
+ * the larger one: of a Short V is a tenth of a count and swings by its own size from one 0.3 s to the next, and what is taken off z in
+ * counts (eng_path.c) would swing with it (the display 8 times more than the measurement; owner, 29 Dec 2026). */
+void ne_amps(struct ne_cf z, float k, float *v, float *i)
+{
+    const float a = __builtin_sqrtf(z.r * z.r + z.i * z.i);
+
+    if (!(a > 0.0f && a < 1e30f && k > 0.0f))
+        return;
+    if (*v < *i)
+        *v = a * *i / k;
+    else
+        *i = k * *v / a;
+}
 
 /* ne_factor - K of the codes c5 | c6 << 3 | c8 << 6: Z = K V / I. */
 float ne_factor(uint32_t codes)
@@ -84,7 +101,7 @@ static void nc_change(struct ne_core *c, uint32_t t, uint32_t ms)
 static void nc_contact(struct ne_core *c, const struct ne_slice *s, float av, float ai)
 {
     const float err = 0.05f + 3.0f * __builtin_sqrtf(s->in / (NE_HALF_N() * (float)s->n));
-    const float lim = s->hz > 1000.0f ? NC_OPEN * 1000.0f / s->hz : NC_OPEN;
+    const float lim = (c->open ? 1.0f : NC_OPEN_OUT) * (s->hz > 1000.0f ? NC_OPEN * 1000.0f / s->hz : NC_OPEN);
     /* the second for a range too low to tell so many ohms (by hand) */
     const int none = av * c->k > lim * ai || (ai < err && ai < NC_GONE * c->ion);
 
@@ -94,7 +111,9 @@ static void nc_contact(struct ne_core *c, const struct ne_slice *s, float av, fl
     }
     if (!none && ai <= 5.0f * err)
         return;
-    if (++c->none < NC_SURE)
+    if (!c->none++)
+        c->tnone = s->tick;
+    if (c->none < NC_SURE || (none && s->tick - c->tnone < NC_OUT_MS))
         return;
     c->none = 0;
     c->open = (uint8_t)none;

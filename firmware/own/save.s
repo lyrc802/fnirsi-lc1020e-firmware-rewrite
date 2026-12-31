@@ -228,7 +228,7 @@ gate_ok:
 	blo	.Lg_boot
 	ldr	r3, =STORE_END
 	cmp	r1, r3
-	bls	.Lg_yes			@ [start, end) inside 0x08062000..0x08063FFF
+	bls	.Lg_yes			@ [start, end) inside 0x08062000..0x08065FFF
 .Lg_boot:
 	ldr	r2, =own_gate_slot
 	ldr	r2, [r2]		@ r2 = slot the BOOT writer may write
