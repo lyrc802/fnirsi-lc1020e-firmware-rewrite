@@ -8,15 +8,17 @@ What the firmware does and how, part by part. The [README](README.md) has the sh
 
 - **Every sample counts**: both converters run without a pause, and each block of samples is added up in its own interrupt into
   slices of 10 ms, ten of them a frame. Voltage and current start on the same conversion.
-- **Any frequency from 20 Hz to 100 kHz**, typed or by the keys, made within 0.5 Hz up to 5.2 kHz and within 2.1 Hz up to 100 kHz.
-- **Any test level from 0.05 to 1.10 V** in steps of 0.01 V; at most 0.35 V while the 0.5 V offset is on. Capacitors stay at 0.2 V unless a level is
+- **Any frequency from 20 Hz to 100 kHz**, typed or by the keys, made within 2 Hz nearly everywhere and within 4 Hz at worst; those of the FREQ key within 0.05 Hz.
+  The frequency really made is shown and used. The conversions of a signal are about 2.08 us apart at every frequency.
+- **Any test level from 0.10 to 1.10 V** in steps of 0.01 V; at most 0.35 V while the 0.5 V offset is on. Capacitors stay at 0.2 V unless a level is
   set by hand.
 - **Sampling that moves on**: the samples of one signal are taken at 16 places in turn, so the steps of the generator cancel in the sum.
 - **Mains hum**: below 500 Hz the signal is turned round at multiples of the mains period (Settings, Mains: 50 or 60 Hz), so the hum cancels.
 - **Spikes**: a sample more than 6 sigma off the sine is left out.
 - **The range at once**: from one look at the signals the gains are worked out, not searched step by step.
 - **PREC** averages for as long as the part stays on, with a memory of up to 60 s; the digits shown follow from the standard error. A changed part or
-  setting starts it again. **FAST** is the average of the last moments. Both show a new result 4 times a second.
+  setting starts it again. A bar at the left edge shows that error on a logarithmic scale, from 1 % (red) to 20 ppm (green): how settled the
+  reading is, not how correct. **FAST** is the average of the last moments. Both show a new result 4 times a second.
 - The phase is not folded: a negative R keeps its sign.
 - Saturation and no-reading detection; after the offset is switched the reading waits for a steady DC level.
 
@@ -34,20 +36,26 @@ What the firmware does and how, part by part. The [README](README.md) has the sh
   manual's accuracy table.
 - **Compare screen**: TYPE sets everything for a kind of part, nominal and tolerance are edited in place; judged once per part put in, with HI / IN / LO,
   a deviation, counters, LED and beeper. Lower and upper limits, IEC letters and a limit for D, Q or ESR over USB.
+  A first digit 0, the decimal point and the unit can be changed; OK judges the part in the socket anew and counts it once.
+- **Limits of the display**: resistors up to 30 Mohm at every frequency; capacitors from 0.5 pF, with two decimals below 100 pF.
+- **Continuity tester** (`firmware/own/eng_cont.c`): hold Func (or LEFT) and press RIGHT. R at 1 kHz, 0.1 V, held gains; a tone and the green light below
+  10 ohm, open again above 15 ohm, judged from slices of 10 ms. The settings from before come back at its end.
 - **HOLD**, a **settle beep** when the reading is final, a **screen saver**.
 
-## Calibration (`firmware/own/eng_clips.c`, `eng_cal.c`, `eng_tab.c`, `ampui.s`, `amp.s`, `fit.s`)
+## Calibration (`firmware/own/eng_clips.c`, `eng_self.c`, `eng_cal.c`, `eng_tab.c`, `ampui.s`, `amp.s`, `fit.s`)
 
 - **Three sets of leads**, each with a Short and an Open of its own: the Kelvin clips, the probes, the meter's own socket. The setting Probes says which
   one is in use. Measured at 1.1 V; from the points an equation gives the correction at every frequency. For the clips the cable itself is taken out too.
-- **The whole meter** with seven resistors from 10 ohm to 2.2 Mohm, step by step on the screen. For every gain an error in size and angle and
-  how it changes with the signal and the frequency: equations fitted to all points, applied to every reading as it stands. It can be paused, and single resistors redone.
+- **The whole meter** (`firmware/own/eng_self.c`) with five resistors (10 ohm, 1, 10, 100 kohm, 1 Mohm; their exact values need not be known), step by step on
+  the screen: 78 held settings at ten frequencies and 23 of them again with a DC offset (`self_list.h`). One fit finds the error of every gain in size
+  and angle at each frequency, one curve over the volts at the current amplifier, one over the counts of each channel, the ohms, and what the offset
+  adds. The scale comes from FNIRSI's points at 1, 10 and 100 kohm. It can be paused, and single resistors redone.
 - **What the meter adds by itself** (`firmware/own/eng_path.c`): a hump near 9 kHz in the voltage and one near 74 kHz that goes with the voltage
   gain, a climb below 100 Hz, and a leak between the voltage and the current channel. The form of each is one equation; its numbers come from extra
   points at the end of the socket's Short and Open, so every meter finds its own. Points that don't fit the equation: nothing is corrected. Used
-  with a whole-meter calibration; Save calculates in three rounds, because the gains and these errors depend on each other.
+  with a whole-meter calibration.
 - Kept apart from FNIRSI's calibration, which stays as it is: the Shorts and Opens at 0x08056000..0x08058FFF, the whole meter's at
-  0x08062000..0x08063FFF, each in two copies written in turn.
+  0x08064000..0x08065FFF (one made with 1.02.89, still used until a new one is saved: 0x08062000..0x08063FFF), each in two copies written in turn.
 - **Over USB** the Short and the Open of each set are started as on the meter's own screen, and what is stored of them is read back
   ([`PROTOCOL.md`](PROTOCOL.md) 5.3.3).
 - In FNIRSI's factory mode its own calibration still runs, with a sweep that stores nothing before its end (`firmware/own/cal.s`).

@@ -5,7 +5,7 @@
 <p align="center">
   <img src=".github/assets/fork/measure-r.png" alt="Measuring a resistor: 4.683 kilohm" width="260">
   <img src=".github/assets/fork/health-good.png" alt="Capacitor health check: GOOD" width="260">
-  <img src=".github/assets/fork/cal-whole.png" alt="Calibration screen, whole meter" width="260">
+  <img src=".github/assets/fork/cal-socket.png" alt="Calibration screen, socket" width="260">
 </p>
 
 New firmware for the **FNIRSI LC1020E** LCR meter: a new measuring engine, a precision mode, calibration on the meter itself,
@@ -15,7 +15,7 @@ a health check for capacitors, and a clear new look.
 
 It shows every key, every screen and every calibration, step by step, and it's made to be printed. This page is only the overview.
 
-**Current version: 1.02.89.** Built on [zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite),
+**Current version: 1.02.90.** Built on [zombu4's firmware rewrite](https://github.com/zombu4/fnirsi-lc1020e-firmware-rewrite),
 which turned FNIRSI's firmware into source code. Thank you, zombu4.
 [How this version differs from theirs](#how-this-version-differs-from-zombu4s) is at the end of this page.
 
@@ -29,7 +29,9 @@ which turned FNIRSI's firmware into source code. Thank you, zombu4.
 
 - **A new measuring engine.** It samples without gaps, picks the best range by itself, and measures from 20 Hz to 100 kHz.
 - **PREC mode.** It averages as long as the part stays connected, so the reading gets steadier and steadier. Digits appear
-  as they become certain. **FAST** gives four readings a second for a quick look.
+  as they become certain, and a colored bar at the left edge gets shorter as the reading settles. **FAST** gives four readings
+  a second for a quick look.
+- **From 0.5 pF, and up to 30 MΩ.** Small capacitors are shown with two decimals, at every frequency.
 - **AUTO finds the part.** Connect anything, and the meter switches to resistance, capacitance or inductance.
 - **You name the kind of capacitor,** electrolytic, tantalum, ceramic or film, and it uses the right test for it.
 - **Gentle by default.** Every part is tested with 0.2 V. A larger capacitor stays at 0.2 V even if you set more, so an
@@ -39,9 +41,8 @@ which turned FNIRSI's firmware into source code. Thank you, zombu4.
   hum doesn't, and the hum cancels out. It does this at 50 or 60 Hz, whichever you set, and at every multiple below 500 Hz. On
   my meter, 2.1 MΩ at 60 Hz wandered between 2.03 and 2.10 MΩ without it. With it, the reading stayed within 0.02 %.
 - **Custom frequency and level,** and a 0.5 V DC offset. Type a frequency between 20 Hz and 100 kHz. The generator can't make
-  every one exactly, but it gets close: always within 0.5 Hz up to 5 kHz, nearly always above, and never more than about 2 Hz
-  off. The meter shows the frequency it really makes and calculates with that one. The level goes from 0.05 to 1.1 V, in steps
-  of 0.01 V.
+  every one exactly, but it gets close: nearly always within 2 Hz, and never more than 4 Hz off. The meter shows the frequency
+  it really makes and calculates with that one. The level goes from 0.1 to 1.1 V, in steps of 0.01 V.
 
 ### Calibration
 
@@ -50,24 +51,23 @@ add: [how the calibration works](CALIBRATION.md).
 
 - **Socket, Kelvin clips and pointy probes each have their own calibration.** Each takes about 5 minutes, the socket a
   little longer: once shorted, once open. Switch between them whenever you like, without calibrating again.
-- **The whole meter calibrates itself with seven ordinary resistors:** 10 Ω, 47 Ω, 1 kΩ, 10 kΩ, 120 kΩ, 470 kΩ and 2.2 MΩ.
-  Each may be up to 10 % off. It takes a few hours, and you can pause at any time. On my meter, the readings of one
-  resistor at 1 kHz then agreed within about 0.01 %, over all ranges and levels.
+- **The whole meter calibrates itself with five ordinary resistors:** 10 Ω, 1 kΩ, 10 kΩ, 100 kΩ and 1 MΩ. Each may be up to
+  10 % off, and you don't need to know its exact value. Push them into the socket one after the other; the meter measures each
+  one in many ways, at up to ten frequencies from 20 Hz to 100 kHz, and works out its own errors from that. It takes roughly an
+  hour, and you can pause at any time.
 - **It uses curves, not straight lines.** The factory calibration knows one resistance per decade (… 1 kΩ, 10 kΩ, 100 kΩ …) and
-  draws straight lines in between. Here every gain has its own curve over the strength of the signal. I checked it at 1 kHz with
-  resistors alone, in series and in parallel: from 330 Ω to 40 kΩ the sums came out right within 0.03 %. The same readings
-  worked out with straight lines were up to 0.3 % off. Between the ten calibrated frequencies it's curves, too.
+  draws straight lines in between. Here one large calculation finds smooth curves for the whole meter: over the strength of the
+  signal, over the frequency, and for the DC offset.
 - **It finds the meter's own resonances.** Near certain frequencies the electronics add a small error by themselves, whatever is
   connected. The meter finds these spots in the Short and Open of its socket and takes them out, together with a small leak
-  between its two channels. Every meter looks for its own; no numbers are copied from mine. This part is new. So far I've
-  checked it with recorded readings: at 100 kHz, six parts that weren't used for the calibration scattered by 0.022 % instead
-  of 0.045 %.
-- **Precision resistors are welcome.** If you know a resistor's exact value, the meter uses it as its reference.
+  between its two channels. Every meter looks for its own; no numbers are copied from mine.
+- **How well it works so far:** I checked it with recorded readings of my meter, worked out on a computer. Six parts that weren't
+  used for the calibration (15, 22 and 51 kΩ, 68 and 220 pF, 10 nF) stayed within 0.1 % of their own 1 kHz value from 10 to
+  100 kHz. With the DC offset on, 96 % of the readings did. The same check with the finished firmware comes next.
 
 <p align="center">
   <img src=".github/assets/fork/socket-short.png" alt="Short calibration of the socket: push the U plate in" width="260">
-  <img src=".github/assets/fork/whole-3-list.png" alt="The seven resistors" width="260">
-  <img src=".github/assets/fork/whole-run.png" alt="Measuring the first resistor" width="260">
+  <img src=".github/assets/fork/socket-short-run.png" alt="The Short of the socket, running" width="260">
 </p>
 
 Leads that move are the main reason for unsteady readings at high frequencies. Twist them, and keep them in one shape:
@@ -79,6 +79,8 @@ Leads that move are the main reason for unsteady readings at high frequencies. T
 - **Capacitor health check.** Enter what's printed on the capacitor. The meter says **GOOD**, **CHECK** or **BAD**, and why.
   The limits come from manufacturers' datasheets.
 - **Checker.** Sorts a pile of parts against a value and a tolerance, with counters, a light and beeps.
+- **Continuity tester.** Hold AUTO/R/C/L/Z and press ▶. Below 10 Ω it beeps and the light turns green, for as long as the contact
+  lasts. The same keys end it, and your settings are back as they were.
 
 <p align="center">
   <img src=".github/assets/fork/health-window.png" alt="Entering what is printed on the capacitor" width="260">
@@ -109,6 +111,8 @@ everyone builds it from their own copy of FNIRSI's update file. See [Building](#
 
       python3 -I tools/lc1020e.py update firmware/build/own/APP_OWN.uf2 --yes
 
+- **Coming from 1.02.89:** everything stays. The whole-meter calibration is a new one, with five resistors; the one you have stays
+  in use until you save the new one.
 - **Coming from 1.02.88 or earlier:** your settings stay, but calibrations are stored in a new way now. Do the ones you use again
   after the update. FNIRSI's factory calibration isn't touched.
 
@@ -191,8 +195,8 @@ of zombu4's is in use, the last column says so.
 | Taking out the generator's own errors (`eng_isr.c`) | **New** | New | The generator makes its wave in small steps, and those disturb the reading of small capacitors. The moment of sampling keeps moving a little, so the errors cancel out | |
 | Taking out what the meter adds by itself (`eng_path.c`, `eng_clips.c`) | **New** | New | Small errors near the electronics' own resonances and at the lowest frequencies, and a leak between the voltage and the current channel. Each meter finds its own in the Short and Open of its socket | |
 | Canceling mains hum (`eng_isr.c`, `eng_core.c`) | **New** | New | Also at 50 or 60 Hz itself and its multiples | |
-| PREC (`eng_core.c`, `eng_meas.c`) | **New** | New | Averages for as long as the part stays connected, and works out how certain the reading is. That decides how many digits you see | |
-| Custom frequency and level (`view.s`, `eng_freq.c`) | **New** | New | A custom frequency between 20 Hz and 100 kHz: within 0.5 Hz nearly everywhere, and never more than about 2 Hz off. A custom level between 0.05 and 1.1 V, in steps of 0.01 V | |
+| PREC (`eng_core.c`, `eng_meas.c`) | **New** | New | Averages for as long as the part stays connected, and works out how certain the reading is. That decides how many digits you see, and how long the bar at the left edge is | |
+| Custom frequency and level (`view.s`, `eng_freq.c`) | **New** | New | A custom frequency between 20 Hz and 100 kHz: nearly always within 2 Hz, and never more than 4 Hz off. A custom level between 0.1 and 1.1 V, in steps of 0.01 V | |
 | Kinds of capacitors (`view.s`, `rlbl.s`) | **New** | New | Electrolytic, tantalum, ceramic or film, each with the right test, and a safe level for larger ones | |
 | AUTO (`eng_kind.c`, `view.s`) | **Redesigned** | New | Tells the parts apart in a new way, and comes back when the part is off | |
 | DC offset (`view.s`, `eng_meas.c`) | **Redesigned** | New | Red warning, its own level limit, goes off by itself | |
@@ -200,8 +204,8 @@ of zombu4's is in use, the last column says so.
 | **Calibration** | | | | |
 | A calibration of its own for the socket, the Kelvin clips and the probes (`clips.s`, `save.s`) | **New** | New | Switch between them at any time, without calibrating again | |
 | Measuring Short and Open (`eng_clips.c`) | **Redesigned** | New | With the new engine, at many more frequencies | |
-| Whole-meter calibration on the meter itself (`amp.s`, `fit.s`, `fq.s`, `recs.s`, `fcal.s`) | **New** | New | No computer, seven ordinary resistors. Measures at many frequencies and levels, with and without the offset, and fits its own curves. Takes the place of zombu4's calibration from a computer | Idea: a gain's error changes with the size of the signal, measured by holding each gain at 15 levels |
-| Storing the finished calibration and using it (`eng_cal.c`) | **Redesigned** | New | Made for the new curves | Idea: two copies, so a power cut loses nothing |
+| Whole-meter calibration on the meter itself (`eng_self.c`, `amp.s`, `fit.s`, `recs.s`) | **New** | New | No computer, five ordinary resistors whose exact values don't matter. Measures at many frequencies and levels, with and without the offset, and fits its own curves in one calculation. Takes the place of zombu4's calibration from a computer | Idea: a gain's error changes with the size of the signal, found by holding each gain at fixed levels. The levels are taken from their list of 15 |
+| Storing the finished calibration and using it (`eng_self.c`, `eng_cal.c`) | **Redesigned** | New | Made for the new curves | Idea: two copies, so a power cut loses nothing |
 | Readings without a whole-meter calibration (`eng_tab.c`) | **Redesigned** | New | Curves worked out from the factory table | |
 | Calibration screens for the whole meter, the socket and the probes (`ampui.s`) | **New** | New | Every step explained on the screen; the whole-meter run can be paused | |
 | Calibration screen for the Kelvin clips (`ampui.s`) | **Redesigned** | New | Every step explained on the screen | |
@@ -214,6 +218,7 @@ of zombu4's is in use, the last column says so.
 | Settings menu (`keys.s`, `lang.s`, `redraw.s`) | **Redesigned** | Substantially modified | A new order, on pages, starting with what you need most | Drawing the rows, moving up and down |
 | Probes, Mains, Settle beep, Screen saver and Keys in the settings (`keys.s`) | **New** | New | Which leads are in use, 50 or 60 Hz mains, a beep when the reading is steady, a screen saver, and help for every key | |
 | Capacitor health check (`view.s`) | **New** | New | Says GOOD, CHECK or BAD, and why | |
+| Continuity tester (`eng_cont.c`) | **New** | New | Two keys together. A tone and a green light below 10 Ω, for as long as the contact lasts | |
 | Checker (`view.s`, `keys.s`, `cmp.s`) | **Redesigned** | Substantially modified | You set everything on the checker's own screen: the kind of part, which also picks the right test, the value, the tolerance and the counters. In zombu4's version the value and the tolerance are on a page in the settings. The alarm can sound for bad parts, good ones or both | Judging a part, the counters, the beeper and the light |
 | **Storage, USB and power** | | | | |
 | Storing the settings (`save.s`) | Mostly the same | Modified | The new settings, and a calibration for each kind of leads | About three quarters of it. Idea: two copies, so a power cut loses nothing |
